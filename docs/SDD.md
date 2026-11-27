@@ -163,6 +163,17 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | RF-19 | Menú de la barra superior y arranque al iniciar sesión: la app programa copias con la ventana cerrada. | 1 |
 | RF-48 | **Arka en segundo plano** (§14.15), en macOS y Windows: icono de la barra de menús o del área de notificación con la silueta del barco, que cambia según el estado (copiando, error, alertas); **panel rápido** al hacer clic (estado, copias en curso, alertas y próximas copias, con acciones); menú nativo con las acciones habituales; pausar todas las copias un tiempo; y en macOS, opción de ocultar el icono del Dock con la ventana cerrada. | 2 |
 | RF-49 | **Orígenes en volúmenes extraíbles** (§6.3.1): una tarea de ficheros puede copiar una carpeta de un pendrive o disco externo, que se reconoce por el UUID del volumen (no por su nombre). Si no está conectado, la ejecución se **salta sin contar como fallo**; y con la programación **«Al conectarlo»**, Arka copia sola al enchufarlo (con un intervalo mínimo) y avisa cuando ya se puede expulsar. | 2 |
+| RF-50 | **Prueba de restauración** (§10.11): de forma periódica, Arka restaura de verdad una versión de cada tarea en un entorno temporal de este equipo y comprueba que el resultado coincide con lo que dice su índice. | 3 |
+| RF-51 | **Scripts antes y después de la copia** (§10.12): un comando en el servidor (o en este equipo) antes de extraer y otro al terminar, con argumentos fijos, límite de tiempo y su salida en el log. | 4 |
+| RF-52 | **Condiciones de ejecución** (§10.13): no copiar con batería o en una red de datos móviles o marcada como de uso medido, y despertar el equipo del reposo antes de una copia programada. | 4 |
+| RF-53 | **Informe semanal y aviso por email** (§10.14): resumen periódico (copias, fallos, espacio y crecimiento) como notificación, por email (SMTP propio) o por el webhook; y el email como canal más para las alertas. | 4 |
+| RF-54 | **Calendario de copias** (§14.16): vista de semana con cuándo se ejecuta cada tarea y cuánto dura de media, solapes por servidor y destino, y arrastrar para cambiar la hora. | 4 |
+| RF-55 | **Importar servidores desde `~/.ssh/config`** y usar el **agente SSH** (§14.4, §16): hosts, usuarios, puertos, claves y bastiones (`ProxyJump`), con vista previa. | 4 |
+| RF-56 | **MongoDB** como origen (§11.7): `mongodump` en formato archivo comprimido y restauración con `mongorestore`, por red o por túnel SSH. | 3 |
+| RF-57 | **Redis** como origen (§11.7): copia del RDB tras `BGSAVE` (por SSH) y restauración guiada. | 3 |
+| RF-58 | **Volúmenes Docker** como origen (§11.7): copiar el contenido de un volumen por SSH, opcionalmente con el contenedor en pausa durante la copia. | 3 |
+| RF-59 | **Ficheros abiertos en Windows** (§11.7): instantánea VSS de los volúmenes de origen locales para copiar ficheros en uso. | 4 |
+| RF-60 | **Actualizaciones automáticas** (§16.3): Arka comprueba si hay una versión nueva en las releases de GitHub, la descarga, verifica su firma y se actualiza al reiniciar, sin interrumpir copias en curso. | F |
 | RF-20 | Impedir que el Mac entre en reposo mientras haya copias en curso. | 1 |
 | RF-21 | Notificaciones de macOS (fallo siempre; éxito opcional) y webhook opcional. | 2 |
 | RF-22b | **Exportar e importar la configuración en XML** (§9.5): servidores con sus accesos, grupos, apariencia, tareas y ajustes, todo o solo una selección; secretos excluidos por defecto o incluidos cifrados con una contraseña; importación con vista previa y resolución de conflictos. | 2 |
@@ -1381,6 +1392,39 @@ Guarda **lo que necesita atención**, a diferencia del registro de actividad (§
 - **Aplicación**: `AlertEngine` (escucha el `EventBus` después de la proyección y el paso del tiempo cada 10 s; despacha `ApplyAlertSignals`, que repite o abre y resuelve en una transacción) y el `NotificationCenter`, que ya no clasifica los hechos: notifica `AlertRaised` / `AlertRepeated` (con el *throttling* de §10.8 y la notificación apuntando a la alerta, `target = alert`) y, aparte, las copias correctas si el usuario las quiere. Los tipos sin preferencia propia (servidor caído, contenedores, cuota, destinos) solo van al centro.
 - **Lectura**: `ListAlerts(filter, page)` (abiertas o todas, no leídas, tipos, gravedades, servidor, grupo, tarea, destino y búsqueda en nombres y motivo; resueltas de los últimos 90 días; más recientes primero) y `GetAlertSummary` (no leídas, no leídas críticas, abiertas y abiertas por gravedad), sobre `rm_alerts`, que se proyecta **solo** de los eventos de alerta y se reconstruye desde el outbox.
 
+### 10.11 Prueba de restauración
+
+> Responde a: *¿estas copias sirven de verdad?* La verificación (§10.8) dice que el fichero no se ha corrompido; la prueba de restauración dice que se puede **recuperar**.
+
+- **Qué hace** (servicio `RestoreDrill`, en el mismo ejecutor y con su propio semáforo de 1, nunca a la vez que una copia del mismo destino):
+  - **BD**: convierte la versión a una SQLite temporal con el `DumpConverter` del explorador de datos (§14.13) y compara, tabla a tabla, el número de filas con `db_tables.rows` del índice de la versión (§12.3); para MySQL/MariaDB y PostgreSQL, si el usuario indica un **servidor de pruebas** (opcional, por tarea o general), la restaura de verdad en una BD temporal `arka_drill_<id>` y la borra al acabar.
+  - **Ficheros**: extrae una **muestra** (el 5 % de los ficheros, con un mínimo de 50 y todos si son pocos, elegidos al azar pero siempre incluyendo los más grandes) a una carpeta temporal y comprueba el SHA-256 de cada uno contra el índice.
+  - Todo en el staging, con comprobación previa de espacio, y se borra siempre al terminar.
+- **Cuándo**: cada **30 días** por tarea por defecto (configurable, o desactivado), en las horas de poca actividad de la verificación, la versión más reciente; y a mano con "Probar restauración" en una versión del Registro.
+- **Resultado**: `VersionDrilled { version, outcome: Passed | Failed { reason }, checked, duration }`; la versión muestra "Restauración probada hace 3 días ✓" en el Registro y en la línea temporal del panel; un fallo abre una alerta crítica (§10.10) "La copia de *shop* del 26/11 no se pudo restaurar".
+- **Pruebas**: una versión buena pasa, una con una tabla truncada o un fichero cambiado falla, el temporal se borra también al cancelar, y no coincide nunca con una copia en curso.
+
+### 10.12 Scripts antes y después de la copia
+
+- Cada tarea puede tener un **comando previo** y uno **posterior** (`BackupOptions.hooks: { before?: HookCommand, after?: HookCommand }`), ejecutados en el servidor por SSH (`RemoteCommand`, §11.6) o en este equipo para el acceso `Local`.
+- `HookCommand { program, args: Vec<String>, timeout (≤ 10 min, por defecto 60 s), on_failure: AbortRun | WarnAndContinue }`: programa y argumentos **separados**, nunca una cadena pasada a un *shell* (si el usuario necesita un *shell*, lo escribe explícitamente: `sh -c '…'`, y el editor lo avisa). Variables disponibles en los argumentos: `{plan}`, `{server}`, `{run_id}` y, en el posterior, `{outcome}` (`succeeded` | `failed` | `cancelled`).
+- El **previo** se ejecuta al final de `Preparing`; si falla con `AbortRun`, la ejecución termina `Failed` sin extraer. El **posterior** se ejecuta **siempre** que el previo se haya ejecutado (también si la copia falla o se cancela), para que un "modo mantenimiento" nunca se quede puesto.
+- La salida (limitada a 64 KB) va al log de la ejecución, nunca a la actividad; los secretos no se pueden poner en los argumentos (el editor rechaza lo que parezca una contraseña y recomienda leerla en el servidor).
+- Cambiar los scripts de una tarea queda en la auditoría de configuración, porque ejecutan código en un servidor.
+
+### 10.13 Condiciones de ejecución
+
+- Por tarea, con valores generales en Ajustes (`RunConditions`): **solo con corriente** (no copiar con batería; por defecto activado en portátiles), **no en redes de uso medido** (macOS `NWPath.isExpensive`/`isConstrained`; Windows `NetworkCostType`), y **solo en estas redes** (lista de SSID, opcional).
+- Si no se cumplen al disparar, la ejecución queda **aplazada** (no fallida): se reintenta cada 5 min hasta que se cumplan o hasta la siguiente programación, y la línea muestra "Esperando corriente" o "Esperando otra red". "Copiar ahora" pregunta si se quiere copiar igualmente.
+- **Despertar el equipo**: con la opción activada, Arka programa un despertar 2 min antes de la siguiente copia (`IOPMSchedulePowerEvent` en macOS, con el permiso que pida el sistema; temporizadores de despertar en Windows con `SetWaitableTimer`). Si el sistema no lo permite, Ajustes lo dice.
+- Puerto `PowerConditions` (`on_battery()`, `network_cost()`, `schedule_wake(at)`), con *fakes* en las pruebas.
+
+### 10.14 Informe semanal y email
+
+- **Informe** (`WeeklyReport`, consulta pura sobre los read models): copias hechas y fallidas, tareas sin copia correcta en más de su periodo, espacio por destino y su crecimiento, alertas abiertas, verificaciones y pruebas de restauración. Se genera cada **lunes a las 09:00** (configurable: diario, semanal o mensual) y se envía por los canales elegidos: notificación del sistema (resumida), **email** y webhook (JSON). También se puede ver y exportar a HTML desde el Registro.
+- **Email** (`EmailSender`, SMTP con TLS obligatorio salvo que se desactive explícitamente, `lettre`): servidor, puerto, usuario, remitente y destinatarios; la contraseña al llavero. Además del informe, el email es un **canal más** para las alertas (§10.10), con su preferencia por tipo y el mismo *throttling*. "Enviar email de prueba" en Ajustes.
+- El email nunca incluye contraseñas ni contenido de ficheros: solo nombres, cifras y enlaces `arka://` que abren el detalle en la app.
+
 ## 11. Conectores (puertos y adaptadores)
 
 ### 11.1 Puertos (`application::ports`)
@@ -1672,6 +1716,15 @@ pub trait ExplorerRuntime: Send + Sync {        // conversiones en segundo plano
 
 - `ExecLimits`: tiempo máximo, tamaño máximo de salida y variables de entorno fijas (`LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`), para que `git` nunca se quede esperando una contraseña o un paginador.
 - Saber si se pueden ejecutar comandos se comprueba al probar el acceso: un `exec` de `git --version`. El resultado se guarda como **capacidad** del acceso (`can_exec`, `git_version`).
+
+### 11.7 Orígenes adicionales
+
+| Origen | Copia | Restauración | Notas |
+|---|---|---|---|
+| **MongoDB** (`Access::Mongo`) | `mongodump --archive --gzip` en *streaming* a `staging/<run>/<db>.archive.gz` (por red, TLS opcional, o por túnel SSH), con `--oplog` en *replica sets* para que sea consistente | `mongorestore --archive --gzip` en una BD nueva o reemplazando (`--drop`), con las mismas confirmaciones que MySQL | Binarios buscados como `pg_dump` (§11.2); el índice guarda las colecciones con su recuento de documentos y tamaño |
+| **Redis** (`Access::Redis`) | por SSH: `BGSAVE`, espera a que `LASTSAVE` cambie y copia el `dump.rdb` (ruta de `CONFIG GET dir`/`dbfilename`); si no hay SSH, `redis-cli --rdb` por red | guiada: sube el RDB al servidor, con instrucciones para pararlo y sustituir el fichero (Arka no reinicia servicios) | Con `requirepass`/ACL; la contraseña al llavero |
+| **Volúmenes Docker** (`Source::DockerVolume`) | por SSH, el contenido de `/var/lib/docker/volumes/<vol>/_data` (o el `Mountpoint` de `docker volume inspect`) con el flujo de ficheros; opción **pausar el contenedor** (`docker pause` → copia → `docker unpause`, siempre se reanuda) para que sea consistente | como ficheros, al mismo volumen o a una carpeta | Requiere acceso Docker (ADR-010) y permiso de lectura en la ruta del volumen; pausar sale de la lista blanca de solo lectura de forma explícita y queda en la auditoría |
+| **Ficheros abiertos en Windows** | instantánea **VSS** del volumen de origen local al empezar (`IVssBackupComponents`), se lee desde la instantánea y se libera en `Cleanup` | — | Necesita permisos de administrador: si no los hay, se copia sin instantánea y los ficheros bloqueados son avisos (§10.3) |
 
 ## 12. Destinos y formato de las versiones
 
@@ -2023,6 +2076,7 @@ La seguridad se ve en el esquema sin abrir ningún menú, con dos ideas distinta
 - **Registro**: dos pestañas, **Copias** (§8.1) y **Actividad** (§8.2). Arriba, un **heatmap** de 12 semanas (copias correctas y fallidas por día) que filtra al hacer clic en un día. Listas virtualizadas, filtros como *chips* animados, búsqueda y exportación. El detalle de una ejecución muestra un **Gantt de fases** y el log.
 - **Contenedores**: esquema propio de servidores → proyectos compose → contenedores, con estado y métricas en vivo. Ver §14.8.
 - **Apariencia** (servidores y grupos): en el editor, un selector con la **paleta de 12 colores de identidad** más un **círculo cromático** para un tono libre (con vista previa en vivo de la línea en sus estados: copiando, al día y aviso), y un selector de **icono**: rejilla con búsqueda de unos 60 iconos (servidor, base de datos, nube, tienda, edificio, globo, código, correo, etc.) o **"Subir imagen"** (arrastrar y soltar o selector de archivo, con recorte cuadrado previo). El nodo del esquema muestra el icono o la imagen dentro de un círculo con el color de identidad.
+- **Importar desde `~/.ssh/config`** (Servidores → Importar): lee los `Host` (sin comodines) con `HostName`, `User`, `Port`, `IdentityFile` y `ProxyJump`, muestra una vista previa con lo que ya existe, y crea los servidores con su acceso SFTP (y el bastión como túnel). Las claves se referencian por su ruta; con **agente SSH** (`SSH_AUTH_SOCK` en macOS/Linux, el agente de OpenSSH o Pageant en Windows) no hace falta pedir la frase de paso. La huella se confirma igual en la primera conexión (TOFU).
 - **Servidores**: tarjetas **agrupadas por grupo de servidores** (secciones plegables con cabecera de color y acciones de grupo), con arrastrar y soltar entre secciones, gestión de grupos (crear, renombrar, color, reordenar y borrar) y un selector de grupo en el alta y la edición de cada servidor. Cada tarjeta muestra salud, latencia, accesos y tareas. "Probar acceso" lanza una animación de *handshake* (puntos que van y vuelven por la línea) con el resultado: versión, latencia y huella SSH a confirmar. En el asistente de accesos, el acceso Docker ofrece "Usar las credenciales SFTP", elige el modo de monitorización (`OnDemand` preseleccionado) y avisa de que el acceso al socket de Docker equivale a `root`.
 - **Destinos**: tarjetas agrupadas en *En este Mac*, *Discos y pendrives*, *Red* (NAS, SFTP, FTP y WebDAV) y *Nube*, con icono, estado de conexión, espacio, cifrado, versiones y copias pendientes. El **asistente** tiene cuatro pasos: *Tipo* (los volúmenes montados aparecen ya detectados, con su sistema de ficheros y su espacio) → *Ubicación y acceso* (carpeta, servidor o bucket, credenciales y prueba con la animación `handshake`; en Drive, Dropbox y OneDrive se abre el navegador para autorizar) → *Cifrado* (contraseña dos veces, medidor de fortaleza, aviso de que no se puede recuperar y hoja de recuperación; opcional y desactivado por defecto) → *Resumen*. Los volúmenes tienen el botón **Expulsar**, que espera a que terminen las escrituras.
 - **Restaurar** (§14.9): asistente para restaurar una BD, unos ficheros o un servidor completo a un momento, más el historial de restauraciones.
@@ -2375,6 +2429,15 @@ Los estados se combinan con prioridad copiando > crítica > aviso > pausa > repo
 
 **Pruebas**: el controlador del icono (`drive`) con un `TraySurface` falso para cada combinación de estados y su prioridad; los fotogramas del icono (un solo color y alfa en macOS, legibles a 16 px); el planificador en pausa (no lanza, reanuda con *misfires*, sobrevive a un reinicio); vitest del panel; e2e del panel en el navegador como ruta propia; y la comprobación manual en macOS y Windows, que no se puede automatizar.
 
+### 14.16 Calendario de copias
+
+> Responde a: *¿cuándo se copia cada cosa y se pisan entre sí?*
+
+- Una vista de **semana** (y de día) con una fila por servidor o por grupo y un bloque por cada ejecución prevista, del color de identidad de su servidor y con la **duración media** de sus últimas copias como ancho. Las ejecuciones pasadas de la semana se ven atenuadas con su resultado (✓, ✕ o ⚠).
+- Se marcan los **solapes** que pueden frenar las copias (dos del mismo servidor, más de las que permite la concurrencia o dos que escriben en el mismo destino), y las franjas de pausa (§14.15) y de verificación.
+- **Arrastrar un bloque** cambia la hora de la tarea (con vista previa de las próximas 5 y la expresión cron resultante); las tareas con cron complejo se abren en el editor. Las tareas «Al conectarlo» aparecen en una franja aparte.
+- Se abre desde la navegación (dentro de Tareas, como pestaña **Calendario**) y desde ⌘K. Movimiento: los bloques entran escalonados (`stagger`) y al soltarlos se recolocan con `spring.snappy`; con movimiento reducido, sin animación.
+
 ## 15. Contrato IPC (Tauri)
 
 - **Commands**: un comando IPC por comando o consulta CQRS, que solo deserializa, despacha y mapea el error a `IpcError { code, message_key, details }`.
@@ -2470,6 +2533,13 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 
 ---
 
+### 16.3 Actualizaciones automáticas
+
+- Con el actualizador de Tauri (`tauri-plugin-updater`): Arka consulta al arrancar y cada 24 h el `latest.json` de la última release de GitHub, y si hay una versión nueva lo indica en la barra superior y en el panel rápido ("Arka 0.3.0 disponible · Novedades"). La descarga y la instalación las decide el usuario (o "Instalar siempre automáticamente" en Ajustes).
+- **Firma propia del actualizador** (minisign, independiente de Apple y Microsoft): cada paquete se firma en la CI con una clave privada guardada como *secret* del repositorio; la app solo instala lo que verifica con la clave pública incrustada. Sin firma válida no se instala nada.
+- **Nunca a mitad de una copia o restauración**: la instalación espera a que no haya trabajo en curso y reinicia Arka al terminar (con la misma pregunta que al salir, §14.15).
+- En macOS y Windows sin firma de código, el sistema puede volver a pedir permiso tras actualizar; las notas de la release lo explican.
+
 ## 17. Observabilidad
 
 - `tracing` con *spans* por ejecución (`run_id`, `plan_id`, `server_id`), por fase y por conector.
@@ -2505,8 +2575,8 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 | **0 · Cimientos** | Repositorio listo | Workspace Cargo + Tauri 2 + Vite, tauri-specta, CI (fmt, clippy, test, lint), tokens, presets de motion, **esquema con datos simulados** y todos los estados de línea y la expansión animados |
 | **1 · MVP** | Copias reales y automáticas a este Mac | Servidores (MySQL, SFTP, Local), tareas de BD y ficheros, pipeline completo con verificación, **scheduler**, retención "últimas N" + `min_keep`, proteger versiones, **registro de copias y de actividad**, esquema en vivo, **grupos de servidores**, **restaurar BD, ficheros o ambos a un momento, con copia previa**, barra de menús, login item y anti-reposo |
 | **2 · Robustez** | Funciona sola durante meses | Retención completa (días, GFS, espacio máximo) con previsualización, reintentos, FTP/FTPS, PostgreSQL, túnel SSH, notificaciones, verificación periódica, `RebuildCatalog`, **destinos** (disco externo, pendrive, NAS, SFTP y FTP/FTPS, con copias pendientes y sincronizador), **cifrado con contraseña por destino** y **monitorización de contenedores** (acceso Docker, modos `Off`/`OnDemand`/`Always`, pestaña Contenedores, insignia en el esquema y actividad) |
-| **3 · Recuperación** | Cerrar el ciclo | Restaurar desde destinos remotos y cifrados, destinos **S3-compatibles** (Amazon S3, Cloudflare R2, Backblaze B2, MinIO) y **WebDAV**, SQLite, gráficas y *sunburst* de espacio, **acciones sobre contenedores** con confirmación, histórico reducido de métricas y copias desde contenedores de BD |
-| **4 · Más allá** | Escala y offsite | Ficheros incrementales por hash, límite de ancho de banda, versiones para Windows y Linux |
+| **3 · Recuperación** | Cerrar el ciclo | Prueba de restauración, orígenes MongoDB, Redis y volúmenes Docker, Restaurar desde destinos remotos y cifrados, destinos **S3-compatibles** (Amazon S3, Cloudflare R2, Backblaze B2, MinIO) y **WebDAV**, SQLite, gráficas y *sunburst* de espacio, **acciones sobre contenedores** con confirmación, histórico reducido de métricas y copias desde contenedores de BD |
+| **4 · Más allá** | Escala y offsite | Scripts antes y después, condiciones de ejecución, informe semanal y email, calendario de copias, importar `~/.ssh/config`, VSS en Windows, Ficheros incrementales por hash, límite de ancho de banda, versiones para Windows y Linux |
 
 ---
 
