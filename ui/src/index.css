@@ -1,0 +1,193 @@
+@import 'tailwindcss';
+@import '@xyflow/react/dist/base.css';
+@import './design-system/tokens.css';
+@import './design-system/loops.css';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* Tailwind aliases → design tokens (no raw colors in components). */
+@theme inline {
+  --color-bg-0: var(--bg-0);
+  --color-bg-1: var(--bg-1);
+  --color-bg-2: var(--bg-2);
+  --color-fg-1: var(--fg-1);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-ok: var(--line-active);
+  --color-warn: var(--line-warn);
+  --color-err: var(--line-err);
+  --color-off: var(--line-off);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-info: var(--info);
+  --color-border-1: var(--border-1);
+  --color-border-2: var(--border-2);
+  --color-glass: var(--surface-glass);
+  --color-raised: var(--surface-raised);
+  --color-hover: var(--surface-hover);
+  --color-tint-ok: var(--tint-ok);
+  --color-tint-warn: var(--tint-warn);
+  --color-tint-err: var(--tint-err);
+  --color-tint-info: var(--tint-info);
+  --color-tint-off: var(--tint-off);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-md: var(--text-md);
+  --text-lg: var(--text-lg);
+  --text-xl: var(--text-xl);
+  --text-2xl: var(--text-2xl);
+  --text-3xl: var(--text-3xl);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-node: var(--radius-node);
+  --shadow-node: var(--shadow-node);
+  --shadow-float: var(--shadow-float);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    font-size: var(--text-md);
+    background: var(--bg-0);
+    color: var(--fg-1);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+  }
+
+  body {
+    min-width: 1100px;
+    min-height: 720px;
+    overflow: hidden;
+  }
+
+  ::selection {
+    background: var(--tint-info);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--info);
+    outline-offset: 2px;
+  }
+
+  button {
+    cursor: default;
+  }
+}
+
+@layer components {
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .glass {
+    background: var(--surface-glass);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+}
+
+/* React Flow, themed with our tokens. */
+.react-flow {
+  --xy-background-color: var(--bg-0);
+  --xy-edge-stroke: var(--line-off);
+  --xy-minimap-background-color: var(--bg-1);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--bg-0) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border-2);
+  --xy-minimap-node-background-color: var(--border-2);
+}
+
+.react-flow__node {
+  cursor: default;
+}
+
+.react-flow__node:focus-visible {
+  outline: none;
+}
+
+.react-flow__node:focus-visible > .node-card {
+  outline: 2px solid var(--info);
+  outline-offset: 3px;
+}
+
+.react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+}
+
+.react-flow__minimap {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-1);
+  box-shadow: var(--shadow-float);
+}
+
+.react-flow__edge-interaction {
+  cursor: default;
+}
+
+/* Keep React Flow's attribution, quietly. */
+.react-flow__attribution {
+  background: transparent;
+  font-size: 10px;
+  opacity: 0.55;
+}
+
+.react-flow__attribution a {
+  color: var(--fg-3);
+}
+
+/* Range slider themed with tokens (Slider primitive). */
+.arka-range {
+  appearance: none;
+  height: 20px;
+  background: transparent;
+}
+.arka-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--fill, 50%), var(--ring-track) var(--fill, 50%));
+}
+.arka-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 999px;
+  background: var(--fg-1);
+  border: 3px solid var(--accent);
+  box-shadow: var(--shadow-node);
+  transition: transform var(--motion-instant, 90ms) ease-out;
+}
+.arka-range:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+.arka-range:focus-visible {
+  outline: none;
+}
+.arka-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+/* CSS transitions follow the reduced-motion setting too. */
+:root[data-motion='reduced'] .motion-css {
+  transition-duration: var(--motion-reduced, 120ms) !important;
+  transition-delay: 0s !important;
+}

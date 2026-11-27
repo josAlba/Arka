@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "ui/src/lib/mock/files.ts"
+        ],
+        "createdAt": "2026-11-27T07:47:48.982Z",
+        "reason": "Claude: fixture text of a fake remote app.css shown in the file-explorer mock, not app styling"
+      }
+    ]
+  }
+}

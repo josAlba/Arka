@@ -1,0 +1,35 @@
+[package]
+name = "arka-application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Derives serde + specta on DTOs and command/query inputs so the Tauri layer exposes them as-is.
+ipc = ["dep:serde", "dep:specta", "secrecy/serde"]
+# In-memory fakes of every port (`arka_application::testing`), reusable by other crates' tests.
+testing = ["futures/executor"]
+
+[dependencies]
+arka-domain = { path = "../domain" }
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+secrecy = "0.10"
+thiserror = "2"
+tokio-util = { version = "0.7", default-features = false }
+tracing = "0.1"
+serde = { version = "1", features = ["derive"], optional = true }
+specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
+
+[dev-dependencies]
+futures = { version = "0.3", features = ["executor"] }
+pretty_assertions = "1"
+serde_json = "1"

@@ -1,0 +1,86 @@
+/*
+ * Motion of the Tasks feature. Timings come from motion.ts through the custom
+ * properties written by applyMotionTokens(); only opacity and transform move.
+ * [data-motion='reduced'] collapses everything to short fades without sweeps.
+ */
+
+/* Retention timeline: kept ↔ ghost crossfade, swept left → right (the past
+ * resolves first) so a policy change reads as one wave over the 90 days. */
+.rt-mark {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    opacity var(--motion-smooth, 0.28s) var(--ease-standard, ease-out),
+    transform var(--motion-smooth, 0.28s) var(--ease-standard, ease-out);
+}
+
+.rt-col {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  transition: transform var(--motion-smooth, 0.28s) var(--ease-standard, ease-out);
+}
+
+.rt-band {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transition:
+    transform var(--motion-smooth, 0.28s) var(--ease-standard, ease-out),
+    opacity var(--motion-smooth, 0.28s) ease-out;
+}
+
+@keyframes rt-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rt-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rt-pop var(--motion-smooth, 0.28s) var(--ease-standard, ease-out) both;
+}
+
+/* Mini schematic of the summary: particles travel the drawn line toward the Mac. */
+@keyframes ms-flow {
+  from {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  to {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+
+.ms-particle {
+  offset-rotate: 0deg;
+  animation: ms-flow 2.2s linear infinite;
+}
+
+:root[data-motion='reduced'] :is(.rt-mark, .rt-col, .rt-band) {
+  transition-duration: var(--motion-reduced, 0.12s) !important;
+  transition-delay: 0s !important;
+}
+
+:root[data-motion='reduced'] .rt-pop {
+  animation: none;
+}
+
+:root[data-motion='reduced'] .ms-particle {
+  display: none;
+}
+
+:root[data-hidden='true'] .ms-particle {
+  animation-play-state: paused;
+}

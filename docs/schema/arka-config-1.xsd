@@ -1,0 +1,384 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Arka · configuration file, format version 1 (SDD §9.5).
+
+  Exported by Ajustes → Configuración → "Exportar…" and read by "Importar…". It never carries
+  backup data, only configuration: server groups, servers with their accesses, appearance
+  (images embedded in base64), tasks and, optionally, the settings of the app.
+
+  - Values are validated again by Arka with the constructors of its domain: a file that is
+    valid against this schema may still contain items Arka reports as invalid (a cron
+    expression that fires too often, an unknown icon…).
+  - Secrets are absent (`<secret ref="…"/>` without content: the access needs its password
+    after the import) or sealed with a password: `<encryption key="…"/>` holds a random age
+    X25519 identity encrypted with the password (scrypt) and every `<secret>` is that secret
+    encrypted to the identity, in base64. Private key files never travel, only their path.
+  - Readers refuse DTDs and entities other than the five predefined ones, files over 20 MB
+    and versions newer than the one they know.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="https://github.com/josAlba/Arka/config/1"
+           targetNamespace="https://github.com/josAlba/Arka/config/1"
+           elementFormDefault="qualified"
+           attributeFormDefault="unqualified">
+
+  <!-- Simple types ======================================================================== -->
+
+  <xs:simpleType name="Id">
+    <xs:annotation><xs:documentation>Id of the element in the exporting Arka (UUID v7).
+      Ids are regenerated on import; they only link the elements of the file.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="64"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Name">
+    <xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="80"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Port">
+    <xs:restriction base="xs:unsignedShort"><xs:minInclusive value="1"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Fingerprint">
+    <xs:annotation><xs:documentation>SSH host key or TLS certificate trusted on first use.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string"><xs:pattern value="SHA256:[A-Za-z0-9+/=]{1,128}"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Color">
+    <xs:annotation><xs:documentation>A colour of the palette (identity-1 … identity-12) or a free hue.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string"><xs:pattern value="identity-([1-9]|1[0-2])|hue:[0-9]{1,3}"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Icon">
+    <xs:annotation><xs:documentation>An icon of the library (lib:store) or an embedded image (img:SHA-256).</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string"><xs:pattern value="lib:[a-z][a-z-]*|img:[0-9a-f]{64}"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="AccessKind">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="mysql"/><xs:enumeration value="postgres"/>
+      <xs:enumeration value="sftp"/><xs:enumeration value="ftp"/>
+      <xs:enumeration value="local"/><xs:enumeration value="docker"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="TlsMode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="disabled"/><xs:enumeration value="preferred"/>
+      <xs:enumeration value="required"/><xs:enumeration value="verifyIdentity"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="FtpSecurity">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="plain"/><xs:enumeration value="explicitTls"/><xs:enumeration value="implicitTls"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="SshAuth">
+    <xs:restriction base="xs:string"><xs:enumeration value="password"/><xs:enumeration value="privateKey"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="DockerTransport">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="ssh"/><xs:enumeration value="sftp"/><xs:enumeration value="local"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Monitoring">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="off"/><xs:enumeration value="on_demand"/><xs:enumeration value="always"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="SecretName">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="password"/><xs:enumeration value="passphrase"/>
+      <xs:enumeration value="tunnel-password"/><xs:enumeration value="tunnel-passphrase"/>
+      <xs:enumeration value="url"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Hour">
+    <xs:restriction base="xs:unsignedByte"><xs:maxInclusive value="23"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Concurrency">
+    <xs:restriction base="xs:unsignedByte"><xs:minInclusive value="1"/><xs:maxInclusive value="16"/></xs:restriction>
+  </xs:simpleType>
+
+  <!-- Shared elements ===================================================================== -->
+
+  <xs:complexType name="Appearance">
+    <xs:attribute name="color" type="Color"/>
+    <xs:attribute name="icon" type="Icon"/>
+  </xs:complexType>
+
+  <xs:complexType name="Secret">
+    <xs:annotation><xs:documentation>A secret sealed with the password of the file (base64), or empty when
+      it was not exported.</xs:documentation></xs:annotation>
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="ref" type="SecretName" use="required"/>
+        <xs:attribute name="encrypted">
+          <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="age"/></xs:restriction></xs:simpleType>
+        </xs:attribute>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <!-- Groups and servers ================================================================== -->
+
+  <xs:complexType name="Group">
+    <xs:sequence><xs:element name="appearance" type="Appearance" minOccurs="0"/></xs:sequence>
+    <xs:attribute name="id" type="Id" use="required"/>
+    <xs:attribute name="name" use="required">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="40"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="position" type="xs:unsignedInt"/>
+  </xs:complexType>
+
+  <xs:complexType name="Tunnel">
+    <xs:annotation><xs:documentation>The SSH tunnel (bastion) of a database access.</xs:documentation></xs:annotation>
+    <xs:sequence><xs:element name="secret" type="Secret" minOccurs="0" maxOccurs="2"/></xs:sequence>
+    <xs:attribute name="host" type="xs:string" use="required"/>
+    <xs:attribute name="port" type="Port"/>
+    <xs:attribute name="user" type="xs:string" use="required"/>
+    <xs:attribute name="auth" type="SshAuth"/>
+    <xs:attribute name="key-path" type="xs:string"/>
+    <xs:attribute name="host-key" type="Fingerprint"/>
+  </xs:complexType>
+
+  <xs:complexType name="Access">
+    <xs:annotation><xs:documentation>One way to enter the server. The attributes that apply depend on the kind:
+      mysql/postgres (port, user, tls, tunnel), sftp (port, user, auth, key-path, host-key),
+      ftp (port, user, security, certificate), docker (transport, socket, monitoring and, over
+      ssh, port, user, auth, key-path, host-key), local (none).</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="secret" type="Secret" minOccurs="0" maxOccurs="2"/>
+      <xs:element name="tunnel" type="Tunnel" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="kind" type="AccessKind" use="required"/>
+    <xs:attribute name="port" type="Port"/>
+    <xs:attribute name="user" type="xs:string"/>
+    <xs:attribute name="tls" type="TlsMode"/>
+    <xs:attribute name="security" type="FtpSecurity"/>
+    <xs:attribute name="transport" type="DockerTransport"/>
+    <xs:attribute name="auth" type="SshAuth"/>
+    <xs:attribute name="key-path" type="xs:string"/>
+    <xs:attribute name="host-key" type="Fingerprint"/>
+    <xs:attribute name="certificate" type="Fingerprint"/>
+    <xs:attribute name="socket" type="xs:string"/>
+    <xs:attribute name="monitoring" type="Monitoring"/>
+  </xs:complexType>
+
+  <xs:complexType name="Server">
+    <xs:sequence>
+      <xs:element name="appearance" type="Appearance" minOccurs="0"/>
+      <xs:element name="tags" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="tag" maxOccurs="unbounded">
+            <xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="32"/></xs:restriction></xs:simpleType>
+          </xs:element>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="access" type="Access" maxOccurs="6"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="Id" use="required"/>
+    <xs:attribute name="name" use="required">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="64"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="host" type="xs:string" use="required"/>
+    <xs:attribute name="group" type="Id"/>
+  </xs:complexType>
+
+  <!-- Tasks =============================================================================== -->
+
+  <xs:complexType name="TableList">
+    <xs:sequence><xs:element name="table" type="xs:string" minOccurs="0" maxOccurs="unbounded"/></xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Globs">
+    <xs:sequence><xs:element name="glob" type="xs:string" maxOccurs="unbounded"/></xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Source">
+    <xs:annotation><xs:documentation>database: access (mysql | postgres), database, tables and exclude-data.
+      files: access (sftp | ftp | local), root, include, exclude and the flags.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="tables" minOccurs="0">
+        <xs:complexType>
+          <xs:complexContent>
+            <xs:extension base="TableList">
+              <xs:attribute name="mode" use="required">
+                <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="all"/><xs:enumeration value="only"/></xs:restriction></xs:simpleType>
+              </xs:attribute>
+            </xs:extension>
+          </xs:complexContent>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="exclude-data" type="TableList" minOccurs="0"/>
+      <xs:element name="include" type="Globs" minOccurs="0"/>
+      <xs:element name="exclude" type="Globs" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="kind" use="required">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="database"/><xs:enumeration value="files"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="access" type="AccessKind" use="required"/>
+    <xs:attribute name="database" type="xs:string"/>
+    <xs:attribute name="root" type="xs:string"/>
+    <xs:attribute name="follow-symlinks" type="xs:boolean"/>
+    <xs:attribute name="preserve-metadata" type="xs:boolean"/>
+  </xs:complexType>
+
+  <xs:complexType name="Schedule">
+    <xs:attribute name="kind" use="required">
+      <xs:simpleType><xs:restriction base="xs:string">
+        <xs:enumeration value="manual"/><xs:enumeration value="cron"/><xs:enumeration value="interval"/>
+      </xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="expression" type="xs:string"/>
+    <xs:attribute name="every-secs" type="xs:positiveInteger"/>
+  </xs:complexType>
+
+  <xs:complexType name="Retention">
+    <xs:sequence>
+      <xs:element name="gfs" minOccurs="0">
+        <xs:complexType>
+          <xs:attribute name="daily" type="xs:unsignedInt"/>
+          <xs:attribute name="weekly" type="xs:unsignedInt"/>
+          <xs:attribute name="monthly" type="xs:unsignedInt"/>
+          <xs:attribute name="yearly" type="xs:unsignedInt"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="keep-last" type="xs:positiveInteger"/>
+    <xs:attribute name="keep-within-days" type="xs:positiveInteger"/>
+    <xs:attribute name="max-total-bytes" type="xs:unsignedLong"/>
+    <xs:attribute name="min-keep" type="xs:positiveInteger"/>
+  </xs:complexType>
+
+  <xs:complexType name="Options">
+    <xs:attribute name="compression">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="deflate"/><xs:enumeration value="zstd"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="level"><xs:simpleType><xs:restriction base="xs:unsignedByte"><xs:maxInclusive value="9"/></xs:restriction></xs:simpleType></xs:attribute>
+    <xs:attribute name="retries" type="xs:unsignedByte"/>
+    <xs:attribute name="connect-timeout-s" type="xs:positiveInteger"/>
+    <xs:attribute name="run-timeout-s" type="xs:positiveInteger"/>
+  </xs:complexType>
+
+  <xs:complexType name="Task">
+    <xs:sequence>
+      <xs:element name="source" type="Source"/>
+      <xs:element name="schedule" type="Schedule"/>
+      <xs:element name="retention" type="Retention"/>
+      <xs:element name="options" type="Options"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="Id" use="required"/>
+    <xs:attribute name="server" type="Id" use="required"/>
+    <xs:attribute name="name" type="Name" use="required"/>
+    <xs:attribute name="enabled" type="xs:boolean"/>
+    <xs:attribute name="misfire">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="runOnce"/><xs:enumeration value="skip"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="folder" type="xs:string">
+      <xs:annotation><xs:documentation>Repository folder of the task (server/resource): kept on import when free,
+        so a recovered Arka finds the versions where they are.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <!-- Settings ============================================================================ -->
+
+  <xs:complexType name="Settings">
+    <xs:annotation><xs:documentation>The settings that travel (machine paths do not).</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="server-limit" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="server" type="Id" use="required"/>
+          <xs:attribute name="limit" type="Concurrency" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="notifications" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="webhook" minOccurs="0">
+              <xs:complexType><xs:sequence><xs:element name="secret" type="Secret"/></xs:sequence></xs:complexType>
+            </xs:element>
+          </xs:sequence>
+          <xs:attribute name="run-failed" type="xs:boolean"/>
+          <xs:attribute name="restore-failed" type="xs:boolean"/>
+          <xs:attribute name="low-space" type="xs:boolean"/>
+          <xs:attribute name="host-key-changed" type="xs:boolean"/>
+          <xs:attribute name="verification-failed" type="xs:boolean"/>
+          <xs:attribute name="run-succeeded" type="xs:boolean"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="verification" minOccurs="0">
+        <xs:complexType>
+          <xs:attribute name="enabled" type="xs:boolean"/>
+          <xs:attribute name="every-days">
+            <xs:simpleType><xs:restriction base="xs:unsignedShort"><xs:minInclusive value="1"/><xs:maxInclusive value="90"/></xs:restriction></xs:simpleType>
+          </xs:attribute>
+          <xs:attribute name="window-start-hour" type="Hour"/>
+          <xs:attribute name="window-end-hour" type="Hour"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="max-concurrent-runs" type="Concurrency"/>
+    <xs:attribute name="max-runs-per-server" type="Concurrency"/>
+    <xs:attribute name="default-min-keep" type="xs:positiveInteger"/>
+    <xs:attribute name="run-log-retention-days">
+      <xs:simpleType><xs:restriction base="xs:unsignedShort"><xs:minInclusive value="1"/><xs:maxInclusive value="3650"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <!-- The document ======================================================================== -->
+
+  <xs:element name="arka-config">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="encryption" minOccurs="0">
+          <xs:complexType>
+            <xs:attribute name="scheme" use="required">
+              <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="age-scrypt-x25519"/></xs:restriction></xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="key" type="xs:base64Binary" use="required"/>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name="groups">
+          <xs:complexType><xs:sequence><xs:element name="group" type="Group" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+        </xs:element>
+        <xs:element name="servers">
+          <xs:complexType><xs:sequence><xs:element name="server" type="Server" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+        </xs:element>
+        <xs:element name="tasks">
+          <xs:complexType><xs:sequence><xs:element name="task" type="Task" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+        </xs:element>
+        <xs:element name="settings" type="Settings" minOccurs="0"/>
+        <xs:element name="images" minOccurs="0">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="image" maxOccurs="unbounded">
+                <xs:complexType>
+                  <xs:simpleContent>
+                    <xs:extension base="xs:base64Binary">
+                      <xs:attribute name="sha256" use="required">
+                        <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="[0-9a-f]{64}"/></xs:restriction></xs:simpleType>
+                      </xs:attribute>
+                      <xs:attribute name="mime" type="xs:string" use="required"/>
+                    </xs:extension>
+                  </xs:simpleContent>
+                </xs:complexType>
+              </xs:element>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name="version" use="required">
+        <xs:simpleType><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="1"/></xs:restriction></xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="exported-at" type="xs:dateTime"/>
+      <xs:attribute name="app-version" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

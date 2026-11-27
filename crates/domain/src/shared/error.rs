@@ -1,0 +1,142 @@
+//! Errors raised when a domain rule is violated.
+
+use thiserror::Error;
+
+/// Every way a domain operation can be rejected.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum DomainError {
+    /// A value object could not be built from the given input.
+    #[error("invalid {field}: {reason}")]
+    InvalidValue { field: &'static str, reason: String },
+
+    /// The requested state transition is not allowed by the state machine.
+    #[error("invalid transition: cannot {action} from state {from}")]
+    InvalidTransition {
+        from: &'static str,
+        action: &'static str,
+    },
+
+    /// A server must keep at least one access.
+    #[error("a server needs at least one access")]
+    NoAccesses,
+
+    /// At most one access per protocol.
+    #[error("the server already has a {0} access")]
+    DuplicateAccess(&'static str),
+
+    /// The access does not exist on the server.
+    #[error("the server has no {0} access")]
+    AccessNotFound(&'static str),
+
+    /// The access is still used by backup plans.
+    #[error("the {access} access is used by {plans} backup plan(s)")]
+    AccessInUse { access: &'static str, plans: usize },
+
+    /// Another access of the server depends on this one (Docker with the SFTP credentials).
+    #[error("the {access} access is used by the {by} access")]
+    AccessRequiredBy {
+        access: &'static str,
+        by: &'static str,
+    },
+
+    /// A server with plans cannot be removed.
+    #[error("the server still has {0} backup plan(s)")]
+    ServerHasPlans(usize),
+
+    /// The access kind does not fit the kind of source.
+    #[error("a {source_kind} source cannot use a {access} access")]
+    IncompatibleAccess {
+        source_kind: &'static str,
+        access: &'static str,
+    },
+
+    /// The plan does not belong to the given server.
+    #[error("the backup plan does not belong to this server")]
+    ServerMismatch,
+
+    /// The resource a plan backs up (kind, access, database or root) cannot change.
+    #[error("the backed-up resource cannot change; create a new plan instead")]
+    ResourceIdentityChanged,
+
+    /// A name must be unique in its scope.
+    #[error("the name '{0}' is already in use")]
+    NameAlreadyInUse(String),
+
+    /// The cron expression fires more often than allowed.
+    #[error("the schedule fires every {gap_secs} s; the minimum is {min_secs} s")]
+    ScheduleTooFrequent { gap_secs: i64, min_secs: i64 },
+
+    /// The plan was deleted and cannot change anymore.
+    #[error("the backup plan was deleted")]
+    PlanDeleted,
+
+    /// A run cannot succeed before the given phase completed.
+    #[error("phase {0} has not completed")]
+    PhaseNotCompleted(&'static str),
+
+    /// A phase is not in the expected order or state.
+    #[error("invalid phase {phase}: {reason}")]
+    InvalidPhase { phase: &'static str, reason: String },
+
+    /// No retries are left for the run.
+    #[error("no retries left (attempt {attempt} of {max})")]
+    RetriesExhausted { attempt: u8, max: u8 },
+
+    /// A pinned version cannot be deleted.
+    #[error("the version is pinned; unpin it before deleting")]
+    VersionPinned,
+
+    /// A new order of the server groups must list every group exactly once.
+    #[error("the new order must list every group exactly once")]
+    GroupOrderMismatch,
+
+    /// An uploaded image is bigger than allowed.
+    #[error("the image has {bytes} bytes; the maximum is {max}")]
+    ImageTooLarge { bytes: usize, max: usize },
+
+    /// An uploaded file is not a PNG, JPEG, WebP or GIF image (`svg` or `unknown`).
+    #[error("unsupported image format: {0}")]
+    UnsupportedImage(&'static str),
+
+    /// `Deleted` is a final state.
+    #[error("the version was deleted")]
+    VersionDeleted,
+
+    /// Only an `Available` version can be restored (not `Deleted`, `Missing` or `Corrupt`).
+    #[error("a {status} version cannot be restored")]
+    VersionNotRestorable { status: &'static str },
+
+    /// The kind of the version does not fit the restore target (a dump goes to a database,
+    /// files go to a folder).
+    #[error("a {version_kind} version cannot be restored to a {target} target")]
+    IncompatibleRestoreTarget {
+        version_kind: &'static str,
+        target: &'static str,
+    },
+
+    /// Replacing a database needs its name typed by the user (`confirmed_name == database`).
+    #[error("type the name of the database '{0}' to replace it")]
+    RestoreNotConfirmed(String),
+
+    /// Two items of a restore write to the same database or to overlapping folders.
+    #[error("two items of the restore write to the same place")]
+    OverlappingRestoreTargets,
+
+    /// A destructive Git operation needs the name of the branch typed by the user (SDD §6.14).
+    #[error("type '{0}' to confirm the Git operation")]
+    GitOperationNotConfirmed(String),
+
+    /// A repository read from its `.git` files only (FTP, or SSH without exec) accepts no
+    /// operation.
+    #[error("the repository is read-only")]
+    GitReadOnly,
+}
+
+impl DomainError {
+    pub(crate) fn invalid(field: &'static str, reason: impl Into<String>) -> Self {
+        Self::InvalidValue {
+            field,
+            reason: reason.into(),
+        }
+    }
+}

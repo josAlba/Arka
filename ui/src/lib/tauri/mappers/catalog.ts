@@ -1,0 +1,164 @@
+/**
+ * Schematic, side panel and Registro: the read models (same shapes, `null` →
+ * absent), the filters and the pages.
+ *
+ * Filters: the backend takes ONE server, ONE task and ONE kind per query
+ * (`VersionFilterInput`, `ActivityFilterInput`) and ONE server group, while the chips of the
+ * Registro are multi-select. A UI filter becomes one backend filter per
+ * combination (disjoint by construction) and the backend merges the pages
+ * (`mergePages`). The level chip selects a minimum level (`minLevel`), so it
+ * is always one query.
+ */
+import type {
+  ActivityDto as BActivityDto,
+  ActivityFilterInput,
+  ActivityLevel,
+  FinishedRunDto,
+  ListRunOutcomes,
+  Page,
+  PageRequest,
+  PlanDetailDto as BPlanDetailDto,
+  SchematicDto as BSchematicDto,
+  SourceKindDto,
+  VersionDto as BVersionDto,
+  VersionFilterInput,
+  VersionStatusDto,
+} from '@/bindings';
+import type {
+  ActivityDto,
+  ActivityFilterDto,
+  PageDto,
+  PageRequestDto,
+  PlanDetailDto,
+  RunOutcomeDto,
+  RunOutcomeFilterDto,
+  SchematicDto,
+  VersionDto,
+  VersionFilterDto,
+} from '@/lib/contracts';
+import { dropNulls } from './common';
+
+// --- Read models -------------------------------------------------------------------------
+
+export function schematicFromBackend(s: BSchematicDto): SchematicDto {
+  return dropNulls(s);
+}
+
+export function planDetailFromBackend(d: BPlanDetailDto): PlanDetailDto {
+  return dropNulls(d);
+}
+
+export function versionFromBackend(v: BVersionDto): VersionDto {
+  return dropNulls(v);
+}
+
+export function activityFromBackend(a: BActivityDto): ActivityDto {
+  return dropNulls(a);
+}
+
+/** `FinishedRunDto` is the `RunOutcomeDto` of the heatmap. */
+export function runOutcomeFromBackend(r: FinishedRunDto): RunOutcomeDto {
+  return { runId: r.runId, planId: r.planId, serverId: r.serverId, endedAt: r.endedAt, outcome: r.outcome };
+}
+
+export function runOutcomeFilterToBackend(f: RunOutcomeFilterDto): ListRunOutcomes {
+  return { from: f.from, serverIds: [...(f.serverIds ?? [])], planIds: [...(f.planIds ?? [])] };
+}
+
+// --- Filters -----------------------------------------------------------------------------
+
+/** Every value of a multi-select, or "any" (`undefined`) when nothing is selected. */
+function anyOf<T>(values: readonly T[] | undefined): (T | undefined)[] {
+  return values && values.length > 0 ? [...new Set(values)] : [undefined];
+}
+
+/**
+ * Status chip → `{ statuses, pinnedOnly }` queries. `pinned` = available and
+ * protected: it is part of `available`, and otherwise a query of its own.
+ */
+function statusQueries(statuses: VersionFilterDto['statuses']): { statuses: VersionStatusDto[]; pinnedOnly: boolean }[] {
+  const chosen = statuses ?? [];
+  const plain = chosen.filter((s): s is VersionStatusDto => s !== 'pinned');
+  if (!chosen.includes('pinned') || plain.includes('available')) return [{ statuses: plain, pinnedOnly: false }];
+  const pinned = { statuses: ['available' as const], pinnedOnly: true };
+  return plain.length === 0 ? [pinned] : [pinned, { statuses: plain, pinnedOnly: false }];
+}
+
+/** One `VersionFilterInput` per combination of group × server × task × kind × status group. */
+export function versionFiltersToBackend(f: VersionFilterDto): VersionFilterInput[] {
+  const out: VersionFilterInput[] = [];
+  for (const groupId of anyOf(f.groupIds))
+  for (const serverId of anyOf(f.serverIds))
+    for (const planId of anyOf(f.planIds))
+      for (const kind of anyOf<SourceKindDto>(f.kinds))
+        for (const status of statusQueries(f.statuses))
+          out.push({
+            serverId: serverId ?? null,
+            groupId: groupId ?? null,
+            planId: planId ?? null,
+            kind: kind ?? null,
+            statuses: status.statuses,
+            pinnedOnly: status.pinnedOnly,
+            from: f.from ?? null,
+            to: f.to ?? null,
+            search: f.search?.trim() || null,
+          });
+  return out;
+}
+
+const LEVEL_ORDER: readonly ActivityLevel[] = ['info', 'warn', 'error'];
+
+/** The lowest selected level (the chip keeps the selection "this level or worse"). */
+export function minLevelOf(levels: ActivityFilterDto['levels']): ActivityLevel | null {
+  if (!levels || levels.length === 0) return null;
+  return LEVEL_ORDER.find((l) => levels.includes(l)) ?? null;
+}
+
+/** One `ActivityFilterInput` per group × server × task. */
+export function activityFiltersToBackend(f: ActivityFilterDto): ActivityFilterInput[] {
+  const out: ActivityFilterInput[] = [];
+  for (const groupId of anyOf(f.groupIds))
+  for (const serverId of anyOf(f.serverIds))
+    for (const planId of anyOf(f.planIds))
+      out.push({
+        categories: [...(f.categories ?? [])],
+        minLevel: minLevelOf(f.levels),
+        serverId: serverId ?? null,
+        groupId: groupId ?? null,
+        planId: planId ?? null,
+        runId: null,
+        from: f.from ?? null,
+        to: f.to ?? null,
+        search: f.search?.trim() || null,
+      });
+  return out;
+}
+
+// --- Pages -------------------------------------------------------------------------------
+
+/** `PageRequest.MAX_PAGE_SIZE` of the backend. */
+export const MAX_PAGE_SIZE = 500;
+
+/** `{ offset, limit }` → the backend page, when it is one page of the backend. */
+export function pageToBackend(p: PageRequestDto): PageRequest | null {
+  if (p.limit < 1 || p.limit > MAX_PAGE_SIZE || p.offset % p.limit !== 0) return null;
+  return { page: p.offset / p.limit, pageSize: p.limit };
+}
+
+export function pageFromBackend<B, T>(page: Page<B>, map: (item: B) => T): PageDto<T> {
+  return { items: page.items.map(map), total: page.total, offset: page.page * page.pageSize };
+}
+
+/**
+ * Merges the first `offset + limit` items of several disjoint queries (each
+ * newest first) and cuts the requested window. `total` is the sum.
+ */
+export function mergePages<T>(parts: readonly { items: readonly T[]; total: number }[], p: PageRequestDto, newerFirst: (a: T, b: T) => number): PageDto<T> {
+  const all = parts.flatMap((part) => part.items).sort(newerFirst);
+  return { items: all.slice(p.offset, p.offset + p.limit), total: parts.reduce((s, part) => s + part.total, 0), offset: p.offset };
+}
+
+const desc = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+
+export const newerVersionFirst = (a: VersionDto, b: VersionDto) => desc(a.createdAt, b.createdAt) || desc(a.id, b.id);
+export const newerActivityFirst = (a: ActivityDto, b: ActivityDto) => desc(a.ts, b.ts) || b.id - a.id;

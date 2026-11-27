@@ -1,0 +1,39 @@
+# --- Rust ---
+/target
+**/*.rs.bk
+
+# --- Node / frontend ---
+**/node_modules
+/ui/dist
+/ui/.vite
+/ui/test-results
+/ui/playwright-report
+/ui/blob-report
+/ui/coverage
+*.tsbuildinfo
+
+# --- Tauri ---
+/app/gen
+/app/target
+
+# --- Datos locales de Arka (desarrollo con ARKA_DATA_DIR, pruebas) ---
+*.db
+*.db-shm
+*.db-wal
+*.partial
+staging/
+/arka-data/
+
+# --- Secretos y configuración local ---
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# --- Sistema y editores ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+*.log

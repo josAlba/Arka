@@ -1,0 +1,459 @@
+//! DTOs of the secondary screens: servers, tasks, wizard previews, browser and settings.
+
+use super::{
+    AccessKindDto, EntryKind, Health, IdentityDto, LastRunDto, LineState, SourceKindDto, TableKind,
+};
+
+// --- Servers -------------------------------------------------------------------------------
+
+/// A card of the Servers screen (`ListServers`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ServerSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub tags: Vec<String>,
+    pub health: Health,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub latency_ms: Option<u32>,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub offline_since: Option<String>,
+    pub accesses: Vec<AccessKindDto>,
+    pub plan_count: u32,
+    /// Server group (absent = "Sin grupo").
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub group_id: Option<String>,
+    /// Colour (resolved) and icon.
+    pub identity: IdentityDto,
+    /// Configuration of every access (without secrets). Filled by `ListServers` so the UI
+    /// does not need one `GetServer` per server.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub access_details: Option<Vec<AccessDetailDto>>,
+}
+
+/// Configuration of one access, without secrets (`GetServer`, edit form).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct AccessDetailDto {
+    pub kind: AccessKindDto,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub port: Option<u16>,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub user: Option<String>,
+    /// `'disabled' | 'preferred' | 'required' | 'verify_identity'` (databases).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub tls: Option<String>,
+    /// `'password' | 'privateKey'` (SFTP).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub auth_method: Option<String>,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub key_path: Option<String>,
+    /// Trusted fingerprint: the SSH host key (SFTP) or the TLS certificate (FTPS).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub host_key: Option<String>,
+    /// `'plain' | 'explicit_tls' | 'implicit_tls'` (FTP).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub ftp_security: Option<String>,
+    /// The SSH tunnel of a database (MySQL / PostgreSQL).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub tunnel: Option<TunnelDetailDto>,
+    /// The Docker access: transport, socket and monitoring mode (its SSH login, if it has
+    /// its own, fills `port`, `user`, `authMethod`, `keyPath` and `hostKey`).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub docker: Option<crate::containers::dto::DockerDetailDto>,
+}
+
+/// The SSH tunnel of a database access, without secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct TunnelDetailDto {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// `'password' | 'privateKey'`.
+    pub auth_method: String,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub key_path: Option<String>,
+    /// Trusted SSH host key of the bastion.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub host_key: Option<String>,
+}
+
+/// Output of `GetServer`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ServerDetailDto {
+    pub summary: ServerSummaryDto,
+    pub accesses: Vec<AccessDetailDto>,
+    pub plans: Vec<PlanSummaryDto>,
+}
+
+/// Output of `TestAccess` (the "handshake" result).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct AccessTestDto {
+    pub kind: AccessKindDto,
+    pub latency_ms: u32,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub server_version: Option<String>,
+    /// Key presented by the server, to confirm with `TrustHostKey`: SSH host key (SFTP, or the
+    /// bastion of a database tunnel) or TLS certificate (FTPS without a public CA).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub host_key: Option<String>,
+    /// The presented host key equals the trusted one.
+    pub host_key_trusted: bool,
+}
+
+// --- Tasks ---------------------------------------------------------------------------------
+
+/// A row of the Tasks screen (`ListPlans`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct PlanSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub server_id: String,
+    pub server_name: String,
+    /// Server group of its server (absent = "Sin grupo").
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub server_group_id: Option<String>,
+    /// Identity of its server (resolved colour and icon).
+    pub server_identity: IdentityDto,
+    pub kind: SourceKindDto,
+    pub access: AccessKindDto,
+    pub title: String,
+    pub schedule_label: String,
+    pub retention_label: String,
+    pub enabled: bool,
+    pub line_state: LineState,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub last_run: Option<LastRunDto>,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub next_run_at: Option<String>,
+    pub versions_kept: u32,
+    pub stored_bytes: u64,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub active_run_id: Option<String>,
+    /// The full definition (source, schedule, retention, options). Filled by `ListPlans` so
+    /// the UI does not need one `GetPlan` per task.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub definition: Option<crate::queries::PlanDefinitionDto>,
+}
+
+/// Output of `PreviewSchedule`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct SchedulePreviewDto {
+    pub label: String,
+    /// Next fires (RFC 3339, UTC). Empty for manual schedules.
+    pub next_runs: Vec<String>,
+}
+
+/// One version in `PreviewRetention`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct RetentionPreviewItemDto {
+    pub version_id: String,
+    pub created_at: String,
+    pub stored_size: u64,
+    pub pinned: bool,
+    pub keep: bool,
+    /// Why it would be deleted (`retention:keep_rules`, `retention:max_total_size`).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub reason: Option<String>,
+}
+
+/// Output of `PreviewRetention`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct RetentionPreviewDto {
+    pub label: String,
+    /// Available versions, newest first.
+    pub items: Vec<RetentionPreviewItemDto>,
+    pub kept_count: u32,
+    pub deleted_count: u32,
+    pub kept_bytes: u64,
+    pub deleted_bytes: u64,
+    pub quota_exceeded: bool,
+}
+
+// --- Source browser ------------------------------------------------------------------------
+
+/// A database of a database access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct DatabaseEntryDto {
+    pub name: String,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub size_bytes: Option<u64>,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub table_count: Option<u32>,
+}
+
+/// A table of a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct TableEntryDto {
+    pub name: String,
+    pub kind: TableKind,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub rows: Option<u64>,
+    pub size_bytes: u64,
+}
+
+/// An entry of a remote directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct DirEntryDto {
+    pub name: String,
+    pub path: String,
+    pub kind: EntryKind,
+    pub size_bytes: u64,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub modified_at: Option<String>,
+}
+
+/// Output of `BrowseSource`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
+pub enum BrowseDto {
+    Databases {
+        engine_version: Option<String>,
+        items: Vec<DatabaseEntryDto>,
+    },
+    Tables {
+        database: String,
+        items: Vec<TableEntryDto>,
+    },
+    Directory {
+        path: String,
+        items: Vec<DirEntryDto>,
+    },
+}
+
+/// Output of `PreviewFileSelection`: what a set of globs selects under a root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct FileSelectionPreviewDto {
+    /// Files and bytes the globs select.
+    pub files: u64,
+    pub bytes: u64,
+    /// Every file under the root (no globs).
+    pub total_files: u64,
+    pub total_bytes: u64,
+    /// Some selected paths, relative to the root.
+    pub sample: Vec<String>,
+    /// The listing stopped at [`crate::queries::PreviewFileSelection::MAX_ENTRIES`].
+    pub truncated: bool,
+}
+
+// --- Settings ------------------------------------------------------------------------------
+
+/// Output of `GetSettings`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct SettingsDto {
+    pub repository_root: String,
+    /// `None`: the default staging folder (`~/Library/Caches/Arka/staging`).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub staging_dir: Option<String>,
+    pub max_concurrent_runs: u8,
+    pub max_runs_per_server: u8,
+    pub default_min_keep: u32,
+    pub repository_mounted: bool,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub repository_free_bytes: Option<u64>,
+    /// Concurrency overrides per server (`serverId → limit`, 2A-ops).
+    pub server_concurrency: crate::ops::dto::ServerConcurrencyMap,
+    /// Days the detailed run logs are kept.
+    pub run_log_retention_days: u16,
+    pub notifications: crate::ops::dto::NotificationSettingsDto,
+    pub verification: crate::ops::dto::VerificationScheduleDto,
+    /// The global thresholds of the space watch (SDD §10.9).
+    pub space: crate::space::dto::LowSpacePolicyDto,
+    /// When the Dock shows Arka (macOS, SDD §14.15).
+    pub dock_icon: crate::background::ports::DockIcon,
+    /// Started with the session: also open the window (`false`: only the icon).
+    pub open_window_at_login: bool,
+}

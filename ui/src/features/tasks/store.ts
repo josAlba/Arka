@@ -1,0 +1,54 @@
+/**
+ * Task wizard (create / edit), opened from anywhere: the Tasks screen, the
+ * schematic side panel ("Editar") and ⌘K ("Nueva tarea"). Plus the server
+ * filter of the Tasks screen (link from a server card).
+ */
+import { create } from 'zustand';
+
+export type TaskWizardRequest = { mode: 'create'; serverId?: string } | { mode: 'edit'; planId: string };
+
+interface TasksUiState {
+  wizard: TaskWizardRequest | null;
+  /** Tasks screen filtered by server (null = all). */
+  serverFilter: string | null;
+  /** Server groups shown (`UNGROUPED` included; empty = all). */
+  groupFilter: string[];
+  /** The task list is split in sections by server group. */
+  groupBy: boolean;
+  setGroupFilter: (groups: string[]) => void;
+  setGroupBy: (groupBy: boolean) => void;
+  openCreate: (serverId?: string) => void;
+  openEdit: (planId: string) => void;
+  closeWizard: () => void;
+  setServerFilter: (serverId: string | null) => void;
+}
+
+const GROUP_BY_KEY = 'arka.tasks.groupBy';
+
+function readGroupBy(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(GROUP_BY_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export const useTasksUi = create<TasksUiState>()((set) => ({
+  wizard: null,
+  serverFilter: null,
+  groupFilter: [],
+  groupBy: readGroupBy(),
+  setGroupFilter: (groupFilter) => set({ groupFilter }),
+  setGroupBy: (groupBy) => {
+    try {
+      globalThis.localStorage?.setItem(GROUP_BY_KEY, String(groupBy));
+    } catch {
+      // storage unavailable: the choice lives in memory
+    }
+    set({ groupBy });
+  },
+  openCreate: (serverId) => set({ wizard: serverId ? { mode: 'create', serverId } : { mode: 'create' } }),
+  openEdit: (planId) => set({ wizard: { mode: 'edit', planId } }),
+  closeWizard: () => set({ wizard: null }),
+  setServerFilter: (serverFilter) => set({ serverFilter }),
+}));

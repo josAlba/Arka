@@ -1,0 +1,64 @@
+/*
+ * Motion and surfaces of the Restore feature. Timings come from motion.ts through the custom
+ * properties written by applyMotionTokens(); only opacity and transform move.
+ */
+
+/* The dot grid of the schematic, behind the timeline and the mini-schematic. */
+.restore-grid {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* Reversed lines: particles travel from this Mac back to the server (identity colour). */
+@keyframes restore-flow {
+  from {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  to {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+
+.restore-particle {
+  offset-rotate: 0deg;
+  background: var(--id-vivid);
+  box-shadow: 0 0 8px var(--id-glow);
+  animation: restore-flow 2.1s linear infinite;
+}
+
+/* A running phase of an item: stripes slide along the bar. */
+@keyframes restore-stripes {
+  from {
+    transform: translateX(-16px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.restore-stripes {
+  position: absolute;
+  inset: 0 -16px 0 0;
+  background-image: repeating-linear-gradient(-45deg, transparent 0 5px, color-mix(in oklab, var(--bg-0) 28%, transparent) 5px 10px);
+  animation: restore-stripes 0.8s linear infinite;
+}
+
+:root[data-motion='reduced'] .restore-particle {
+  display: none;
+}
+
+:root[data-motion='reduced'] .restore-stripes {
+  animation: none;
+}
+
+:root[data-hidden='true'] :is(.restore-particle, .restore-stripes) {
+  animation-play-state: paused;
+}

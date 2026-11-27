@@ -1,0 +1,127 @@
+/**
+ * The desktop platform the app runs on (macOS or Windows) and what changes with it:
+ *
+ * - the window chrome: on macOS the title bar is an overlay and the traffic lights sit on
+ *   top of the app bar (it leaves them ~80 px); on Windows the title bar is the native one;
+ * - the wording: "Este Mac" / "Este equipo", "Mostrar en Finder" / "Mostrar en el
+ *   Explorador", the macOS keychain / the Windows Credential Manager;
+ * - the silhouette of the local node (`windows-pc`).
+ *
+ * The platform is read synchronously from the user agent of the webview (WKWebView says
+ * "Macintosh", WebView2 says "Windows NT"), so it is known before the first render. Outside
+ * Tauri (browser, tests) the macOS look is the default, so nothing changes there.
+ */
+import type { i18n as I18n } from 'i18next';
+import type { MacModel } from './contracts';
+
+export type Platform = 'macos' | 'windows' | 'linux' | 'other';
+
+export function detectPlatform(userAgent: string | undefined = globalThis.navigator?.userAgent): Platform {
+  if (!userAgent) return 'other';
+  if (/Windows NT|Win64|WOW64/i.test(userAgent)) return 'windows';
+  if (/Macintosh|Mac OS X/i.test(userAgent)) return 'macos';
+  // WebKitGTK on a Linux desktop (never Android: Arka is a desktop app).
+  if (/Linux|X11/i.test(userAgent) && !/Android/i.test(userAgent)) return 'linux';
+  return 'other';
+}
+
+/**
+ * The platform of the app. The user agent is trusted only inside Tauri (WKWebView or
+ * WebView2): in a browser with the mock backend, or in Playwright's "Desktop Chrome" (whose
+ * user agent says Windows), the macOS look is used unless `?platform=windows` asks for the
+ * Windows wording to preview it.
+ */
+export function resolvePlatform(
+  inTauri: boolean,
+  userAgent: string | undefined,
+  search: string | undefined,
+): Platform {
+  if (inTauri) return detectPlatform(userAgent);
+  const forced = new URLSearchParams(search ?? '').get('platform');
+  return forced === 'windows' || forced === 'linux' || forced === 'other' ? forced : 'macos';
+}
+
+export const platform: Platform = resolvePlatform(
+  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window,
+  globalThis.navigator?.userAgent,
+  globalThis.location?.search,
+);
+
+/** Room for the macOS traffic lights at the left of the app bar (px). */
+export function titleBarInset(p: Platform = platform): number {
+  return p === 'windows' ? 16 : 80;
+}
+
+/** The local node is a PC (Windows) rather than a Mac: from the backend model, else the platform. */
+export function isPc(model: MacModel | undefined, p: Platform = platform): boolean {
+  return model === 'windows-pc' || (model === undefined && p === 'windows');
+}
+
+/**
+ * Where Arka lives with the window closed, and its login item (SDD §14.15): one key per
+ * system in the `tray` namespace (`settings.background.*`). macOS and anything unknown read
+ * like macOS (the default look outside Tauri).
+ */
+export type BackgroundSystem = 'macos' | 'windows' | 'linux';
+
+export function backgroundSystem(p: Platform = platform): BackgroundSystem {
+  return p === 'windows' || p === 'linux' ? p : 'macos';
+}
+
+/**
+ * Keys whose text depends on the platform → the key with the Windows wording
+ * (`platform.windows.*`, present in every locale).
+ */
+export const WINDOWS_TEXTS: Readonly<Record<string, string>> = {
+  'app.tagline': 'platform.windows.tagline',
+  'schematic.mac.label': 'platform.windows.thisComputer',
+  'schematic.mac.aria': 'platform.windows.thisComputerAria',
+  'servers.test.mac': 'platform.windows.thisComputer',
+  'panel.showInFinder': 'platform.windows.showInFileManager',
+  'catalog.version.showInFinder': 'platform.windows.showInFileManager',
+  'settings.diagnostics.keychain': 'platform.windows.secretStore',
+  'servers.editor.description': 'platform.windows.serverEditorDescription',
+  'servers.editor.passwordKept': 'platform.windows.passwordKept',
+};
+
+/**
+ * The generic wording rule for Windows: "este/del/al/el Mac" → "equipo" (es) and
+ * "this/the Mac" → "PC" (en). Model names (iMac, MacBook, Mac mini…) are never touched
+ * because they are not preceded by those words.
+ */
+const MAC_PHRASES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(este|Este|del|Del|al|Al|el|El)( )Mac\b/g, '$1$2equipo'],
+  [/\b(this|This|the|The)( )Mac\b/g, '$1$2PC'],
+];
+
+export function toWindowsWording(text: string): string {
+  return MAC_PHRASES.reduce((acc, [rx, rep]) => acc.replace(rx, rep), text);
+}
+
+function rewriteTree(node: unknown): unknown {
+  if (typeof node === 'string') return toWindowsWording(node);
+  if (node && typeof node === 'object') {
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      (node as Record<string, unknown>)[k] = rewriteTree(v);
+    }
+  }
+  return node;
+}
+
+/**
+ * On Windows, rewrites "este Mac"/"this Mac" in every loaded string and then applies the
+ * specific wording of {@link WINDOWS_TEXTS}. Components keep using the usual keys.
+ */
+export function applyPlatformTexts(i18n: I18n, p: Platform = platform): void {
+  if (p !== 'windows') return;
+  for (const lng of Object.keys(i18n.store.data)) {
+    const bundle = i18n.getResourceBundle(lng, 'translation') as unknown;
+    if (bundle) i18n.addResourceBundle(lng, 'translation', rewriteTree(structuredClone(bundle)), true, true);
+  }
+  for (const lng of Object.keys(i18n.store.data)) {
+    for (const [target, source] of Object.entries(WINDOWS_TEXTS)) {
+      const text: unknown = i18n.getResource(lng, 'translation', source);
+      if (typeof text === 'string') i18n.addResource(lng, 'translation', target, text);
+    }
+  }
+}

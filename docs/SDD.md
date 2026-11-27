@@ -1,0 +1,2520 @@
+# SDD — Arka Backup
+
+> **Software Design Document** · versión 0.4 · 2026-11-26 · estado: *borrador para validar*
+>
+> Nombre en clave del producto: **Arka** (arka = cofre donde se guarda lo valioso).
+> Este documento es la **fuente de verdad** del diseño. Cualquier cambio de arquitectura se refleja aquí antes de implementarse (ver `AGENTS.md`).
+>
+> **Cambios en la v0.4** ([ADR-011](adr/0011-destinos-de-guardado-y-cifrado.md))
+> - **Varios destinos de guardado** por tarea: este Mac, discos externos, pendrives, NAS, SFTP, FTP/FTPS, WebDAV, S3-compatibles (Amazon S3, Cloudflare R2, Backblaze B2, MinIO…), Google Drive, Dropbox y OneDrive (§6.11).
+> - Cada tarea tiene un destino **principal** y cero o más **copias**. Las copias a destinos desconectados quedan **pendientes** y se entregan al volver, por ejemplo al enchufar el pendrive (§10.6).
+> - **Cifrado con contraseña por destino**, local o remoto, con `age`: las copias programadas no necesitan la contraseña y se pueden recuperar sin Arka (§16.1). Sustituye al antiguo RF-24.
+> - El esquema gana una **cuarta columna** con los destinos y el icono de cada tipo (§14.3).
+> - Nueva fase `Storing` en el pipeline (§10.2) y retención por destino (§7.4).
+>
+> **Cambios en la v0.3** ([ADR-010](adr/0010-monitorizacion-de-contenedores.md))
+> - Nuevo contexto **Containers**: monitorización de contenedores Docker por SSH (estado, CPU, memoria, red y disco), solo lectura y sin agentes.
+> - La monitorización se **activa o desactiva por servidor** (`Off`, `OnDemand` por defecto, `Always`): Arka no mantiene conexiones abiertas si nadie lo pide.
+> - Nueva pestaña **Contenedores** con vista de esquema servidor → proyecto compose → contenedor (§14.8).
+> - **Grupos de contenedores** creados por el usuario (con nombre, color, orden y reglas), para ordenar la vista por lo que significa cada contenedor y no por dónde corre (§6.9).
+>
+> **Cambios en la v0.2**
+> - El destino es **este Mac**: los backups se traen de los servidores y se guardan en un repositorio local, con varias versiones.
+> - Nuevo **registro** de copias y de actividad.
+> - **Retención** configurable por número de copias, días, GFS, espacio máximo y versiones protegidas.
+> - Los backups de **ficheros** también se comprimen y se versionan.
+> - La **pantalla principal** es un esquema de servidores conectados al Mac, con líneas de estado animadas.
+
+---
+
+## Índice
+
+1. [Introducción](#1-introducción)
+2. [Visión, objetivos y no-objetivos](#2-visión-objetivos-y-no-objetivos)
+3. [Requisitos](#3-requisitos)
+4. [Decisiones de arquitectura (ADR)](#4-decisiones-de-arquitectura-adr)
+5. [Arquitectura general](#5-arquitectura-general)
+6. [Modelo de dominio (DDD)](#6-modelo-de-dominio-ddd)
+7. [Retención de versiones](#7-retención-de-versiones)
+8. [Registro](#8-registro)
+9. [CQRS: comandos, consultas y proyecciones](#9-cqrs-comandos-consultas-y-proyecciones)
+10. [Motor de ejecución y planificación](#10-motor-de-ejecución-y-planificación)
+11. [Conectores (puertos y adaptadores)](#11-conectores-puertos-y-adaptadores)
+12. [Destinos y formato de las versiones](#12-destinos-y-formato-de-las-versiones)
+13. [Persistencia](#13-persistencia)
+14. [Interfaz gráfica](#14-interfaz-gráfica)
+15. [Contrato IPC (Tauri)](#15-contrato-ipc-tauri)
+16. [Seguridad](#16-seguridad)
+17. [Observabilidad](#17-observabilidad)
+18. [Estrategia de pruebas](#18-estrategia-de-pruebas)
+19. [Roadmap por fases](#19-roadmap-por-fases)
+20. [Riesgos y preguntas abiertas](#20-riesgos-y-preguntas-abiertas)
+
+---
+
+## 1. Introducción
+
+### 1.1 Propósito
+
+Arka es una aplicación de escritorio en Rust, para macOS en primer lugar, que convierte un Mac (típicamente un **Mac mini siempre encendido**) en la central de copias de seguridad de tus servidores. Se conecta por MySQL/MariaDB, PostgreSQL, SFTP o FTP. Con **tareas programadas** que corren en paralelo y aisladas, vuelca bases de datos a `.sql` y empaqueta ficheros, lo comprime todo en `.zip` y lo guarda **en local** y, si quieres, en otros **destinos** (un disco externo, un pendrive, un NAS, un servidor SFTP o FTP, o la nube), cifrado con contraseña si lo pides, manteniendo el número de versiones que decidas en cada uno. Lleva un **registro** completo de cada copia.
+
+La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo** de servidores conectados a este Mac, donde el color y el movimiento de cada línea dicen qué está pasando.
+
+### 1.2 Alcance
+
+- Dar de alta **servidores** y sus **accesos** (MySQL, PostgreSQL, SFTP, FTP/FTPS…).
+- Crear **tareas de backup** sobre un recurso de un servidor (una base de datos o una ruta de ficheros), con programación, retención y opciones.
+- Ejecutarlas de forma programada o manual, cada una aislada en su propia tarea o hilo.
+- Guardar cada ejecución como una **versión** `.zip` en el **repositorio local** del Mac y en los demás **destinos** de la tarea (discos, pendrives, NAS, SFTP, FTP o la nube), cifrada con contraseña si el destino lo pide.
+- Aplicar la **política de retención** (cuántas versiones se mantienen).
+- Mantener el **registro** de versiones y de actividad.
+- Mostrarlo todo en tiempo real en el **esquema** animado.
+- Ver los **contenedores Docker** de cada servidor (estado y consumo) en su propio esquema, cuando el usuario active la monitorización de ese servidor (fase 2).
+- **Restaurar** (MVP): una base de datos, unos ficheros o **las dos cosas a la vez** desde un mismo punto en el tiempo (§6.12, §10.7, §14.9).
+
+### 1.3 Glosario (lenguaje ubicuo)
+
+| Término (ES) | Identificador | Definición |
+|---|---|---|
+| Este Mac | `LocalNode` | La máquina donde corre Arka. Construye y verifica todas las copias, y es su destino por defecto. |
+| Servidor | `Server` | Una máquina remota (o local) identificada por su host. |
+| Grupo de servidores | `ServerGroup` | Agrupación de servidores con nombre, color y orden (p. ej. *Producción*, *Clientes*, *Staging*). Cada servidor pertenece **como mucho a uno**; las etiquetas libres (`tags`) siguen existiendo aparte. No confundir con `ContainerGroup` (§6.9), que agrupa contenedores. |
+| Apariencia | `Appearance` | Color de identidad e icono (de la biblioteca o una imagen subida) de un servidor o un grupo (§6.10.1). Lo que no se elige se hereda. |
+| Color de identidad | `IdentityColor` | Un **tono** (OKLCH) de la paleta de 12 o libre, fuera de los rojos y ámbares de estado. Pinta las líneas, partículas y nodos de un servidor; el estado se expresa con la tonalidad (§14.3). |
+| Acceso | `Access` | Una forma de entrar a un servidor: MySQL, PostgreSQL, SFTP, FTP o Local. Un servidor puede tener varios. |
+| Recurso | `Source` | Lo que se copia de un servidor: una **base de datos** (con selección de tablas) o una **ruta de ficheros** (con filtros). |
+| Tarea de backup | `BackupPlan` | Un recurso + programación + retención + opciones. Corresponde a **una línea** del esquema. |
+| Programación | `Schedule` | Cuándo se ejecuta: manual, cron o intervalo. |
+| Ejecución | `BackupRun` | Una instancia concreta de una tarea ejecutándose o ya ejecutada. |
+| Fase | `RunPhase` | `Preparing → Extracting → Compressing → Verifying → Storing → Cataloging → Retention → Cleanup`. |
+| Versión | `BackupVersion` | El `.zip` resultante de una ejecución correcta, guardado en el repositorio local. |
+| Repositorio | `Repository` | La estructura de carpetas con las versiones dentro de un destino (§12). Cada destino tiene la suya. |
+| Destino | `Destination` | Un lugar donde se guardan versiones: este Mac, un disco externo, un pendrive, un NAS, un servidor SFTP/FTP, WebDAV o la nube (S3, R2, Drive…). Tiene tipo, icono y estado de conexión. |
+| Destino de una tarea | `PlanTarget` | Un destino asignado a una tarea, con su papel (`Primary` o `Copy`) y su retención. Cada tarea tiene exactamente un principal. |
+| Copia | `VersionCopy` | La presencia de una versión en un destino: `Pending`, `Available`, `Missing`, `Corrupt`, `Failed` o `Deleted`. |
+| Copia pendiente | `CopyState::Pending` | Copia que aún no se ha entregado porque su destino no estaba disponible (p. ej. el pendrive desenchufado). La entrega el sincronizador al volver. |
+| Cifrado de destino | `DestinationEncryption` | Cifrado `age` con contraseña de las copias de un destino. Se cifra con la clave pública; la contraseña solo hace falta para descifrar. |
+| Retención | `RetentionPolicy` | Reglas sobre cuántas versiones se conservan y cuáles se eliminan. |
+| Protegida | `pinned` | Versión marcada a mano que la retención nunca borra, en ningún destino. |
+| Registro | `Catalog` + `ActivityLog` | Historial de versiones (qué hay guardado) y de actividad (qué ha pasado). |
+| Salud | `ServerHealth` | `Online`, `Degraded`, `Offline` o `Unknown`. |
+| Acceso Docker | `Access::Docker` | Forma de leer el motor Docker de un servidor: por SSH (socket reenviado) o local. |
+| Monitorización | `MonitoringMode` | Si Arka vigila los contenedores de un servidor: `Off` (sin conexión), `OnDemand` (solo mientras se mira) o `Always` (también en segundo plano). |
+| Contenedor | `Container` | Un contenedor Docker observado en un servidor. Arka no lo controla: solo lo observa. |
+| Proyecto compose | `ComposeProject` | Agrupación de contenedores por la etiqueta `com.docker.compose.project`. |
+| Inventario de contenedores | `ContainerInventory` | Lo último que se sabe de los contenedores de un servidor y de su estado. |
+| Métricas | `ContainerMetrics` | CPU, memoria, red y E/S de un contenedor en un instante. Telemetría efímera: no se guarda. |
+| Grupo | `ContainerGroup` | Agrupación creada por el usuario para ordenar contenedores (p. ej. "Tienda online", "Monitorización"). Puede reunir contenedores de varios servidores. |
+| Regla de pertenencia | `MembershipSelector` | Criterio **estable** que dice qué contenedores entran en un grupo: por nombre, por servicio o proyecto compose, o por patrón. Nunca por el id de Docker, que cambia al recrear el contenedor. |
+
+---
+
+## 2. Visión, objetivos y no-objetivos
+
+### 2.1 Visión
+
+> "Abro Arka y en un segundo veo qué servidores están a salvo, cuál se está copiando ahora mismo y cuál necesita atención."
+
+### 2.2 Objetivos
+
+1. **Fiabilidad**: una copia que falla lo hace de forma visible, explicada y sin dejar basura. No hay versión registrada sin verificación, y **un fallo nunca borra versiones antiguas**.
+2. **Claridad visual**: el estado del sistema se entiende sin leer (color, movimiento y forma). La animación comunica estado; no es decoración.
+3. **Control de versiones**: el usuario decide cuántas versiones mantener y ve el espacio que ocupan.
+4. **Trazabilidad**: todo queda en el registro (cuándo, qué, cuánto ocupa, cuánto tardó, resultado y checksum).
+5. **Extensibilidad**: un conector nuevo no toca el dominio (OCP).
+6. **Aislamiento**: una ejecución que falla, se cuelga o hace *panic* no afecta a las demás.
+7. **Seguridad**: los secretos están en el llavero de macOS y nunca en claro en disco, y cualquier destino puede guardar las copias cifradas con contraseña.
+
+### 2.3 No-objetivos (por ahora)
+
+- Imagen de disco completo o bare-metal.
+- Incrementales a nivel de bloque o binlog/WAL; los ficheros incrementales por hash quedan para la fase 4.
+- Multiusuario o servidor central.
+- Ser una herramienta general de sincronización de carpetas: en los destinos, Arka solo escribe y borra **sus propias versiones**.
+- Orquestar contenedores (Kubernetes, Swarm) o sustituir a una plataforma de monitorización (APM, Prometheus). La vista de contenedores es de **solo lectura** y de consulta rápida; las acciones (reiniciar, parar, logs) quedan para la fase 3.
+
+---
+
+## 3. Requisitos
+
+### 3.1 Funcionales
+
+| ID | Requisito | Fase |
+|---|---|---|
+| RF-01 | CRUD de servidores con uno o varios accesos (MySQL/MariaDB, SFTP en la fase 1; FTP/FTPS, PostgreSQL y SQLite después). | 1–2 |
+| RF-02 | Probar cada acceso: latencia, versión remota y huella SSH. | 1 |
+| RF-03 | Túnel SSH para la BD (la BD solo escucha en localhost del servidor). | 2 |
+| RF-04 | Crear una tarea con un asistente: Servidor → Recurso → Programación → Retención → Destinos → Opciones → Resumen. | 1 |
+| RF-05 | Recurso BD: elegir esquemas y tablas, y excluir datos de tablas concretas (p. ej. `logs`, `sessions`). | 1 |
+| RF-06 | Volcado `.sql` consistente (snapshot transaccional) guardado en local. | 1 |
+| RF-07 | Recurso ficheros: ruta remota con *globs* de inclusión y exclusión; se conservan la estructura, los permisos y las fechas. | 1 |
+| RF-08 | Comprimir cada ejecución en un `.zip` (Deflate; Zstd opcional) con `manifest.json` → una **versión**. | 1 |
+| RF-08b | **Índice de la versión** (`index.sqlite`, §12.3) dentro del zip y al lado: metadatos completos de cada fichero (fechas, permisos, propietario y SHA-256) y de cada tabla (filas, tamaños, DDL y huella), avisos, fases y log. Habilita el informe de la versión, la búsqueda de un fichero en todas las versiones y la comparación entre versiones. | 2 |
+| RF-09 | Verificar cada versión (integridad del zip + SHA-256) antes de registrarla. | 1 |
+| RF-10 | Programación: cron, intervalo o selector visual (días y hora), con vista previa de las próximas ejecuciones. | 1 |
+| RF-11 | Ejecución manual ("Copiar ahora") y cancelación limpia. | 1 |
+| RF-12 | Ejecuciones concurrentes e independientes, con límite global y por servidor. | 1 |
+| RF-13 | **Retención** por tarea (y, desde la fase 2, por destino): últimas N copias, últimos D días, GFS, espacio máximo y mínimo garantizado. | 1 (N) · 2 (resto) |
+| RF-14 | Proteger o desproteger versiones manualmente; borrar versiones manualmente con confirmación. | 1 |
+| RF-15 | **Registro de copias**: listado filtrable de todas las versiones con sus metadatos; exportable a CSV/JSON. | 1 |
+| RF-16 | **Registro de actividad**: ejecuciones con fases, logs, borrados por retención y cambios de configuración. | 1 |
+| RF-17 | **Esquema principal**: servidores → recursos → este Mac, con estado y animación en vivo. | 1 |
+| RF-18 | Reintentos con *backoff* configurables por tarea. | 2 |
+| RF-19 | Menú de la barra superior y arranque al iniciar sesión: la app programa copias con la ventana cerrada. | 1 |
+| RF-48 | **Arka en segundo plano** (§14.15), en macOS y Windows: icono de la barra de menús o del área de notificación con la silueta del barco, que cambia según el estado (copiando, error, alertas); **panel rápido** al hacer clic (estado, copias en curso, alertas y próximas copias, con acciones); menú nativo con las acciones habituales; pausar todas las copias un tiempo; y en macOS, opción de ocultar el icono del Dock con la ventana cerrada. | 2 |
+| RF-20 | Impedir que el Mac entre en reposo mientras haya copias en curso. | 1 |
+| RF-21 | Notificaciones de macOS (fallo siempre; éxito opcional) y webhook opcional. | 2 |
+| RF-22b | **Exportar e importar la configuración en XML** (§9.5): servidores con sus accesos, grupos, apariencia, tareas y ajustes, todo o solo una selección; secretos excluidos por defecto o incluidos cifrados con una contraseña; importación con vista previa y resolución de conflictos. | 2 |
+| RF-22 | Verificación periódica de versiones guardadas (re-hash) para detectar corrupción, en todos los destinos conectados (también las cifradas, sin pedir la contraseña). | 2 |
+| RF-23 | **Restaurar una versión de BD**: en la BD original (reemplazándola) o en una BD nueva del mismo u otro servidor MySQL, completa o solo algunas tablas. | 1 |
+| RF-23a | **Restaurar una versión de ficheros**: en una carpeta de este equipo o de vuelta al servidor (ruta original u otra), completa o solo una selección, con política de conflictos (saltar, sobrescribir o conservar ambos). | 1 |
+| RF-23b | **Restaurar un servidor a un momento**: elegir un punto en el tiempo y restaurar a la vez su BD y sus ficheros con las versiones más cercanas, en un único trabajo con su progreso y su resultado. | 1 |
+| RF-23c | **Copia de seguridad previa**: antes de reemplazar una BD o sobrescribir ficheros en el servidor, Arka hace por defecto una copia del estado actual para poder deshacer la restauración. | 1 |
+| RF-24 | ~~Cifrado AES-256 opcional de las versiones.~~ Sustituido por RF-38 (ADR-011). | — |
+| RF-25 | Reconstruir el registro escaneando los destinos (si se pierde `arka.db`). | 2 |
+| RF-26 | ~~Réplica opcional de las versiones a un destino remoto (SFTP o S3).~~ Sustituido por RF-35 a RF-37 (ADR-011). | — |
+| RF-27 | **Grupos de servidores**: crear, renombrar, colorear, reordenar y borrar grupos; mover servidores entre grupos (también arrastrando en el esquema); acciones de grupo (copiar todo ahora, activar o desactivar todas sus tareas); filtrar y agrupar por grupo en el esquema, Tareas, Registro y Servidores. | 1 |
+| RF-28 | Acceso **Docker** por SSH o local, con prueba de conexión (versión del motor y nº de contenedores). | 2 |
+| RF-29 | **Activar o desactivar** la monitorización de contenedores por servidor (`Off`, `OnDemand`, `Always`) y pausarla globalmente. Con `Off` no se abre ninguna conexión. | 2 |
+| RF-30 | Pestaña **Contenedores** con esquema servidor → proyecto compose → contenedor, estado y métricas en vivo (CPU, memoria, red, E/S, reinicios y uptime). | 2 |
+| RF-31 | Registrar en la actividad las transiciones de los contenedores (detenido, *unhealthy*, bucle de reinicios, desaparecido, Docker inaccesible) y notificarlas con `Always`. | 2 |
+| RF-32 | Acciones sobre contenedores con confirmación (reiniciar, parar, ver logs) e histórico reducido de métricas. | 3 |
+| RF-33 | Crear una tarea de backup desde un contenedor de BD (`mysql`, `mariadb`, `postgres`) volcando con `docker exec`. | 3 |
+| RF-34 | **Grupos de contenedores**: crear, renombrar, colorear, reordenar y borrar grupos; asignar contenedores arrastrándolos o con reglas (nombre, compose o patrón), con vista previa; ver la pestaña agrupada por servidor o por grupo. | 2 |
+| RF-35 | **Destinos de guardado**: alta, prueba, edición y baja de destinos de volumen (este Mac, disco externo, pendrive, NAS por SMB/NFS) y remotos (SFTP, FTP/FTPS). El tipo de volumen se detecta solo y se puede corregir; cada tipo tiene su icono en el esquema. | 2 |
+| RF-36 | Destinos S3-compatibles (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO) y WebDAV. | 3 |
+| RF-37 | Destinos Google Drive, Dropbox y OneDrive con OAuth 2 (**aplazado**: requiere registrar las apps de OAuth de cada servicio). | Futuro |
+| RF-38 | **Cifrado con contraseña por destino** (`age`): activar, cambiar la contraseña, rotar la clave, **clave de recuperación**, hoja de recuperación y recuperación sin Arka con la CLI `age`. | 2 |
+| RF-42 | **Git en los servidores** (§6.14, §14.10): detectar repositorios en las rutas del servidor, ver rama, commit, cambios pendientes y el grafo de commits estilo GitKraken; con SSH, `fetch`, `pull`, `checkout` y forzado con confirmación y copia previa; con solo FTP, vista de solo lectura a partir de `.git`. | 2 |
+| RF-44 | **Explorador de ficheros del servidor** (§14.12): navegar por SFTP, FTP/FTPS o carpetas locales; subir arrastrando desde el Finder o el Explorador, descargar, crear carpetas, renombrar y eliminar con confirmación; abrir y **editar ficheros de texto** con detección de conflictos y guardado atómico; ver las versiones anteriores de un fichero en las copias y restaurarlas. | 2 |
+| RF-45 | **Explorar los datos de un volcado** (§14.13): convertir una versión de BD (MySQL/MariaDB o PostgreSQL) en una **base SQLite temporal** para ver sus tablas como una hoja de datos, filtrar, ordenar y ejecutar SQL de solo lectura, sin tocar ningún servidor. | 2 |
+| RF-46 | **Aviso de poco espacio** (§10.9) en los **servidores** (por SSH, SFTP, FTP si el servidor lo informa, o en local) y en los **destinos** (volúmenes, SFTP, FTP, WebDAV, nube y la cuota que fije el usuario en S3), con umbrales configurables, aviso de que **la próxima copia no cabe**, y comprobación antes de restaurar en un servidor. Lo que no se puede medir se muestra como "no disponible" con el motivo. | 2 |
+| RF-47 | **Centro de notificaciones** (§10.10, §14.14): una vista que guarda todo lo que necesita atención (copias y restauraciones fallidas, servidores caídos, destinos desconectados o con error, copias pendientes demasiado tiempo, poco espacio, versiones corruptas, huellas cambiadas, contenedores con problemas), agrupando las repeticiones, marcando lo leído y resolviendo solo cuando el problema desaparece. | 2 |
+| RF-43 | **Terminal en el servidor** (§14.11): sesión interactiva por SSH (o shell local para el servidor *Este Mac*) en pestañas dentro de la app, también abierta en la carpeta de un repositorio. | 2 |
+| RF-41 | **Recuperar Arka desde las copias** (§16.2): instantánea automática de la configuración en cada destino (cifrada y con las contraseñas de los servidores si el destino está cifrado), asistente de primer arranque "Recuperar desde mis copias" y reconstrucción del registro. | 2 |
+| RF-39 | Cada tarea elige un destino **principal** y cero o más **copias**, cada una con su retención. Las copias a destinos desconectados quedan pendientes y se entregan al volver (también al enchufar un pendrive). | 2 |
+| RF-40 | Expulsar un volumen de destino desde Arka de forma segura y avisar de los límites de su sistema de ficheros (FAT32 con versiones > 4 GB, solo lectura). | 2 |
+
+### 3.2 No funcionales
+
+| ID | Requisito |
+|---|---|
+| RNF-01 | **Rendimiento UI**: 60 fps en el esquema con 30 servidores, 60 recursos y 5 ejecuciones activas. |
+| RNF-02 | **Memoria**: volcado, descarga y compresión en *streaming*; RSS < 150 MB con una BD de 50 GB. |
+| RNF-03 | **Aislamiento**: el *panic* de una ejecución queda capturado y la marca como `Failed`; el proceso sigue vivo. |
+| RNF-04 | **Integridad**: SHA-256 de cada versión; las escrituras son atómicas en todos los destinos (`.partial` y *rename*, o el mecanismo equivalente de cada destino, ADR-011) y no puede existir una versión a medias con nombre definitivo. |
+| RNF-05 | **Arranque**: ventana visible en < 1,5 s; el proceso en segundo plano consume < 1 % de CPU en reposo. |
+| RNF-06 | **Plataforma**: macOS 13+ (Apple Silicon e Intel) y Windows 10/11 (x64, instalador NSIS por usuario); Linux después, gracias a Tauri. El código específico de cada sistema va tras `cfg` en los adaptadores (secretos, espacio libre, rutas, información del equipo, anti-reposo, bandeja) y la UI adapta los textos y la barra de título (`ui/src/lib/platform.ts`). |
+| RNF-07 | **Accesibilidad**: `prefers-reduced-motion`, contraste AA y navegación completa por teclado. |
+| RNF-08 | **i18n**: UI en español por defecto e inglés preparado; código en inglés. |
+| RNF-09 | **Calidad**: `clippy -D warnings` y cobertura del dominio y la aplicación ≥ 80 %. |
+
+---
+
+## 4. Decisiones de arquitectura (ADR)
+
+Formato corto: *contexto → decisión → consecuencias*. Los ADR completos se guardan en `docs/adr/NNNN-titulo.md`.
+
+### ADR-001 · Shell de escritorio: **Tauri 2** + frontend web
+
+- **Contexto**: el requisito principal de la UI es un esquema animado (nodos, aristas con flujo, expansión de nodos y transiciones). El ecosistema web (React Flow, Motion, SVG/Canvas) está muy por delante de las alternativas nativas en Rust (egui, Iced, Slint) en este tipo de visualización.
+- **Decisión**: Tauri 2, con backend 100 % Rust y presentación en una SPA web dentro del WebView del sistema (WKWebView en macOS).
+- **Consecuencias**: binario pequeño, animaciones de primer nivel e integración con macOS (barra de menús, notificaciones, inicio de sesión). Requiere un contrato IPC tipado (ADR-006).
+
+### ADR-002 · Frontend: **React 19 + TypeScript + Vite**
+
+- `@xyflow/react` (React Flow): el esquema de servidores, con nodos y aristas personalizados.
+- `motion` (Motion for React): *springs*, `layout`, `AnimatePresence`, expansión de nodos y *morphs*.
+- `elkjs`: layout automático del esquema.
+- `@tanstack/react-query`: caché del lado de lectura (las *queries* van a react-query y los *commands* a mutaciones).
+- `zustand`: estado efímero (progreso en vivo, selección, nodos expandidos).
+- `tailwindcss` v4 + tokens CSS propios; primitivas accesibles de `@radix-ui/*`.
+- `cmdk`: paleta de comandos (⌘K).
+- `@tanstack/react-virtual`: listas largas del registro.
+- `recharts`: gráficos de histórico.
+
+### ADR-003 · Workspace Cargo hexagonal
+
+Crates `domain`, `application` e `infrastructure`, más el binario Tauri como *composition root*. La **regla de dependencias** la impone el compilador: `domain` no depende de nadie, `application` solo de `domain` e `infrastructure` implementa los puertos.
+
+### ADR-004 · Runtime: **tokio**, con trabajo CPU en hilos dedicados
+
+Cada `BackupRun` es una tarea tokio independiente dentro de un `JoinSet`, con su propio `CancellationToken` y su canal de progreso. La compresión, el hashing y el cifrado corren en `spawn_blocking`, en hilos dedicados fuera del reactor. Un *panic* se captura en el `JoinHandle` y se traduce en `RunFailed`. El `RunExecutor` es un puerto, por lo que podría sustituirse por uno basado en subprocesos si algún día hiciera falta aislamiento a nivel de SO.
+
+### ADR-005 · Persistencia de la app: **SQLite** (`sqlx`) + outbox
+
+Configuración, registro y read models en `~/Library/Application Support/Arka/arka.db`. No hay *event sourcing*: se guarda el estado y los eventos se publican mediante un **outbox** en la misma transacción. Es CQRS sin la complejidad de reconstruir agregados.
+
+### ADR-006 · Contrato IPC tipado con **tauri-specta**
+
+Los tipos de comandos, consultas y eventos se generan desde Rust a `ui/src/bindings.ts`. El frontend no escribe a mano ningún tipo que venga del backend.
+
+### ADR-007 · Volcado de BD: **nativo primero, CLI como alternativa**
+
+- **MySQL/MariaDB**: el `NativeMySqlDumper` (sobre `sqlx`/`mysql_async`) genera DDL e `INSERT` multi-fila en *streaming* dentro de `START TRANSACTION WITH CONSISTENT SNAPSHOT`, sin depender de `mysqldump`. Si `mysqldump` está instalado, se puede elegir el `MysqldumpCliDumper` (*Strategy*).
+- **PostgreSQL**: `pg_dump` por CLI en formato plano.
+- **SQLite**: `VACUUM INTO` y después el volcado `.sql`.
+
+### ADR-008 · Extracción optimizada por tipo de recurso
+
+> Ampliado por ADR-011: el antiguo repositorio local es ahora un destino más (*Este Mac*), y la versión se construye y se verifica en staging antes de entregarse a los destinos.
+
+- **BD**: se vuelca a `staging/<run_id>/<db>.sql` en el disco local y después se comprime en `staging/<run_id>/`. Volcar a disco primero minimiza la duración de la transacción consistente en el servidor, porque no se frena al ritmo del compresor.
+- **Ficheros**: se hace *streaming* directo de cada fichero remoto a una entrada del zip (la descarga async alimenta, mediante un canal acotado, al escritor de zip en `spawn_blocking`). Así no se duplica el espacio en disco con una copia temporal del árbol.
+- El zip se construye y se verifica en staging; después la fase `Storing` lo entrega a cada destino con su escritura atómica (ADR-011). Si el principal es un volumen y el staging está en ese mismo volumen, la entrega al principal es un *rename*.
+- **Consecuencia**: antes de empezar se comprueba que hay espacio libre suficiente en el staging y en el destino principal, con una estimación a partir del tamaño de la BD o del listado de ficheros.
+
+### ADR-009 · Cada destino se describe a sí mismo
+
+Cada `.zip` lleva su `manifest.json` y, a su lado, un `.sha256`. Si se pierde `arka.db`, el registro de versiones se reconstruye escaneando los destinos (RF-25). SQLite es la caché rápida y los destinos son la verdad física.
+
+### ADR-010 · Monitorización de contenedores Docker por SSH
+
+Completo en [`docs/adr/0010-monitorizacion-de-contenedores.md`](adr/0010-monitorizacion-de-contenedores.md).
+
+- **Contexto**: los servidores ejecutan sus servicios en Docker y queremos ver su estado y su consumo sin instalar nada en ellos.
+- **Decisión**: se reutiliza la conexión `russh`. Por SSH se reenvía el socket de Docker (*direct-streamlocal*) y se consulta la API de Docker Engine con `hyper`; si el servidor no lo permite, se usa `docker … --format json` por `exec`. Es de solo lectura, con una lista blanca de endpoints `GET`. Las métricas son telemetría efímera; el inventario y sus transiciones son dominio. La monitorización se **activa por servidor** (`Off` / `OnDemand` / `Always`) y con `Off` no hay conexión.
+- **Consecuencias**: nuevo contexto *Containers*, `AccessKind::Docker`, pestaña **Contenedores** y `hyper` como dependencia de `engines`. Acceder al socket de Docker equivale a `root`, y la UI lo advierte.
+
+### ADR-011 · Destinos de guardado múltiples y cifrado por contraseña
+
+Completo en [`docs/adr/0011-destinos-de-guardado-y-cifrado.md`](adr/0011-destinos-de-guardado-y-cifrado.md).
+
+- **Contexto**: todas las copias estaban en un solo Mac; pendrives, discos, NAS, SFTP o la nube no se distinguían; y las copias se guardaban en claro.
+- **Decisión**: agregado `Destination` (contexto *Storage*) con tipos de volumen (este Mac, disco externo, pendrive, NAS) y remotos (SFTP, FTP/FTPS, WebDAV, S3-compatibles, Drive, Dropbox y OneDrive). Cada tarea tiene un destino principal y copias. La versión se construye y se verifica en el staging del Mac, y la fase `Storing` la entrega a cada destino de forma atómica a través del puerto `DestinationStore`. Las copias para destinos ausentes quedan pendientes y las entrega el sincronizador desde el principal. Cifrado `age` por destino: una identidad X25519 protegida con contraseña y guardada en el propio destino, de modo que cifrar no necesita la contraseña.
+- **Consecuencias**: fase nueva, retención por destino, cuarta columna en el esquema, pantalla Destinos y dependencias `age` y `opendal`. Sustituye a RF-24 y RF-26.
+
+---
+
+## 5. Arquitectura general
+
+### 5.1 Vista de capas
+
+```mermaid
+flowchart TB
+    subgraph UI["Presentación — ui/ (React + Motion + React Flow)"]
+        V[Esquema · Tareas · Registro · Servidores]
+        RQ[react-query · lado lectura]
+        ZS[zustand · progreso en vivo]
+    end
+
+    subgraph TAURI["Composition root — app/ (Tauri 2)"]
+        CMD[tauri commands]
+        EVT[Event emitter → UI]
+        DI[wiring.rs]
+        TRAY[Barra de menús · login item · anti-reposo]
+    end
+
+    subgraph APP["Aplicación — crates/application"]
+        CB[CommandBus]
+        QB[QueryBus]
+        CH[Command handlers]
+        QH[Query handlers]
+        PORTS[[Puertos: traits]]
+        PROJ[Proyectores]
+    end
+
+    subgraph DOM["Dominio — crates/domain"]
+        AGG[Server · BackupPlan · BackupRun · BackupVersion · Destination<br/>RetentionEvaluator · NextFireCalculator]
+    end
+
+    subgraph INFRA["Infraestructura — crates/infrastructure"]
+        REPO[Repos SQLite]
+        CONN[Conectores: MySQL · PG · SFTP · FTP · Local]
+        LREP[Destinos: volúmenes · SFTP · FTP · nube<br/>Sincronizador · cifrado age]
+        ZIP[Archiver zip + sha256]
+        SCH[Scheduler]
+        EXE[RunExecutor tokio]
+        SEC[Llavero macOS]
+        BUS[EventBus + Outbox]
+    end
+
+    V --> RQ & ZS
+    RQ -- invoke --> CMD
+    EVT -- emit --> ZS
+    CMD --> CB & QB
+    CB --> CH --> AGG
+    QB --> QH
+    CH --> PORTS
+    QH --> PORTS
+    INFRA -. implementa .-> PORTS
+    BUS --> PROJ
+    BUS --> EVT
+```
+
+### 5.2 Estructura del repositorio de código
+
+```
+backups/
+├── AGENTS.md · CLAUDE.md · Cargo.toml
+├── docs/{SDD.md, adr/, ui/}
+├── crates/
+│   ├── domain/src/{inventory, tasks, execution, catalog, storage, shared}/
+│   ├── application/src/{commands, queries, ports, projections, bus}/
+│   └── infrastructure/
+│       ├── src/{persistence, connectors, repository, destinations, encryption, compression, scheduling, execution, secrets, events, system}/
+│       └── migrations/
+├── app/src/{main.rs, wiring.rs, ipc/, events.rs, tray.rs, power.rs}
+└── ui/src/
+    ├── app/              # shell: navegación, rutas, dock de ejecuciones
+    ├── features/
+    │   ├── schematic/    # PANTALLA PRINCIPAL: esquema servidores → Mac
+    │   ├── tasks/        # lista de tareas + asistente
+    │   ├── catalog/      # registro de copias y de actividad
+    │   ├── servers/
+    │   ├── containers/   # pestaña Contenedores: esquema servidor → compose → contenedor
+    │   ├── destinations/ # pantalla Destinos y su asistente
+    │   ├── restore/
+    │   └── settings/
+    ├── design-system/    # tokens.css, motion.ts, primitivas
+    ├── lib/              # ipc.ts, queryKeys.ts, i18n
+    └── bindings.ts       # GENERADO
+```
+
+### 5.3 Flujo de un backup (de extremo a extremo)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Scheduler
+    participant CB as CommandBus
+    participant X as RunExecutor
+    participant P as Pipeline
+    participant SRV as Servidor remoto
+    participant ST as Staging (Mac)
+    participant D as Destinos (Mac, pendrive, NAS, nube…)
+    participant C as Catálogo / Registro
+    participant UI
+    S->>CB: RunPlan(plan_id, Scheduled)
+    CB->>X: submit(run)
+    X->>P: execute(run, cancel)
+    P-->>UI: run://state Running → la línea se pone en verde y empieza el flujo
+    P->>SRV: volcado SQL / lectura de ficheros
+    SRV-->>P: stream de datos (partículas hacia el Mac)
+    P->>ST: escribe el .zip (compresión)
+    P->>ST: verifica (CRC + sha256)
+    P->>D: entrega a cada destino disponible (cifra con age si procede) · escritura atómica
+    P-->>UI: partículas Mac → destinos
+    P->>C: registra BackupVersion con sus copias (Pending si un destino no está)
+    P->>D: aplica la retención de cada destino conectado
+    P->>C: registra los borrados en la actividad
+    P-->>UI: run://state Succeeded → animación de éxito en el nodo
+```
+
+---
+
+## 6. Modelo de dominio (DDD)
+
+### 6.1 Contextos delimitados
+
+```mermaid
+flowchart LR
+    I[Inventory<br/><i>Server, Access, Health</i>]
+    T[Tasks<br/><i>BackupPlan, Schedule, RetentionPolicy</i>]
+    E[Execution<br/><i>BackupRun, Phases</i>]
+    C[Catalog<br/><i>BackupVersion, ActivityLog</i>]
+    R[Restore<br/><i>RestoreJob</i>]
+    M[Monitoring<br/><i>read models del esquema</i>]
+    K[Containers<br/><i>ContainerInventory</i>]
+    S[Storage<br/><i>Destination, cifrado</i>]
+    I -- ServerId --> T
+    I -- ServerId + Access::Docker --> K
+    T -- PlanSnapshot --> E
+    E -- VersionRecorded --> C
+    C -- BackupVersion --> R
+    S -- DestinationId --> T & C
+    I & T & E & C & K & S -- eventos --> M
+```
+
+- Los contextos se referencian **solo por ID**.
+- Al lanzarse, `Execution` recibe un **snapshot inmutable** de la tarea (`PlanSnapshot`): editar la tarea no afecta a la ejecución en curso.
+
+### 6.2 Agregado `Server` (contexto *Inventory*)
+
+```rust
+pub struct Server {
+    id: ServerId,
+    name: ServerName,                 // "web-01"
+    host: Host,                       // "10.0.0.12" | "web01.example.com" | Localhost
+    accesses: Vec<Access>,            // ≥1; como mucho uno por protocolo
+    tags: Vec<Tag>,
+    health: ServerHealth,
+    version: u64,
+}
+
+pub enum Access {
+    MySql    { port: Port, user: String, secret: SecretRef, tls: TlsMode, tunnel: Option<SshTunnel> },
+    Postgres { port: Port, user: String, secret: SecretRef, tls: TlsMode, tunnel: Option<SshTunnel> },
+    Sftp     { port: Port, user: String, auth: SshAuth, host_key: Option<HostKeyFingerprint> },
+    Ftp      { port: Port, user: String, secret: SecretRef, security: FtpSecurity },
+    Docker   { transport: DockerTransport, monitoring: MonitoringMode },   // §6.8
+    Local,                            // ficheros/BD de este mismo Mac
+}
+
+pub enum DockerTransport {
+    Ssh   { port: Port, user: String, auth: SshAuth, host_key: Option<HostKeyFingerprint>,
+            socket: SocketPath },     // por defecto /var/run/docker.sock
+    SftpCredentials { socket: SocketPath },  // "Usar las credenciales SFTP": usuario, secreto y huella del acceso SFTP
+    Local { socket: SocketPath },     // Docker de este Mac
+}
+
+pub enum MonitoringMode { Off, OnDemand, Always }   // por defecto OnDemand
+```
+
+**Invariantes**: al menos un acceso y uno como mucho por protocolo; el nombre es único; un servidor con tareas no se puede borrar (primero hay que borrar o mover sus tareas); `SecretRef` es solo una referencia al llavero.
+**Eventos**: `ServerRegistered`, `ServerUpdated`, `AccessAdded`, `AccessRemoved`, `ServerHealthChanged`, `ServerRemoved`, `ContainerMonitoringChanged { from, to }`.
+Cambiar el modo de monitorización es un método de negocio del agregado (`server.set_container_monitoring(mode)`): requiere un acceso Docker y queda en la auditoría de configuración.
+Con `SftpCredentials`, el acceso SFTP no se puede quitar mientras Docker dependa de él (`AccessRequiredBy`), y `server.effective_access(Docker)` resuelve el login SSH real (el del SFTP) para probar el acceso, confirmar su huella (`TrustHostKey` la guarda en el acceso SFTP) y monitorizar. Cambiar el host del servidor olvida la huella del login propio de Docker. `SocketPath` exige una ruta absoluta sin `..` ni caracteres de control.
+
+### 6.3 Agregado `BackupPlan` = Tarea de backup (contexto *Tasks*)
+
+```rust
+pub struct BackupPlan {
+    id: PlanId,
+    name: PlanName,                   // "shop (MySQL)"
+    server: ServerId,
+    source: Source,                   // UN recurso por tarea → UNA línea en el esquema
+    schedule: Schedule,               // Manual | Cron(CronExpr) | Interval(Duration)
+    retention: RetentionPolicy,       // ver §7 (la de la tarea; cada destino puede tener la suya)
+    targets: NonEmpty<PlanTarget>,    // destinos: exactamente un Primary y 0..n Copy (§6.11)
+    options: BackupOptions,           // compresión, nivel, cifrado, reintentos, timeouts, nombre
+    enabled: bool,
+    version: u64,
+}
+
+pub enum Source {
+    Database { access: AccessKind, database: DbName, selection: TableSelection },
+    Files    { access: AccessKind, root: RemotePath, include: Vec<Glob>, exclude: Vec<Glob>,
+               follow_symlinks: bool, preserve_metadata: bool },
+}
+
+pub struct PlanTarget {
+    destination: DestinationId,
+    role: TargetRole,                    // Primary | Copy
+    retention: Option<RetentionPolicy>,  // None = la de la tarea (§7.4)
+}
+```
+
+**Invariantes**: el `access` del recurso debe existir en el servidor (se valida en el handler con el puerto de Inventory); una BD requiere un acceso de BD y unos ficheros requieren SFTP, FTP o Local; una `CronExpr` no puede dispararse con menos de 5 minutos de separación; el nombre de la tarea es único por servidor; la carpeta destino dentro del repositorio se deriva de forma determinista (`<server-slug>/<db|files>-<recurso-slug>/`) y no cambia aunque se renombre la tarea; la tarea tiene **exactamente un destino `Primary`**, sin destinos repetidos, y todos deben existir (se valida en el handler con el puerto de Storage).
+**Eventos**: `PlanCreated`, `PlanUpdated`, `PlanEnabled`, `PlanDisabled`, `PlanDeleted`, `RetentionChanged`, `TargetsChanged`.
+
+### 6.4 Agregado `BackupRun` (contexto *Execution*)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Queued
+    Queued --> Running: start()
+    Queued --> Skipped: ya hay una en curso
+    Queued --> Cancelled: cancel()
+    Running --> Running: advance(phase)
+    Running --> Retrying: fail_transient(err)
+    Retrying --> Running: retry()
+    Retrying --> Failed: retries_exhausted
+    Running --> Succeeded: verified + stored(primary) + cataloged
+    Running --> Failed: fail(err)
+    Running --> Cancelling: cancel()
+    Retrying --> Cancelling: cancel()
+    Cancelling --> Cancelled: cleanup_done()
+    Succeeded --> [*]
+    Failed --> [*]
+    Cancelled --> [*]
+    Skipped --> [*]
+```
+
+```rust
+pub struct BackupRun {
+    id: RunId,
+    plan: PlanSnapshot,
+    trigger: RunTrigger,              // Manual | Scheduled{fire_time} | Retry{of}
+    state: RunState,
+    phases: Vec<PhaseRecord>,         // fase, inicio, fin, bytes, items, resultado
+    attempt: u8,
+    produced: Option<VersionId>,
+    error: Option<RunError>,          // Transient | Permanent | Cancelled
+}
+```
+
+**Eventos**: `RunQueued`, `RunStarted`, `RunPhaseStarted`, `RunPhaseCompleted`, `RunRetrying`, `RunSucceeded`, `RunFailed`, `RunCancelled`, `RunSkipped`.
+`RunProgressed` **no** es un evento de dominio: es telemetría efímera (§10.4).
+
+### 6.5 Agregado `BackupVersion` (contexto *Catalog*)
+
+Cada entrada del **registro de copias** es una versión.
+
+```rust
+pub struct BackupVersion {
+    id: VersionId,
+    plan: PlanId,
+    server: ServerId,
+    run: RunId,
+    kind: SourceKind,                 // Database | Files
+    created_at: DateTime<Utc>,
+    file: RepositoryPath,             // relativa a la raíz del repositorio
+    original_size: ByteSize,          // .sql o ficheros sin comprimir
+    stored_size: ByteSize,            // .zip
+    sha256: Sha256,
+    contents: ContentsSummary,        // tablas/filas o nº de ficheros/directorios
+    pinned: bool,
+    status: VersionStatus,            // resumen de las copias: Available | Missing | Corrupt | Deleted{reason, at}
+    copies: Vec<VersionCopy>,         // una por destino de la tarea (§6.11)
+}
+
+pub struct VersionCopy {
+    destination: DestinationId,
+    state: CopyState,                 // Pending | Available | Missing | Corrupt | Failed{error} | Deleted{reason, at}
+    key: Option<KeyId>,               // identidad age con la que se cifró (§16.1)
+    stored_size: Option<ByteSize>,    // tamaño en el destino (cifrado incluido)
+    sha256: Option<Sha256>,           // del fichero tal como está en el destino
+    stored_at: Option<DateTime<Utc>>,
+    last_verified_at: Option<DateTime<Utc>>,
+}
+
+pub enum DeletionReason { Retention{rule: String}, Manual, MissingOnDisk }
+```
+
+**Invariantes**: una versión `pinned` no se puede borrar por retención ni a mano sin desprotegerla antes; `Deleted` es un estado final (la entrada **se mantiene en el registro** como histórico y solo se borra el fichero); `pinned` protege la versión en todos los destinos; la versión pasa a `Deleted` solo cuando lo están todas sus copias; una copia `Pending` se entrega siempre desde la copia del principal.
+**Eventos**: `VersionRecorded`, `VersionPinned`, `VersionUnpinned`, `VersionDeleted`, `VersionVerified`, `VersionCorruptDetected`, `VersionCopyStored`, `VersionCopyPending`, `VersionCopyFailed`, `VersionCopyDeleted`.
+
+### 6.6 Value Objects
+
+`ServerId`, `PlanId`, `RunId`, `VersionId`, `DestinationId` (UUID v7) · `Host` · `Port` · `CronExpr` · `RetentionPolicy` · `ByteSize` · `Sha256` · `Glob` · `RemotePath` · `RepositoryPath` · `CompressionLevel(0..=9)` · `NamingTemplate` · `VolumeUuid` · `BucketName` · `AgeRecipient`.
+Todos se validan en el constructor (`TryFrom`).
+
+### 6.7 Servicios de dominio
+
+- `RetentionEvaluator`: es puro. Recibe la política, las versiones y la hora actual, y devuelve las versiones que se borran con su motivo (§7).
+- `NextFireCalculator`: recibe `Schedule` y `Clock`, y devuelve la próxima ejecución y las N siguientes, que se usan en la vista previa.
+- `VersionNamer`: genera `2026-11-26_031500.zip` (UTC, ordenable). Si coincide con un nombre existente añade `_2`.
+
+### 6.8 Agregado `ContainerInventory` (contexto *Containers*)
+
+Uno por servidor con acceso Docker (`id = ServerId`). Guarda **lo último que se sabe** de sus contenedores y decide qué cambios son relevantes. Arka **observa** los contenedores, no los controla.
+
+```rust
+pub struct ContainerInventory {
+    server: ServerId,
+    reachability: DockerReachability,          // Unknown | Reachable{engine_version} | Unreachable{since, reason}
+    containers: Vec<ObservedContainer>,
+    observed_at: Option<DateTime<Utc>>,
+    version: u64,
+}
+
+pub struct ObservedContainer {
+    id: ContainerId,                           // id de Docker (64 hex), validado
+    name: ContainerName,
+    image: ImageRef,                           // "mysql:8.4"
+    project: Option<ComposeProject>,           // etiqueta com.docker.compose.project
+    state: ContainerState,                     // Created | Running | Paused | Restarting | Exited{code, oom_killed} | Dead
+    health: ContainerHealth,                   // None | Starting | Healthy | Unhealthy
+    restarts: RestartHistory,                  // reinicios dentro de la ventana de detección
+    started_at: Option<DateTime<Utc>>,
+}
+```
+
+- `inventory.observe(snapshot, now)` compara la observación con lo conocido y registra eventos **solo en las transiciones**. Una observación idéntica no genera nada.
+- `inventory.mark_unreachable(reason, now)` se usa cuando la conexión o la API fallan con la monitorización activa. **Desactivar** la monitorización no lo marca como inaccesible: el inventario se congela tal cual, con su fecha.
+- **Bucle de reinicios**: 3 o más reinicios en 10 minutos.
+- **Invariantes**: un contenedor aparece una sola vez por `ContainerId`; `Exited{code}` solo con `code ≥ 0`; no se observa nada con `observed_at` anterior al último.
+- **Eventos**: `ContainerDiscovered`, `ContainerStateChanged{from, to}`, `ContainerHealthChanged{from, to}`, `ContainerRestartLoopDetected`, `ContainerVanished`, `DockerUnreachable`, `DockerReachable`.
+- Las **métricas** (CPU, memoria, red y E/S) **no** forman parte del agregado: son telemetría efímera (§10.5).
+
+**Detalle de lo implementado** (`domain::containers`):
+
+- **Recreación**: un contenedor con el mismo nombre y otro id emite `ContainerRecreated { old_id, new_id }` (no `Vanished` + `Discovered`); su historial y su grupo siguen por el nombre.
+- **Latido**: además de las transiciones, `observe` emite `ContainerInventoryObserved` como mucho cada 5 min, para que el read model muestre "último inventario: hace X" sin escribir en cada muestra. `ObserveContainers` y `MarkDockerUnreachable` son comandos internos (sin IPC, sin transacción propia: el handler solo guarda si hay eventos pendientes).
+- `ContainerMonitoringChanged { from, to }` viaja como evento de este contexto (`DomainEvent::Containers(ContainerEvent)`, como `Restore`), aunque lo emite `Server`.
+- **Estado visible** (`ContainerStatus::of`, puro): la tabla de §14.8; `worst()` da la prioridad del agregado. Los umbrales de CPU y memoria los aplica la UI sobre la telemetría.
+
+### 6.9 Agregado `ContainerGroup` (contexto *Containers*)
+
+Sirve para **ordenar** la vista según lo que significa cada contenedor ("Tienda online", "Observabilidad", "Herramientas internas"), aunque estén en servidores distintos. Es pura organización: un grupo **nunca** cambia nada en los servidores ni en la monitorización.
+
+```rust
+pub struct ContainerGroup {
+    id: GroupId,                              // UUID v7
+    name: GroupName,                          // único, 1..=48 caracteres
+    color: IdentityColor,                     // la paleta de identidad (§6.10.1, §14.5), nunca un hex libre
+    icon: Option<IconRef>,                    // un icono de la biblioteca cerrada o una imagen subida (§6.10.1)
+    position: u32,                            // orden en la vista
+    selectors: Vec<MembershipSelector>,
+    version: u64,
+}
+
+pub enum MembershipSelector {
+    Container      { server: ServerId, name: ContainerName },                       // al arrastrar un contenedor suelto
+    ComposeService { server: ServerId, project: ComposeProject, service: String },  // al arrastrar un contenedor de compose
+    ComposeProject { server: ServerId, project: ComposeProject },                   // al arrastrar un proyecto entero
+    Pattern        { server: Option<ServerId>, name: Option<Glob>, image: Option<Glob> }, // regla escrita a mano
+}
+```
+
+- **Pertenencia estable**: Docker cambia el id de un contenedor cada vez que se recrea (`docker compose up`, actualizaciones). Por eso las reglas usan nombre, servicio o proyecto, y un contenedor recreado **sigue en su grupo**.
+- **Un contenedor, un grupo**: el servicio de dominio `GroupMembershipResolver` (puro) asigna cada contenedor al **primer grupo, por `position`, cuya regla lo cumpla**. Dentro de un grupo, una regla exacta (`Container`, `ComposeService`) gana a un `Pattern`. Los que no cumplen ninguna van a **Sin grupo**, que siempre existe y no se puede borrar.
+- **Mover un contenedor** (arrastrar o "Mover a grupo") quita sus reglas exactas de los demás grupos y añade una al destino, en la misma transacción. Si aun así le gana un `Pattern` de un grupo anterior, la UI lo avisa ("La regla *db-** de *Bases de datos* tiene prioridad") y ofrece subir el grupo de destino.
+- **Borrar un grupo** solo devuelve sus contenedores a *Sin grupo*.
+- Las reglas que ya no encuentran nada se conservan (el contenedor puede volver) y se muestran como "sin coincidencias".
+- **Invariantes**: nombre único; posiciones consecutivas desde 0; sin reglas duplicadas en un mismo grupo; un `Pattern` necesita al menos `name` o `image`.
+- **Eventos**: `ContainerGroupCreated`, `ContainerGroupRenamed`, `ContainerGroupAppearanceChanged`, `ContainerGroupsReordered`, `ContainerGroupSelectorsChanged`, `ContainerGroupDeleted`. Todos quedan en la auditoría de configuración.
+
+### 6.10 Agregado `ServerGroup` (contexto *Inventory*)
+
+Agrupa **servidores** (no contenedores) para organizar el esquema principal, las tareas y el registro.
+
+```rust
+pub struct ServerGroup {
+    id: ServerGroupId,        // UUID v7
+    name: ServerGroupName,    // 1..=40 caracteres, único sin distinguir mayúsculas
+    appearance: Appearance,   // color de identidad (None = acento de la app) e icono (§6.10.1);
+                              // la MISMA paleta que ContainerGroup (§14.5, --identity-1…12)
+    position: u32,            // orden en el esquema y en las listas
+    version: u64,
+}
+// En Server: group: Option<ServerGroupId>
+```
+
+- **La pertenencia vive en `Server`** (`server.move_to_group(Some(id) | None, now)`), no en el grupo. Así mover un servidor modifica un solo agregado y el grupo no crece con listas de IDs. A diferencia de los contenedores, un servidor tiene un id estable, así que no hacen falta reglas de pertenencia.
+- **Invariantes**: el nombre es único; borrar un grupo **no borra servidores**, que pasan a "Sin grupo" (el handler los mueve en la misma transacción); `reorder` recibe la lista completa y asigna posiciones consecutivas desde 0.
+- **Eventos**: `ServerGroupCreated`, `ServerGroupRenamed`, `ServerGroupAppearanceChanged`, `ServerGroupsReordered`, `ServerGroupDeleted` y `ServerMovedToGroup{from, to}`. Todos quedan en la auditoría de configuración. (Antes de la migración 0004 existía `ServerGroupRecolored`: el códec del outbox lo lee como `ServerGroupAppearanceChanged`, con el color traducido.)
+- Las acciones de grupo (copiar todo, activar o desactivar) son **comandos de aplicación** que iteran sobre las tareas de sus servidores. El grupo no contiene tareas.
+- `IdentityColor`, `IconRef` y `Appearance` son value objects compartidos (`shared/`) entre servidores, `ServerGroup` y `ContainerGroup`. Sustituyen al antiguo `GroupColor` (`group-1…8`), que la migración 0004 traduce a la paleta de identidad (índigo → `identity-8`, violeta → 9, fucsia → 11, rosa → 12, celeste → 6, cian → 5, arena → 1 y pizarra → 7).
+
+### 6.10.1 Apariencia de servidores y grupos
+
+Servidores y grupos de servidores tienen una **apariencia** opcional:
+
+```rust
+pub struct Appearance {
+    color: Option<IdentityColor>,   // None → hereda (servidor → grupo → acento de la app)
+    icon: Option<IconRef>,          // None → icono por defecto (según el tipo de servidor o "grupo")
+}
+
+pub enum IdentityColor {
+    Palette(PaletteColor),          // uno de los 12 tonos de identidad (§14.5)
+    Custom { hue: u16 },            // 0..360: tono libre; la app fija luminosidad y croma en OKLCH
+}
+
+pub enum IconRef {
+    Library(IconKey),               // clave de una lista cerrada de iconos (server, database, cloud, store…)
+    Image(ImageId),                 // imagen subida por el usuario (§13, tabla `images`)
+}
+```
+
+- El color es solo un **tono**: luminosidad y croma los fija la app, así que cualquier elección mantiene el contraste y las tonalidades de estado (§14.3). Los tonos libres que caen en las zonas reservadas a error y aviso (rojos y ámbares) se desplazan automáticamente al tono permitido más cercano, y la UI lo indica.
+- **Comandos**: `SetServerAppearance(server, color?, icon?)` y `SetServerGroupAppearance(group, color?, icon?)`. `RecolorServerGroup` pasa a ser un caso de este último. **Eventos**: `ServerAppearanceChanged`, `ServerGroupAppearanceChanged`.
+- **Imágenes** (`ImageId`, contexto *Inventory*): `UploadImage(bytes)` valida que sean PNG, JPEG, WebP o GIF (no se aceptan SVG, para evitar scripts incrustados), de 5 MB como mucho. Se **decodifica y se vuelve a codificar** a PNG cuadrado de 256 × 256 (recorte centrado, sin metadatos EXIF), lo que neutraliza ficheros maliciosos. Se guarda en SQLite, deduplicada por SHA-256. Una imagen que ya no usa nadie se borra al quitarla del último servidor o grupo.
+- **Consulta** `GetImage(id) → bytes`, servida por el protocolo `arka-image://localhost/<id>` (en Windows, `http://arka-image.localhost/<id>`; la UI construye la URL con `convertFileSrc(id, 'arka-image')`). Se elige el protocolo y no bytes por IPC porque los iconos aparecen muchas veces por pantalla: el webview los decodifica fuera del hilo principal y los cachea por URL, y un id nunca cambia de contenido (imágenes inmutables y deduplicadas), así que la respuesta lleva `Cache-Control: immutable` y el SHA-256 como `ETag`. Por IPC viajarían como un array JSON (~4× el PNG). La CSP añade `arka-image: http://arka-image.localhost` a `img-src`.
+
+**Detalle de lo implementado**
+
+- **Tonos reservados** (grados OKLCH): rojo `[350°, 45°)` y ámbar `[45°, 110°)`; se permite el arco `[110°, 349°]`. Un tono reservado se desplaza al extremo permitido más cercano (el corte está en 50°: `[50°, 110°)` → 110°, `[350°, 50°)` → 349°). El dominio guarda el tono ya desplazado (`Hue::shift`) y la UI aplica la misma regla para avisar en el editor.
+- **Paleta de 12** (`PaletteColor`, `identity-1…12`, tonos 128°, 150°, 170°, 190°, 210°, 232°, 255°, 275°, 295°, 312°, 328° y 345°: lima, verde, esmeralda, turquesa, cian, celeste, azul, índigo, violeta, púrpura, fucsia y rosa). Un grupo nuevo toma el primer tono libre en un orden que salta por el círculo. El acento de la app (lo que no tiene color) es el tono 163°.
+- **Iconos**: `IconKey` es una lista cerrada de **60** claves (`ICON_KEYS`: infraestructura, negocio, contenido, personas y lugares, símbolos) que la UI asocia a `lucide-react` y nombra en i18n. Formato almacenado: `color` = `identity-N` | `hue:NNN`; `icon` = `lib:<clave>` | `img:<uuid>`.
+- **Imágenes**: `ImageFormat::sniff` reconoce la firma (nunca la extensión), rechaza vacíos, > 5 MiB, SVG y desconocidos; la infraestructura (`PngImageNormalizer`, crate `image`, en `spawn_blocking`) lee primero la cabecera y rechaza lados de más de 8192 px antes de decodificar (bombas de descompresión), decodifica con límite de memoria, recorta el cuadrado central, reescala a 256 × 256 (Lanczos) y codifica un PNG nuevo (solo `IHDR`, `IDAT` e `IEND`: sin EXIF, XMP, ICC ni texto). De un GIF animado se usa el primer fotograma. La UI recorta en el navegador antes de enviar (zoom y arrastre) y manda un PNG de 256 px en base64 (`uploadImage(dataBase64)`).
+- **Borrado**: al cambiar la apariencia, quitar un servidor o borrar un grupo, la imagen anterior se borra si ya nadie la usa; cada subida purga además las imágenes huérfanas de más de 1 hora (un editor que se canceló tras subir).
+
+### 6.13 Color de identidad (servicio de dominio)
+
+`IdentityResolver::color_for(server, group?) → IdentityColor` aplica la herencia servidor → grupo → acento. Es puro y se usa en las proyecciones del esquema, así que la UI recibe ya el color resuelto de cada servidor, recurso y línea.
+
+Implementación: vive en `inventory` y devuelve `ResolvedIdentity { color?, source: Own | Group | Accent }`. La proyección desnormaliza el color del grupo en `rm_servers.group_color` (se refresca al cambiar la apariencia del grupo o la pertenencia), y las consultas `GetSchematic`, `ListServers`, `GetServer`, `ListPlans` y `ListServerGroups` devuelven `identity: IdentityDto { color?, hue, source, icon? }` en cada servidor, recurso (el de su servidor), tarea (`serverIdentity`) y grupo.
+
+### 6.11 Agregado `Destination` (contexto *Storage*)
+
+Un **destino** es un lugar donde se guardan versiones ([ADR-011](adr/0011-destinos-de-guardado-y-cifrado.md)). La versión siempre se construye y se verifica en el staging de este Mac; los destinos solo la reciben.
+
+```rust
+pub struct Destination {
+    id: DestinationId,                // UUID v7
+    name: DestinationName,            // "Pendrive azul", "R2 · offsite"; único
+    kind: DestinationKind,
+    location: DestinationLocation,
+    encryption: Option<DestinationEncryption>,
+    status: DestinationStatus,        // Connected | Disconnected{since} | Unavailable{reason}
+    enabled: bool,
+    version: u64,
+}
+
+pub enum DestinationKind {
+    ThisMac, ExternalDisk, UsbStick, NetworkShare,                      // volúmenes
+    Sftp, Ftp, WebDav, S3Compatible { provider: S3Provider },           // remotos
+    GoogleDrive, Dropbox, OneDrive,                                     // remotos con OAuth
+}
+pub enum S3Provider { Aws, CloudflareR2, BackblazeB2, Wasabi, Minio, Other }
+
+pub enum DestinationLocation {
+    Volume { volume_uuid: VolumeUuid, root: RelativePath, share: Option<ShareUrl> }, // share: smb://nas/backups si Arka lo monta
+    Sftp   { host: Host, port: Port, user: String, auth: SshAuth, host_key: Option<HostKeyFingerprint>, root: RemotePath },
+    Ftp    { host: Host, port: Port, user: String, secret: SecretRef, security: FtpSecurity, root: RemotePath },
+    WebDav { url: HttpsUrl, user: String, secret: SecretRef },
+    S3     { endpoint: Option<HttpsUrl>, region: String, bucket: BucketName, prefix: RemotePath, credentials: SecretRef },
+    OAuth  { account: String, folder: RemotePath, token: SecretRef },  // Drive, Dropbox, OneDrive
+}
+
+pub struct DestinationEncryption {
+    recipient: AgeRecipient,          // clave pública X25519: no es secreta
+    key: KeyId,                       // cambia al rotar la clave
+    previous: Vec<(KeyId, AgeRecipient)>,
+    enabled_at: DateTime<Utc>,
+}
+```
+
+- **Por defecto** existe el destino *Este Mac* (`~/ArkaBackups`), principal de todas las tareas. Con solo ese destino, Arka funciona como en la v0.3.
+- **Volúmenes**: se identifican por el UUID del volumen y una ruta relativa, nunca por `/Volumes/<nombre>`, que cambia. El tipo (`ThisMac`, `ExternalDisk`, `UsbStick` o `NetworkShare`) se detecta con DiskArbitration al darlo de alta y el usuario lo puede corregir; solo cambia el icono y los avisos.
+- **Estado de conexión**: lo actualizan el `VolumeWatcher` y las comprobaciones de los destinos remotos, igual que `ServerHealth` en los servidores.
+- **Cifrado**: el agregado solo guarda datos **públicos** (la clave pública y su id). La identidad privada vive cifrada con la contraseña dentro del propio destino, y la contraseña nunca entra en el dominio (§16.1). Desactivar el cifrado solo afecta a las versiones siguientes.
+- **Invariantes**: nombre único; el tipo es coherente con la ubicación (un tipo de volumen exige `Volume`, `Sftp` exige `Sftp`…); un destino que es principal o copia de alguna tarea no se puede borrar (primero se cambian los destinos de esas tareas); un volumen de solo lectura no se puede dar de alta.
+- **Eventos**: `DestinationAdded`, `DestinationUpdated`, `DestinationRemoved`, `DestinationConnected`, `DestinationDisconnected`, `DestinationEncryptionEnabled`, `DestinationEncryptionDisabled`, `DestinationPasswordChanged` y `DestinationKeyRotated`. Todos, salvo conectar y desconectar, quedan en la auditoría de configuración.
+
+---
+
+### 6.12 Agregado `RestoreJob` (contexto *Restore*)
+
+Una restauración es un **trabajo** con uno o varios **elementos**. Restaurar BD y ficheros "a la vez" es un único trabajo con dos elementos.
+
+```rust
+pub struct RestoreJob {
+    id: RestoreId,                         // UUID v7
+    items: Vec<RestoreItem>,               // al menos uno
+    point_in_time: Option<DateTime<Utc>>,  // si se eligió "restaurar el servidor a un momento"
+    safety_backup: SafetyBackup,           // Off | Before { runs: Vec<RunId>, versions: Vec<VersionId> }
+    state: RestoreState,                   // Queued → Running → Succeeded | PartiallySucceeded | Failed | Cancelled
+    cancel_requested: bool,
+    created_at: DateTime<Utc>,
+    started_at: Option<DateTime<Utc>>,
+    finished_at: Option<DateTime<Utc>>,
+}
+
+pub struct RestoreItem {
+    id: RestoreItemId,
+    version: VersionId,                    // qué versión se restaura (de cualquier tarea)
+    version_kind: SourceKind,              // BD o ficheros
+    version_plan: PlanId,                  // la tarea que la produjo
+    target: RestoreTarget,
+    resource_plan: Option<PlanId>,         // la tarea del recurso de destino: copia previa y línea "Restaurando"
+    state: ItemState,                      // Pending | Running(phase) | Succeeded | Failed(err) | Skipped | Cancelled
+    phases: Vec<RestorePhaseRecord>,
+    warnings: u32,
+    outcome: ItemOutcome,                  // filas o ficheros restaurados, bytes y saltados por conflicto
+}
+
+pub enum RestoreTarget {
+    Database {
+        server: ServerId, access: AccessKind, database: DbName,
+        mode: DbRestoreMode,               // CreateNew | ReplaceExisting { confirmed_name: DbName }
+        tables: TableFilter,               // All | Only(Vec<TableName>)
+    },
+    LocalFolder { path: RemotePath, conflict: ConflictPolicy, subset: Vec<Glob> },   // ruta absoluta (en Windows, la forma /C:/…)
+    ServerFiles { server: ServerId, access: AccessKind, root: RemotePath, conflict: ConflictPolicy, subset: Vec<Glob> },
+}
+pub enum ConflictPolicy { Skip, Overwrite, KeepBoth }   // KeepBoth: "informe (restaurado 2026-11-26).pdf" (servicio keep_both_name)
+```
+
+- **Invariantes** (`RestoreJob::queue`, que recibe la versión, el servidor de destino y la tarea del recurso de cada elemento):
+  - una versión `Deleted`, `Missing` o `Corrupt` no se puede restaurar;
+  - el tipo de la versión debe ser compatible con el destino (BD → `Database`; ficheros → `LocalFolder` o `ServerFiles`);
+  - `ReplaceExisting` exige `confirmed_name == database`: el usuario lo ha **escrito** en la UI;
+  - dos elementos no pueden escribir en el mismo destino (misma BD, o rutas que se solapan; una carpeta de este equipo y un acceso `Local` son la misma máquina);
+  - el acceso del destino debe existir en el servidor.
+- **Copia previa**: si algún elemento reemplaza una BD o sobrescribe ficheros (`Overwrite`) **de un recurso que tiene tarea**, `SafetyBackup::Before` está activado por defecto (`Skip`, `KeepBoth` y `CreateNew` no destruyen nada y no la necesitan). Antes de tocar nada, el trabajo lanza `RunPlanNow` de esas tareas (o se une a la copia que ya esté en curso), espera a que terminen y continúa solo si han ido bien. Esas versiones quedan **protegidas** (`pinned`), se guardan en `SafetyBackup::Before.versions` (el botón "Deshacer") y el registro de actividad las anota como "antes de restaurar" (evento `RestoreSafetyBackupTaken`).
+- **Orden de los elementos**: en el mismo servidor se ejecutan uno detrás de otro (primero la BD y después los ficheros); en servidores distintos, en paralelo. Un fallo no detiene los demás elementos: el trabajo termina como `PartiallySucceeded` y muestra qué falló. Un elemento no puede acabar `Succeeded` sin `Verifying`, `Restoring` y `Validating` completadas. `Skipped` es un elemento que no llegó a empezar porque se canceló el trabajo; `Cancelled`, uno interrumpido.
+- **Eventos**: `RestoreQueued`, `RestoreStarted`, `RestoreItemStarted`, `RestoreItemPhaseStarted`, `RestoreItemPhaseCompleted`, `RestoreSafetyBackupTaken`, `RestoreItemSucceeded`, `RestoreItemFailed`, `RestoreSucceeded`, `RestorePartiallySucceeded`, `RestoreFailed` y `RestoreCancelled`. Viajan como `DomainEvent::Restore(RestoreEvent)` y aparecen en el registro de actividad (categoría `restore`; las fases solo en el log del trabajo).
+- **Servicio de dominio `PointInTimeResolver`** (puro): dados un instante `t` y las versiones de cada recurso de un servidor (`Lane { resource, versions: [VersionPoint { id, created_at, restorable }] }`), elige para cada uno **la última versión restaurable con `created_at ≤ t`** (en empate, la de mayor id) y calcula la separación entre ellas. Si supera 1 h (`Resolution::warns`), la UI avisa: "La BD es de las 03:15 y los ficheros de las 04:00".
+
+### 6.14 Git en los servidores (contexto *SourceControl*)
+
+Arka puede mostrar y operar los repositorios Git que viven en los servidores (por ejemplo `/var/www/shop`), junto a sus copias.
+
+```rust
+pub struct GitRepository {            // agregado pequeño: lo que Arka sabe de un repositorio
+    id: GitRepoId,
+    server: ServerId,
+    access: AccessKind,               // por dónde se llega: Sftp/Ssh (comandos) o Ftp/Local
+    path: RemotePath,                 // carpeta de trabajo (la que contiene .git)
+    mode: GitMode,                    // Commands (SSH o local) | ReadOnly (solo ficheros: FTP)
+    detected_at: DateTime<Utc>,
+    pinned: bool,                     // añadido a mano o fijado por el usuario
+}
+pub enum GitOperation { Fetch, Pull { strategy: PullStrategy }, Checkout { branch: String },
+                        ForceCheckout { branch: String }, ResetHard { to: CommitRef } }
+pub enum PullStrategy { FastForwardOnly, Merge, Rebase }
+```
+
+- **Detección**: al probar un acceso o al abrir el panel de un servidor, Arka busca carpetas `.git` en las raíces de sus tareas de ficheros y en rutas típicas (`/var/www`, `/srv`, `/home/*`, `~`), con una profundidad máxima de 4 y un límite de tiempo. El usuario también puede **añadir una ruta a mano**. El estado (rama, cambios…) es **lectura en vivo**: no se guarda en el dominio, que solo recuerda dónde están los repositorios.
+- **Dos modos** según el acceso:
+  - **Commands** (SFTP o SSH con ejecución de comandos, o servidor local): se ejecuta `git` en el servidor con comandos fijos y argumentos escapados (sin *shell* interpolada): `status --porcelain=v2 --branch`, `log` con formato propio, `for-each-ref`, `fetch`, `pull`, `checkout`… Muestra los cambios reales del árbol de trabajo, los commits por delante y por detrás del remoto, y permite operar.
+  - **ReadOnly** (FTP, o SSH sin permiso para ejecutar): se descargan **solo los metadatos** de `.git` (`HEAD`, `refs/`, `packed-refs`, `logs/`, `config`, `index` y los objetos necesarios, con caché incremental) y se leen con [`gix`](https://github.com/GitoxideLabs/gitoxide) en local. Muestra la rama actual, el commit, las ramas, las etiquetas, el grafo y los **cambios probables**: compara el tamaño y la fecha del índice (`.git/index`) con el listado remoto, igual que hace `git status` con su comprobación rápida. La UI lo marca como **"solo lectura"** y no ofrece operaciones.
+- **Operaciones** (solo en modo Commands) y sus garantías:
+  - `Pull` usa por defecto `--ff-only`; *merge* o *rebase* se eligen explícitamente.
+  - Las operaciones **destructivas** (`ForceCheckout`, `ResetHard`, o `Checkout` con cambios locales) exigen confirmación con el **resumen de lo que se perderá** (ficheros modificados o sin seguimiento y commits que dejarán de estar en la rama). Ofrecen una **copia previa** activada por defecto: `RunPlanNow` de la tarea de ficheros que cubre esa ruta, o un `git stash` si no hay tarea.
+  - Nunca se ejecuta más de una operación a la vez en el mismo repositorio. Se respeta el semáforo por servidor, así que nunca coincide con una copia o una restauración de ese servidor.
+  - Las credenciales del remoto (GitHub, GitLab…) son **las del propio servidor** (sus claves SSH o su *credential helper*): Arka no las pide ni las guarda.
+- **Eventos**: `GitRepositoryDetected`, `GitRepositoryAdded`, `GitRepositoryRemoved` y `GitOperationPerformed{op, from_commit, to_commit, outcome}`, todos en la actividad (categoría `git`) para tener auditoría.
+
+**Detalle de lo implementado** (`domain::source_control`, `application::source_control`, `engines::{ssh_exec, git_cli, git_readonly}`, `infrastructure::source_control`, migración `0008`)
+
+- **Valores**: `BranchName` aplica las reglas de `git check-ref-format` que importan para la seguridad (nada que empiece por `-`, sin `..`, `@{`, espacios ni `~^:?*[\`, componentes que no empiezan por `.` ni acaban en `.lock`); `CommitId` es hexadecimal de 7 a 64 caracteres; `CommitRef` es un commit o un ref válido. `GitMode::for_access`: FTP siempre `ReadOnly`; SFTP y este equipo, `Commands` solo si la sonda encontró `git`.
+- **Capacidad del acceso** (`git_capabilities`): `ProbeExecCapability` ejecuta `git --version` por `exec`. Un `exec` rechazado (cuenta `internal-sftp`) es `can_exec: false`; sin `git` en el servidor, `can_exec: true` y sin versión. La IPC la lanza en segundo plano tras un `TestAccess` correcto de SFTP o local, y `DetectGitRepositories` la repite siempre (los repositorios de ese acceso siguen el modo nuevo, sin evento).
+- **Detección**: raíces de las tareas de ficheros (no la raíz `/`), `/var/www`, `/srv`, `/home` y, solo por SSH, `~` (en *Este Mac* sería todo el directorio del usuario); sin raíces anidadas; `find … -maxdepth 5` saltando `node_modules` y `vendor`, con 20 s como máximo. En solo lectura, el mismo recorrido con el listado del acceso. Una detección nunca olvida un repositorio.
+- **Comandos de git**: `git --no-pager -c color.ui=false -c core.fsmonitor=false -C <repo> …` con formatos de máquina (`status --porcelain=v2 -z`, `log --all --exclude=refs/stash --date-order -z`, `for-each-ref` con los *tags* pelados, `diff-tree --numstat/--name-status -z` contra el primer padre). Lecturas con 30 s y operaciones de red con 5 min. **No** se salta `safe.directory`: un repositorio de otro usuario da `PermissionDenied` con el motivo (si no, la configuración del repositorio podría ejecutar programas con el usuario de Arka).
+- **Solo lectura**: espejo incremental en `<caché>/git/<servidor>/<hash de la ruta>/.git` con un manifiesto (`.arka-mirror.json`): los objetos se bajan una vez; `HEAD`, refs, `config`, `packed-refs` e `index` cuando cambian tamaño o fecha; nunca `hooks/`, `lfs/`, `modules/`, `logs/`, `info/`, `worktrees/`, *locks* ni *alternates*. Primero los objetos y después las refs; un espejo de menos de 5 s no se vuelve a listar; 2 GB como máximo. `gix` (sin red, sin *worktree*) lee rama, *upstream*, *ahead/behind*, el grafo (`DateOrder`, el mismo orden que `git log --date-order`) y un commit por su id completo (sin ficheros). Los **cambios probables** comparan el índice con el listado remoto: tamaño distinto o fecha distinta con la precisión del listado (segundos; minutos o días con `LIST` de FTP) es *modificado*; ausente, *borrado*. Los ficheros sin seguimiento no se adivinan (harían falta las reglas de `.gitignore`).
+- **Operaciones** (`RunGitOperation`, fuera de la transacción): candado por repositorio (`git_busy`), impacto recalculado en el servidor, confirmación del dominio (`GitOperation::authorize`: la rama de destino en un checkout, la actual en un *reset*, `HEAD` si está separado), copia previa **sin** plaza del servidor (la copia la necesita) y después la operación **con** la plaza del ejecutor. La copia previa espera a la ejecución, la protege (`pinned`) y, si falla, no toca nada; sin tarea que cubra la ruta, `git stash push --include-untracked -m "arka: antes de <op>"`. Éxito o fallo, `GitOperationPerformed` (con la copia previa) queda en la actividad.
+
+## 7. Retención de versiones
+
+### 7.1 Política
+
+```rust
+pub struct RetentionPolicy {
+    keep_last: Option<NonZeroU32>,      // "Mantener las últimas N copias"
+    keep_within: Option<Days>,          // "Mantener todas las de los últimos D días"
+    gfs: Option<Gfs>,                   // abuelo-padre-hijo
+    max_total_size: Option<ByteSize>,   // "No ocupar más de X GB para esta tarea"
+    min_keep: NonZeroU32,               // salvaguarda: nunca quedan menos de N (por defecto 1)
+}
+
+pub struct Gfs { daily: u32, weekly: u32, monthly: u32, yearly: u32 }
+```
+
+### 7.2 Semántica (`RetentionEvaluator`)
+
+1. Si no hay ninguna regla `keep_*` ni `gfs` definida, **se conserva todo**.
+2. Una versión **se conserva** si cumple al menos una de estas condiciones:
+   - está protegida (`pinned`);
+   - está entre las `keep_last` más recientes;
+   - tiene menos de `keep_within` días;
+   - es la más reciente de su día, semana (ISO), mes o año dentro de los cupos GFS. Los días, semanas, meses y años se cuentan en la **zona horaria local** del Mac (la misma en la que dispara el planificador): una copia a las 00:30 pertenece al día en que se hizo según el reloj del usuario.
+3. El resto se marca para borrar.
+4. Si `max_total_size` se supera con las que quedan, se borran las más antiguas no protegidas hasta cumplirlo, **sin bajar nunca de `min_keep`**. Si aun así no se cumple, se emite el aviso `RetentionQuotaExceeded`, que la UI muestra en ámbar.
+5. **La retención solo se ejecuta tras una ejecución correcta.** Una tarea que falla diez veces seguidas no borra nada.
+6. La versión que se acaba de crear nunca se borra en su propia ejecución.
+
+Pruebas con `proptest`: para cualquier conjunto de versiones y política, se cumple que las protegidas no se borran nunca, que el número conservado es ≥ `min_keep` y que la última correcta se conserva siempre.
+
+### 7.3 Presets en la UI
+
+| Preset | Configuración |
+|---|---|
+| **Básico** | Mantener las últimas **7** copias |
+| **Recomendado** | GFS: 7 diarias · 4 semanales · 6 mensuales · 1 anual |
+| **Espacio limitado** | Últimas 5 + máximo 20 GB |
+| **Todo** | No borrar nunca |
+| **Personalizado** | Editor completo |
+
+El asistente muestra una **previsualización**: una línea temporal simulada de 90 días con puntos para las copias que se conservarían y puntos atenuados para las que se borrarían, junto al espacio estimado.
+
+### 7.4 Retención por destino
+
+- Cada destino de una tarea (`PlanTarget`) puede tener **su propia política** o heredar la de la tarea. Ejemplo: 7 copias en *Este Mac*, las 4 últimas en el pendrive y GFS en R2.
+- El `RetentionEvaluator` no cambia: se aplica a cada par (tarea, destino) con las copias de ese destino, y las reglas de §7.2 se cumplen en cada uno, incluida la de no ejecutarse tras un fallo.
+- La copia del **principal** no se borra mientras esa versión tenga copias **pendientes** en otro destino, porque es su origen.
+- En un destino **desconectado**, la retención queda pendiente y la aplica el sincronizador al volver (§10.6).
+- Proteger una versión (`pinned`) la protege en **todos** los destinos.
+- Propiedades adicionales con `proptest`: ninguna copia pendiente se queda sin origen y la retención nunca deja un destino por debajo de `min_keep` copias disponibles.
+
+---
+
+## 8. Registro
+
+El registro tiene dos vistas, y ambas se pueden filtrar, buscar y exportar (CSV/JSON).
+
+### 8.1 Registro de copias (catálogo de versiones)
+
+Una fila por versión, también las borradas, que conservan su histórico:
+
+| Campo | Ejemplo |
+|---|---|
+| Fecha | 26/11/2026 03:15 |
+| Servidor · Tarea | web-01 · shop (MySQL) |
+| Tipo | Base de datos / Ficheros |
+| Tamaño original → comprimido | 1,38 GB → 212 MB (**85 %** ahorro) |
+| Duración | 2 min 31 s |
+| Contenido | 42 tablas · 1,8 M filas / 18.240 ficheros |
+| SHA-256 | `9f2c…e41a` (copiar) |
+| Copias | Este Mac ✓ · Pendrive azul ⏳ pendiente · R2 offsite 🔒 ✓ (cada una con su ruta; en los volúmenes, Mostrar en Finder) |
+| Estado | 🟢 Disponible · 📌 Protegida · ⚪ Eliminada (retención: "últimas 7") · 🔴 Corrupta |
+| Origen | Programada / Manual / Reintento |
+
+Acciones: proteger o desproteger, verificar ahora, mostrar en Finder, entregar ahora las copias pendientes, restaurar (fase 3) y eliminar.
+
+### 8.2 Registro de actividad
+
+Es el diario cronológico de todo lo que ocurre:
+
+- **Ejecuciones**: inicio, fases con su duración, resultado y errores con un mensaje accionable.
+- **Retención**: "Eliminada `2026-11-19_031500.zip` (212 MB) · regla: últimas 7".
+- **Salud**: "web-01 sin conexión (timeout 10 s)" y "web-01 vuelve a estar en línea".
+- **Contenedores**: "`shop-db` (web-01) se ha detenido: código 137, sin memoria (OOM)", "`api` lleva 4 reinicios en 10 min" y "Docker de web-01 no responde". Las métricas no se registran.
+- **Destinos**: "Pendrive azul conectado: entregando 3 copias pendientes", "R2 offsite: credenciales rechazadas", "El pendrive usa FAT32: la versión de 6,2 GB no cabe en un fichero" y "Contraseña de cifrado cambiada en *Disco externo*".
+- **Ficheros** (explorador, §14.12): "Subido a web-01: /var/www/img (1,2 MB, 3 ficheros)", "Eliminado en web-01: /var/www/cache (240 ficheros y 12 carpetas, 1,2 GB)", "Renombrado…" y "Editado…": ruta y tamaño, nunca el contenido.
+- **Auditoría de configuración**: tarea creada, editada, activada o desactivada; servidor añadido; cambio de retención (con el valor anterior y el nuevo).
+- **Sistema**: inicio y cierre de la app, poco espacio en el repositorio, misfires recuperados.
+
+Además, cada ejecución escribe su log detallado en `~/Library/Logs/Arka/runs/<run_id>.log` (una línea `fecha⇥NIVEL⇥mensaje` por evento: el pipeline abre el *span* `backup_run{run_id}` y un *layer* de `tracing` de la app vuelca a ese fichero los eventos de los crates de Arka), enlazado desde la actividad y leído por `GetRunDetail`. La retención de estos logs es configurable (por defecto 90 días).
+
+---
+
+## 9. CQRS: comandos, consultas y proyecciones
+
+### 9.1 Buses
+
+```rust
+#[async_trait]
+pub trait CommandHandler<C: Command>: Send + Sync {
+    async fn handle(&self, cmd: C) -> Result<C::Output, AppError>;
+}
+#[async_trait]
+pub trait QueryHandler<Q: Query>: Send + Sync {
+    async fn handle(&self, q: Q) -> Result<Q::Output, AppError>;
+}
+```
+
+- Registros tipados (`TypeId → handler`) con middlewares `tracing` → `validation` → `transaction` (solo comandos) → handler.
+- Los comandos mutan y devuelven, como mucho, un ID. Las consultas nunca mutan. Hay un handler por fichero.
+
+### 9.2 Comandos
+
+| Contexto | Comandos |
+|---|---|
+| Inventory | `RegisterServer` (con `group?`), `UpdateServer`, `AddAccess`, `RemoveAccess`, `RemoveServer`, `TestAccess`, `TrustHostKey`, `CreateServerGroup`, `RenameServerGroup`, `ReorderServerGroups`, `DeleteServerGroup`, `MoveServerToGroup`, `SetServerAppearance`, `SetServerGroupAppearance` (recolorear un grupo es un caso de este), `UploadImage` · consulta `GetImage` (§6.10.1) |
+| Tasks (por grupo) | `RunServerGroupNow(group)` (lanza `RunPlanNow` de cada tarea habilitada; las que ya corren quedan `Skipped`), `EnableServerGroupPlans(group)` / `DisableServerGroupPlans(group)` |
+| Tasks | `CreatePlan`, `UpdatePlan`, `ChangeRetention`, `ChangePlanTargets`, `EnablePlan`, `DisablePlan`, `DuplicatePlan`, `DeletePlan` |
+| Execution | `RunPlanNow`, `CancelRun`, `RetryRun` |
+| Catalog | `PinVersion`, `UnpinVersion`, `DeleteVersion`, `VerifyVersion` (devuelve el resultado: `VersionIntegrityDto`), `StartVerification` ("Verificar todo ahora", en segundo plano), `RebuildCatalog` (§10.8), `ExportCatalog` |
+| Restore | `StartRestore(items, safety_backup)` (un trabajo con uno o varios elementos; pide la contraseña si alguna versión elegida está cifrada), `CancelRestore` |
+| Explorador de datos (§14.13) | `OpenDataExplorer(version, tables?, sampleRows?, createIndexes)` → id (valida la versión y el espacio libre, y encola la conversión), `CloseDataExplorer(explorer)` (cancela, detiene sus sentencias y borra la base temporal), `StopExplorerQuery(explorer, queryId)` ("Detener") |
+| Storage | `AddDestination`, `UpdateDestination`, `RemoveDestination`, `TestDestination`, `ConnectOAuthDestination`, `MoveDestinationRoot` (con migración guiada de las versiones), `EnableDestinationEncryption`, `ChangeDestinationPassword`, `RotateDestinationKey`, `DisableDestinationEncryption`, `EjectDestination`, `DeliverPendingCopies(destination?)` |
+| Settings | `UpdateSettings` (también los límites por servidor, los días de los logs, las notificaciones y la programación de la verificación, y los de segundo plano: `dockIcon` y `openWindowAtLogin`, §14.15), `SetWebhook(url?)` (la URL al llavero), `TestWebhook(url?)`; los umbrales de espacio por defecto (`Settings.space`, §10.9) |
+| Segundo plano (§14.15) | `PauseSchedule(until?)` y `ResumeSchedule` (contexto `application::background`; la pausa se guarda en `settings.schedule_pause` y queda en la actividad: `schedule.paused`, `schedule.resumed`) |
+| Avisos (§10.9, §10.10) | `SetSpaceWatch(subject, enabled, policy?)` (vigilar o no el espacio de un servidor o un destino, con su umbral propio o el general), `CheckSpaceNow(subject)` (mide ahora: "Comprobar ahora", el monitor y tras probar un acceso), `ObserveSpace(subject, measures)` (interno: una observación medida por otro componente, sin IPC), `MarkAlertsRead(ids \| all)`, `ResolveAlert(id)` (resolver a mano), `ClearResolvedAlerts(olderThanDays?)` ("Limpiar resueltas"; el motor purga a diario las de más de 90 días), `ApplyAlertSignals(signals)` (interno: solo lo despacha el `AlertEngine`, sin IPC) |
+| Configuración | `ImportConfig(xml, password?, decisions, defaultAction)` (§9.5) |
+| SourceControl | `DetectGitRepositories(server)`, `AddGitRepository(server, path, access?)`, `RemoveGitRepository(repo)`, `ProbeExecCapability(server, access)` (también tras `TestAccess`), `RunGitOperation(repo, operation, confirmation?, safety_backup)` (§6.14) |
+| Containers | `CreateContainerGroup`, `RenameContainerGroup`, `ChangeContainerGroupAppearance`, `ReorderContainerGroups`, `SetContainerGroupSelectors`, `MoveContainerToGroup(container_ref, group?)` (sin grupo = `None`), `DeleteContainerGroup`, `SetContainerMonitoring(server, mode)`, `PauseContainerMonitoring` / `ResumeContainerMonitoring` (interruptor global: un ajuste en `container_settings`, no un evento de dominio; IPC `set_container_monitoring_paused`), `ObserveContainers(server, snapshot)` y `MarkDockerUnreachable(server, reason)` (internos: solo los despacha el monitor, sin IPC) |
+
+### 9.3 Consultas (read models)
+
+| Consulta | Read model | Uso |
+|---|---|---|
+| `GetSchematic` | `rm_schematic_*` | **Pantalla principal**: nodos (Mac, servidores, recursos), aristas y estado |
+| `GetLocalNode` | `rm_local_node` + sistema | Nodo del Mac: nombre del equipo, volumen, espacio y versiones totales |
+| `GetPlanDetail` | `rm_plan_detail` | Panel lateral del recurso: datos, próximas ejecuciones y versiones |
+| `ListVersions(filter, page)` | `rm_versions` | Registro de copias |
+| `ListActivity(filter, page)` | `rm_activity` | Registro de actividad |
+| `GetRunDetail` | `runs` + `run_phases` + log | Detalle de una ejecución (Gantt de fases) |
+| `ListPlans` · `ListServers` | `rm_plan_list` · `rm_servers` | Pantallas Tareas y Servidores (ambas aceptan el filtro `group`) |
+| `ListServerGroups` | `rm_server_groups` | Grupos con su orden, color, nº de servidores y tareas, estado agregado y espacio usado en el Mac. `GetSchematic` los incluye |
+| `GetVersionReport(version)` | índice de la versión (§12.3) | Informe de una versión: resumen, equipo, servidor, tarea, fases, tablas, objetos, avisos, log y estadísticas del árbol (ficheros por tipo, los más grandes). Sin índice, solo el resumen |
+| `ListVersionFiles(version, dir)` | índice de la versión | Una carpeta del árbol con fechas, permisos, propietario, huella y estado de cada entrada |
+| `SearchFiles(query\|glob, plan?, server?, from?, to?, limit)` | índices de al lado | En qué versiones aparece un fichero y con qué huella (más reciente primero, versión a versión y con límite: 200 por defecto, 2 000 como mucho) y la línea temporal de cada ruta. No abre zips |
+| `CompareVersions(a, b, change?, page)` | índices de las dos versiones | Ficheros añadidos, borrados y modificados (por SHA-256), paginados, y tablas con filas o `dump_sha256` distintos. `a` es siempre la más antigua |
+| `ExportVersionReport(version)` | índice de la versión | El informe como una página HTML autocontenida (estilos de la app, claro y oscuro, sin scripts) |
+| `PreviewDataExplorer(version)` | registro + índice de la versión | Diálogo previo del explorador de datos: cabecera, tablas con filas, tamaño en el volcado y tamaño estimado en SQLite, vistas, rutinas y triggers, espacio libre y un explorador ya abierto de esa versión |
+| `GetDataExplorer(explorer)` | sesiones en memoria + `SqlSandbox` | Estado y progreso de la conversión y, ya lista, las tablas (filas, tamaño, columnas con tipo original y traducido, claves, índices, `CREATE` original y avisos) y los objetos no convertidos con su SQL |
+| `BrowseExplorerTable(explorer, table, sort, filters, offset, limit)` | `SqlSandbox` | Una página de la hoja (≤ 2 000 filas) con su `rowid` y el total que cumple los filtros |
+| `GetExplorerCell(explorer, table, rowid, column)` | `SqlSandbox` | Una celda entera para el inspector (≤ 16 MB; los BLOB en base64 con su tipo de imagen) |
+| `RunExplorerQuery(explorer, queryId, sql, maxRows?)` · `ExportExplorerResult(explorer, queryId, sql, format)` | `SqlSandbox` | La pestaña SQL: una sentencia de solo lectura (`ok`, `readOnly`, `error`, `timeout` o `stopped`) y su exportación completa a CSV o JSON |
+
+El filtro de grupo (`groupId`) de `ListPlans`, `ListServers`, `ListVersions` y `ListActivity` acepta el id de un grupo o el valor `"ungrouped"` (servidores sin grupo). `RunServerGroupNow` devuelve un informe `{ queued, alreadyRunning, offline }` para el aviso de la UI.
+| `GetPlanStats(range)` | `rm_plan_stats` | Gráficas de tamaño, duración y éxito |
+| `PreviewRetention(policy, plan?)` | cálculo puro | Previsualización en el asistente |
+| `PreviewSchedule(schedule)` | cálculo puro | Próximas 5 ejecuciones |
+| `GetTrayStatus` | `rm_resources` + `rm_alerts` + restauraciones activas + pausa + volumen | Panel rápido y icono de la barra de menús (§14.15): tareas por estado, copias y restauraciones en curso, recuento y 3 alertas abiertas más recientes, 3 próximas copias, pausa y espacio libre. Solo lee (regla de arquitectura `background_query_handlers_never_write`) |
+| `GetVerificationStatus` | ajustes + servicio de verificación | Ajustes → Verificación: programación, última y próxima pasada y progreso de la que esté en curso |
+| `GetSpaceOverview(subject?)` | `rm_space` | Espacio de cada servidor y destino: rutas medidas, total, libre, nivel, si la próxima copia cabe, fecha de la medida, o "no disponible" con el motivo |
+| `ListAlerts(filter, page)` | `rm_alerts` | Centro de notificaciones: abiertas y resueltas, por tipo, gravedad, servidor, destino y tarea; con su recuento de repeticiones |
+| `GetAlertSummary` | `rm_alerts` | Insignia de la campana: no leídas y abiertas por gravedad |
+| `PreviewRebuildCatalog` | escaneo del repositorio + `versions` | Vista previa de `RebuildCatalog` (§10.8): qué se añadiría, qué se marcaría como desaparecido o recuperado, qué no tiene tarea y qué no se puede leer |
+| `ExportConfig(selection, secrets)` | agregados + llavero | El XML de la configuración (§9.5) y un nombre de fichero; la app abre el diálogo de guardado. Es una consulta: no cambia nada |
+| `PreviewImport(xml, password?)` | XML + agregados | Plan de importación (§9.5): nuevos, existentes e inválidos |
+| `BrowseSource(server, access, path)` | en vivo (conector) | Explorador de BD, tablas y carpetas en el asistente |
+| `PreviewFileSelection(server, access, root, globs)` | en vivo (conector) | Ficheros y bytes que seleccionan los *globs* frente al total |
+| `GetPlan` | agregado `BackupPlan` | Definición guardada de una tarea (formulario de edición) |
+| `ListRunOutcomes(from, servers?, plans?)` | `runs` + avisos de `versions` | Resultado de cada ejecución terminada (heatmap del registro) |
+| `ListGitRepositories(server?)` | `git_repositories` + `git_capabilities` | Sección Repositorios del panel del servidor, ⌘K y lugares del explorador de ficheros |
+| `GetGitStatus(repo)` · `GetGitGraph(repo, skip?, limit?)` · `GetGitCommit(repo, commit)` | en vivo (git en el servidor o espejo de `.git`) | Vista Git: cabecera, grafo (páginas de 200, 1 000 como mucho) y detalle de un commit |
+| `PreviewGitOperation(repo, operation)` | en vivo | Impacto, si es destructiva, palabra de confirmación y copia previa que se haría |
+| `GetContainerMap` | `rm_container_map` | **Pestaña Contenedores**: servidores (con su modo de monitorización), proyectos compose y contenedores con su último estado conocido |
+| `PreviewGroupMembership(selectors, group?)` | `rm_container_map` + `GroupMembershipResolver` | Editor de reglas: qué contenedores entrarían en el grupo y cuáles se quitarían a otro |
+| `GetContainerDetail(server, container)` | `rm_container_map` + en vivo (conector) | Panel lateral: puertos, montajes, redes, etiquetas e historial de estado. Solo consulta el conector si la monitorización no está en `Off` |
+| `ListDestinations` | `rm_destinations` | Pantalla Destinos y cuarta columna del esquema: tipo, estado, espacio, cifrado, versiones y copias pendientes. `GetSchematic` los incluye |
+| `GetDestinationDetail(destination)` | `rm_destinations` + `version_copies` | Panel lateral del destino: espacio por tarea, copias pendientes y cifrado |
+| `DetectVolumes` | en vivo (`VolumeWatcher`) | Asistente: volúmenes montados con su tipo detectado, sistema de ficheros y espacio |
+| `BrowseDestination(destination, path)` | en vivo (destino) | Asistente: elegir la carpeta raíz en un volumen, servidor o bucket |
+
+### 9.4 Proyecciones
+
+```mermaid
+flowchart LR
+    H[Command handler] -->|tx| WM[(Tablas de escritura)]
+    H -->|misma tx| OB[(outbox)]
+    OB --> RELAY[OutboxRelay] --> BUS{{EventBus<br/>tokio::broadcast}}
+    BUS --> P1[SchematicProjector] --> RM1[(rm_schematic_*)]
+    BUS --> P2[CatalogProjector] --> RM2[(rm_versions)]
+    BUS --> P3[ActivityProjector] --> RM3[(rm_activity)]
+    BUS --> P4[ContainerMapProjector] --> RM4[(rm_container_map)]
+    BUS --> P5[DestinationsProjector] --> RM5[(rm_destinations)]
+    BUS --> UIB[UiBridge] --> TAURI[[emit a la UI]]
+```
+
+- Los proyectores son idempotentes (`projection_offsets`) y se pueden reconstruir.
+- Tras cada proyección, el `UiBridge` emite `readmodel://invalidated { keys }` y la UI invalida esas *query keys*. La UI no calcula estado de dominio.
+
+---
+
+### 9.5 Exportar e importar la configuración (XML)
+
+Sirve para hacer copia de la configuración, migrar Arka a otro equipo o compartir la definición de unos servidores. **Nunca contiene copias de datos**: solo la configuración.
+
+**API**: la consulta `ExportConfig(selection, secrets)` → el XML (la app lo guarda con el diálogo del sistema y lo anota en la actividad, `config.exported`); la consulta `PreviewImport(xml, password?)` → plan de importación (con una contraseña incorrecta, `wrong_password`); el comando `ImportConfig(xml, password?, decisions, defaultAction)` → resultado. Todo en el contexto `application::ops` (puertos `ConfigCodec`, `ConfigCipher`), con el XML en `infrastructure::config_xml` (`quick-xml` para leer y un escritor propio).
+
+- **Selección**: todo, o una selección de grupos, servidores y tareas. Al marcar una tarea se incluye su servidor, y al marcar un servidor, su grupo. Opcionalmente, los ajustes de la app.
+- **Secretos** (contraseñas, frases de paso de claves):
+  - `Exclude` (por defecto): el XML no lleva ningún secreto y, al importar, esos accesos quedan marcados como "falta la contraseña".
+  - `EncryptWith(password)` (8 caracteres como mínimo): se genera una identidad `age` X25519 aleatoria, se cifra **una vez** con la contraseña ([`age`](https://age-encryption.org) en modo contraseña, scrypt: la parte lenta, ~1 s) y va en `<encryption scheme="age-scrypt-x25519" key="…"/>`; cada secreto va cifrado con `age` para esa identidad y en base64. Una contraseña incorrecta falla al abrir la identidad (`wrong_password`), antes de tocar nada. Con la CLI `age` y la contraseña se descifra igual.
+  - Secretos: `password`, `passphrase`, `tunnel-password`, `tunnel-passphrase` (dentro de `<tunnel>`) y la URL del webhook (`url`). Uno que no viaja aparece como `<secret ref="…"/>` vacío.
+  - Los ficheros de clave privada **nunca** se incluyen: solo su ruta.
+- **Imágenes** de la apariencia: incrustadas en base64 (son PNG de 256 × 256, unos 20–60 KB) dentro de `<images>`, referenciadas por su SHA-256.
+
+**Formato** (versionado, con su esquema publicado en [`docs/schema/arka-config-1.xsd`](schema/arka-config-1.xsd) y un fichero de la versión 1 guardado como *fixture* en `app/tests/fixtures/arka-config-1.xml`, que toda versión futura debe seguir importando):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<arka-config xmlns="https://github.com/josAlba/Arka/config/1" version="1"
+             exported-at="2026-11-26T21:00:00Z" app-version="0.1.0">
+  <encryption scheme="age-scrypt-x25519" key="YWdlLWVuY3J5cHRpb24…"/>
+  <groups>
+    <group id="01936f…" name="Producción" position="0">
+      <appearance color="identity-4" icon="lib:building"/>
+    </group>
+  </groups>
+  <servers>
+    <server id="01936f…" name="web-01" host="10.0.0.12" group="01936f…">
+      <appearance color="hue:212" icon="img:9f2c…e41a"/>
+      <tags><tag>tienda</tag></tags>
+      <access kind="mysql" port="3306" user="backup" tls="preferred">
+        <secret ref="password" encrypted="age">YWdlLWVuY3J5cHRpb24…</secret>
+        <tunnel host="bastion.example.com" port="22" user="jump" auth="password" host-key="SHA256:Kx9…">
+          <secret ref="tunnel-password" encrypted="age">YWdlLWVu…</secret>
+        </tunnel>
+      </access>
+      <access kind="sftp" port="22" user="deploy" auth="privateKey" key-path="~/.ssh/id_ed25519"
+              host-key="SHA256:Kx9…">
+        <secret ref="passphrase"/>                     <!-- no exportada -->
+      </access>
+      <access kind="docker" transport="sftp" socket="/var/run/docker.sock" monitoring="on_demand"/>
+    </server>
+  </servers>
+  <tasks>
+    <task id="01936f…" server="01936f…" name="shop (MySQL)" enabled="true" misfire="runOnce"
+          folder="web-01/db-shop">
+      <source kind="database" access="mysql" database="shop">
+        <tables mode="all"/><exclude-data><table>logs</table></exclude-data>
+      </source>
+      <schedule kind="cron" expression="15 3 * * *"/>
+      <retention keep-last="7" min-keep="1"><gfs daily="7" weekly="4" monthly="6" yearly="1"/></retention>
+      <options compression="deflate" level="6" retries="3" connect-timeout-s="10" run-timeout-s="7200"/>
+    </task>
+  </tasks>
+  <settings max-concurrent-runs="4" max-runs-per-server="1" default-min-keep="1" run-log-retention-days="90">
+    <server-limit server="01936f…" limit="2"/>
+    <notifications run-failed="true" restore-failed="true" low-space="true" host-key-changed="true"
+                   verification-failed="true" run-succeeded="false">
+      <webhook><secret ref="url" encrypted="age">YWdlLWVu…</secret></webhook>
+    </notifications>
+    <verification enabled="true" every-days="7" window-start-hour="1" window-end-hour="6"/>
+  </settings>
+  <images><image sha256="9f2c…e41a" mime="image/png">iVBORw0KGgo…</image></images>
+</arka-config>
+```
+
+**Importación**:
+
+1. Se **analiza el XML de forma segura**: sin DTD ni entidades externas (protección contra XXE), con un tamaño máximo de 20 MB y la versión comprobada. Una versión mayor que la soportada se rechaza con un mensaje claro.
+2. Cada elemento se valida con los **constructores del dominio** (los mismos que al crear desde la UI), así que un XML editado a mano nunca crea datos inválidos.
+3. `PreviewImport` devuelve un **plan**: qué es nuevo, qué ya existe (por nombre o por id) y qué es inválido (con el motivo).
+4. El usuario decide por cada conflicto: **Saltar**, **Reemplazar** o **Importar como copia** (renombrando "web-01 (2)"). Hay atajos para aplicar la misma decisión a todos.
+5. `ImportConfig` lo aplica **en una sola transacción**: o entra todo o no entra nada. La parte lenta (abrir la identidad con scrypt y normalizar las imágenes) va antes; después, en la transacción, los grupos, servidores, tareas y ajustes, y los secretos al llavero al final (si uno no se puede escribir, se deshace la transacción y se borran los ya escritos). Los ids nuevos se regeneran y las referencias internas (grupo, servidor, imagen) se reasignan. Las tareas nuevas o importadas como copia entran **en pausa**, para que no empiecen a copiar antes de revisar los accesos y las contraseñas; conservan su carpeta del repositorio (`folder`) si está libre, para que un Arka recuperado encuentre sus versiones. **Reemplazar** mantiene el id y el estado del elemento existente (un servidor actualiza sus datos y sus accesos, sin quitar los que no vienen; una tarea, su nombre, recurso, programación, retención y opciones). Las tareas de un servidor nuevo o copiado son siempre nuevas; las de un servidor que se salta van al existente si este puede ejecutarlas, y si no, se saltan. Los elementos inválidos siempre se saltan. Los ajustes siempre "existen": se reemplazan o se saltan.
+   - **Qué ajustes viajan**: concurrencia (global, por servidor y los límites de cada servidor, reasignados), `min_keep` por defecto, días de los logs, notificaciones y webhook (como secreto) y la verificación. Las rutas del equipo (repositorio y staging) no viajan.
+   - Los accesos sin su contraseña se listan en el resultado (`missingSecrets`).
+6. Las huellas SSH importadas se conservan, pero el primer acceso real las vuelve a comprobar (TOFU).
+7. Todo queda en el registro de actividad (categoría `config`): los eventos de cada elemento creado o cambiado y un resumen (`config.imported`).
+
+**Seguridad del análisis** (`XmlConfigCodec`): el tamaño se comprueba antes de leer; un `<!DOCTYPE>` se rechaza (y con él las entidades externas y las definidas: XXE y *billion laughs*); solo se aceptan las cinco entidades predefinidas y las referencias de carácter; anidamiento máximo de 32; raíz `arka-config` con el espacio de nombres de la versión 1; `version` mayor que la soportada → `config_unsupported_version`. Errores: `config_too_large`, `config_malformed`, `config_unsupported_version`, `password_required`, `wrong_password`.
+
+**En la UI**: Ajustes → *Configuración* → "Exportar…" (árbol de selección, opción de secretos y diálogo de guardado del sistema) e "Importar…" (selector de archivo → vista previa con la lista de nuevos, conflictos e inválidos → decisiones → resultado). También están en ⌘K y en el menú de un grupo o servidor ("Exportar este grupo…").
+
+## 10. Motor de ejecución y planificación
+
+### 10.1 Componentes
+
+```mermaid
+flowchart LR
+    SCH[Scheduler<br/>tick 1 s · Clock] -- "fire(plan_id)" --> CB[CommandBus · RunPlanNow]
+    CB --> Q[RunQueue]
+    Q --> EX[RunExecutor · JoinSet]
+    EX -- "Semaphore global (4)" --> W1[Run #1]
+    EX -- "Semaphore por servidor (1)" --> W2[Run #2]
+    EX --> W3[Run #n]
+    W1 & W2 & W3 --> PIPE[Pipeline]
+    PIPE --> BLK[[spawn_blocking<br/>zip · sha256 · age]]
+    EX -. "≥1 activa" .-> PWR[PowerAssertion<br/>impide el reposo]
+```
+
+- **Scheduler**: carga las tareas habilitadas y calcula `next_fire`. Para los **misfires** (la app estaba cerrada o el Mac dormido), se configura por tarea `RunOnce` (por defecto) o `Skip`.
+- **Concurrencia**: un semáforo global configurable (4 por defecto) y otro por servidor (1 por defecto, para no saturar el servidor). Si una tarea ya está en curso, la nueva ejecución queda como `Skipped`.
+- **Aislamiento**: un *panic* se traduce en `Failed`, se limpia y el resto continúa.
+- **Anti-reposo**: mientras haya ejecuciones activas se mantiene una *power assertion* (crate `keepawake`): IOKit en macOS y `SetThreadExecutionState` en Windows. Como en Windows el estado pertenece al hilo que lo fija, la asersión vive en un hilo propio que la crea y la suelta.
+- **Segundo plano**: la app vive en la barra de menús (macOS) o en el área de notificación (Windows). Cerrar la ventana no detiene el scheduler y se registra como *login item* (`tauri-plugin-autostart`: LaunchAgent en macOS, clave `Run` de `HKCU` en Windows; ambos arrancan con `--hidden`). El icono, el panel rápido y el menú se describen en §14.15.
+- **Recuperación tras un cierre**: al arrancar, las ejecuciones `Queued` se reanudan y el resto se cierra como `Interrupted`, salvo la que murió en `Cataloging` con el zip ya confirmado: si su `manifest.json` la nombra, todas las entradas pasan el CRC y el SHA-256 coincide con su `.sha256`, la versión se **adopta** (se registra y la ejecución termina `Succeeded`); si no es coherente, se borra y se anota en la actividad. Los zips de otras ejecuciones no se tocan.
+
+### 10.2 Pipeline por fases
+
+| Fase | BD | Ficheros | Progreso | Hilo |
+|---|---|---|---|---|
+| `Preparing` | Resuelve secretos, conecta, comprueba que el destino principal está disponible y el espacio libre en staging y en él, y estima el tamaño (`information_schema`) | Conecta y lista el árbol remoto con los filtros (total de ficheros y bytes) | indeterminado | async |
+| `Extracting` | Volcado consistente → `staging/<run>/<db>.sql` | **Streaming** de cada fichero → entrada del zip | filas/tablas o bytes/ficheros | async |
+| `Compressing` | `.sql` → `staging/<run>/<versión>.zip` + `manifest.json` | (ocurre a la vez que `Extracting`) Se cierra el zip y se escribe el manifiesto | bytes | **blocking** |
+| `Verifying` | Reabre el zip en staging, comprueba los CRC de todas las entradas y calcula el SHA-256 | igual | bytes | **blocking** |
+| `Storing` | Entrega el zip a cada destino disponible de la tarea, primero el principal y después las copias: cifra con `age` en *streaming* si el destino lo pide, lo escribe de forma atómica (ADR-011 §4), lo comprueba y escribe su `.sha256`. Un destino ausente deja la copia `Pending` | igual | bytes y destinos | async (cifrado en **blocking**) |
+| `Cataloging` | Registra `BackupVersion` con el estado de cada copia (`Available` o `Pending`) | igual | — | async |
+| `Retention` | `RetentionEvaluator` en cada destino conectado (§7.4) → borra ficheros y marca esas copias `Deleted` en el registro | igual | n/total | async |
+| `Cleanup` | Borra `staging/<run>` y los `.partial` o subidas a medias de esta ejecución en los destinos. Se ejecuta **siempre** | igual | — | async |
+
+En la UI, `Extracting` + `Compressing` se muestran como "Descargando" o "Volcando" y "Comprimiendo", y `Storing` como "Guardando en 3 destinos".
+
+### 10.3 Cancelación y errores
+
+- La cancelación se comprueba en puntos seguros (entre tablas, cada N MB y entre ficheros) y sigue el camino `Cancelling → Cleanup → Cancelled`, sin dejar `.partial` ni staging.
+- Clasificación de `RunError`:
+  - `Transient`: red, timeout o *lock* de BD. Se reintenta con backoff `base·2ⁿ` y *jitter*.
+  - `Permanent`: credenciales, permisos, recurso inexistente o disco lleno. No se reintenta.
+- Los mensajes son accionables y en español: "Sin espacio en *Backup SSD*: faltan ~3,1 GB → Revisar retención".
+- **Un fallo en una copia** (no en el principal) no hace fallar la ejecución: la copia queda `Pending` si el error es transitorio o `Failed` si es permanente, la ejecución termina `Succeeded` con aviso y el sincronizador se encarga del resto (§10.6).
+- **Fichero que cambia, desaparece o no se puede leer** (sin permiso, o bloqueado por otro proceso en Windows) **y carpeta que el listado no puede leer** (ficheros): se registra un *warning*, se continúa y la versión se marca "con avisos" (ámbar en el registro). Solo un error que no sea de una ruta concreta (red, protocolo, disco lleno) hace fallar el intento.
+
+### 10.4 Progreso en tiempo real
+
+- Cada ejecución publica en un `tokio::sync::watch`. El `UiBridge` muestrea todas las ejecuciones activas cada **100 ms** y emite un único `run://progress` con un array.
+- Cada muestra contiene: `{ run_id, plan_id, server_id, phase, destination_id?, bytes_done, bytes_total?, items_done, items_total?, throughput_bps, eta_s?, current_item? }`.
+- El frontend interpola entre muestras (*springs*) para que las líneas y los anillos avancen de forma continua a 60 fps.
+
+### 10.5 Monitor de contenedores
+
+El `ContainerMonitor` (infraestructura) es un componente aparte del motor de copias: tiene **su propia conexión SSH por servidor** y no comparte semáforos con las ejecuciones. Cerrar o desactivar la monitorización nunca afecta a una copia en curso.
+
+**¿Cuándo hay conexión?** Lo decide el modo de cada servidor junto con quién está mirando:
+
+| Modo | Nadie mirando | Alguien mirando (pestaña Contenedores visible o panel del servidor abierto) |
+|---|---|---|
+| `Off` | Sin conexión | **Sin conexión**: se ve el último inventario, marcado como "Monitorización desactivada", con un botón para activarla |
+| `OnDemand` (por defecto) | Sin conexión (se cierra tras **30 s** sin nadie mirando) | Conectado, muestras cada **2 s** |
+| `Always` | Conectado, comprobación cada **60 s** (solo inventario y estado, sin `stats`) | Conectado, muestras cada **2 s** |
+
+- **Pausa global** (Ajustes o menú de la barra superior): cierra todas las conexiones de Docker y se comporta como `Off` en todos los servidores, sin cambiar su configuración. Se ve como un aviso en la pestaña.
+- La UI comunica qué está mirando con `set_container_watch(server_ids)` (§15). No es un comando de dominio: solo cambia la cadencia del monitor. Al ocultar la ventana o salir de la pestaña, la lista se vacía.
+- El monitor también respeta la salud del servidor: si está `Offline`, no reintenta más de una vez por minuto.
+- **Ciclo de una muestra**:
+  1. `GET /containers/json?all=true` → inventario. Si ha cambiado algo, se despacha `ObserveContainers` y el agregado decide qué eventos emitir (§6.8).
+  2. Solo si alguien está mirando: `GET /containers/{id}/stats?stream=false&one-shot=true` de cada contenedor en marcha, como mucho 8 en paralelo.
+  3. Se calculan las tasas con la muestra anterior (CPU % = Δ`cpu_usage.total_usage` / Δ`system_cpu_usage` × `online_cpus` × 100; memoria = `usage − inactive_file`; red y E/S en bytes/s) y se guardan en una ventana circular de 10 minutos por contenedor.
+  4. Se emite `containers://metrics` (≤ 1 cada 2 s por servidor).
+- **Errores**: un fallo de conexión o de la API con la monitorización activa marca el inventario como `Unreachable` (con el motivo: credenciales, socket sin permisos, Docker parado o reenvío de sockets prohibido). Se reintenta con backoff (2 s → 60 s).
+- **Implementación** (`infrastructure::containers::ContainerMonitor`): un supervisor y una tarea por servidor con Docker; un canal `watch` de "generación" despierta a las tareas cuando cambian el modo, la pausa o la lista de mirados. Una **sesión** (`ContainerSession`) por servidor mantiene la conexión SSH y una caché de `inspect`; el panel lateral la reutiliza (`ContainerInspector`) y, si no hay sesión, solo abre una cuando el modo no es `Off` ni hay pausa. El `stats` de cada contenedor va en paralelo (máx. 8 canales) y la ventana de 10 min vive en memoria (`MetricsWindow`); `get_container_metrics(server)` la devuelve al abrir la pestaña. OpenSSH contesta igual ("connect failed") al reenvío prohibido, al socket inexistente y al socket sin permisos: tras el fallo, una sonda (`test -S/-r/-w` del socket) distingue el motivo. Sin reenvío permitido, se usa la CLI por `exec`.
+
+
+### 10.6 Sincronizador de copias
+
+Entrega las copias `Pending` a sus destinos fuera de las ejecuciones (ADR-011):
+
+- **Cuándo**: al montarse un volumen conocido (`VolumeWatcher`), cuando un destino remoto vuelve a responder, con reintentos con *backoff* (1 min → 1 h) y con el botón "Entregar ahora".
+- **De dónde**: lee la versión de la copia del **principal** (si el principal es remoto, la descarga en *streaming*), la cifra si el destino lo pide y la escribe con la misma escritura atómica que `Storing`. Nunca usa el staging de una ejecución.
+- **Concurrencia**: semáforo propio (2 entregas a la vez y 1 por destino), independiente del de las ejecuciones. Mantiene la *power assertion* mientras entrega.
+- **Después** de entregar, aplica la retención pendiente de ese destino (§7.4).
+- **Progreso**: `destination://progress` (§15), dibujado como partículas en la línea Mac → destino.
+- **Errores**: los transitorios (red, volumen desmontado) dejan la copia pendiente; los permanentes (credenciales, FAT32 con versiones de más de 4 GB, cuota llena) la dejan con error, con la línea en rojo y un mensaje accionable. Nada de esto cambia el resultado de la ejecución que creó la versión.
+
+---
+
+### 10.7 Pipeline de restauración
+
+Lo ejecuta el mismo `RunExecutor` (mismo conjunto de tareas, que el apagado cancela y espera, y los mismos semáforos: un elemento solo toca un servidor mientras tiene su **plaza** —puerto `ServerSlots`—, así que nunca coincide con una copia del mismo servidor; los elementos de una carpeta de este equipo no la necesitan), con cancelación, progreso (`restore://progress`) y log propio (`runs/<restore_id>.log`).
+
+Orden real: `Preparing` de cada elemento (por servidor, en paralelo y con su plaza) → `SafetyBackup` del trabajo **sin plaza** (las copias la necesitan) → por servidor, en paralelo y con su plaza, elemento tras elemento (la BD primero): `Fetching` → `Verifying` → `Restoring` → `Validating` → `Cleanup`.
+
+| Fase | BD | Ficheros |
+|---|---|---|
+| `Preparing` | Comprueba que la versión sigue `Available` y está en su destino, la conectividad, y que `CreateNew` no pisa una BD existente (o que la de `ReplaceExisting` existe). Los permisos `CREATE`/`DROP` los comprueba la primera sentencia de `Restoring`, antes de escribir datos | Comprueba la conectividad y que se puede escribir en la carpeta de destino (la crea si no existe). Los conflictos se cuentan antes, en `PreviewRestore` |
+| `SafetyBackup` | Si está activada: `RunPlanNow` de las tareas de los recursos reemplazados (o la copia que ya esté en curso), espera, y protege las versiones. Si una falla, todos los elementos fallan sin tocar nada | Igual |
+| `Fetching` | Destinos que son un volumen de este equipo (`DestinationStore::local_file`): se lee la versión en su sitio. Los demás (§6.11): `DestinationStore::open` en *streaming* a `staging/<id del elemento>` (y en la fase 3, descifrado de `.zip.age`) | Igual |
+| `Verifying` | SHA-256 contra el registro y CRC de las entradas **antes** de tocar el destino; al abrir el zip se rechaza cualquier entrada con ruta absoluta, `..`, unidad, barra invertida o un enlace que salga de la raíz (*zip slip*) | Igual |
+| `Restoring` | `CreateNew`: `CREATE DATABASE` y ejecución del `.sql` en *streaming* (con `DELIMITER`, comentarios ejecutables `/*! */`, `FOREIGN_KEY_CHECKS=0` y `UNIQUE_CHECKS=0`, en una conexión). `ReplaceExisting`: el volcado ya trae `DROP … IF EXISTS` por objeto, así que se aplica sobre la BD existente (los objetos que no están en el volcado se quedan). `Only(tablas)`: solo las secciones de esas tablas y vistas, según los marcadores del volcado, y los triggers de esas tablas; las rutinas y los eventos no (no son tablas); los `SET` de sesión se ejecutan siempre. Las sentencias `USE`, `CREATE DATABASE` y `DROP DATABASE` se ignoran | Escritura atómica por fichero (temporal → *rename*; por SFTP `posix-rename@openssh.com` o, si falta, borrar + *rename*), conservando las fechas y los permisos, y aplicando la política de conflictos. Al servidor por SFTP o a una carpeta local. Los enlaces simbólicos no se restauran (aviso); un fichero sin permiso de escritura es un aviso, no un fallo |
+| `Validating` | Cuenta las filas de cada tabla restaurada (`SELECT COUNT(*)`) y las compara con `table_list` del `manifest.json` (los volcados lo escriben desde la oleada R); en versiones anteriores, el total de filas. Diferencias = avisos | Compara los ficheros escritos y saltados con los de la versión (y con `files` del manifiesto) y los bytes escritos con los de las entradas |
+| `Cleanup` | Siempre. Si una `CreateNew` falla o se cancela, borra la BD que creó Arka: solo si `Preparing` vio que no existía y `Restoring` empezó (nunca una que ya existía) | Siempre: borra la copia del staging; los temporales los borra la propia escritura al fallar o cancelarse |
+
+- Un **error a mitad de `ReplaceExisting`** deja la BD a medias. Por eso la copia previa está activada por defecto, y el resultado muestra el botón **"Deshacer: restaurar la copia previa"** (`GetRestoreDetail.safetyBackup.versionIds`).
+- **Rutinas, triggers y eventos** se restauran con la BD. Los `DEFINER` cuya cuenta no exista en el destino (`mysql.user`; si no se puede leer, solo vale la cuenta actual) se quitan con aviso.
+- **Cancelación**: se comprueba entre fases, sentencias y ficheros (una sentencia en curso se mata con `KILL`). El elemento en curso cierra su fase como cancelada, ejecuta `Cleanup` y termina `Cancelled`; los preparados también limpian; los pendientes quedan `Skipped`. Un trabajo cuyos elementos ya habían terminado conserva su resultado.
+- **Fallos internos y reinicios**: si el pipeline falla o entra en pánico, el ejecutor da por fallidos los elementos pendientes. Al arrancar, los trabajos `Queued` se vuelven a enviar y los `Running` se cierran como fallidos (`Interrupted`).
+- **Persistencia**: `restores` (con los elementos en `items_json`) en la migración `0005`, y el historial en `rm_restores` / `rm_restore_servers`, proyectados de los eventos `Restore*`.
+
+### 10.8 Notificaciones, verificación periódica y reconstrucción del registro (2A-ops)
+
+**Notificaciones** (RF-21, `application::ops::notifications`):
+
+- `NotificationCenter` recibe los eventos de dominio (el puente del `EventBus`) y la señal de poco espacio del monitor del repositorio, y decide con las preferencias del usuario (`Settings.notifications`, un interruptor por tipo). Tipos y valores por defecto: **copia fallida** (`RunFailed`) ✓, **restauración fallida o incompleta** ✓, **poco espacio** en el repositorio ✓, **huella SSH o certificado TLS cambiados** (`RunFailed` con `HostKeyMismatch`) ✓, **versión corrupta o desaparecida** (`VersionCorruptDetected` / `VersionMissingDetected`) ✓ y **copia correcta** ✗. Textos en español, con el nombre de la tarea y el servidor.
+- *Throttling* (`NotificationThrottle`, puro): la primera de cada tipo sale al momento y abre una ventana de 2 min; las del mismo tipo que llegan dentro se agrupan y salen al cerrarse como **una** ("4 copias más han fallado · Tareas: shop, crm y 2 más"), y mientras dure la tormenta sale como mucho una por ventana.
+- Cada notificación se muestra con `tauri-plugin-notification` y llega también a la UI como `app://notification` (que la enseña como aviso con "Ver"). Un **clic** en la del sistema abre la ventana y emite `app://navigate { target }` (`run`, `restore`, `version`, `server` o `settings`): la UI abre el detalle.
+- **Webhook** opcional: `POST` JSON a una URL `http(s)` (`{ app, version, host, event, level, title, body, text, count, occurredAt, target }`; `text` sirve para Slack y compatibles), con las mismas notificaciones y el mismo *throttling*, 10 s de *timeout* y sin redirecciones. La URL va **entera al llavero** (suele llevar un token); en los ajustes solo queda su forma visible (`https://hooks.example.com/…`). "Probar" envía `event: "test"`.
+
+**Verificación periódica** (RF-22): `VerificationService` (infraestructura) despacha `VerifyVersion` para cada versión no borrada, la menos recientemente verificada primero y de una en una (baja prioridad: pausa entre versiones y el hash cede el hilo), cuando toca (cada `every_days`, 7 por defecto) dentro de las **horas de poca actividad** de este equipo (01:00–06:00 por defecto; si el fin es menor que el inicio, cruza la medianoche) o cuando el usuario pulsa "Verificar todo ahora" (`StartVerification`). **Nunca a la vez que una copia**: mientras haya ejecuciones activas (el repositorio es el destino de todas) la pasada espera. Una pasada programada que sale de la ventana se interrumpe y sigue en la siguiente; un repositorio desconectado la interrumpe. Al terminar deja un resumen en la actividad (`verification.pass`) y la fecha en `settings.verification_last_pass_at`.
+
+- `VerifyVersion` (`VolumeVerifier`): SHA-256 del fichero contra el del registro → `Available`, `Corrupt` o `Missing` (un volumen desconectado es `unavailable`, no una versión desaparecida). Si la versión está bien y tiene índice al lado, se compara con el de dentro del zip y, si difiere, se **regenera** desde él (temporal → *rename*). `mark_verified` solo emite `VersionVerified` cuando el estado cambia (una pasada semanal de cientos de versiones no llena la actividad).
+- Las versiones corruptas o desaparecidas cuentan en `rm_resources.damaged_versions` (migración `0006`): la línea del esquema pasa a **Aviso** y el Registro muestra el estado.
+
+**`RebuildCatalog`** (RF-25, `PreviewRebuildCatalog` para la vista previa): `VolumeScanner` recorre `<servidor>/<tarea>/<versión>.zip` y describe cada versión con su **índice de al lado** (§12.3: id de la versión, ejecución, tarea, servidor, fechas, tamaños, contenido) o, si no lo hay, con su `manifest.json` y su `.sha256` (sin `.sha256`, calcula el SHA-256). Después compara con el registro:
+
+- **añade** las versiones que no conoce, a la tarea que nombra su índice o su manifiesto o, si no existe, a la tarea cuya carpeta las contiene (tras importar la configuración, las tareas conservan su carpeta); conserva el id de la versión del índice si está libre;
+- **marca como desaparecidas** las del registro cuyo fichero ya no está, y **recupera** las desaparecidas que vuelven con el mismo SHA-256;
+- deja fuera las que no tienen tarea ("importa antes la configuración") y lista las que no se pueden leer;
+- nunca toca las borradas (histórico). El escaneo va **fuera** de la transacción; los cambios, en una sola. Ejecutarlo dos veces no cambia nada la segunda.
+
+**Límite de concurrencia por servidor**: `Settings.server_concurrency` (`serverId → límite`, solo los distintos del valor por defecto) llega a `ExecutorLimits.per_server`; el semáforo de cada servidor usa su límite y cambia en caliente con `UpdateSettings`. **Días de los logs por ejecución**: `Settings.run_log_retention_days` (90 por defecto, 1–3650); la rotación diaria los lee y purga al momento cuando cambian.
+
+### 10.9 Espacio libre en servidores y destinos
+
+Responde a: *¿se va a quedar sin disco algún servidor?* y *¿cabe la próxima copia en este destino?* Amplía el aviso de poco espacio del repositorio de este Mac (§10.8) a todo lo que Arka conoce.
+
+**Cómo se mide** (puerto `SpaceProbe`, uno por familia; nunca con una cadena pasada a un *shell*):
+
+| Dónde | Cómo | Si no se puede |
+|---|---|---|
+| Servidor con SSH y permiso para ejecutar (`can_exec`) | `df -Pk -- <ruta>` con argumentos fijos (`RemoteCommand`, §11.6), para cada ruta que importa: las raíces de sus tareas de ficheros, su *home* y, si la BD está en el mismo host, su carpeta de datos (`SELECT @@datadir` en MySQL/MariaDB, `SHOW data_directory` en PostgreSQL si el usuario tiene permiso) | Servidor Windows o sin `df`: se prueba la extensión SFTP |
+| Servidor con SFTP sin ejecución | extensión `statvfs@openssh.com` de OpenSSH | "El servidor SFTP no informa del espacio" |
+| Servidor con FTP/FTPS | `AVBL <ruta>` si el servidor lo anuncia en `FEAT` | "El servidor FTP no informa del espacio" |
+| Servidor con solo acceso a BD (sin SSH) | — | "Solo hay acceso a la base de datos: añade SSH para vigilar el disco" |
+| *Este Mac* y destinos de volumen (disco, pendrive, NAS montado) | `statvfs` del volumen | volumen desconectado: se conserva la última medida con su fecha |
+| Destino SFTP / FTP | como en los servidores | igual |
+| Destino WebDAV | `PROPFIND` de `quota-available-bytes` y `quota-used-bytes` (RFC 4331) | "El servidor WebDAV no informa de la cuota" |
+| Destino S3-compatible | no hay espacio libre: se compara lo que ocupa Arka (suma de sus copias) con la **cuota** que fije el usuario (opcional) | sin cuota: solo se muestra lo que ocupa |
+| Google Drive, Dropbox, OneDrive | la cuota de la cuenta (`about.storageQuota`, `users/get_space_usage`, `drive.quota`) | — |
+
+**Cuándo**: al probar un acceso o un destino, antes de cada copia (en `Preparing`, que ya comprueba el staging y el principal) y de cada restauración en un servidor, después de cada entrega a un destino, y periódicamente: cada **30 min** los servidores en línea y los destinos remotos, y cada **60 s** los volúmenes (sale gratis). La medida periódica de un servidor **reutiliza** la conexión si hay una abierta y respeta su plaza (`ServerSlots`), así que nunca compite con una copia. Un servidor `Offline` no se mide. Se puede **desactivar** por servidor o destino (`SetSpaceWatch`): entonces no se abre ninguna conexión para esto.
+
+**Niveles** (servicio de dominio puro `SpaceAssessor`, con la política `LowSpacePolicy`):
+
+- `Ok`, **`Low`** (por defecto, menos del **10 %** o de **5 GB** libres) y **`Critical`** (menos del **5 %** o de **1 GB**); `Unknown { reason }` si no se puede medir. Los umbrales son generales (`Settings.space`) y se pueden cambiar por servidor o destino.
+- **La próxima copia no cabe** (solo destinos y este Mac): para cada destino, el tamaño de la próxima versión de cada tarea que guarda en él se estima con su última versión × 1,2 (o con la estimación de `Preparing` si nunca se copió). Si la suma de las que tocan en las próximas 24 h no cabe, el destino pasa a `Low` aunque esté por encima del umbral, con el mensaje "La próxima copia de *shop* (~2,1 GB) no cabe: quedan 1,4 GB".
+- **Histéresis**: para volver a `Ok` hay que superar el umbral en un 2 % más, así una medida que oscila no genera avisos en bucle.
+- Solo los **cambios de nivel** que tocan `Low` o `Critical` son eventos de dominio (`SpaceLevelChanged { subject, path, from, to, free, total, shortfall }`; `to = Unknown` cuando una ruta deja de vigilarse), como en los contenedores (§6.8). Las medidas en sí son el read model `rm_space`, no historial: lo alimenta `SpaceObserved` (una observación completa de un sujeto, que no va a la actividad ni abre alertas), como `ContainerInventoryObserved`. Una observación sin cambios que el usuario vea (mismo nivel y motivo, y el libre movido menos de un 1 % del volumen o de 100 MB) solo se guarda cada **15 min**, para que la fecha siga fresca sin llenar el outbox.
+
+**Detalle de lo implementado (G-alerts)**
+
+- **Dominio** (`domain::ops::space`): `SpaceWatch` (un agregado por sujeto: `Server`, `ThisMac` o `Destination`, con `enabled`, el umbral propio y el último nivel y medida de cada ruta, que la histéresis necesita), `LowSpacePolicy` (`SpaceThreshold { percent, bytes }`, `0` desactiva un lado; el crítico nunca es más laxo que el aviso) y `SpaceAssessor` (puro). **Histéresis**: para salir de un nivel el libre tiene que superar su umbral en un 2 % **del volumen** (o un 2 % del umbral en bytes cuando el protocolo no da el tamaño, como `AVBL`). Una ruta que no se puede medir **conserva** su último nivel y medida, con el motivo (`databaseOnly`, `noFileAccess`, `sftpNotReported`, `ftpNotReported`, `disconnected` o `failed` con su mensaje). Desactivar la vigilancia olvida las rutas (sus alertas se resuelven).
+- **Qué rutas** (`SpaceMeasurer`): las raíces de las tareas de ficheros del servidor (del repositorio de tareas, no del read model), `~` (la carpeta de inicio del acceso) y la carpeta de datos de cada BD del mismo host (sin túnel, o con un túnel cuyo host es el del servidor). **Cómo**: `Local` si el servidor es este equipo; si tiene SFTP, `df -Pk -- <ruta>` cuando la capacidad del acceso dice `can_exec` (la de G-git) y, si `df` no puede responder (sin `df`, Windows, un `internal-sftp` que se traga el comando), la extensión `statvfs@openssh.com`; si tiene FTP, `AVBL`. Solo un problema de la ruta (no existe, sin permiso) es una respuesta de `df`; lo demás pasa a la extensión.
+- **La próxima copia no cabe** (este Mac): las tareas habilitadas con ejecución en las próximas 24 h; su próxima versión se estima con la media de sus versiones guardadas × 1,2 (o el tamaño del origen × 1,2 si nunca se copió). Si la suma no cabe, al menos `Low` y se nombra la mayor.
+- **Cuándo, de verdad**: *Este Mac* en cada pasada del monitor del repositorio (60 s; sustituye al antiguo aviso de poco espacio del repositorio, que ya no existe aparte); cada servidor que no está `Offline`, cada 30 min (`SpaceMonitor`, la primera pasada 90 s tras arrancar) y tras un `TestAccess` correcto de un acceso de ficheros, siempre con `CheckSpaceNow`: comprueba la vigilancia y la salud, **toma la plaza** del servidor (espera hasta 20 s; si una copia o una restauración la tiene, responde `server_busy` y se reintenta en la siguiente pasada) y nunca conecta con la vigilancia desactivada o el servidor `Offline`. Dos observaciones del mismo sujeto a la vez (el monitor y "Comprobar ahora") se reintentan sobre la versión guardada.
+- **Restaurar**: `PreviewRestore` devuelve, por elemento, `freeBytes`, `spacePath` (la carpeta medida: el destino o su padre existente más cercano; en una BD, su carpeta de datos) e `insufficientSpace`; `Preparing` falla con `InsufficientSpace` ("Se escribirán X y quedan Y en /ruta") si no cabe. Un elemento de ficheros con una selección solo lo comprueba el asistente (su tamaño exacto se conoce al abrir la versión). La medida de una restauración **no** toma la plaza (la restauración ya la tiene) y no cuenta como observación.
+- **Actividad**: los cambios de nivel en la categoría `health` (servidores) o `system` (este Mac y destinos), y `SpaceWatchChanged` en `config`.
+- **Destinos (2B)**: el tipo de sujeto `Destination`, `DestinationId`, el puerto `SpaceProbe` (registro `SpaceProbes` por método) y `ObserveSpace` ya existen; falta que cada familia de destinos registre su sonda (volúmenes, SFTP, FTP, WebDAV, S3, OAuth) y que el sincronizador y `Storing` midan después de cada entrega.
+
+**Qué pasa con cada nivel**:
+
+- **Servidor** `Low`/`Critical`: insignia de disco en su nodo y aviso en su panel (§14.3). No cambia sus tareas: una copia **no llena el disco del servidor** (se construye en este Mac). Lo que sí lo llena es **restaurar**: el asistente (§14.9) compara el tamaño a escribir con el libre del destino y avisa ("Se escribirán 6,2 GB y quedan 4,1 GB en /var/www"), y `Preparing` de la restauración falla con `Permanent(InsufficientSpace)` si no cabe.
+- **Destino** `Low`/`Critical`: anillo de espacio en ámbar o rojo y la línea Mac → destino en *Aviso*. Si el destino es el **principal** de una tarea y la copia no cabe, la ejecución falla en `Preparing` (no a mitad) con un mensaje accionable ("Sin espacio en *Backup SSD*: faltan ~3,1 GB → Revisar retención"); si es una **copia**, queda pendiente.
+- En todos los casos: una entrada en la actividad ("web-01: queda un 4 % libre en / (3,1 GB de 80 GB)" y "web-01 vuelve a tener espacio en /"), una alerta en el centro de notificaciones (§10.10) y la notificación del sistema `lowSpace` (la misma preferencia de §10.8, ahora también para servidores y destinos).
+
+### 10.10 Centro de notificaciones
+
+Guarda **lo que necesita atención**, a diferencia del registro de actividad (§8.2), que lo guarda todo. Es la vista de §14.14 y la campana de la barra superior.
+
+- **Alerta** (`Alert`, agregado pequeño del contexto *Ops*): `{ id, kind, severity (Info | Warning | Critical), subject (servidor, destino, tarea, ejecución, restauración, versión o contenedor), title_key, params, first_at, last_at, count, state: Open | Resolved { at, by: Auto | Manual }, read_at? }`.
+- **Qué la abre** (un `AlertPolicy` puro decide a partir de los eventos de dominio):
+
+| Tipo | Se abre con | Se resuelve sola con |
+|---|---|---|
+| Copia fallida | `RunFailed` (tras agotar los reintentos) | la siguiente `RunSucceeded` de esa tarea |
+| Restauración fallida o incompleta | `RestoreFailed` / `RestorePartiallySucceeded` | — (se resuelve a mano) |
+| Servidor caído | `ServerHealthChanged → Offline` que dura más de **5 min** (para no avisar de un corte de segundos) | vuelve a `Online` |
+| Huella SSH o certificado cambiados | `RunFailed` con `HostKeyMismatch` | `TrustHostKey` |
+| Destino desconectado | `DestinationDisconnected` de un destino **remoto** o de un principal que dura más de 5 min (un pendrive desenchufado es normal: solo si tiene copias pendientes de más de **3 días**) | `DestinationConnected` |
+| Destino con error | credenciales rechazadas, FAT32 con más de 4 GB, cuota llena, huella cambiada | la siguiente entrega correcta |
+| Copias pendientes demasiado tiempo | una copia `Pending` de más de 3 días | se entrega |
+| Copia a un destino fallida | `VersionCopyFailed` | se entrega |
+| Poco espacio | `SpaceLevelChanged → Low/Critical` (§10.9) | vuelve a `Ok` |
+| Versión corrupta o desaparecida | `VersionCorruptDetected` / `VersionMissingDetected` | se verifica de nuevo bien o se borra |
+| Cuota de retención superada | `RetentionQuotaExceeded` | la retención la cumple |
+| Contenedor con problemas (con monitorización `Always`) | detenido con error, *unhealthy*, bucle de reinicios, Docker inaccesible | vuelve a estar en marcha y sano |
+| Verificación con problemas | una pasada con versiones dañadas | ver "versión corrupta" |
+| Copia programada perdida | un *misfire* con `Skip` | — |
+
+- **Agrupación**: mientras una alerta del mismo tipo y del mismo sujeto esté abierta, una repetición solo suma `count` y actualiza `last_at` ("Copia fallida · shop · 4 veces desde ayer 03:15"), y vuelve a marcarla como no leída.
+- **Persistencia**: tabla `alerts` y read model `rm_alerts`; las resueltas se conservan **90 días** y nunca se borran las abiertas. El estado se reconstruye desde el outbox, así que una reinstalación con el registro recuperado (§16.2) no pierde lo pendiente.
+- **Relación con las notificaciones del sistema** (§10.8): el centro registra **siempre**, aunque la notificación del sistema o el webhook de ese tipo estén desactivados; esas preferencias solo deciden qué se avisa además fuera de la app. Una alerta que se abre o se repite es la que dispara la notificación (con el mismo *throttling*).
+- **Eventos**: `AlertRaised`, `AlertRepeated`, `AlertResolved`, `AlertsRead` y `AlertsCleared` ("Limpiar resueltas" y la purga de 90 días). No van a la actividad (ya están allí los hechos que las causan).
+
+**Detalle de lo implementado (G-alerts)**
+
+- **Dominio** (`domain::ops::alerts`): `Alert` (`raise`, `repeat` —suma una vez, actualiza los valores y la gravedad, y vuelve a no leída—, `resolve(Auto | Manual)` y `mark_read`) y `AlertPolicy`, **pura y con estado** (desde cuándo está caído un servidor, si la ejecución en curso de una tarea superó la cuota, los problemas de cada contenedor por nombre, las copias pendientes por destino), que traduce cada evento en señales `Open`, `Resolve` o `ResolveServer`. **Sujeto** (`AlertSubject`): servidor, tarea (`Plan`), restauración, versión, contenedor (servidor + nombre), ruta medida (`Space`: sujeto + ruta) o destino; la agrupación es por tipo y sujeto (un índice único sobre las abiertas en `alerts`). Los parámetros guardan los nombres tal como eran (`planName`, `serverName`, `message`, `path`, `free`, `total`, `needed`, `shortfallPlan`…) y los ids de sus acciones (`runId`, `restoreId`, `versionId`, `serverId`, `planId`); el título es la clave i18n `alerts.kind.<tipo>`.
+- **Reglas que la tabla no dice**: una copia fallida y la cuota son de la **tarea** (se resuelven con la siguiente `RunSucceeded`; la cuota, solo si en esa ejecución no volvió a superarse); la huella cambiada se resuelve con `ServerUpdated` (`TrustHostKey` lo emite) o con una copia correcta de ese servidor; borrar una tarea resuelve sus alertas y quitar un servidor, todas las suyas; una versión dañada se resuelve con `VersionVerified` o `VersionDeleted`; el disco, cuando su ruta vuelve a `Ok` o deja de vigilarse; los contenedores solo con `Always` (pasar a otro modo resuelve los de ese servidor), con una alerta por contenedor que se actualiza cuando cambia el problema (detenido con error, OOM, `dead`, *unhealthy* o bucle de reinicios, que deja de contar 10 min después de detectarse) y una por servidor para "Docker no responde". Al arrancar, los servidores `Offline` cuentan desde ese momento (sin repetir la alerta si ya estaba abierta). Los tipos de destino (`destinationDisconnected`, `destinationError`, `copyFailed`) y `missedSchedule` existen pero aún no hay eventos que los abran; `copiesPending` tiene su regla de 3 días lista (`AlertPolicy::copy_pending` / `copy_settled`) a la espera de 2B.
+- **Aplicación**: `AlertEngine` (escucha el `EventBus` después de la proyección y el paso del tiempo cada 10 s; despacha `ApplyAlertSignals`, que repite o abre y resuelve en una transacción) y el `NotificationCenter`, que ya no clasifica los hechos: notifica `AlertRaised` / `AlertRepeated` (con el *throttling* de §10.8 y la notificación apuntando a la alerta, `target = alert`) y, aparte, las copias correctas si el usuario las quiere. Los tipos sin preferencia propia (servidor caído, contenedores, cuota, destinos) solo van al centro.
+- **Lectura**: `ListAlerts(filter, page)` (abiertas o todas, no leídas, tipos, gravedades, servidor, grupo, tarea, destino y búsqueda en nombres y motivo; resueltas de los últimos 90 días; más recientes primero) y `GetAlertSummary` (no leídas, no leídas críticas, abiertas y abiertas por gravedad), sobre `rm_alerts`, que se proyecta **solo** de los eventos de alerta y se reconstruye desde el outbox.
+
+## 11. Conectores (puertos y adaptadores)
+
+### 11.1 Puertos (`application::ports`)
+
+```rust
+#[async_trait]
+pub trait DatabaseDumper: Send + Sync {
+    fn supports(&self, access: &AccessKind) -> bool;
+    async fn inspect(&self, conn: &ResolvedAccess, db: &DbName) -> Result<DbCatalog, ConnectorError>;
+    async fn estimate(&self, conn: &ResolvedAccess, db: &DbName, sel: &TableSelection) -> Result<ByteSize, ConnectorError>;
+    async fn dump(&self, conn: &ResolvedAccess, db: &DbName, sel: &TableSelection,
+                  out: &mut (dyn AsyncWrite + Unpin + Send), ctx: &RunContext) -> Result<DumpStats, ConnectorError>;
+}
+
+#[async_trait]
+pub trait FileSource: Send + Sync {
+    async fn list(&self, conn: &ResolvedAccess, root: &RemotePath, filter: &PathFilter)
+                  -> Result<BoxStream<'_, Result<RemoteEntry, ConnectorError>>, ConnectorError>;
+    async fn open(&self, conn: &ResolvedAccess, path: &RemotePath)
+                  -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError>;
+}
+
+/// Staging de este Mac: donde se construye y se verifica cada versión antes de entregarla.
+#[async_trait]
+pub trait StagingArea: Send + Sync {
+    async fn dir(&self, run: RunId) -> Result<PathBuf, StoreError>;
+    async fn free_space(&self) -> Result<ByteSize, StoreError>;
+    async fn cleanup(&self, run: RunId) -> Result<(), StoreError>;       // siempre, en Cleanup
+}
+
+/// Un destino de guardado (ADR-011). Una implementación por familia: volumen, SFTP, FTP, WebDAV, S3 y OAuth.
+#[async_trait]
+pub trait DestinationStore: Send + Sync {
+    async fn status(&self) -> Result<DestinationStatus, StoreError>;    // conexión, espacio, sistema de ficheros
+    async fn begin(&self, path: &RepositoryPath, size: ByteSize) -> Result<Box<dyn Upload>, StoreError>;
+    async fn stat(&self, path: &RepositoryPath) -> Result<Option<StoredObject>, StoreError>;
+    async fn open(&self, path: &RepositoryPath) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError>;
+    async fn delete(&self, path: &RepositoryPath) -> Result<(), StoreError>;
+    async fn scan(&self) -> Result<Vec<ScannedVersion>, StoreError>;    // RebuildCatalog
+    async fn remove_orphans(&self) -> Result<u32, StoreError>;          // .partial y subidas a medias
+}
+
+/// Una escritura en curso: nada es visible con el nombre definitivo hasta `commit`.
+#[async_trait]
+pub trait Upload: Send {
+    fn writer(&mut self) -> &mut (dyn AsyncWrite + Unpin + Send);
+    async fn commit(self: Box<Self>) -> Result<StoredObject, StoreError>;
+    async fn abort(self: Box<Self>) -> Result<(), StoreError>;
+}
+
+pub trait Archiver: Send + Sync {          // síncrono, se llama dentro de spawn_blocking
+    fn begin(&self, out: &Path, opts: &ArchiveOptions) -> Result<Box<dyn ArchiveWriter>, ArchiveError>;
+    fn verify(&self, path: &Path, progress: &dyn Fn(u64)) -> Result<Sha256, ArchiveError>;
+}
+
+/// Lectura del motor de contenedores (solo lectura; ver ADR-010). Abre una sesión que
+/// mantiene la conexión SSH entre muestras.
+#[async_trait]
+pub trait ContainerProbe: Send + Sync {
+    async fn open(&self, conn: &ResolvedAccess) -> Result<Arc<dyn ContainerSession>, ConnectorError>;
+}
+#[async_trait]
+pub trait ContainerSession: Send + Sync {
+    fn host_key(&self) -> Option<HostKeyFingerprint>;
+    async fn engine(&self) -> Result<EngineInfo, ConnectorError>;          // versión, nº CPU, memoria total, API o CLI
+    async fn list(&self) -> Result<Vec<ContainerObservation>, ConnectorError>;
+    async fn stats(&self, id: &ContainerId) -> Result<RawContainerStats, ConnectorError>;
+    async fn inspect(&self, id: &ContainerId) -> Result<ContainerDetail, ConnectorError>; // sin variables de entorno
+    async fn close(&self);
+}
+
+#[async_trait] pub trait HealthProbe: Send + Sync { async fn probe(&self, s: &Server) -> ServerHealth; }
+pub trait SecretStore: Send + Sync { /* get / put / delete por SecretRef */ }
+pub trait Clock: Send + Sync { fn now(&self) -> DateTime<Utc>; }
+pub trait SystemInfo: Send + Sync { fn host_name(&self) -> String; fn model(&self) -> MacModel; }
+pub trait PowerGuard: Send + Sync { fn hold(&self) -> PowerAssertion; }   // RAII
+
+/// Cifrado age (§16.1). Síncrono: se llama dentro de spawn_blocking.
+pub trait Encryptor: Send + Sync {
+    fn encrypt(&self, to: &AgeRecipient, input: &mut dyn Read, output: &mut dyn Write) -> Result<(), CryptoError>;
+    fn decrypt(&self, with: &UnlockedIdentity, input: &mut dyn Read, output: &mut dyn Write) -> Result<(), CryptoError>;
+    fn new_identity(&self, password: &SecretString) -> Result<(AgeRecipient, EncryptedIdentity), CryptoError>;
+    fn unlock(&self, identity: &EncryptedIdentity, password: &SecretString) -> Result<UnlockedIdentity, CryptoError>;
+    fn rewrap(&self, identity: &EncryptedIdentity, old: &SecretString, new: &SecretString)
+              -> Result<EncryptedIdentity, CryptoError>;
+}
+
+/// Montaje y desmontaje de volúmenes (DiskArbitration).
+pub trait VolumeWatcher: Send + Sync {
+    fn mounted(&self) -> Vec<VolumeInfo>;                    // uuid, nombre, tipo detectado, sistema de ficheros, espacio
+    fn subscribe(&self) -> BoxStream<'static, VolumeEvent>;  // Mounted | Unmounted
+    fn eject(&self, volume: &VolumeUuid) -> BoxFuture<'_, Result<(), StoreError>>;
+}
+```
+
+- **ISP**: SFTP implementa `FileSource` + `HealthProbe`; MySQL implementa `DatabaseDumper` + `HealthProbe`; Docker implementa `ContainerProbe` y el probador de accesos (`AccessTester`), pero **no** `HealthProbe`: la salud periódica no debe abrir conexiones a Docker con la monitorización en `Off`. Cada familia de destinos (volumen, SFTP, FTP, WebDAV, S3 y OAuth) implementa `DestinationStore`; el cifrado es un `Encryptor` aparte que envuelve el *stream*, no una variante de cada destino.
+- **DIP**: los handlers reciben `Arc<dyn Puerto>` y el *wiring* se hace en `app/src/wiring.rs`.
+- **OCP**: un `ConnectorRegistry` resuelve la implementación por `AccessKind`, y un `DestinationRegistry` por `DestinationKind`.
+- **LSP**: todas las implementaciones de un puerto pasan la misma batería de pruebas de contrato.
+
+### 11.2 Matriz de conectores
+
+| Acceso | BD | Ficheros | Crate(s) | Fase |
+|---|:-:|:-:|---|:-:|
+| MySQL / MariaDB | ✅ | | `sqlx` (mysql) o `mysql_async` | 1 |
+| SFTP | | ✅ | `russh` + `russh-sftp` | 1 |
+| Local (este Mac) | (MySQL local) | ✅ | `tokio::fs`, `walkdir`, `globset` | 1 |
+| FTP / FTPS | | ✅ (+ restaurar) | `suppaftp` (async, rustls) | 2 ✔ |
+| Túnel SSH para BD | transporte (MySQL y PostgreSQL) | | `russh` (*direct-tcpip*) | 2 ✔ |
+| PostgreSQL | ✅ (`pg_dump`, + restaurar con `psql`) | | `tokio::process` + `sqlx` | 2 ✔ |
+| SQLite (remota vía SFTP o local) | ✅ | | `rusqlite` | 3 |
+| Docker por SSH / local | (contenedores: solo lectura) | | `russh` (*direct-streamlocal*) + `hyper`; alternativa `exec` + CLI `docker` | 2 |
+
+Notas de la fase 2 (conectores):
+
+- **FTP / FTPS** (`engines::ftp`): FTP plano (con aviso y candado abierto), FTPS explícito (`AUTH TLS`) e implícito (con `PBSZ 0`/`PROT P`); transferencias binarias en modo pasivo con *NAT workaround*. Listado con `MLSD` si el servidor anuncia `MLST` y, si no, `LIST -a` (formatos Unix y DOS; la fecha de un fichero antiguo solo tiene día). Una conexión hace una transferencia a la vez: el conector guarda las conexiones libres por acceso y cada lector devuelve la suya al terminar. Restaurar: `MKD` carpeta a carpeta y escritura atómica (`STOR` a un temporal, `MFMT` o `MDTM <fecha>`, `SITE CHMOD` y `RNFR`/`RNTO`; si el servidor no sustituye, se borra el anterior). **Certificados**: vale uno de una autoridad pública para ese host; uno autofirmado o de una CA privada se fija por su huella SHA-256 en la primera prueba (TOFU, como SSH, en `Access::Ftp.certificate`).
+- **PostgreSQL** (`engines::postgres`): inspección con `sqlx`; volcado con `pg_dump --format=plain --no-owner --no-privileges --clean --if-exists` (`-t "esquema"."tabla"` para una selección; `pg_dump -t` no incluye los tipos ni las funciones que usa la tabla); restauración con `psql --single-transaction -v ON_ERROR_STOP=1` (un fallo o una cancelación no dejan nada a medias). `Only(tablas)` filtra el volcado por sus cabeceras (`-- Name: …; Type: …`): las secciones de esas tablas (índices, secuencias, restricciones y claves foráneas cuyo destino existe) y, al reemplazar, `DROP TABLE … CASCADE` antes y las claves foráneas y vistas dependientes después. Los `SET` que el servidor destino no conoce (p. ej. `transaction_timeout` de un `pg_dump` 17+ ante PostgreSQL 16) se omiten con aviso. La contraseña va en `PGPASSWORD` y el TLS en `PGSSLMODE`; nunca en la línea de comandos. `pg_dump` y `psql` se buscan en `ARKA_PG_BIN_DIR`, `PATH`, Homebrew (`libpq`, `postgresql@N`), Postgres.app, `/usr/lib/postgresql/*` y el instalador de Windows; `pg_dump` debe ser igual o más nuevo que el servidor y, si falta, el error dice cómo instalarlo (`brew install libpq`). La prueba de acceso indica qué `pg_dump` se usará.
+- **Túnel SSH** (`engines::ssh_tunnel`): cada operación (volcado, restauración, prueba, explorador y salud) abre su propio túnel en un puerto efímero de `127.0.0.1` y lo cierra al acabar, fallar o cancelarse. La huella del bastión sigue el TOFU de SFTP (`TrustHostKey` con `kind: mysql | postgres`); la salud de un túnel sin confirmar solo abre TCP al bastión. A través del túnel, `VerifyIdentity` comprueba la CA pero no el nombre (es `127.0.0.1`). El host del servidor es el de la BD visto desde el bastión.
+
+Otros crates: `zip` (Deflate/Zstd), `age` (cifrado), `opendal` (destinos remotos), `sha2`, `croner` (cron), `keyring` (llavero), `secrecy`, `keepawake`, `tauri-plugin-autostart`, `tauri-plugin-notification`.
+
+### 11.3 Volcado nativo MySQL
+
+1. `SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ; START TRANSACTION WITH CONSISTENT SNAPSHOT;`
+2. Cabecera: versión, `SET NAMES utf8mb4`, `FOREIGN_KEY_CHECKS=0` y `SQL_MODE`.
+3. Por tabla: `SHOW CREATE TABLE` → `DROP TABLE IF EXISTS` + DDL; después `SELECT` en *streaming* → `INSERT` multi-fila (lotes de ~1 MB) con el escapado correcto (binarios `0x…`, `NULL`, fechas, decimales y JSON).
+4. Vistas al final; triggers, rutinas y eventos opcionales.
+5. `COMMIT` y estadísticas por tabla (filas, bytes y tiempo) para el panel de datos del recurso.
+6. **Prueba de ida y vuelta** obligatoria (§18).
+
+### 11.4 Matriz de destinos
+
+| Destino | Familia | Crate(s) | Escritura atómica | Fase |
+|---|---|---|---|:-:|
+| Este Mac | volumen | `tokio::fs` | `.partial` → *rename* | 1 |
+| Disco externo · pendrive | volumen | `tokio::fs` + DiskArbitration | `.partial` → *rename* | 2 |
+| NAS (SMB/NFS) | volumen de red | `tokio::fs` + NetFS para montarlo | `.partial` → *rename* | 2 |
+| SFTP | remoto | `russh` + `russh-sftp` | nombre temporal → `posix-rename` | 2 |
+| FTP / FTPS | remoto | `suppaftp` | nombre temporal → `RNFR`/`RNTO` | 2 |
+| Amazon S3 · Cloudflare R2 · Backblaze B2 · Wasabi · MinIO | remoto | `opendal` (`services-s3`) | *multipart* → `CompleteMultipartUpload` | 3 |
+| WebDAV / Nextcloud | remoto | `opendal` (`services-webdav`) | nombre temporal → `MOVE` | 3 |
+| Google Drive · Dropbox · OneDrive | remoto (OAuth 2) | `opendal` (`services-gdrive`, `-dropbox`, `-onedrive`) | sesión de subida reanudable | 4 |
+| Cifrado (cualquier destino) | — | `age` | — | 2 |
+
+---
+
+### 11.5 Puertos de restauración
+
+```rust
+#[async_trait]
+pub trait DatabaseRestorer: Send + Sync {
+    fn supports(&self, access: AccessKind) -> bool;
+    async fn database_exists(&self, conn: &ResolvedAccess, db: &DbName) -> Result<bool, ConnectorError>;
+    async fn restore(&self, conn: &ResolvedAccess, db: &DbName, mode: &DbRestoreMode, tables: &TableFilter,
+                     sql: Box<dyn AsyncRead + Unpin + Send>, ctx: &TransferContext) -> Result<DbRestoreStats, ConnectorError>;
+    async fn count_rows(&self, conn: &ResolvedAccess, db: &DbName, tables: &[String]) -> Result<Vec<(String, u64)>, ConnectorError>; // Validating
+    async fn drop_database(&self, conn: &ResolvedAccess, db: &DbName) -> Result<(), ConnectorError>; // solo para deshacer una CreateNew propia
+}
+
+#[async_trait]
+pub trait FileWriter: Send + Sync {              // SFTP, FTP y local
+    fn supports(&self, access: AccessKind) -> bool;
+    async fn check_writable(&self, conn: &ResolvedAccess, dir: &RemotePath) -> Result<(), ConnectorError>;
+    async fn exists(&self, conn: &ResolvedAccess, path: &RemotePath) -> Result<Option<RemoteStat>, ConnectorError>;
+    async fn create_dir_all(&self, conn: &ResolvedAccess, path: &RemotePath) -> Result<(), ConnectorError>;
+    async fn write_atomic(&self, conn: &ResolvedAccess, path: &RemotePath, meta: &EntryMeta,
+                          data: Box<dyn AsyncRead + Unpin + Send>, ctx: &TransferContext) -> Result<u64, ConnectorError>;
+}
+
+#[async_trait]
+pub trait ArchiveReader: Send + Sync {           // entradas de una versión, ya comprobadas contra zip slip
+    async fn open(&self, version: &Path) -> Result<Box<dyn ArchiveEntries>, ArchiveError>;
+}
+#[async_trait]
+pub trait ArchiveEntries: Send + Sync {
+    fn entries(&self) -> &[ArchiveEntryInfo];   // ruta relativa segura, tipo (fichero, carpeta, enlace), tamaño, fecha y modo
+    async fn read(&self, index: usize) -> Result<Box<dyn AsyncRead + Unpin + Send>, ArchiveError>; // streaming; CRC al final
+    async fn manifest(&self) -> Result<Option<VersionManifest>, ArchiveError>;
+}
+
+// Además:
+// - DestinationStore::open(path) y DestinationStore::local_file(path) (lectura de una versión, Fetching);
+// - RestoreRegistry (restorers y writers por tipo de acceso, como ConnectorRegistry);
+// - RestoreRepository (escritura) y RestoreReader (historial, rm_restores);
+// - RestoreExecutor (submit/cancel de trabajos) y ServerSlots (plazas por servidor), ambos del RunExecutor;
+// - BackupLauncher (la copia previa: RunPlanNow a través del CommandBus).
+```
+
+En `engines`: un `mysql_restore` que divide el `.sql` en sentencias en *streaming* (`SqlSplitter`: comillas con escapes y comillas dobladas, comentarios `--`, `#` y `/* */`, comentarios ejecutables `/*! */` y `/*M! */`, y `DELIMITER`), filtra las secciones de un volcado de Arka por sus marcadores (`-- Table structure for table …`) y lo ejecuta sin depender del cliente `mysql`; `archive::ZipReader`, que lee las entradas en *streaming* desde un hilo bloqueante que mantiene el zip abierto; y escritura atómica SFTP (`sftp_write`: `mkdir -p`, temporal + `rename`, `setstat` de fechas y permisos), FTP (`ftp::write`: `MKD`, temporal + `RNFR`/`RNTO`, `MFMT` y `SITE CHMOD`) y local (`local_write`). PostgreSQL se restaura con `psql` (`postgres::restore` y su filtro por tablas `postgres::filter`).
+
+### 11.6 Puertos de ejecución remota, Git y terminal
+
+```rust
+#[async_trait]
+pub trait RemoteCommand: Send + Sync {          // SSH exec o proceso local; nunca a través de un shell
+    fn supports(&self, access: &AccessKind) -> bool;
+    async fn run(&self, conn: &ResolvedAccess, cwd: Option<&RemotePath>, program: &str, args: &[String],
+                 limits: &ExecLimits, ctx: &TransferContext) -> Result<ExecOutput, ConnectorError>;
+}
+
+#[async_trait]
+pub trait GitReader: Send + Sync {              // Commands (git en el servidor) o ReadOnly (gix sobre .git descargado)
+    async fn detect(&self, conn: &ResolvedAccess, roots: &[RemotePath], depth: u8) -> Result<Vec<RemotePath>, ConnectorError>;
+    async fn status(&self, conn: &ResolvedAccess, repo: &RemotePath) -> Result<GitStatus, ConnectorError>;
+    async fn graph(&self, conn: &ResolvedAccess, repo: &RemotePath, page: GraphPage) -> Result<CommitGraph, ConnectorError>;
+    async fn commit(&self, conn: &ResolvedAccess, repo: &RemotePath, sha: &CommitId) -> Result<CommitDetail, ConnectorError>;
+}
+
+#[async_trait]
+pub trait GitOperator: Send + Sync {            // solo en modo Commands
+    async fn preview(&self, conn: &ResolvedAccess, repo: &RemotePath, op: &GitOperation) -> Result<OperationImpact, ConnectorError>;
+    async fn apply(&self, conn: &ResolvedAccess, repo: &RemotePath, op: &GitOperation, ctx: &TransferContext) -> Result<GitOperationResult, ConnectorError>;
+}
+
+#[async_trait]
+pub trait TerminalHost: Send + Sync {           // PTY por SSH (russh) o local (portable-pty)
+    fn supports(&self, access: AccessKind) -> bool;
+    async fn open(&self, conn: &ResolvedAccess, cwd: Option<&RemotePath>, size: TermSize,
+                  sink: Arc<dyn TerminalSink>) -> Result<Box<dyn TerminalSession>, ConnectorError>;
+}
+// TerminalSession: write(bytes), resize(size) y close() (idempotente).
+// TerminalSink: output(bytes) y, una sola vez, ended(Exited { code } | Lost { reason }). La
+// aplicación no tiene runtime: en vez de un stream que tuviera que leer, el adaptador empuja la
+// salida al sink desde su propia tarea.
+
+#[async_trait]
+pub trait RemoteFs: Send + Sync {               // explorador: SFTP, FTP/FTPS y local
+    fn supports(&self, access: AccessKind) -> bool;
+    async fn home(&self, conn: &ResolvedAccess) -> Result<RemotePath, ConnectorError>;   // SFTP `realpath .`, FTP `PWD`, el home local
+    async fn list(&self, conn: &ResolvedAccess, dir: &RemotePath) -> Result<Vec<RemoteEntry>, ConnectorError>;
+    async fn stat(&self, conn: &ResolvedAccess, path: &RemotePath) -> Result<Option<RemoteStat>, ConnectorError>; // None: no existe
+    async fn read(&self, conn: &ResolvedAccess, path: &RemotePath, range: Option<ByteRange>)
+                  -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError>;
+    async fn write_atomic(&self, conn: &ResolvedAccess, path: &RemotePath, meta: &EntryMeta,
+                          data: Box<dyn AsyncRead + Unpin + Send>, expect: Precondition,
+                          ctx: &TransferContext) -> Result<RemoteStat, ConnectorError>;
+    async fn create_dir(&self, conn: &ResolvedAccess, path: &RemotePath) -> Result<(), ConnectorError>;
+    async fn rename(&self, conn: &ResolvedAccess, from: &RemotePath, to: &RemotePath, overwrite: bool) -> Result<(), ConnectorError>;
+    async fn remove(&self, conn: &ResolvedAccess, path: &RemotePath, recursive: bool, ctx: &TransferContext) -> Result<RemoveStats, ConnectorError>;
+}
+// Precondition: Any | NotExists | Unchanged { size, mtime, sha256? } → detección de conflictos al guardar.
+// Contrato (batería `infrastructure/tests/remote_fs`, igual para local, SFTP, FTP y FTPS):
+// - `write_atomic` en dos fases sobre las escrituras atómicas de los motores (`write_temp` → comprobación →
+//   `commit_temp`/`discard_temp`): la precondición se comprueba antes de escribir y otra vez justo antes del
+//   *rename*; un conflicto, un error o una cancelación dejan el destino intacto y sin temporales. Un fichero que
+//   se reemplaza conserva sus permisos si no se dan otros.
+// - `rename` sin `overwrite` nunca pisa (`Conflict`); `create_dir` de un nombre que existe es `Conflict`
+//   (nueva clase `ConnectorErrorKind::Conflict`, no transitoria).
+// - `remove` de una carpeta con contenido exige `recursive`; los enlaces simbólicos se borran, no se siguen; la
+//   cancelación se comprueba entre entradas.
+// Las rutas son `RemotePath` (absolutas, normalizadas, sin `..` ni caracteres de control).
+
+#[async_trait]
+pub trait DumpConverter: Send + Sync {          // volcado MySQL/MariaDB o PostgreSQL → SQLite
+    fn supports(&self, engine: DbEngine) -> bool;
+    async fn convert(&self, sql: Box<dyn AsyncRead + Unpin + Send>, target: &Path, opts: &ConvertOptions,
+                     ctx: &TransferContext) -> Result<ConversionReport, ConnectorError>;
+}
+// ConvertOptions: tablas (todas o algunas), filas máximas por tabla (muestra) y crear índices (sí/no).
+// ConversionReport: por tabla, columnas (tipo original, tipo SQLite y ColumnKind), clave primaria, índices
+// (creados o no), filas, muestra (sí/no), CREATE original y avisos; objetos no convertidos (vistas, rutinas,
+// triggers, eventos y tipos enumerados) con su SQL. Progreso: bytes = SQL leído, items = filas (acumuladas),
+// current_item = la tabla. DumpConverters resuelve el conversor por motor (OCP).
+
+#[async_trait]
+pub trait SqlSandbox: Send + Sync {             // SQLite temporal, abierta SIEMPRE en solo lectura
+    async fn tables(&self, db: &Path) -> Result<Vec<SandboxTable>, ConnectorError>;
+    async fn browse(&self, db: &Path, req: &BrowseTableRequest) -> Result<RowPage, ConnectorError>;  // orden, filtros, página
+    async fn query(&self, db: &Path, sql: &str, limits: &QueryLimits) -> Result<QueryResult, ConnectorError>;
+    async fn cell(&self, db: &Path, table: &str, rowid: i64, column: &str) -> Result<Option<SqlValue>, ConnectorError>; // inspector
+}
+// QueryLimits: tiempo máximo, filas máximas, caracteres por celda y el token de "Detener".
+// QueryResult.outcome: Rows | ReadOnly | Error | Timeout | Stopped (respuestas para el usuario, no fallos).
+
+#[async_trait]
+pub trait ExplorerWorkspace: Send + Sync {      // staging/explore/<id>.sqlite (carpeta 0700)
+    async fn database(&self, explorer: &str) -> Result<PathBuf, StoreError>;
+    async fn free_space(&self) -> Result<ByteSize, StoreError>;
+    async fn remove(&self, explorer: &str) -> Result<(), StoreError>;   // al cerrar
+    async fn purge(&self) -> Result<u32, StoreError>;                   // al arrancar y al cerrar Arka
+    async fn size(&self, explorer: &str) -> Result<Option<ByteSize>, StoreError>;
+}
+
+pub trait ExplorerRuntime: Send + Sync {        // conversiones en segundo plano, 1 a la vez
+    fn submit(&self, explorer: &str) -> Result<(), AppError>;
+    fn cancel(&self, explorer: &str) -> bool;
+}
+```
+
+- `ExecLimits`: tiempo máximo, tamaño máximo de salida y variables de entorno fijas (`LC_ALL=C`, `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`), para que `git` nunca se quede esperando una contraseña o un paginador.
+- Saber si se pueden ejecutar comandos se comprueba al probar el acceso: un `exec` de `git --version`. El resultado se guarda como **capacidad** del acceso (`can_exec`, `git_version`).
+
+## 12. Destinos y formato de las versiones
+
+### 12.1 Estructura en cada destino
+
+Todos los destinos (este Mac, un pendrive, un bucket de R2…) guardan las versiones con la misma estructura, así que cada uno se puede leer y reconstruir por separado (ADR-009):
+
+```
+~/ArkaBackups/                            ← raíz del destino (p. ej. /Volumes/Backup SSD/Arka o r2://offsite/arka)
+├── .arka-repository.json                 ← id del destino, versión de formato, fecha de creación y clave pública de cifrado
+├── .arka-keys/identity.age               ← solo si el destino cifra: identidad age protegida con la contraseña
+├── web-01/
+│   ├── db-shop/
+│   │   ├── 2026-11-26_031500.zip
+│   │   ├── 2026-11-26_031500.zip.sha256
+│   │   ├── 2026-11-26_031500.index.sqlite   ← índice de la versión (§12.3)
+│   │   ├── 2026-11-25_031500.zip
+│   │   └── …
+│   └── files-var-www/
+│       ├── 2026-11-26_040000.zip
+│       └── …
+└── crm-db/
+    └── db-crm/
+        └── …
+```
+
+- El staging vive en `~/Library/Caches/Arka/staging/` (macOS) o `%LOCALAPPDATA%\Arka\staging\` (Windows) por defecto, y el repositorio en `~/ArkaBackups` (`%USERPROFILE%\ArkaBackups`). Si el destino principal es otro volumen, se puede poner el staging en ese mismo volumen para que la entrega al principal sea un *rename*; si no, se copia, se comprueba y después se borra.
+- Permisos `0700` en la raíz de cada destino de volumen y en el staging (Unix). En Windows no hay modos: las carpetas heredan la ACL de su padre, que en el perfil del usuario ya solo da acceso al usuario, a SYSTEM y a los administradores.
+- Un volumen "no conectado" es `/Volumes/<disco>` sin montar en macOS, y una letra de unidad o un recurso compartido (`E:\`, `\\nas\share\`) que no existe en Windows.
+- Si el **destino principal** no está disponible (disco desconectado, NAS apagado, credenciales rechazadas), las tareas fallan con `Permanent(DestinationUnavailable)` y su nodo se pinta en rojo con el motivo ("Disco no conectado"). Si lo que falta es una **copia**, solo queda pendiente.
+- En un destino cifrado, cada versión es `<nombre>.zip.age` y su `.sha256` es el del fichero cifrado (§16.1).
+
+### 12.2 Contenido del zip
+
+```
+2026-11-26_031500.zip
+├── manifest.json
+├── db/shop.sql                  # versión de BD
+├── files/…                      # versión de ficheros: árbol relativo a la raíz elegida
+└── .arka/index.sqlite           # índice de la versión (§12.3), siempre la última entrada
+```
+
+```json
+{
+  "format": "arka-backup",
+  "format_version": 1,
+  "app_version": "0.1.0",
+  "run_id": "01936f6e-…",
+  "plan": { "id": "…", "name": "shop (MySQL)" },
+  "server": { "id": "…", "name": "web-01", "host": "10.0.0.12" },
+  "kind": "database",
+  "created_at": "2026-11-26T03:15:00Z",
+  "source": { "engine": "mysql", "server_version": "8.4.3", "database": "shop",
+              "tables": 42, "rows": 1830211, "excluded_data": ["logs"] },
+  "compression": { "method": "deflate", "level": 6 },
+  "original_size": 1381000000,
+  "entries": [{ "path": "db/shop.sql", "size": 1381000000, "crc32": "…" }]
+}
+```
+
+Con el manifiesto y el `.sha256`, `RebuildCatalog` puede reconstruir el registro de versiones sin la base de datos de la app. El cifrado no aparece en el manifiesto porque se aplica al zip entero al entregarlo; lo describe el `.arka-repository.json` del destino.
+
+---
+
+### 12.3 Índice de la versión (`index.sqlite`)
+
+Cada versión lleva, además del `manifest.json` (un resumen legible a simple vista), un **índice completo en SQLite** con todos los datos de esa copia. Es a la vez un **informe** que se puede consultar y lo que otro Arka necesita para entender y restaurar la versión sin la base de datos original.
+
+- **Dónde**:
+  - **dentro del zip**, como última entrada (`.arka/index.sqlite`), porque se completa al terminar la extracción;
+  - y **al lado**, como `<versión>.index.sqlite` (o `.index.sqlite.age` si el destino está cifrado), para buscar y explorar sin abrir ni descifrar zips de varios GB.
+
+  Los dos llevan el mismo contenido. El del zip es el de referencia; el de al lado se puede regenerar desde él.
+- **Esquema** (versionado con `PRAGMA user_version = 1`; se abre con cualquier visor de SQLite). Las fechas son **segundos Unix (UTC)** en columnas `INTEGER` y las huellas, SHA-256 en **hexadecimal en minúsculas**; `files` tiene la ruta como clave primaria (`WITHOUT ROWID`), lo que da los recorridos por carpeta y los *joins* de la comparación:
+
+```sql
+backup(version_id, run_id, created_at, finished_at, kind, "trigger", app_version, format_version,
+       compression, encryption, original_bytes, stored_bytes, sha256_of_content, warnings)
+host(name, os, os_version, model)                   -- el equipo que hizo la copia
+server(id, name, host, group_name, access_kind, server_version, latency_ms)
+plan_snapshot(id, name, source_json, schedule_json, retention_json, options_json)
+phases(phase, attempt, started_at, finished_at, bytes, items, outcome)
+files(path PRIMARY KEY, kind, size, mode, uid, gid, owner, group_name,
+      mtime, ctime, btime, atime,                    -- según lo que dé el origen (abajo)
+      symlink_target, sha256, crc32, zip_entry, stored_size,
+      status, note)                                  -- status: stored | skipped | vanished | unreadable | changed
+db_tables("schema", name, kind, engine, collation, "rows", data_bytes, index_bytes, dump_bytes,
+          dump_sha256, create_sql)                   -- dump_sha256: huella de la sección de esa tabla en el .sql
+db_objects(kind, name, definition_sha256, definer)  -- vistas, rutinas, triggers y eventos
+warnings(at, code, path, message)
+log(at, level, message)                              -- el log de la ejecución, resumido (≤ 500 líneas)
+```
+
+  - `files.path` es relativa a la raíz del origen (`src/app/a.php`; en una versión de BD, el propio `shop.sql`) y `zip_entry` es su entrada (`files/src/app/a.php`, `db/shop.sql`). Las carpetas se guardan como `kind = dir` y los enlaces simbólicos como `symlink` con estado `skipped`.
+  - **Estados**: `stored` (en el zip), `changed` (en el zip, pero su tamaño cambió mientras se leía: `size` es lo copiado), `vanished` (desapareció entre el listado y la copia), `unreadable` (sin permiso o bloqueado) y `skipped` (enlace, o nombre que un zip no admite). Cada estado distinto de `stored` deja además un aviso (`FileChanged`, `FileVanished`, `FileUnreadable`, `NameNotStorable`, `ListingSkipped`).
+  - `stored_size` es el tamaño comprimido de la entrada, que el escritor del zip conoce en cuanto empieza la siguiente; `backup.stored_bytes` es la suma de las entradas de contenido (el zip sin el manifiesto ni el índice).
+  - `sha256_of_content`: en una versión de BD, el SHA-256 del `.sql`; en una de ficheros, el de la lista ordenada `ruta\0sha256\n` de los ficheros guardados (el mismo árbol con el mismo contenido da la misma huella).
+  - `phases` recoge las fases **hasta que se cierra el índice** (`Compressing` queda abierta): `Verifying`, `Storing` y `Cataloging` ocurren después y están en el registro de la app.
+  - `db_tables` incluye las vistas (`kind = view`, con la huella de su definición en `dump_sha256`); `db_objects.definer` es el `DEFINER` original aunque el volcado lo quite.
+- **Escritura**: el pipeline va acumulando las filas mientras extrae y comprime y, después del `manifest.json`, escribe el índice en el staging (por lotes, en transacciones), lo añade como última entrada del zip y, en `Storing`, lo entrega al lado **antes** que el zip, con la misma escritura atómica (nombre temporal → *rename*). Un índice que no se puede escribir hace fallar el intento como cualquier error del staging; uno que no se puede entregar al lado solo deja un aviso en el log (se regenera desde el zip). La retención y `DeleteVersion` borran el zip, su `.sha256` y su índice; `Cleanup` borra los índices huérfanos (sin su versión).
+- **Lectura** (puerto `VersionIndexReader`, adaptador SQLite de solo lectura): abre el de al lado; si falta, extrae el del zip con un nombre temporal y lo renombra (**regeneración**); si el destino no se puede escribir, lo deja en una carpeta temporal privada. Un zip sin `.arka/index.sqlite` es una versión anterior: no tiene índice.
+- **Cifrado** (fase 3, §16.1): el de al lado será `<versión>.index.sqlite.age`; el nombre ya lo da `index_sidecar_name(versión, cifrado)`.
+- **Fechas de cada fichero**:
+  - **local**: `mtime`, `ctime` y **fecha de creación** (`btime` en macOS y Windows; en Linux, si el sistema de ficheros la ofrece);
+  - **SFTP**: el protocolo v3 solo da `mtime` y `atime`, así que `ctime` y `btime` quedan vacíos (lo indica el informe);
+  - **FTP**: `mtime` (MLSD).
+- **Huella por fichero** (`sha256`), calculada al vuelo mientras se comprime y sin releer nada. Permite:
+  - **buscar un fichero en todas las versiones** ("¿cuándo cambió `config.php`?");
+  - **comparar dos versiones** (ficheros añadidos, modificados y borrados; tablas con más o menos filas o con contenido distinto según `dump_sha256`);
+  - verificar ficheros sueltos al restaurar;
+  - y es la base de los ficheros **incrementales por hash** de la fase 4.
+- **Usos en Arka**:
+  - el **informe de la versión** en el Registro (resumen, tablas, árbol de ficheros con sus fechas y permisos, avisos y log), exportable a HTML;
+  - el **árbol de selección** de la restauración (§14.9), con fechas y tamaños reales;
+  - la **búsqueda** y la **comparación entre versiones**;
+  - la **reconstrucción del registro** y el asistente "Recuperar Arka" (§16.2) leen los índices de al lado, sin abrir los zips.
+- **Tamaño** (medido con 2 060 entradas de rutas de ~40 caracteres): **~250 bytes por entrada** en el de al lado (la huella en hexadecimal, 64 bytes, y la ruta repetida en `zip_entry` son lo que más ocupa) y **~15 bytes por entrada** comprimido dentro del zip. 1 millón de ficheros ≈ 250 MB al lado y ≈ 15 MB dentro del zip. La base de datos central `arka.db` **no** guarda los ficheros uno a uno: solo el resumen de cada versión.
+- **Compatibilidad**: `manifest.json` se mantiene. Una versión sin índice (anterior a esta función) se sigue pudiendo restaurar y explorar a partir del directorio del zip; su informe solo tiene el resumen del registro, la búsqueda la cuenta como "sin índice" y no se puede comparar.
+- **Consultas** (§9.3): `GetVersionReport`, `ListVersionFiles`, `SearchFiles`, `CompareVersions` y `ExportVersionReport`; `GetVersionContents` (restauración) usa el índice cuando existe.
+
+## 13. Persistencia
+
+```sql
+-- Escritura
+server_groups(id PK, name, name_key UNIQUE, color, icon, position, created_at, updated_at, version)
+images(id PK, sha256 UNIQUE, mime, width, height, bytes BLOB, created_at)   -- iconos subidos (PNG 256×256 normalizado); migración 0004
+-- servers y server_groups guardan `color` (paleta o `hue:NNN`) e `icon` (`lib:<clave>` o `img:<id>`)
+servers(id PK, name UNIQUE, host, group_id NULL REFERENCES server_groups(id), accesses_json, tags_json,
+        health, created_at, updated_at, version)
+plans(id PK, server_id, name, source_json, schedule_json, retention_json, options_json,
+      enabled, repo_subdir UNIQUE, next_fire_at, created_at, updated_at, version)
+runs(id PK, plan_id, plan_snapshot_json, trigger, state, attempt, version_id, error_json,
+     queued_at, started_at, finished_at)
+run_phases(run_id, idx, phase, started_at, finished_at, bytes, items, outcome, PRIMARY KEY(run_id, idx))
+versions(id PK, plan_id, server_id, run_id, kind, created_at, file, original_size, stored_size,
+         sha256, contents_json, pinned, status, deleted_reason, deleted_at, last_verified_at)
+destinations(id PK, name UNIQUE, kind, location_json, encryption_json, status_json, enabled,
+             created_at, updated_at, version)               -- sin secretos: solo SecretRef y claves públicas
+plan_targets(plan_id, destination_id, role, retention_json NULL, PRIMARY KEY(plan_id, destination_id))
+version_copies(version_id, destination_id, state, key_id, stored_size, sha256, stored_at,
+               deleted_reason, deleted_at, last_verified_at, PRIMARY KEY(version_id, destination_id))
+activity(id PK AUTOINCREMENT, ts, category, level, server_id, plan_id, run_id, version_id,
+         message_key, params_json)                    -- registro de actividad (append-only)
+container_inventories(server_id PK, reachability_json, containers_json, observed_at, version)   -- migración 0007
+container_groups(id PK, name, name_key UNIQUE, color, icon, position, selectors_json, created_at, updated_at, version)
+git_repositories(id PK, server_id → servers ON DELETE CASCADE, access, path, mode, detected_at, pinned, version,
+                 UNIQUE(server_id, path))                         -- migración 0008 (§6.14)
+git_capabilities(server_id, access, can_exec, git_version, checked_at, PRIMARY KEY(server_id, access))
+container_settings(id = 1, paused)                  -- la pausa global de la monitorización
+alerts(id PK, kind, severity, subject_kind, subject_id, subject_json, title_key, params_json, first_at, last_at,
+       count, state, resolved_at, resolved_by, read_at, version)                   -- centro de notificaciones (§10.10);
+       -- migración 0009; UNIQUE(kind, subject_kind, subject_id) WHERE state = 'open'
+space_watch(subject_kind, subject_id, enabled, policy_json NULL, paths_json, observed_at, version,
+            PRIMARY KEY(subject_kind, subject_id))       -- paths_json: último nivel y medida de cada ruta (histéresis)
+outbox(id PK AUTOINCREMENT, event_type, payload_json, created_at, dispatched_at)
+settings(key PK, value_json)   -- también server_concurrency, run_log_retention_days, notifications, webhook (solo la
+                                --   referencia al llavero y la forma visible), verification y verification_last_pass_at
+
+-- Lectura
+rm_servers(…, color, icon, group_color)     -- apariencia propia y color del grupo desnormalizado (§6.13)
+rm_server_groups(id PK, name, color, icon, position, updated_at)
+rm_schematic_nodes(id PK, kind, parent_id, data_json, state, updated_at)
+rm_schematic_edges(id PK, from_id, to_id, plan_id, state, data_json, updated_at)
+rm_local_node(...), rm_plan_detail(...), rm_versions(...), rm_activity(...), rm_plan_stats(...), rm_destinations(...)
+-- rm_resources.damaged_versions: versiones corruptas o desaparecidas de la tarea (migración 0006, §10.8)
+rm_container_servers(server_id PK, monitoring, via, reachability_json, observed_at, updated_at)
+rm_container_map(server_id, container_id, name, project, image, state, health, data_json, last_changed_at,
+                 PRIMARY KEY(server_id, container_id))
+rm_container_history(id PK AUTOINCREMENT, server_id, container_name, ts, level, message)   -- panel: historial por nombre
+-- La pertenencia a grupos NO se guarda en el read model: GetContainerMap la calcula al consultar con el
+-- GroupMembershipResolver (puro), así que reordenar un grupo o cambiar una regla no exige reproyectar.
+rm_space(subject_kind, subject_id, path, position, total, free, level, next_copy_fits, shortfall_json, reason,
+         reason_message, measured_at, observed_at, PRIMARY KEY(subject_kind, subject_id, path))
+                                                                                    -- última medida, sin historial (§10.9)
+rm_alerts(id PK, kind, severity, subject_kind, subject_id, server_id, plan_id, destination_id, params_json,
+          search_text, first_at, last_at, count, state, resolved_at, resolved_by, read_at)
+                                                                                    -- abiertas y resueltas de los últimos 90 días
+projection_offsets(projector PK, last_event_id)
+```
+
+- Modo WAL, un único escritor y N lectores; concurrencia optimista mediante `version`.
+- `activity` es *append-only*, con una retención configurable (por defecto 1 año).
+- Los DTOs de persistencia viven en infraestructura; el dominio no conoce `serde`.
+
+---
+
+## 14. Interfaz gráfica
+
+> **Prioridad máxima del producto.** La animación comunica estado. Cada movimiento responde a una pregunta del usuario: *¿está funcionando?*, *¿se está copiando algo ahora?*, *¿cuánto falta?*, *¿algo va mal?*
+
+### 14.1 Principios
+
+1. **El esquema es la app.** La pantalla principal es el mapa vivo de servidores conectados a este Mac; el resto (tareas, registro, ajustes) son vistas secundarias.
+2. **Calma por defecto.** Con todo en orden, la pantalla es casi monocroma, con líneas verdes tenues y latidos lentos. El color intenso y el movimiento rápido se reservan para lo que está pasando ahora o lo que necesita atención.
+3. **Datos sin abrir menús.** Cada nodo muestra sus datos clave; un clic abre un panel lateral con todo lo demás.
+4. **Moderno y con identidad**: tema oscuro "sala de control" (con tema claro completo), fondo con rejilla de puntos sutil, tipografía variable y cifras monoespaciadas. Nada de *skeuomorfismo* ni de aspecto de plantilla.
+
+### 14.2 Estructura de la ventana
+
+```
+╭────────────────────────────────────────────────────────────────────────────────────╮
+│ ●●●   ARKA   Esquema  Contenedores  Tareas  Registro  Servidores  Destinos  ⌘K ⚙ │  ← barra superior translúcida
+├────────────────────────────────────────────────────────────────────────────────────┤
+│  ✓ 11 de 12 tareas al día    ⟳ 1 copiando    ⚠ 1 con error    💾 1,2 TB libres  │  ← KPIs (count-up)
+│                                                                                    │
+│                         ( E S Q U E M A   —  ver §14.3 )                           │
+│                                                                                    │
+├────────────────────────────────────────────────────────────────────────────────────┤
+│ ⟳ shop · web-01  ▓▓▓▓▓▓▓▓░░░░ 62 %  Comprimiendo  48 MB/s  0:41   │ Próxima: www 1 h │  ← dock de ejecuciones activas
+╰────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+- La **barra superior** lleva la navegación de 6 secciones (Esquema, Contenedores, Tareas, Registro, Servidores y Destinos) con un indicador que se desliza (*shared layout*), la **campana** del centro de notificaciones (§14.14), la paleta ⌘K y los ajustes. La pestaña Contenedores solo aparece si algún servidor tiene un acceso Docker.
+- El **dock inferior** solo aparece si hay ejecuciones activas o próximas. Muestra cada ejecución con su barra, fase, velocidad, ETA y botón de cancelar; al pasar el ratón, se resalta su línea en el esquema.
+- Tamaño mínimo de la ventana: 1100×720. Mientras haya copias activas, el icono de la barra de menús se anima (rotación suave) y muestra un mini-resumen al pulsarlo.
+
+### 14.3 Pantalla principal: el esquema
+
+```
+                                                                     ╭────────────────────╮
+ ╭─ web-01 ───────────╮      ╭─ [DB] shop · MySQL 8.4 ──────╮        │                    │
+ │ ● en línea · 4 ms  │──┬──▶│ 1,38 GB · 42 tablas          │═▶═▶═▶═╗│     ┌────────┐     │
+ │ 10.0.0.12          │  │   │ ◔ 62 % comprimiendo · 48 MB/s│       ║│     │  Mac   │     │
+ ╰────────────────────╯  │   │ versiones ▮▮▮▮▮▮▯ 6/7        │       ║│     │  mini  │     │
+                         │   ╰──────────────────────────────╯       ╠▶     └────────┘     │
+                         │   ╭─ [FS] /var/www · SFTP ───────╮       ║│  ◕ 1,2 TB libres   │
+                         └──▶│ 3,2 GB · 18.240 ficheros     │───────╢│  148 versiones     │
+                             │ ✓ hace 2 h · próxima 04:00   │       ║│  ⟳ 1 activa        │
+                             │ versiones ▮▮▮▮▮▮▮ 7/7        │       ║╰────────────────────╯
+                             ╰──────────────────────────────╯       ║        ESTE MAC
+ ╭─ crm-db ───────────╮      ╭─ [DB] crm · PostgreSQL ──────╮       ║
+ │ ✕ sin conexión     │─────▶│ ✕ falló hace 20 min          │─ ✕ ─ ─╢
+ ╰────────────────────╯      ╰──────────────────────────────╯       ║
+ ╭─ legacy ───────────╮                                             ║
+ │ ○ desactivado      │┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╜
+ ╰────────────────────╯
+```
+
+**Disposición (layout)**
+
+- El nodo **Este Mac** es el **hub**, grande y centrado verticalmente: anclado a la derecha o, si hay destinos además de *Este Mac*, en la tercera columna, con los destinos a su derecha. Muestra la silueta del modelo detectado (Mac mini, MacBook o iMac) y el **nombre real del equipo**.
+- En el modo **Convergente** (por defecto), los servidores van en la columna izquierda, sus recursos en la columna central y todas las líneas convergen hacia el Mac con curvas Bézier suaves, como un embudo. Se calcula con ELK (`layered`, de izquierda a derecha).
+- En el modo **Radial** (conmutador en la esquina), el Mac queda en el centro con los servidores en círculo y los recursos como satélites de su servidor. Es ideal para pocos servidores y para modo presentación.
+- Hay zoom, *pan* y minimapa. Las posiciones arrastradas por el usuario se guardan. Botón "Reorganizar" con transición animada a la posición calculada.
+
+**Expansión servidor → recursos**
+
+- Si un servidor tiene **más de una tarea** (por ejemplo una BD y ficheros), el esquema **se abre en ramas**: el nodo del servidor se conecta a un nodo por recurso (🛢 BD, 📁 Ficheros) y **cada recurso tiene su propia línea hasta el Mac**.
+- Si tiene **una sola tarea**, el recurso se muestra integrado en el propio nodo del servidor (sin rama intermedia), con una única línea al Mac.
+- El usuario puede **plegar** un servidor; en ese caso se ve una única línea agregada cuyo estado es el más relevante de sus recursos (prioridad: copiando > error > sin conexión > aviso > pendiente > al día > desactivada) y un contador "2 recursos".
+- **Animación de apertura**: los nodos hijos emergen desde el nodo padre con *spring* (`spring.soft`), escalonados 40 ms, mientras las líneas se dibujan de origen a destino (`pathLength` 0 → 1). El cierre es la animación inversa.
+
+**Color de identidad y tonalidad de estado** (§6.13)
+
+Cada línea se pinta con el **color de identidad** de su servidor: el suyo; si no tiene, el de su grupo; si tampoco, el acento de la app. El **estado** no cambia el tono (el color sigue diciendo *de quién* es la línea): se expresa con la **tonalidad** (luminosidad y saturación en OKLCH), el **grosor**, el **patrón**, el **movimiento** y una **insignia** en el centro de la línea. Así, con 30 servidores de colores distintos, sigue viéndose de un vistazo cuál está pasando datos y cuál tiene un problema.
+
+- **El gris queda reservado a lo desactivado**: ningún otro estado usa gris, para que "desactivado" se distinga al instante.
+- **El rojo y el ámbar de estado** solo aparecen en las **insignias** (✕ y ⚠), nunca como color de una línea. La paleta de identidad excluye los tonos que se confundirían con ellos (§14.5).
+- Las tonalidades se derivan del color base con funciones puras (`identityTones(base) → { vivid, glow, base, muted, faint }`), con contraste AA garantizado sobre el fondo en los dos temas. Implementado en `ui/src/design-system/identity.ts`: luminosidad y croma fijos por tonalidad y tema, croma recortada a sRGB y luminosidad corregida hasta cumplir el contraste frente a `--bg-0` y `--bg-2`: `vivid` ≥ 4,5:1 (también pinta la etiqueta "62 % · 48 MB/s"), `base`, `muted` y `faint` ≥ 3:1 (AA de elementos gráficos). Además `tint`, `halo` e `ink` (texto sobre `base`) para nodos, contenedores y avatares.
+- Los nodos de servidor y recurso, los contenedores de grupo, el minimapa, las tarjetas de Servidores, las secciones y chips de grupo, Tareas y el Registro muestran el **icono o la imagen en un círculo del color de identidad**; los problemas llevan una insignia en la esquina del círculo (✕ roja, ⚠ ámbar, ⦸ sin conexión), así se leen de un vistazo entre muchos colores.
+- **Aviso**: la línea queda estática en tono apagado y es la insignia ⚠ la que late (`warnBlink`). **Sin conexión**: el nodo se atenúa con `saturate(0.4)` sin perder su color.
+
+| Estado | Condición | Línea (en el color de identidad) | Animación e insignia |
+|---|---|---|---|
+| **Copiando** | Ejecución en curso | Tono **vivo** (máxima luminosidad y saturación), 3 px, con *glow* del mismo color | **Partículas hacia el Mac** en tono vivo; la velocidad es proporcional a MB/s y la densidad, al tamaño. Etiqueta "62 % · 48 MB/s". En `Compressing`, las partículas se acumulan en el extremo del Mac en un pequeño "embudo" que pulsa |
+| **Restaurando** | Un trabajo de restauración escribe en este recurso | Tono **vivo**, 3 px, con *glow* | Partículas **al revés, del Mac al servidor**, e insignia ⟲ con "Restaurando 41 % · 30 MB/s". Tiene prioridad sobre todos los demás estados |
+| **Activa y al día** | Habilitada, última copia correcta y servidor en línea | Tono **base**, 2 px | Cada ~6 s, un destello en tono vivo recorre la línea hacia el Mac (latido de "todo bien"), escalonado entre líneas |
+| **Pendiente** | Habilitada y aún sin copias, o próxima ejecución en menos de 5 min | Tono **base**, discontinua | Guiones que se desplazan lentamente (`stroke-dashoffset`) |
+| **Aviso** | Reintentando, versión con avisos, cuota excedida, versiones corruptas o desaparecidas (verificación, §10.8) o copia más antigua de lo esperado | Tono **apagado**, 2 px | Insignia **⚠ ámbar** en el centro, que late despacio (cada 2 s) |
+| **Error** | Última ejecución fallida | Tono **apagado**, **cortada** en el centro | Insignia **✕ roja** en el corte; una sacudida única al entrar en el estado y después estática |
+| **Sin conexión** | `HealthProbe` dice `Offline` | Tono **tenue** (muy baja luminosidad), discontinua larga | Insignia ⦸ "sin conexión desde 10:42"; el nodo del servidor conserva su color pero muy atenuado |
+| **Desactivada** | `enabled = false` | **Gris punteada** (`--line-off`), el único estado gris | Ninguna; el nodo del recurso se muestra al 50 % de opacidad y en escala de grises |
+
+Las transiciones entre estados son un *crossfade* de 400 ms entre tonalidades del mismo color; al pasar de Copiando a Al día, las últimas partículas "llegan" al Mac antes de desaparecer, sin cortes bruscos. Al plegar un grupo, la línea agregada usa el color del grupo. Con movimiento reducido no hay partículas ni latidos: Copiando se dibuja en tono vivo con un rayado estático, y las insignias siguen visibles.
+
+**Contenido de los nodos**
+
+- **Servidor**: nombre, host, punto de salud con latido si está en línea, latencia, iconos de los accesos (MySQL, SFTP…) e interruptor rápido para activar o desactivar todas sus tareas. Si tiene acceso Docker, una insignia **🐳 11/12** (en marcha / total, del último inventario conocido; ámbar o roja si hay contenedores con problemas y gris si la monitorización está desactivada). Un clic en la insignia abre la pestaña Contenedores centrada en ese servidor. La insignia **no abre conexiones**: usa el read model.
+  - **Espacio** (§10.9): solo si está en `Low` o `Critical`, una insignia de disco en ámbar o rojo con el peor caso ("💽 4 % libre · /var"); con todo bien no se dibuja nada (calma por defecto). Su panel tiene una sección **Espacio** con una barra por ruta medida (usado y libre, con el umbral marcado), la fecha de la medida, "Comprobar ahora" y, si no se puede medir, el motivo.
+- **Recurso BD**: icono del motor y versión; nombre de la BD; tamaño actual y número de tablas; última copia (hace X, con ✓ o ✕); próxima ejecución; **barra de versiones** `▮▮▮▮▮▮▯ 6/7` (guardadas frente al máximo de retención); espacio ocupado en el Mac. Mientras copia, un **anillo de progreso** rodea el icono y aparece la fase actual.
+- **Recurso Ficheros**: ruta, acceso, nº de ficheros y tamaño; el resto igual que en BD.
+- **Este Mac**: nombre del equipo; volumen del repositorio con un **anillo de espacio** (usado por Arka, otros y libre); nº total de versiones y tamaño; nº de copias activas. Al terminar una copia con éxito, el nodo emite una **onda verde** (`celebrate`) y el contador de versiones hace *count-up*.
+
+**Grupos de servidores** (§6.10)
+
+- Cada grupo es un **contenedor** en la columna de servidores: un área redondeada con borde fino del color del grupo y un fondo apenas tintado. Su **cabecera** muestra un punto de color, el nombre, "4 servidores · 7 tareas", el **estado agregado** (con la misma prioridad que al plegar un servidor) y las acciones (Copiar todo ahora, Activar/Desactivar, Renombrar, Color y Borrar).
+- Los servidores sin grupo van en un contenedor final **"Sin grupo"**, sin color. Si no existe ningún grupo, no se dibujan contenedores y el esquema se ve como siempre.
+- **Plegar un grupo** lo convierte en un único nodo compacto (nombre, recuento y mini-indicadores de estado) con **una sola línea agregada** hasta el Mac. Si alguna tarea del grupo está copiando, esa línea lleva el flujo de partículas, con la suma del throughput de sus copias. Desplegar hace emerger los servidores con `spring.soft` y escalonado, y redibuja sus líneas con `draw`. El estado plegado o desplegado se guarda por grupo.
+- **Arrastrar un servidor** a otro contenedor lo mueve de grupo (`MoveServerToGroup`): mientras se arrastra, el contenedor destino se ilumina con su color y, al soltar, el layout se recoloca con una transición animada. Los grupos se reordenan arrastrando su cabecera.
+- El layout usa **nodos compuestos de ELK** (grupo → servidores → recursos), manteniendo el flujo izquierda → derecha hacia el Mac.
+- Encima del lienzo hay una barra de **chips de grupo** para mostrar solo algunos grupos (filtro de vista; no cambia datos). ⌘K incluye "Ir al grupo…", "Copiar grupo… ahora" y "Nuevo grupo".
+- Los colores son la paleta de identidad `--identity-1` … `--identity-12` o un tono libre (§6.10.1, §14.5), compartida con los grupos de contenedores y sin rojos ni ámbares de estado. El contenedor se tiñe con `tint` y su borde con `base`; la cabecera muestra el icono del grupo en su círculo. Al plegarlo, la línea agregada usa el color del grupo.
+
+**Destinos** (§6.11)
+
+- Si solo existe el destino *Este Mac*, se dibuja dentro del nodo del Mac y el esquema no cambia. En cuanto hay otro destino, aparece una **cuarta columna** a la derecha del Mac con un nodo por destino, en el orden de la pantalla Destinos. El Mac sigue siendo el hub.
+- **Nodo de destino**: icono de su tipo (silueta del Mac, `hard-drive` para un disco externo, `usb` para un pendrive, `server` con el rótulo "NAS", servidor con flecha para SFTP y FTP, `globe` para WebDAV y `cloud` con el nombre del proveedor), nombre, 🔒 si cifra (🔓 en FTP sin TLS), anillo de espacio o de cuota (ámbar en `Low`, rojo en `Critical`, con el texto "quedan 1,4 GB · la próxima copia no cabe" si es el caso), número de versiones y tamaño, "última entrega hace X" y, si las hay, "3 copias pendientes". Un clic abre su panel: estado, espacio por tarea, cifrado y las acciones Probar, Entregar ahora y Expulsar.
+- **Líneas Mac → destino**: una por destino, con el estado más relevante de sus copias y la **misma tabla y prioridad** que las líneas recurso → Mac: *Copiando* mientras entrega (partículas con la velocidad de la subida), *Al día*, *Pendiente* (hay copias esperando y el destino está conectado), *Aviso* (poco espacio, cuota cerca del límite, la próxima copia no cabe o copia que se reintenta), *Error* (credenciales rechazadas, FAT32 con más de 4 GB, huella SSH cambiada), *Sin conexión* (pendrive o disco desenchufado, NAS o servidor inaccesible; el nodo se desatura con "desconectado desde el martes · 3 pendientes") y *Desactivada*.
+- **Principal y copias**: al pasar el ratón por un recurso se resaltan sus destinos; la línea del principal es continua y la de cada copia lleva una pequeña etiqueta "copia".
+- **Enchufar y desenchufar**: al montar un volumen conocido, su nodo entra desde el borde derecho (`spring.soft`) y la línea se dibuja (`draw`); si tiene copias pendientes, empiezan las partículas. Un volumen que Arka aún no conoce aparece como nodo fantasma "¿Usar *KINGSTON* como destino?", que abre el asistente. Al desmontarlo, la línea pasa a *Sin conexión* con `stateCrossfade` y el nodo se queda en su sitio.
+- **Movimiento reducido**: *fades* de 120 ms, sin deslizamiento ni partículas; el estado siempre lleva icono y texto.
+
+**Seguridad a la vista: candados**
+
+La seguridad se ve en el esquema sin abrir ningún menú, con dos ideas distintas y bien diferenciadas:
+
+- **En tránsito** (servidor → Mac): ¿la conexión va cifrada?
+- **En reposo** (Mac → destino, y las versiones): ¿las copias guardadas están cifradas?
+
+| Dónde | Cifrado | Sin cifrar |
+|---|---|---|
+| **Línea servidor → Mac** (en tránsito: SFTP, túnel SSH, MySQL/PostgreSQL con TLS y FTPS) | Un **candado cerrado** pequeño en el tono base de la línea, junto al nodo del servidor (al inicio de la línea). Al pasar el ratón: "Conexión cifrada · SSH (SFTP)", "· Túnel SSH", "· TLS", "· FTPS (TLS)" o "· TLS si el servidor lo ofrece" (`Preferred`, el valor por defecto, cuenta como cifrada) | **Candado abierto** con un punto ámbar (FTP sin TLS, MySQL/PostgreSQL con TLS desactivado). Tooltip: "Los datos viajan sin cifrar por la red" y cómo protegerla. Lo calcula el dominio (`Access::transit` → `TransitChannel`) y llega en `ResourceNodeDto.transit`; una línea plegada con varios recursos está abierta si alguno lo está |
+| **Nodo de un destino** (en reposo) | **Insignia de candado cerrado** en la esquina del nodo, con un aro sutil del color del destino, y el texto "Cifrado · clave ab12…" en el panel | Sin insignia en *Este Mac*. En pendrive, disco externo, NAS o nube, un **candado abierto gris** discreto (se puede ocultar) |
+| **Línea Mac → destino** mientras entrega | Las partículas salen del Mac como puntos y, al cruzar un **anillo de cifrado** junto al nodo del Mac, se convierten en **cápsulas selladas** (rectángulos redondeados con un brillo), que llegan así al destino | Partículas normales (puntos) |
+| **Línea Mac → destino** en reposo | Un candado cerrado diminuto en el centro de la línea | — |
+| **Versiones** (Registro, línea temporal del panel, informe) | Icono de candado junto al tamaño, y "Cifrada (age)" en el informe | — |
+| **Restaurar desde un destino cifrado** | El asistente muestra el candado cerrado del destino. Con la contraseña correcta, el arco del candado **se abre** (300 ms) y aparece "Desbloqueado para esta restauración". Con la contraseña incorrecta, una sacudida (`alarm`) | — |
+| **Asistente de cifrado** (destinos) | Al activar el cifrado, el candado del resumen **se cierra** con un *clic* visual y un pequeño destello. La hoja de recuperación muestra el mismo candado | — |
+| **Cabecera de la app** | Un resumen opcional en los KPIs: "🔒 4 de 5 destinos cifrados" | — |
+
+- **Iconos**: `lucide` `lock`, `lock-open`, `shield-check` y `key-round`, con el mismo trazo que el resto. El candado nunca usa los colores de estado (rojo o ámbar) salvo el punto ámbar de "en tránsito sin cifrar".
+- **Movimiento reducido**: no hay transformación de partículas (la línea muestra solo el candado) ni animación de apertura (cambio de icono instantáneo).
+- **Accesibilidad**: cada candado tiene `aria-label` ("Conexión cifrada", "Destino cifrado", "Copia sin cifrar") y nunca es el único indicador: el panel lo dice con texto.
+
+**Interacción**
+
+- Al **pasar el ratón por una línea o un recurso** se resalta la ruta completa (servidor → recurso → Mac → destinos de esa tarea) y el resto se atenúa al 30 %. Aparece un tooltip con la última copia, la próxima y la retención.
+- Un **clic en un recurso** abre un panel lateral (*shared layout*: el nodo "crece" hacia el panel) con:
+  - **datos**: para BD, tablas con su tamaño en un *treemap* animado; para ficheros, desglose por tipo y carpetas;
+  - **línea temporal de versiones**: un punto por versión, protegidas con 📌, borradas como fantasmas; al pasar el ratón se ve el tamaño y la duración;
+  - **acciones**: Copiar ahora · Pausar/Activar · Editar · Ver registro · Mostrar en Finder · Restaurar.
+- Un **clic en un servidor** (o en la parte del servidor de un nodo con una sola tarea, o Intro sobre un servidor con varias) abre el **panel del servidor**: estado (salud, latencia, última comprobación, tareas con error), **accesos con su candado** de tránsito (el mismo criterio que `Access::transit`), sus **tareas** (cada una abre su panel) y lo que aportan las *features* por **ranuras** (`ui/src/features/schematic/components/panel/server/slots.ts`): secciones tras "Tareas" (p. ej. *Repositorios*, Git) y botones del pie ("Explorar ficheros", "Abrir terminal", "Restaurar a un momento…"). Un botón que no aplica al servidor aparece deshabilitado con el motivo. Plegar y desplegar tiene su propio botón (el chevrón).
+- Un **clic en el Mac** abre el resumen del repositorio: espacio por servidor (un *sunburst*), versiones totales y cambio de ubicación.
+- Un **clic derecho** en cualquier nodo abre el menú contextual con las mismas acciones.
+- Para **añadir un servidor** hay un nodo fantasma "+" al final de la columna de servidores, que abre el asistente.
+- Con el esquema vacío (primer uso), solo se ve el Mac con un halo y una animación invitando a "Conecta tu primer servidor".
+
+### 14.4 Otras pantallas
+
+- **Tareas**: tabla y tarjetas de todas las tareas, con estado, programación, retención y última copia. El **asistente de nueva tarea** es un *stepper* con transición direccional:
+  1. *Servidor*: elegir uno o crearlo en el momento.
+  2. *Recurso*: BD (explorador de tablas con tamaños y *checkboxes* jerárquicos) o Ficheros (explorador remoto y *globs* con vista previa del nº de ficheros incluidos).
+  3. *Programación*: selector visual y próximas 5 ejecuciones en vivo.
+  4. *Retención*: presets y editor, con la **previsualización en la línea temporal de 90 días** (§7.3) y el espacio estimado.
+  5. *Destinos*: el principal (por defecto *Este Mac*) y las copias, cada una con su retención o "la de la tarea", con un aviso si ninguna copia queda fuera de este Mac.
+  6. *Opciones*: compresión (deslizador velocidad ↔ tamaño), reintentos y timeouts. El cifrado lo decide cada destino.
+  7. *Resumen*: mini-esquema animado servidor → recurso → Mac → destinos y botón "Crear y copiar ahora".
+- **Tareas** y **Registro** añaden el filtro por **grupo de servidores** a sus chips, y Tareas permite agrupar la tabla por grupo.
+- **Registro**: dos pestañas, **Copias** (§8.1) y **Actividad** (§8.2). Arriba, un **heatmap** de 12 semanas (copias correctas y fallidas por día) que filtra al hacer clic en un día. Listas virtualizadas, filtros como *chips* animados, búsqueda y exportación. El detalle de una ejecución muestra un **Gantt de fases** y el log.
+- **Contenedores**: esquema propio de servidores → proyectos compose → contenedores, con estado y métricas en vivo. Ver §14.8.
+- **Apariencia** (servidores y grupos): en el editor, un selector con la **paleta de 12 colores de identidad** más un **círculo cromático** para un tono libre (con vista previa en vivo de la línea en sus estados: copiando, al día y aviso), y un selector de **icono**: rejilla con búsqueda de unos 60 iconos (servidor, base de datos, nube, tienda, edificio, globo, código, correo, etc.) o **"Subir imagen"** (arrastrar y soltar o selector de archivo, con recorte cuadrado previo). El nodo del esquema muestra el icono o la imagen dentro de un círculo con el color de identidad.
+- **Servidores**: tarjetas **agrupadas por grupo de servidores** (secciones plegables con cabecera de color y acciones de grupo), con arrastrar y soltar entre secciones, gestión de grupos (crear, renombrar, color, reordenar y borrar) y un selector de grupo en el alta y la edición de cada servidor. Cada tarjeta muestra salud, latencia, accesos y tareas. "Probar acceso" lanza una animación de *handshake* (puntos que van y vuelven por la línea) con el resultado: versión, latencia y huella SSH a confirmar. En el asistente de accesos, el acceso Docker ofrece "Usar las credenciales SFTP", elige el modo de monitorización (`OnDemand` preseleccionado) y avisa de que el acceso al socket de Docker equivale a `root`.
+- **Destinos**: tarjetas agrupadas en *En este Mac*, *Discos y pendrives*, *Red* (NAS, SFTP, FTP y WebDAV) y *Nube*, con icono, estado de conexión, espacio, cifrado, versiones y copias pendientes. El **asistente** tiene cuatro pasos: *Tipo* (los volúmenes montados aparecen ya detectados, con su sistema de ficheros y su espacio) → *Ubicación y acceso* (carpeta, servidor o bucket, credenciales y prueba con la animación `handshake`; en Drive, Dropbox y OneDrive se abre el navegador para autorizar) → *Cifrado* (contraseña dos veces, medidor de fortaleza, aviso de que no se puede recuperar y hoja de recuperación; opcional y desactivado por defecto) → *Resumen*. Los volúmenes tienen el botón **Expulsar**, que espera a que terminen las escrituras.
+- **Restaurar** (§14.9): asistente para restaurar una BD, unos ficheros o un servidor completo a un momento, más el historial de restauraciones.
+- **Ajustes**: destino por defecto de las tareas nuevas, staging (ubicación y espacio libre), concurrencia, **Segundo plano** (§14.15: "Iniciar Arka con macOS / Windows / Linux" con su explicación propia de cada sistema —barra de menús, área de notificación junto al reloj, bandeja del sistema—, leído siempre del plugin de autoarranque y con el motivo en línea si el sistema no deja cambiarlo; "Al iniciar: solo en segundo plano / abrir la ventana"; "Mostrar Arka en el Dock" en macOS; en Windows, cómo fijar el icono del área de notificación; en Linux, la extensión AppIndicator de GNOME), notificaciones, tema, idioma, movimiento reducido, **monitorización de contenedores** (sección *Contenedores*: interruptor de pausa global y lista de los servidores con acceso Docker, cada uno con su modo Desactivada / Al mirar / Siempre; usa `set_container_monitoring_paused`, `set_container_monitoring` y `GetContainerMap`) y diagnóstico.
+
+### 14.5 Sistema de diseño
+
+| Token | Uso | Oscuro | Claro |
+|---|---|---|---|
+| `--bg-0` / `--bg-1` / `--bg-2` | lienzo / paneles / nodos | `#0A0D12` / `#10141B` / `#161B24` | `#F5F6F8` / `#FFFFFF` / `#FFFFFF` |
+| `--grid-dot` | rejilla de fondo | `#1C222D` | `#E3E6EB` |
+| `--fg-1` / `--fg-2` / `--fg-3` | texto | `#E8EBF0` / `#A0A8B8` / `#687083` | `#0E1218` / `#485062` / `#7A8394` |
+| `--line-active` | copiando / al día | `#34D399` (*glow* `#34D39966`) | `#0E9F6E` |
+| `--line-warn` | aviso | `#FBBF24` | `#B7791F` |
+| `--line-err` | error | `#F87171` | `#D92D3F` |
+| `--line-off` | desactivada / sin conexión | `#3A4150` | `#B8BFCB` |
+| `--accent` | acciones principales, foco | `#34D399` | `#0E9F6E` |
+| `--info` | selección, enlaces | `#60A5FA` | `#2563EB` |
+| `--identity-1` … `--identity-12` | **colores de identidad** de servidores y grupos (también los grupos de contenedores): 12 tonos repartidos por el círculo cromático, **excluyendo** los rojos y ámbares de estado. Cada uno se deriva en las tonalidades `vivid`, `glow`, `base`, `muted` y `faint` (OKLCH) para los estados de línea (§14.3) | contraste AA sobre `--bg-0`/`--bg-2` | equivalentes en tema claro |
+
+- **Tipografía**: *Inter Variable* para la UI y *JetBrains Mono* para cifras, rutas, hashes y logs, con `tabular-nums`.
+- **Escala**: 12 / 13 / 14 / 16 / 20 / 28 / 40. Radios 8 / 12 / 20 (los nodos usan 16). Espaciado en base 4.
+- **Iconos**: `lucide-react` más iconos propios de motores y protocolos, y siluetas de Mac en SVG monocromo. Los destinos usan `hard-drive`, `usb`, `server`, `globe` y `cloud`, sin logotipos de marca: el proveedor se nombra en texto.
+- Los nodos son "tarjetas de cristal mate": fondo `--bg-2`, borde de 1 px y sombra suave. El estado se expresa en el **borde izquierdo de 3 px** y en el halo, nunca rellenando toda la tarjeta de color.
+
+### 14.6 Catálogo de animaciones
+
+Todas parten de presets en `ui/src/design-system/motion.ts`.
+
+| Preset | Valores | Uso |
+|---|---|---|
+| `instant` | 90 ms `easeOut` | hover, foco, toggles |
+| `quick` | 160 ms `[0.2, 0, 0, 1]` | menús, tooltips, chips |
+| `smooth` | 280 ms `[0.2, 0, 0, 1]` | paneles, cambio de vista |
+| `spring.snappy` | stiffness 500 · damping 35 | indicador de navegación, reordenar |
+| `spring.soft` | stiffness 180 · damping 22 | expansión de nodos, panel lateral, entrada de un destino al conectarse |
+| `draw` | 500 ms `easeInOut` sobre `pathLength` | aparición de líneas |
+| `flow` | partículas, velocidad = f(MB/s), en bucle | línea en estado Copiando; tráfico de red de un contenedor (opcional, §14.8) |
+| `heartbeat` | 6 s en bucle, destello que recorre la línea | línea al día |
+| `celebrate` | 600 ms: el anillo se cierra → ✓ se dibuja → onda | copia correcta (recurso + Mac) |
+| `alarm` | 300 ms, *shake* 3 ciclos ±4 px | error (una sola vez); contenedor detenido con error |
+| `ambient` | 2,4 s `easeInOut` en bucle | latido del punto de salud (servidores y contenedores en marcha) |
+| `stateCrossfade` | 400 ms | cambio de estado de línea o de nodo |
+| `warnBlink` · `pendingDrift` | 2 s / bucle lineal | latido de la insignia ⚠ de una línea en aviso y guiones que avanzan (también contenedor degradado o arrancando) |
+| `progressSpring` · `countUp` | spring / 600 ms | progreso interpolado y cifras vivas (también barras de CPU y memoria) |
+| `stagger` | 30–40 ms | entrada escalonada de listas y de nodos hijos |
+| `handshake` | puntos que van y vuelven por la línea | prueba de acceso a un servidor |
+| `reduced` | *fade* de 120 ms | sustituto de todo lo anterior con movimiento reducido |
+
+**Zoom semántico**: con más de 12 servidores, el esquema arranca con todos plegados (una línea por servidor). Por debajo de un zoom de 0,42, las tarjetas muestran solo el nombre y el estado en grande; el detalle aparece al acercarse.
+
+Microinteracciones: *count-up* en todas las cifras vivas, cambio de unidad (MB → GB) con *crossfade*, progreso interpolado con `useSpring`, *morph* de los iconos de estado (anillo → ✓/✕), *skeleton shimmer* en las cargas, entrada escalonada de listas (30 ms, máx. 8 elementos), *toasts* con física de muelle y transiciones de ruta con `AnimatePresence` (más View Transitions donde WKWebView lo soporte).
+
+### 14.7 Rendimiento y accesibilidad
+
+- Solo se animan `transform`, `opacity`, `stroke-dashoffset` y `pathLength`; `filter` (el *glow*) solo en las líneas en estado Copiando.
+- Las partículas se dibujan en una **única capa `<canvas>`** superpuesta al esquema, con un `requestAnimationFrame` compartido y no como cientos de nodos DOM. Se pausan con la ventana oculta o minimizada (`visibilitychange`) y no corren cuando la app está solo en la barra de menús.
+- `prefers-reduced-motion` y el ajuste "Movimiento reducido" eliminan las partículas (la línea pasa a su tono vivo con un patrón rayado estático), los latidos y las sacudidas, y dejan *fades* de 120 ms. **El estado siempre tiene también icono y texto** (y `aria-label` en cada nodo y línea).
+- El esquema se puede recorrer con el teclado (Tab entre nodos, flechas para moverse por las conexiones, Enter para abrir el panel).
+- Presupuesto: un *frame* de menos de 16 ms con 30 servidores, 60 recursos y 5 ejecuciones (prueba automatizada con Playwright y trazas de rendimiento).
+
+### 14.8 Pestaña Contenedores
+
+> Responde a: *¿están en marcha los servicios de mis servidores?*, *¿cuál está consumiendo de más?* y *¿cuál se ha caído o se reinicia en bucle?*
+
+Es una *feature* propia (`ui/src/features/containers`) que **reutiliza** del esquema principal el lienzo de React Flow, la tarjeta de nodo (`NodeCard`), el zoom semántico, el plegado y el panel lateral.
+
+> **Implementado** (fase 2): el layout es por **columnas fijas** (servidor → proyecto → contenedor, o grupo → contenedores en hasta 3 columnas) y los bloques de cada servidor se reparten en columnas equilibradas; no hace falta ELK. El tráfico opcional se dibuja con el desplazamiento de guiones de la línea (`stroke-dashoffset`, velocidad según la red), no con la capa de partículas. Los *sparklines* son canvas. Los textos van en su propio espacio de i18n (`containers`). Los grupos de contenedores usan iconos de la biblioteca (no imágenes subidas). La pestaña solo aparece si algún servidor tiene acceso Docker. La insignia del esquema principal (`ContainerBadge`) lee `GetContainerMap` y nunca abre conexiones. No hay nodo "Este Mac": los datos no viajan al Mac, así que el esquema se lee de izquierda a derecha, de servidor a contenedor.
+
+```
+ ✓ 36 de 38 en marcha   ⟳ 1 reiniciando   ✕ 1 detenido con error   ⏸ 1 servidor sin monitorizar     [Solo problemas]  🔍
+ ╭─ web-01 · Docker 27.3 ──────╮      ╭─ shop (compose) ─╮      ╭─ shop-db · mysql:8.4 ──────────╮
+ │ ● monitorizando · 2 s  [◉]  │──┬──▶│ 3 contenedores   │──┬──▶│ ● en marcha · healthy · 4 d    │
+ │ 8 CPU · 32 GB               │  │   ╰──────────────────╯  │   │ CPU ▇▇▁▁▁ 12 %  ▁▂▃▂▁          │
+ ╰─────────────────────────────╯  │                         │   │ MEM ▇▇▇▇▁ 1,9/4 GB             │
+                                  │                         │   ╰────────────────────────────────╯
+                                  │                         │   ╭─ shop-api · shop/api:2.1 ──────╮
+                                  │                         └──▶│ ⟳ reiniciando · 4 en 10 min    │  (ámbar)
+                                  │                             ╰────────────────────────────────╯
+                                  │   ╭─ traefik · traefik:3 ──────────╮
+                                  └──▶│ ● en marcha · 21 d · ↓ 3 MB/s  │
+                                      ╰────────────────────────────────╯
+ ╭─ crm-db · Docker ───────────╮      ╭─ ··· último inventario: hace 3 d ···╮
+ │ ○ monitorización desactivada│┈┈┈┈┈▶│ 4 contenedores (sin datos en vivo)  │
+ │ [ Activar ]                 │      ╰─────────────────────────────────────╯
+ ╰─────────────────────────────╯
+```
+
+**Disposición**
+
+- Columna izquierda: **servidores** con acceso Docker. Columna central: **proyectos compose** (si dos o más contenedores comparten la etiqueta). Columna derecha: **contenedores**. Un contenedor sin proyecto cuelga directamente de su servidor.
+- Las reglas de plegado y de zoom semántico son las de §14.3: con más de 12 servidores arranca todo plegado, y un servidor plegado muestra una línea agregada con el estado más relevante y un contador "12 contenedores". Un proyecto compose también se puede plegar.
+- Filtros como *chips* (estado, servidor, proyecto), búsqueda por nombre o imagen y el conmutador **Solo problemas**, que oculta los contenedores en marcha y sanos.
+- Arriba, la franja de KPIs con *count-up*.
+
+**Activar y desactivar (por servidor)**
+
+- El nodo del servidor tiene un **interruptor de monitorización** `[◉]` con tres posiciones: *Desactivada* (`Off`), *Al mirar* (`OnDemand`) y *Siempre* (`Always`). Cambiarlo despacha `SetContainerMonitoring` y queda en la auditoría.
+- El nodo dice **siempre** si hay conexión: "● monitorizando · 2 s", "◌ conectando…", "○ monitorización desactivada" o "✕ Docker no responde: permiso denegado en /var/run/docker.sock".
+- Con `Off`, el servidor y sus contenedores se dibujan con el **último inventario conocido**, atenuados al 50 % y con "último inventario: hace 3 d"; no hay métricas. El botón **Activar** lo pasa a `OnDemand`.
+- Si la pausa global está activa, una banda arriba lo indica ("Monitorización pausada · Reanudar") y ningún servidor se conecta.
+- Al salir de la pestaña o al ocultar la ventana, la UI vacía su lista de servidores mirados y, con `OnDemand`, las conexiones se cierran a los 30 s.
+
+**Estados de un contenedor** (nodo y línea servidor → contenedor)
+
+| Estado | Condición | Línea y nodo | Animación |
+|---|---|---|---|
+| **En marcha** | `Running` y salud `None` o `Healthy` | Verde sólido tenue, 2 px | Latido del punto de estado (`ambient`) |
+| **Arrancando** | `Created`, o `Running` con salud `Starting` | Verde discontinua | `pendingDrift` |
+| **Degradado** | `Unhealthy`, `Restarting`, bucle de reinicios, CPU > 90 % durante 1 min o memoria > 90 % del límite | Ámbar | `warnBlink` |
+| **Detenido con error** | `Exited` con código ≠ 0, OOM o `Dead` | Roja, cortada con ✕ | `alarm` una sola vez, después estática |
+| **Detenido** | `Exited` con código 0 | Gris punteada | Ninguna |
+| **Pausado** | `Paused` | Gris discontinua con icono ⏸ | Ninguna |
+| **Sin datos** | Monitorización `Off`, pausa global, Docker inaccesible o servidor `Offline` | Gris oscuro discontinua; nodo desaturado con "último dato hace X" | Ninguna |
+
+Prioridad para la línea agregada de un servidor o proyecto plegado: detenido con error > degradado > arrancando > en marcha > pausado > detenido > sin datos.
+
+**Contenido del nodo de contenedor**: nombre, `imagen:tag` (monoespaciada), estado con icono y texto, salud, uptime, reinicios, puertos publicados y, solo con datos en vivo, **CPU %** y **memoria usada/límite** como barras interpoladas (`progressSpring`) con un *sparkline* de 10 min, más red ↓↑ en bytes/s. Las cifras usan `tabular-nums` y cambian de unidad con *crossfade*.
+
+**Agrupación**
+
+- Un selector arriba a la izquierda cambia la vista: **Agrupar por servidor** (servidor → proyecto compose → contenedor, la descrita arriba) o **Agrupar por mis grupos** (grupo → contenedor). La elección se recuerda.
+- En la vista por grupos, la columna izquierda son los **grupos** en su orden, con *Sin grupo* al final. Cada nodo de grupo muestra su color (borde izquierdo y punto), icono, nombre, "9/10 en marcha", el estado agregado y la suma de CPU y memoria. Cada contenedor lleva una etiqueta con su servidor (`web-01`).
+- En la vista por servidor, cada contenedor muestra el **punto de color de su grupo**, así que la organización se ve en las dos vistas.
+- **Crear**: nodo fantasma "+ Nuevo grupo" al final de la columna de grupos, o "Nuevo grupo con la selección" tras seleccionar varios contenedores (⇧ + clic o lazo).
+- **Asignar**: arrastrar un contenedor (o un proyecto compose entero) y soltarlo sobre un grupo. El destino se resalta al pasar por encima (`instant`) y el nodo vuela a su nuevo sitio con la transición de posiciones del layout (`spring.soft`), mientras su línea se redibuja (`draw`). También desde el menú contextual "Mover a grupo ▸" y desde el panel lateral.
+- **Reglas**: el editor del grupo permite añadir patrones (nombre o imagen, en todos los servidores o en uno) con una **vista previa en vivo** de qué contenedores entran y cuáles se quitarían a otro grupo (`PreviewGroupMembership`).
+- **Ordenar**: arrastrar los grupos en la columna (`spring.snappy`). Renombrar con doble clic, cambiar color e icono desde su menú, y plegarlos como un servidor.
+- Los grupos también sirven de **filtro** (*chips*) en la vista por servidor.
+- **Movimiento reducido**: los nodos cambian de sitio con un *fade* de 120 ms, sin vuelo.
+
+**Tráfico (opcional)**: el conmutador "Mostrar tráfico", desactivado por defecto (calma por defecto, §14.1), dibuja en la capa de canvas partículas (`flow`) cuya velocidad depende de la red del contenedor, solo si supera 100 KB/s.
+
+**Panel lateral** (clic en un contenedor): métricas de 10 min (CPU, memoria, red y E/S), puertos, montajes, redes, etiquetas, salud con el último resultado del *healthcheck* e historial de transiciones desde el registro de actividad. **No se muestran variables de entorno**. En la fase 3: reiniciar, parar y ver logs, con confirmación; y "Crear tarea de backup" en contenedores de BD.
+
+**Servidor en el panel**: versión de Docker, CPU y memoria totales del host, suma de consumo de sus contenedores, modo de monitorización y motivo del último error.
+
+**Movimiento reducido**: sin latidos, guiones, partículas ni sacudidas; las barras cambian con un *fade* de 120 ms. Cada nodo y línea lleva icono, texto y `aria-label` ("shop-api, reiniciando, 4 reinicios en 10 minutos").
+
+**Rendimiento**: mismo presupuesto que el esquema (< 16 ms por *frame*) con 30 servidores y **300 contenedores**. Las métricas llegan como un único evento por servidor y se aplican en un `requestAnimationFrame`; los *sparklines* se dibujan en canvas, no en SVG por punto.
+
+---
+
+### 14.9 Pantalla Restaurar
+
+Se entra desde la navegación (**Restaurar**), desde el panel de un recurso o de un servidor en el esquema ("Restaurar…" y "Restaurar servidor a un momento…"), desde una versión del registro y desde ⌘K.
+
+**Asistente** (*stepper* con transición direccional, como el de tareas):
+
+1. **Qué**: elegir un servidor y marcar qué restaurar, como tarjetas seleccionables: 🛢 la BD, 📁 los ficheros o **ambos**. Si se entra desde una versión concreta, este paso y el siguiente vienen ya rellenos.
+2. **Cuándo**: una **línea temporal con un carril por recurso** (BD arriba y ficheros abajo, un punto por versión, las protegidas con 📌). Un **cursor vertical** que se arrastra elige el instante, y en cada carril se ilumina la versión que se usará (la última anterior al cursor, `PointInTimeResolver`). Al pasar el ratón por un punto se ven la fecha, el tamaño y el contenido; un clic fija esa versión solo para ese carril. Si las versiones elegidas están separadas más de 1 h, aparece un aviso ámbar con la diferencia.
+3. **Dónde**: una tarjeta por elemento.
+   - **BD**: "Reemplazar `shop` en web-01" o "Crear una BD nueva" (nombre propuesto `shop_restaurada_20261126`), en este u otro servidor MySQL. Se puede elegir **todas las tablas o solo algunas**, con un explorador con *checkboxes* que sale del manifiesto de la versión.
+   - **Ficheros**: "Al servidor, en su ruta original", "Al servidor, en otra ruta" o "A una carpeta de este equipo" (selector de carpeta del sistema). Selección de subcarpetas o ficheros con un árbol del contenido de la versión y la política de conflictos (Saltar, Sobrescribir o Conservar ambos), con el recuento previo de conflictos.
+4. **Seguridad**: el interruptor **"Hacer una copia del estado actual antes de restaurar"**, activado por defecto y explicado ("podrás deshacer la restauración"). Si se reemplaza una BD, un campo pide **escribir su nombre** para confirmar (el botón final no se activa hasta que coincide).
+5. **Resumen**: un mini-esquema con las líneas **invertidas** (Mac → servidor), lo que se escribirá y dónde, el tamaño, el tiempo estimado y el botón **"Restaurar"** (en rojo si hay algo que se reemplaza).
+
+**Durante la restauración**: en el esquema, la línea del recurso pasa al estado **Restaurando** (azul, partículas hacia el servidor). En el dock aparece el trabajo con una sub-barra por elemento y su fase. Al terminar, la onda del nodo del servidor (no la del Mac) celebra el éxito.
+
+**Resultado**: una tarjeta por elemento con sus filas o ficheros restaurados, los avisos y la duración, el enlace al log y, si hubo copia previa, el botón **"Deshacer: restaurar la copia previa"**, que abre el asistente ya rellenado con esas versiones.
+
+**Historial**: debajo del asistente, la lista de restauraciones (fecha, servidor, elementos, resultado, duración), cada una con su detalle (Gantt de fases por elemento y log). En el Registro, la pestaña Actividad las incluye con la categoría *Restauración*.
+
+### 14.10 Vista Git
+
+Se abre desde el panel de un servidor en el esquema (sección **Repositorios**, con una insignia de rama en el nodo del servidor si tiene alguno), desde la pantalla Servidores y desde ⌘K ("Abrir repositorio…").
+
+- **Cabecera**: ruta, rama actual (*chip*), commit corto con su mensaje, *ahead/behind* respecto al remoto (↑2 ↓5) y el estado del árbol: "limpio", o "3 modificados · 1 sin seguimiento" con la lista desplegable. En modo **solo lectura**, una insignia "Solo lectura · FTP" y el motivo.
+- **Grafo de commits al estilo GitKraken**: cada rama tiene un **carril de color** (colores de una paleta propia de ramas, coherente con los de identidad) con curvas suaves en los *merges* y las bifurcaciones; cada commit es un **nodo circular** con el avatar o las iniciales del autor; las **etiquetas** de rama local, remota y *tag* van en píldoras a la izquierda, y `HEAD` se marca con un halo. Desplazamiento virtualizado y paginación al bajar (miles de commits fluidos). La disposición de carriles es un algoritmo puro, con tests.
+- **Seleccionar**:
+  - un commit abre el panel de detalle (autor, fecha, mensaje completo, padres y ficheros cambiados con `+/-`, este último solo en modo Commands);
+  - una rama la resalta en el grafo, atenuando el resto, y ofrece las acciones.
+- **Acciones** (modo Commands): **Fetch**, **Pull** (con el desplegable *ff-only*, *merge* o *rebase*), **Checkout** de una rama (doble clic en la etiqueta, o arrastrar la etiqueta `HEAD` a otra rama) y **Forzar…** (checkout forzado o *reset --hard* a un commit).
+  - Las operaciones destructivas abren un diálogo rojo con el **impacto calculado** (`preview`), la opción de copia previa activada y la confirmación escribiendo el nombre de la rama.
+  - Durante la operación, los commits nuevos de un *pull* **entran animados** desde arriba en su carril y `HEAD` se desplaza con un muelle hasta su nueva posición.
+- **"Abrir terminal aquí"**: abre la terminal (§14.11) en la carpeta del repositorio.
+- **Movimiento reducido**: sin entradas animadas; solo *fades*.
+
+**Detalle de lo implementado** (`ui/src/features/git`): la vista es una ventana casi a pantalla completa (`GitWindow`). El **algoritmo de carriles** (`model/lanes.ts`, puro y con tests) recibe los commits hijos antes que padres y devuelve por fila la columna del nodo y los segmentos de arriba y de abajo: un commit ocupa el carril más a la izquierda que lo esperaba, los demás carriles que lo esperaban convergen en él (la bifurcación), el primer padre sigue en su carril y color y cada padre más de un *merge* abre carril y color nuevos (o se une al que ya lo espera); los carriles libres de la derecha desaparecen. Los colores son tonos de la paleta de identidad (`model/colors.ts`). Las píldoras muestran como mucho dos refs por commit (+N con el resto); doble clic en una rama hace *checkout*. El halo de `HEAD` es una capa que se desplaza con `spring.snappy`; los commits que llegan entran desde arriba con `spring.soft` (con movimiento reducido, sin desplazamiento). El arrastre de la etiqueta `HEAD` y el resalte de una rama quedan para más adelante. "Ver ficheros" abre el explorador (§14.12) en la ruta del repositorio, que también aparece en sus **Lugares**; "Abrir terminal aquí" usa `OpenTerminalButton` (§14.11).
+
+### 14.11 Terminal
+
+- **Dónde**: un panel inferior, que se puede desplegar y ampliar a pantalla completa, con **pestañas** (una por sesión) y el nombre e icono de identidad del servidor en cada pestaña. Se abre desde el panel del servidor ("Abrir terminal"), desde la vista Git ("Abrir terminal aquí"), desde las tarjetas de Servidores y desde ⌘K.
+- **Cuándo está disponible**: en servidores con acceso **SFTP/SSH** (misma autenticación y misma verificación TOFU de la huella) y en el servidor **Este Mac** (la shell local del usuario). Con solo FTP o solo BD, el botón aparece deshabilitado con el motivo ("FTP no permite abrir una terminal").
+- **Emulador**: `xterm.js` (con *addons* `fit`, `web-links` y `search`) y colores tomados del tema de la app. Admite copiar y pegar, buscar (⌘F), el tamaño de letra con ⌘+/⌘−, el redimensionado (`resize` del PTY) y 256 colores o *truecolor*.
+- **Backend**: un PTY por sesión (`russh` con `request_pty` + `shell`, o `portable-pty` en local). La salida llega por un **canal de Tauri** (`tauri::ipc::Channel`) en binario, sin eventos JSON, y la entrada sube por un comando. Al cerrar la pestaña, la sesión se cierra. Si la conexión se cae, la pestaña lo indica y ofrece "Reconectar".
+- **Privacidad**: Arka **no graba** lo que se escribe ni lo que se muestra. En la actividad solo queda "Terminal abierta en web-01 (14:02–14:20)" (categoría `terminal`; en aviso, con "· se perdió la conexión", si la conexión cayó).
+
+**Detalle de lo implementado**
+
+- **Contexto** `application::terminal`: `OpenTerminal` y `CloseTerminal` son comandos (no transaccionales: no escriben nada hasta que la sesión acaba); la consulta `ListTerminalTargets` dice, por servidor, si puede abrir una terminal (`ssh` o `local`) o por qué no (`hostKeyUnknown`, `ftpOnly`, `databaseOnly`, `noShell`), con la misma regla que aplica `OpenTerminal` (`terminal_access`). La entrada y el tamaño **no** son comandos CQRS (no se validan, trazan ni auditan tecla a tecla): van directos al registro en memoria `TerminalSessions` (16 sesiones como mucho), como la telemetría. No hay agregado ni migración: una sesión es estado del runtime.
+- **SSH** (`engines::ssh_pty::ssh`): el login del acceso SFTP y **solo hacia una huella ya confirmada** (sin huella, ni siquiera conecta; una huella distinta corta antes de autenticar). `pty-req` con `xterm-256color` y `shell`; en una carpeta, `exec` de `cd -- '<ruta>' || true; exec "$SHELL" -l` (ruta entre comillas simples, sin caracteres de control). Un canal que acaba sin `exit-status` ni cierre pedido es una conexión **perdida**.
+- **Local** (`engines::ssh_pty::local`, `portable-pty`): la shell de inicio de sesión del usuario (macOS, Linux) o PowerShell sobre ConPTY (`pwsh` si existe; Windows), en la carpeta pedida o en el *home*, con `TERM=xterm-256color` y `COLORTERM=truecolor`. Cerrar envía `SIGHUP` (o `TerminateProcess`).
+- **IPC**: `open_terminal(serverId, cwd?, cols, rows, output, ended)` con dos canales: `output: Channel<ArrayBuffer>` (bytes en bruto, `InvokeResponseBody::Raw`) y `ended: Channel<TerminalEndDto>` (una vez). Además `write_terminal`, `resize_terminal`, `close_terminal`, `list_terminal_targets`, `close_all_terminals` (al cargar la página: las sesiones de una página anterior ya no tienen pestaña) y `open_terminal_link(url)` (solo `http(s)`, en el navegador del sistema).
+- **UI** (`features/terminal`): panel en el flujo de la ventana, bajo la pantalla; el dock de ejecuciones flota encima (`--term-h`). Plegado (solo la tira de pestañas), a su altura (arrastrando el borde) o a pantalla completa. Una instancia de `xterm.js` por pestaña, que sobrevive al cambiar de pestaña y al reconectar. Atajos: ⌘F (⌃⇧F), ⌘+ / ⌘− / ⌘0; en Windows y Linux, ⌃⇧C / ⌃⇧V copian y pegan. Colores: tokens `--term-*` de los dos temas. API para otras *features* (`features/terminal/entry.ts`): `openTerminal({ serverId, cwd?, serverName? })`, `<OpenTerminalButton>` y `useTerminalAvailability`.
+
+### 14.12 Explorador de ficheros del servidor
+
+Una ventana de trabajo sobre los ficheros de un servidor, al estilo de un cliente SFTP moderno, integrada con las copias.
+
+- **Dónde**: "Explorar ficheros" en el panel del servidor y en el de un recurso de ficheros (se abre en su ruta), en las tarjetas de Servidores, en la vista Git ("Ver ficheros") y en ⌘K. Funciona con **SFTP, FTP/FTPS y carpetas locales**. Con solo acceso a BD, el botón aparece deshabilitado con el motivo.
+- **Interfaz**: barra de ruta con *breadcrumbs* editables, botones atrás y adelante, lista o cuadrícula con iconos por tipo (nombre, tamaño, fecha, permisos, propietario), ordenación, filtro instantáneo y **selección múltiple**. A la izquierda, accesos rápidos: las raíces de las tareas, el *home*, `/var/www` y los repositorios Git detectados. Con flechas y Enter se navega; Espacio abre la **vista rápida**.
+- **Subir**:
+  - **arrastrando** ficheros o carpetas desde el Finder o el Explorador (evento de *drag-and-drop* de Tauri) a la lista o a una carpeta concreta, que se ilumina al pasar por encima;
+  - o con el botón "Subir…".
+  
+  Cada fichero se escribe de forma **atómica** (temporal + `rename`). Si ya existe, se pregunta: sobrescribir, saltar o conservar ambos, con "aplicar a todos".
+- **Descargar**: arrastrando de la lista al Finder (*drag-out* nativo) o con "Descargar a…" (diálogo del sistema). Las carpetas se descargan enteras.
+- **Cola de transferencias**: un panel con cada subida y descarga (progreso, velocidad y ETA), cancelable, con reintento ante errores transitorios. Usa un semáforo propio (2 transferencias por servidor) para no frenar las copias, y la *power assertion* mientras dure.
+- **Eliminar, renombrar y crear carpetas**: eliminar pide confirmación con el recuento ("3 ficheros y 1 carpeta con 240 elementos, 1,2 GB"). Si lo eliminado está **cubierto por una tarea de copia**, el diálogo lo recuerda ("Hay una copia de hace 2 h que lo incluye") y lo enlaza.
+- **Editar ficheros de texto**:
+  - Un editor integrado (**CodeMirror 6**) con resaltado de sintaxis por extensión (PHP, JS/TS, JSON, YAML, `.env`, Nginx, Apache, SQL, Markdown, shell…), búsqueda y reemplazo, números de línea y el tema de la app.
+  - Detecta si el fichero es binario (no se edita, solo se ofrece la vista rápida) y respeta la codificación (UTF-8 y Latin-1), los finales de línea y el BOM. El límite es de 5 MB; por encima se ofrece descargar.
+  - **Guardado seguro**: `write_atomic` con la precondición `Unchanged`. Si alguien cambió el fichero en el servidor desde que se abrió, Arka avisa y ofrece ver las diferencias, sobrescribir o recargar. ⌘S guarda; las pestañas con cambios sin guardar llevan un punto.
+  - Los ficheros que suelen tener secretos (`.env`, `wp-config.php`…) se abren con un aviso discreto, y su contenido nunca va a los logs.
+- **Integración con las copias** (gracias al índice de §12.3): en el menú de un fichero, **"Versiones en las copias"** lista las versiones donde aparece, con sus fechas y su huella. Desde ahí se puede **comparar** con la actual (diff de texto) o **restaurar** esa versión en el servidor, con el asistente de §14.9 precargado.
+- **Auditoría**: subidas, eliminaciones, renombrados y ediciones quedan en la actividad (categoría `files`), con la ruta y el tamaño y nunca el contenido.
+- **Movimiento reducido**: sin animaciones al soltar ni en la cola; solo cambios de estado.
+
+**Detalle de lo implementado** (contexto `application::files`, `infrastructure::files`, `ui/src/features/files`):
+
+- **Consultas** (nunca escriben; regla en `app/tests/architecture.rs`): `GetFileExplorer` (accesos con su candado, ruta inicial —la raíz de la primera tarea, si no el *home*, si no `/`— y lugares), `ListRemoteDir`, `OpenTextFile`, `PreviewDelete` (recuento hasta 20.000 entradas, y las tareas que lo cubren con su última versión), `PreviewUpload`, `ListTransfers`, `GetFileVersions` y `ReadVersionFile` (el fichero dentro de la versión, para el diff). **Comandos** (no transaccionales: nunca se retiene una transacción de SQLite mientras responde un servidor): `CreateRemoteFolder`, `RenameRemotePath`, `DeleteRemotePaths` (un trabajo de la cola, nunca la raíz), `SaveTextFile` (devuelve `Saved{stamp}` o `Conflict{current}`), `EnqueueUpload`, `EnqueueDownload`, `CancelTransfer`, `RetryTransfer` y `ClearTransfers`. Además, en la app, `pick_download_folder` y `pick_upload_files` (diálogos del sistema).
+- **El sello** de lo que abrió el editor es tamaño + fecha + SHA-256 de los bytes leídos (puerto `ContentHasher`); el texto viaja con `\n` y se guarda con su codificación (UTF-8 con o sin BOM, o Latin-1 si no era UTF-8 válido), sus finales de línea (LF/CRLF, el mayoritario) y su BOM. Un carácter que no cabe en Latin-1 se avisa y se ofrece "Guardar como UTF-8". Binario: un NUL, un BOM UTF-16 o más de un 10 % de caracteres de control en los primeros 8 KB.
+- **Cola** (`TokioTransferQueue`): semáforo propio de 2 por servidor, *power assertion* mientras haya trabajos, 3 intentos con *backoff* ante errores transitorios, y "Reintentar" reanuda (los ficheros ya hechos no se repiten). Una subida es un trabajo por elemento soltado; la elección ante un nombre ocupado vale para todo el elemento (dentro de una carpeta, para cada fichero). Una descarga nunca sobrescribe en este equipo: añade " (1)", " (2)"… `files://transfers` (≤ 5 Hz) lleva la cola entera. Las descargas no se anotan en la actividad (no cambian el servidor).
+- **Arrastrar desde el Finder / Explorador**: en Tauri, `onDragDropEvent` de la ventana (rutas reales y posición física); la carpeta destino es la fila bajo el puntero (`data-drop-dir`), una miga de la ruta o la carpeta actual. *Drag-out* al Finder: pendiente (Tauri 2 no lo ofrece sin un *plugin*); entretanto, "Descargar a…".
+- **Editor**: CodeMirror 6 con `@codemirror/search` (⌘F), `@codemirror/lang-php`, `@codemirror/lang-sql` y los modos de `@codemirror/legacy-modes` (JS/TS/JSON, YAML, TOML, `.env`/INI, Nginx, shell, CSS, HTML/XML, Python, Dockerfile) más dos analizadores propios (Markdown y Apache); se carga perezosamente con el primer fichero. El diff es de líneas (Myers) con el contexto plegado.
+- **"Versiones en las copias"**: las tareas de ficheros del servidor cuya raíz cubre la ruta y, de cada una, hasta 200 versiones disponibles cuyo índice lista el fichero (solo índices de al lado); "Restaurar esta versión…" abre el asistente de §14.9 con esa versión y solo ese fichero (`RestorePreset.selection`).
+
+### 14.13 Explorador de datos de un volcado
+
+Para **ver qué hay dentro de una copia de BD** sin restaurarla en ningún servidor: comprobar un dato, buscar un registro borrado o revisar cómo estaba una tabla ayer.
+
+- **Dónde**: "Explorar datos" en una versión de BD (Registro, informe de la versión, línea temporal del panel del recurso y paso *Cuándo* de la restauración) y en ⌘K.
+- **Preparación** (con progreso, cancelable):
+  1. Arka lee el `.sql` de la versión en *streaming* (descifrándolo si hace falta, §16.1) y lo **convierte a una base SQLite temporal** en el staging (`staging/explore/<id>.sqlite`).
+  2. Antes de empezar, el diálogo muestra el tamaño estimado y deja elegir **todas las tablas o algunas**, y **completa o muestra** (por ejemplo, las primeras 10.000 filas de cada tabla) para volcados grandes. Los recuentos y tamaños salen del índice de la versión (§12.3).
+  3. La conversión usa un **traductor de dialecto** sobre el formato conocido del volcado (`sqlparser` con el dialecto MySQL o PostgreSQL):
+     - tipos: enteros → `INTEGER`; `DECIMAL` → `TEXT` (sin perder precisión); fechas → `TEXT` ISO; binarios → `BLOB`; `ENUM`/`SET`/`JSON` → `TEXT`;
+     - comillas y escapes: `\'`, `\n`, `0x…`, `b'…'`;
+     - `COPY … FROM stdin` de PostgreSQL;
+     - se conservan las claves primarias y, opcionalmente, los índices.
+     
+     Vistas, rutinas y triggers **no se convierten**: se listan con su SQL original para consultarlos.
+- **Interfaz**:
+  - **Tablas**: una lista a la izquierda con el recuento de filas, el tamaño y una búsqueda.
+  - **Datos**: una hoja virtualizada (millones de filas fluidas) con columnas tipadas, ordenación y filtro por columna, una barra de filtros combinables y un **inspector de celda** (JSON formateado, texto largo, BLOB en hexadecimal o como imagen si lo es). Paginación por bloques.
+  - **SQL**: un editor CodeMirror con dialecto SQLite, **autocompletado de tablas y columnas**, ejecución con ⌘⏎, resultados en la misma hoja, historial de consultas, varias pestañas de consulta y **exportar resultados** a CSV o JSON.
+  - **Estructura**: columnas, tipos originales y traducidos, claves e índices, y el `CREATE TABLE` original de MySQL o PostgreSQL.
+  - Una cabecera con la versión (servidor, BD y fecha) y la insignia **"Copia temporal · solo lectura · no afecta al servidor"**.
+- **Seguridad y recursos**:
+  - La base temporal se abre **en solo lectura** (`PRAGMA query_only`), así que `INSERT`, `UPDATE`, `DROP`… se rechazan con un mensaje claro ("Para modificar datos, restaura la versión en una base de datos").
+  - Cada consulta tiene un **tiempo máximo** (interrumpible con el botón Detener) y un **máximo de filas** devueltas.
+  - Se comprueba el espacio libre antes de convertir.
+  - La base temporal se **borra al cerrar** el explorador, y también al arrancar si quedó alguna.
+  - Los datos nunca van a los logs.
+- **Rendimiento**: la conversión corre en un hilo de trabajo con un semáforo propio (1 a la vez, para no competir con las copias), inserta por lotes en transacciones grandes y crea los índices al final. El progreso se ve por tabla.
+
+**Detalle de lo implementado**
+
+- **Comando y consultas**: abrir es un **comando** (`OpenDataExplorer`, §9.2) con progreso, como un trabajo: valida que la versión es una copia de BD `Available` de MySQL/MariaDB o PostgreSQL (el motor sale de su tarea o, si ya no existe, del índice), comprueba el espacio libre con la estimación del índice (`SQLITE_FACTOR_PERCENT` = 120 % de la sección del volcado de cada tabla elegida, escalado por la muestra; más el tamaño del zip si el destino no es un volumen local) y encola la conversión. Navegar, ejecutar SQL y exportar son **consultas** (§9.3): el sandbox no puede escribir. Las sesiones son efímeras (en memoria, `ExplorerSessions`): no hay migración ni eventos de dominio, y los datos nunca van a los logs (solo nombres de tabla y recuentos).
+- **Conversión** (`engines::dump_to_sqlite`): un hilo bloqueante con rusqlite (la misma `libsqlite3-sys` que sqlx) alimentado por un canal acotado; la lectura asíncrona del `.sql` de la versión no espera a SQLite. MySQL: `SqlSplitter` de la restauración (comillas, comentarios ejecutables, `DELIMITER ;;`), `CREATE TABLE` con `sqlparser` (dialecto MySQL; si no lo entiende, un analizador tolerante de la lista de columnas) y un lector rápido de los `INSERT` multi-fila (`\'`, `\0`, `\Z`, `0x…`, `X'…'`, `b'…'`, `_binary`). Las *stand-ins* de vistas de mysqldump se ignoran. PostgreSQL: `PgSplitter` (*dollar quoting*, `E'…'`, comentarios anidados, metacomandos `\restrict`/`\connect`) y `COPY … FROM stdin` en formato texto (`\N`, escapes, octal, `\x`; `bytea` en hexadecimal). Transacciones de 50 000 filas, cancelación cada 2 000 filas y entre sentencias, *journal* desactivado (es una base desechable). Una conversión fallida o cancelada no deja nada.
+- **Tipos** (`dump_to_sqlite::types`):
+
+  | Origen | SQLite | Tipo en la hoja |
+  |---|---|---|
+  | `TINYINT`…`BIGINT`, `YEAR`; `smallint`, `integer`, `bigint`, `serial` | `INTEGER` | entero |
+  | `BIGINT UNSIGNED`, `SERIAL` y `BIT(64)` de MySQL | sin afinidad (`""`): los valores por encima de 2⁶³ − 1 se guardan como texto exacto y se ordenan detrás de los enteros | entero / bit |
+  | `TINYINT(1)`, `BOOL`; `boolean` (`t`/`f` → 1/0) | `INTEGER` | booleano |
+  | `BIT(n ≤ 63)` (`0x…` y `b'…'` → su valor) | `INTEGER` | bit |
+  | `DECIMAL`, `NUMERIC`, `money` | `TEXT` con todos los dígitos (la hoja los ordena y filtra como números) | decimal |
+  | `FLOAT`, `DOUBLE`; `real`, `double precision` (`NaN` como texto) | `REAL` | real |
+  | `DATE`, `DATETIME`, `TIMESTAMP`, `TIME`; `date`, `timestamp[tz]`, `time[tz]` | `TEXT` tal como se volcaron (ISO; las fechas cero se conservan, con aviso) | fecha / fecha y hora / hora |
+  | `CHAR`, `VARCHAR`, `TEXT`…; `text`, `varchar`, `inet`, `interval`, `xml`… | `TEXT` | texto |
+  | `ENUM`, `SET`; tipos enumerados de PostgreSQL | `TEXT` | enumerado |
+  | `JSON`; `json`, `jsonb` | `TEXT` | JSON |
+  | `uuid` | `TEXT` | UUID |
+  | `BINARY`, `VARBINARY`, `BLOB`…, espaciales; `bytea` | `BLOB` | binario |
+  | arrays de PostgreSQL | `TEXT` con su literal (`{1,2,3}`) | array |
+  | otro | sin afinidad (el valor tal cual) | otro |
+
+  Un texto que no es UTF-8 se guarda como `BLOB` con aviso; las columnas generadas (`GENERATED … AS`) no tienen valores en el volcado y no se crean (aviso).
+- **Claves e índices**: en MySQL la clave primaria va en el `CREATE TABLE`; en PostgreSQL llega después de los datos (`ALTER TABLE … ADD CONSTRAINT`) y se conserva como un índice único al final. Los índices secundarios son opcionales (`createIndexes`), se crean al final y nunca los de expresiones, `FULLTEXT` ni `SPATIAL` (se listan como no creados). En SQLite los índices de MySQL se llaman `<tabla>.<índice>`. Una tabla de otro esquema de PostgreSQL se llama `esquema.tabla`, como en el resto de Arka.
+- **Solo lectura** (`SqliteSandbox`, infraestructura): `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only` + `trusted_schema = OFF`; una sentencia cada vez; solo `SELECT`, `WITH`, `VALUES`, `EXPLAIN` y `PRAGMA` informativos (sin `=`), y además `sqlite3_stmt_readonly`. Lo demás (`INSERT`, `DROP`, `ATTACH`, `VACUUM INTO`, `PRAGMA query_only = OFF`…) se responde como `readOnly` sin ejecutarse, y la UI explica "Para modificar datos, restaura la versión en una base de datos".
+- **Límites** (`ExplorerLimits`): 30 s por sentencia (un *progress handler* cada 1 000 pasos de la VM la interrumpe al pasar el tiempo o al pulsar Detener), 10 000 filas por defecto (100 000 como mucho), 2 000 caracteres por celda y 64 bytes de cabecera de BLOB en la hoja y los resultados, 16 MB en el inspector y 1 000 000 de filas (sin cortar celdas) en la exportación.
+- **Hoja**: `ORDER BY` y filtros en SQL con parámetros (`LIKE` con `%` y `_` escapados; los numéricos comparan enteros exactos y decimales como número) y `rowid` en cada fila para leer la celda entera.
+- **Ciclo de vida**: `TokioExplorerRuntime` (semáforo de 1, propio) → `ExplorerPipeline` (la versión en su sitio si el destino es un volumen; si no, una copia en `staging/<id>` que se borra al acabar) → `Ready`, `Failed` o `Cancelled`. Cerrar el explorador, cerrar Arka (`Backend::shutdown`) y arrancarla borran las bases temporales.
+- **Cifrado**: las versiones cifradas (fase 3, §16.1) aún no existen; cuando lleguen, el pipeline descifrará en *streaming* antes del conversor.
+- **Pruebas**: conversión valor a valor contra MySQL 8.4 y MariaDB 11 con los datos difíciles de la prueba de ida y vuelta, y contra PostgreSQL 16 con `pg_dump` (`engines/tests/dump_to_sqlite.rs`); rechazo de escrituras, tiempo máximo, Detener, límite de filas, filtros y limpieza (`infrastructure::explorer`); y de extremo a extremo, convirtiendo mientras corren dos copias en el runtime multihilo (`app/tests/explorer_e2e.rs`).
+
+### 14.14 Centro de notificaciones
+
+> Responde a: *¿qué ha ido mal mientras no miraba?* y *¿qué sigue pendiente?*
+
+- **Campana** en la barra superior, con una insignia del número de alertas **no leídas** (roja si alguna es crítica, ámbar si no). Al pulsarla se abre un **panel desplegable** con las últimas 20 (agrupadas por *Hoy*, *Ayer* y *Anteriores*) y el enlace "Ver todas", que abre la **vista completa** (ruta propia, también en ⌘K "Notificaciones"). Con ⌘⇧N se abre el panel.
+- **Cada alerta**: icono del tipo en el color de su gravedad (✕ rojo crítico, ⚠ ámbar aviso, ⓘ informativa) más el icono e identidad del servidor o destino, título ("Copia fallida · shop (web-01)"), el motivo en una línea ("Credenciales rechazadas"), cuándo ("hace 20 min", y "4 veces desde ayer 03:15" si se repite), su estado (**abierta** o **resuelta** "se resolvió sola hace 2 h") y las **acciones** que tocan: Ver (abre el detalle: ejecución, restauración, servidor, destino, versión o contenedor), Reintentar ("Copiar ahora"), Entregar ahora, Comprobar espacio, Confirmar huella o Resolver.
+- **Vista completa**: pestañas **Abiertas** (por defecto) y **Todas**; filtros como *chips* (tipo, gravedad, servidor, grupo, destino, tarea) y búsqueda; "Marcar todo como leído" y "Limpiar resueltas"; lista virtualizada. Con todo bien, el vacío dice "Todo en orden" con el esquema en miniatura en calma.
+- **Animación**: una alerta nueva entra en el panel con `spring.soft` y la campana hace un único balanceo (`alarm` suave, solo si es crítica); la insignia cambia de número con `countUp`. Al resolverse sola, la alerta se atenúa y baja a "Resueltas" con `stateCrossfade`. Con movimiento reducido, solo *fades* de 120 ms. El estado nunca va solo en color: icono y texto siempre, y `aria-live="polite"` para las nuevas.
+- **Relación con los *toasts***: el aviso emergente de `app://notification` sigue existiendo y su "Ver" lleva a la alerta. Un *toast* que se cierra sigue en el centro.
+- **Detalle de lo implementado (G-alerts)**: la vista completa es la ruta `#/notifications` (`ui/src/features/alerts`). **Leídas**: las del panel desplegable se marcan leídas cuando lleva abierto 1,5 s (se han visto); en la vista completa, al actuar sobre una alerta o con "Marcar todo como leído". Las acciones según el tipo: Ver (ejecución, restauración, servidor, versión), Copiar ahora (`runFailed`), Comprobar espacio (`lowSpace` de un servidor), Confirmar huella (`hostKeyChanged`, abre el editor del servidor) y Resolver (abiertas). La insignia de disco del nodo del servidor (§14.3) muestra solo el porcentaje ("2,6 %") por anchura; el texto completo ("2,6 % libre · /var/www") va en su *tooltip* y en su `aria-label`.
+
+### 14.15 Arka en segundo plano: barra de menús y área de notificación
+
+> Responde a: *¿va todo bien?* sin abrir la ventana. Es lo que se ve la mayor parte del tiempo en un Mac mini que copia de noche.
+
+**Icono** (generado en Rust a partir de la silueta del barco del logo, simplificada para 16–22 pt; en macOS una imagen *template* que la barra tiñe sola, en Windows en el color del acento sobre fondo transparente, legible en barras claras y oscuras):
+
+| Estado | macOS (*template*) | Windows | Animación |
+|---|---|---|---|
+| En reposo, todo bien | barco | barco en el acento | ninguna |
+| Copiando o restaurando | barco con una ola que avanza bajo el casco | igual | la ola recorre el casco en bucle (14 fotogramas, 90 ms); se detiene con la ventana del sistema en "reducir movimiento" |
+| Alerta abierta (aviso) | barco con un punto en la esquina | punto ámbar | ninguna |
+| Alerta crítica (copia fallida, servidor caído, sin espacio) | barco con un `!` en la esquina | `!` rojo | ninguna |
+| Copias en pausa | barco con dos barras de pausa | igual | ninguna |
+
+Los estados se combinan con prioridad copiando > crítica > aviso > pausa > reposo, y el *tooltip* lo dice con texto ("Arka · copiando shop (62 %)", "Arka · 2 alertas"), así que nunca depende solo del dibujo. En macOS se respeta el modo oscuro y el "reducir movimiento" del sistema.
+
+**Panel rápido** (clic izquierdo en macOS y en Windows; una ventana web pequeña, sin marco, de 360 × hasta 520 px, anclada al icono —geometría propia y pura (`app/src/tray/panel.rs`): la barra es la franja entre el monitor y su área de trabajo, el panel se abre hacia el otro lado, centrado en el icono y dentro del área de trabajo; `tauri-plugin-positioner` no se usa—, que se cierra al perder el foco):
+
+- **Cabecera**: el estado general en una frase con su icono ("Todo al día · 12 tareas", "1 copia fallida", "Copiando 2 de 12") y el espacio libre de este Mac.
+- **En curso**: cada copia o restauración activa con su barra interpolada, fase, velocidad y ETA, y el botón cancelar.
+- **Alertas abiertas**: las 3 más recientes del centro de notificaciones (§14.14) con su acción directa y "Ver todas".
+- **Próximas copias**: las 3 siguientes ("shop · hoy 03:15").
+- **Acciones**: Copiar todo ahora · Pausar copias ▸ (1 h, hasta mañana, hasta que las reanude) · Abrir Arka · Ajustes.
+- Mismo sistema de diseño y presets de movimiento que la app; con movimiento reducido, sin animaciones. Se puede recorrer con el teclado y cada elemento tiene `aria-label`.
+- Si el panel no se puede crear (por ejemplo, sin aceleración gráfica), el clic abre el menú nativo.
+
+**Menú nativo** (clic derecho, o ⌃clic en macOS): Abrir Arka · el estado en texto (no seleccionable) · Copiar todo ahora · Pausar copias ▸ · Notificaciones (n) · Iniciar con la sesión ✓ · Salir de Arka (⌘Q). Al salir con copias en curso, Arka pregunta "Hay 2 copias en curso: ¿esperar a que terminen, cancelarlas o volver?".
+
+**Pausar copias** (`PauseSchedule(until?)` / `ResumeSchedule`): el planificador no lanza copias programadas mientras dure la pausa (las que tocaban se tratan como *misfires* al reanudar, según la política de cada tarea, §10.1); "Copiar ahora" sigue funcionando; las copias en curso no se tocan. La pausa se guarda (sobrevive a un reinicio), aparece en el esquema como una banda "Copias en pausa hasta las 18:00 · Reanudar", queda en la actividad y la avisa el icono.
+
+**Ventana y Dock**:
+
+- Cerrar la ventana la oculta (ya en §10.1); Arka sigue en la barra de menús. La primera vez se avisa una sola vez: "Arka sigue copiando desde la barra de menús".
+- macOS: el ajuste **"Mostrar Arka en el Dock"** (por defecto, solo mientras la ventana está abierta) cambia la política de activación (`Regular` con la ventana abierta, `Accessory` al cerrarla), así que con la ventana cerrada no hay icono en el Dock ni en ⌘⇥.
+- Windows: con la ventana cerrada no hay botón en la barra de tareas; el icono del área de notificación puede quedar oculto en el desplegable "^", y Ajustes explica cómo fijarlo.
+- Arrancar con la sesión (`--hidden`) no abre la ventana: solo aparece el icono.
+
+**Contrato**: el panel rápido es una segunda ventana (`label: "tray-panel"`) que usa las mismas consultas y eventos que la ventana principal (`GetSchematic` resumido en la consulta `GetTrayStatus`, `run://progress`, `readmodel://invalidated`) y las *capabilities* mínimas de una ventana de solo lectura más los comandos de sus acciones.
+
+**Implementación (G-tray)**:
+
+- **Icono**: `app/src/tray/icon.rs` dibuja el barco (casco con proa alzada y tres pilas de contenedores) en una rejilla de 24 unidades con supermuestreo 4 × 4: 44 px en macOS (22 pt a 2×, *template* negro + alfa), 32 px en Windows y Linux. Las insignias (punto, disco con `!` recortado —blanco en Windows—, dos barras) van en la esquina superior derecha separadas del barco por un anillo transparente. `cargo test -p arka-app -- --ignored export_tray_icon_renders` escribe `docs/ui/screenshots/15x-tray-icon-*.png`. Las prioridades y los textos (`tray/state.rs`) son puros y probados: el *tooltip* añade las alertas o la pausa cuando no son el estado principal ("Arka · 2 copias en curso · 1 alerta").
+- **Reducir movimiento**: en macOS se lee `NSWorkspace.accessibilityDisplayShouldReduceMotion` en cada refresco; en todos los sistemas, el ajuste "Movimiento reducido" de Arka llega con `set_tray_reduced_motion`. Con cualquiera de los dos, la ola da una vuelta y se queda quieta.
+- **Clics**: en macOS y Windows, el izquierdo abre el panel y el derecho el menú; ⌃clic en macOS abre el menú (se detecta con `NSEvent.modifierFlags`). En Linux el área de notificación solo informa de menús: cualquier clic abre el menú nativo. Si el panel no se puede crear, el clic izquierdo pasa a abrir el menú.
+- **Panel**: la ventana carga la misma app Vite con `window.__ARKA_VIEW__ = 'tray'` (en el navegador, `?view=tray`), y `main.tsx` carga en diferido solo `features/tray`. El panel mide su contenido y pide su altura (`resize_tray_panel`, de 160 a 520 px, conservando el anclaje); Escape lo cierra (`hide_tray_panel`). "Ver", "Ver todas", "Abrir Arka" y "Ajustes" llaman a `open_main_window(target?)`, que muestra la ventana principal y emite `app://navigate` (destino nuevo `{ kind: 'alerts' }`: el centro de notificaciones). Un clic en el icono justo después de que el panel pierda el foco no lo vuelve a abrir (alterna).
+- **Pausa**: el planificador consulta la pausa en cada *tick* (almacén con caché, `SqliteBackgroundStore`); mientras dura no decide disparos ni mueve `last_fire`, así que al reanudar las que tocaban son *misfires* (`RunOnce` lanza una, `Skip` las descarta). Una pausa vencida la termina el propio planificador: la borra, la anota en la actividad ("terminó la pausa") e invalida `['tray']` y `['activity']`. "Hasta mañana" es mañana a las 08:00 hora local. Una pausa con fin dura como mucho un año.
+- **Salir con copias en curso**: diálogo nativo (funciona con la ventana oculta) con "Esperar a que terminen", "Cancelarlas" y "Volver". Esperar suspende el planificador (sin persistir) y sale cuando no queda ninguna copia ni restauración; cancelar es el apagado ordenado, que cancela y limpia.
+- **Ventana y Dock**: la política de activación sigue a la ventana (`Regular` al mostrarla, `Accessory` al ocultarla) salvo con "Siempre". El primer cierre de la ventana muestra una notificación del sistema, una sola vez para siempre (`settings.close_hint_shown`), con el texto de cada sistema. Con `--hidden` (el elemento de inicio siempre arranca así) no se abre la ventana salvo que el ajuste "Al iniciar: abrir la ventana" esté activo.
+- **Inicio con el sistema**: el menú ("Iniciar con la sesión ✓") y Ajustes leen siempre el estado real del plugin (LaunchAgent en macOS, clave `Run` en Windows, fichero `.desktop` XDG en Linux), nunca una copia. Si no se puede leer, el elemento del menú se desactiva y Ajustes explica el motivo sin mover el interruptor.
+
+**Pruebas**: el controlador del icono (`drive`) con un `TraySurface` falso para cada combinación de estados y su prioridad; los fotogramas del icono (un solo color y alfa en macOS, legibles a 16 px); el planificador en pausa (no lanza, reanuda con *misfires*, sobrevive a un reinicio); vitest del panel; e2e del panel en el navegador como ruta propia; y la comprobación manual en macOS y Windows, que no se puede automatizar.
+
+## 15. Contrato IPC (Tauri)
+
+- **Commands**: un comando IPC por comando o consulta CQRS, que solo deserializa, despacha y mapea el error a `IpcError { code, message_key, details }`.
+
+```rust
+#[tauri::command] #[specta::specta]
+async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<RunId, IpcError> {
+    state.commands.dispatch(RunPlanNow { plan_id, trigger: RunTrigger::Manual }).await.map_err(Into::into)
+}
+```
+
+- **Eventos** (backend → UI):
+
+| Evento | Payload | Frecuencia |
+|---|---|---|
+| `run://progress` | `RunProgress[]` | ≤ 10 Hz, solo con ejecuciones activas |
+| `run://state` | `{ run_id, plan_id, server_id, state, phase? }` | en cada transición |
+| `restore://progress` · `restore://state` | progreso por elemento y transiciones del trabajo (`RestoreJob`) | ≤ 10 Hz / en cada transición |
+| `server://health` | `{ server_id, health }` | en cada cambio |
+| `destination://status` | `{ destination_id, status, free?, used_by_arka?, pending }` | en cada cambio / cada 60 s |
+| `destination://progress` | `DeliveryProgress[]` | ≤ 10 Hz, solo con entregas del sincronizador en curso (las de una ejecución van en `run://progress`) |
+| `readmodel://invalidated` | `{ keys: QueryKey[] }` | tras cada proyección |
+| `app://notification` | `{ kind, level, title, body, target? }` (texto ya en español; `target` = `run` \| `restore` \| `version` \| `server` \| `settings`) | puntual (§10.8) |
+| `app://navigate` | `{ target }` | al hacer clic en una notificación del sistema |
+| `containers://metrics` | `{ server_id, sampled_at, containers: ContainerMetrics[] }` | ≤ 1 cada 2 s por servidor, solo con servidores mirados y monitorización activa |
+| `containers://connection` | `{ server_id, status: off \| connecting \| live \| idle \| unreachable, reason? }` | en cada cambio |
+| `files://transfers` | `FsTransferDto[]` (la cola entera del explorador de ficheros) | ≤ 5 Hz, cuando cambia |
+| `explorer://progress` | `ExplorerProgress[]` (`explorerId`, estado, tabla actual, tablas y filas hechas, bytes leídos y filas por tabla) | ≤ 10 Hz mientras una conversión avanza, y una vez más con su estado final (§14.13) |
+
+- **Apariencia** (§6.10.1): `setServerAppearance(serverId, appearance)`, `setServerGroupAppearance(groupId, appearance)` (`AppearanceDto { color: IdentityColorDto | null, icon: IconRefDto | null }`; `null` hereda), `uploadImage(dataBase64) → UploadedImageDto { id, size, bytes }` y el protocolo `arka-image://` para leer las imágenes (no hay comando `getImage`). `createServerGroup(name, color?)` recibe un `IdentityColorDto`; `recolorServerGroup` ya no existe.
+
+- **Terminal** (§14.11): la salida de cada sesión viaja por un `Channel<ArrayBuffer>` binario de Tauri (no es un evento JSON) y su final por un segundo canal; la entrada y el tamaño suben con `write_terminal` y `resize_terminal`.
+- **Telemetría de contenedores**: `set_container_watch(server_ids)` indica al monitor qué servidores está mirando la UI (§10.5). No es un comando CQRS ni deja rastro en el registro. `get_container_metrics(server_id)` devuelve la ventana de 10 min en memoria (para pintar los *sparklines* al entrar). Las transiciones de estado de los contenedores llegan como `readmodel://invalidated` (clave `containers`) igual que el resto del dominio.
+- **Contenedores** (comandos y consultas): `get_container_map`, `preview_group_membership`, `get_container_detail`, `create_container_group`, `rename_container_group`, `change_container_group_appearance`, `reorder_container_groups`, `set_container_group_selectors`, `move_container_to_group`, `delete_container_group`, `set_container_monitoring`, `set_container_monitoring_paused`. `containers://connection` lleva además `engine` (versión, CPU y memoria del host, y si va por la CLI).
+- **Segundo plano** (§14.15): `get_tray_status`, `pause_schedule(until?)`, `resume_schedule`, `run_all_plans_now`, `open_main_window(target?)`, `resize_tray_panel(height)`, `hide_tray_panel` y `set_tray_reduced_motion(reduced)`. La clave invalidada es `tray` (con `activity` al pausar o reanudar).
+- **Espacio y centro de notificaciones** (§10.9, §10.10): `get_space_overview(subject?)`, `set_space_watch(subject, enabled, policy?)`, `check_space_now(subject)`, `list_alerts(filter, page)`, `get_alert_summary`, `mark_alerts_read(alertIds?)`, `resolve_alert(alertId)` y `clear_resolved_alerts`. Las claves invalidadas son `space` y `alerts`; `app://notification` y `app://navigate` pueden llevar `target = { kind: 'alert', alertId }`, y el error `server_busy` dice que una copia o una restauración tiene la plaza del servidor.
+
+- En el frontend, `ui/src/lib/ipc.ts` expone hooks (`useSchematic()`, `useRunPlanNow()`…) y un único `useBackendEvents()` en la raíz que reparte los eventos a zustand y react-query.
+
+---
+
+## 16. Seguridad
+
+- **Secretos** en el almacén del sistema (`keyring`): el llavero de macOS o el Administrador de credenciales de Windows (credencial genérica `<referencia>.Arka`, hasta 1280 caracteres: solo contraseñas y frases de paso). En SQLite solo se guarda `SecretRef`. En memoria van en `secrecy::SecretString`.
+- **SFTP**: TOFU con la huella mostrada en la UI; si la huella cambia, se bloquea la tarea y se muestra una alerta roja en el nodo.
+- **FTP sin TLS**: se permite con aviso; la línea muestra un candado abierto con un punto ámbar y el editor lo advierte.
+- **FTPS**: un certificado de una autoridad pública vale; uno autofirmado o de una CA privada se confirma por su huella SHA-256 (TOFU, el mismo diálogo que SSH) y un cambio bloquea las copias (`HostKeyMismatch`). La salud nunca envía credenciales a un certificado sin confirmar.
+- **Túnel SSH para BD**: la misma verificación TOFU de la huella que SFTP, autenticación por contraseña o clave, un puerto efímero en `127.0.0.1` por operación y cierre al terminar.
+- **Docker**: acceder al socket equivale a `root` en el servidor, y el asistente lo advierte. El adaptador solo permite una lista blanca de endpoints `GET` (ADR-010); no lee variables de entorno ni logs en esta fase. El acceso SSH de Docker usa la misma verificación TOFU de la huella que SFTP. Con la monitorización en `Off` o en pausa, **no se abre ninguna conexión**.
+- **TLS en BD**: `Disabled | Preferred | Required | VerifyCa | VerifyFull` (por defecto `Preferred`).
+- **Cifrado por destino** (fase 2): con contraseña y `age`; ver §16.1.
+- **Credenciales de destinos**: contraseñas de SFTP, FTP, WebDAV y SMB y claves de S3/R2 en el llavero (`SecretRef`). Drive, Dropbox y OneDrive usan OAuth 2 con PKCE y redirección a `127.0.0.1`; el *refresh token* va al llavero y se pide el alcance mínimo (en Drive, `drive.file`: Arka solo ve lo que crea). Los destinos SFTP usan la misma verificación TOFU de la huella.
+- **Git y comandos remotos**: los comandos se ejecutan con programa y argumentos separados (nunca con una cadena pasada a un shell) y con entorno fijo; las rutas y nombres de rama se validan (sin `..`, sin opciones que empiecen por `-`). Las operaciones destructivas piden confirmación escrita, ofrecen copia previa y quedan en la auditoría. Arka no pide ni guarda credenciales de los remotos Git.
+- **Terminal**: sesiones solo hacia servidores ya verificados por TOFU (una huella sin confirmar no conecta: se confirma probando el acceso); no se graba su contenido ni se escribe en los logs (solo tamaños, ids y resultados).
+- **Explorador de ficheros**: validación de rutas (sin `..` fuera de lo que el usuario navega, nombres sin caracteres de control), escritura atómica, eliminación siempre confirmada y auditada, y el contenido de los ficheros nunca va a los logs.
+- **Logs**: un *layer* de redacción elimina credenciales y DSNs.
+- **Tauri**: *capabilities* mínimas, CSP estricta y acceso al FS solo a las raíces de los destinos de volumen, al staging y a los logs.
+- **Destinos de volumen y staging** con permisos `0700`. La UI avisa si un pendrive, un disco externo o un destino en la nube guarda copias sin cifrar.
+
+### 16.1 Cifrado con contraseña por destino
+
+Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streaming*:
+
+1. Al activar el cifrado en un destino, Arka genera una **identidad X25519** y la guarda **cifrada con la contraseña** (scrypt) dentro del destino, en `.arka-keys/identity.age`. La clave pública se guarda en `arka.db` y en `.arka-repository.json`.
+2. Cada versión se cifra con la **clave pública** al entregarla (`.zip.age`): las copias programadas **no necesitan la contraseña**, y el Mac no guarda nada que permita descifrarlas.
+3. Restaurar, la verificación profunda y reconstruir el contenido piden la contraseña. "Recordar en el llavero" es opcional y está desactivado por defecto.
+4. Cambiar la contraseña solo vuelve a cifrar `identity.age`; las versiones no se tocan. Rotar la clave crea una identidad nueva para las versiones siguientes.
+5. Se puede recuperar **sin Arka** con la CLI `age`; la hoja de recuperación imprimible explica cómo.
+6. El `.sha256` es del fichero cifrado, así que la verificación periódica (RF-22) no necesita la contraseña.
+7. **Contraseña perdida = copias perdidas.** El asistente lo avisa, pide la contraseña dos veces, exige una fortaleza mínima y ofrece la hoja de recuperación.
+8. En un destino cifrado siguen a la vista la estructura de carpetas (`<servidor>/<tarea>/`), las fechas de las versiones y su tamaño aproximado.
+9. El staging de este Mac contiene la versión en claro durante la ejecución (con permisos `0700`) y se borra siempre en `Cleanup`.
+10. **Clave de recuperación**: al activar el cifrado, Arka genera además una **clave de recuperación** aleatoria (24 palabras, 256 bits) que el usuario imprime o guarda en su gestor de contraseñas. La identidad se guarda **dos veces** en el destino: `identity.age`, cifrada con la contraseña, e `identity.recovery.age`, cifrada con la clave de recuperación. Con cualquiera de las dos se recuperan las copias. Si se olvida la contraseña, la clave de recuperación permite fijar una nueva. Perder las dos = copias perdidas.
+
+### 16.2 Reinstalar Arka o abrirla en otro equipo
+
+**Objetivo**: con solo el disco (o el destino remoto) donde están las copias y **una contraseña**, se recupera todo, en otro equipo o tras borrar la app.
+
+1. **Todo lo necesario viaja con las copias.** Cada destino guarda, además de las versiones, una carpeta `.arka/`:
+   - `repository.json`: el id del repositorio y la clave pública;
+   - `keys/identity.age` y `keys/identity.recovery.age`: la identidad privada, cifrada (§16.1);
+   - `config/arka-config.xml`: una **instantánea automática de la configuración** (el mismo formato que la exportación de §9.5: grupos, servidores, apariencia, tareas y ajustes), actualizada tras cada cambio de configuración y tras cada copia. En un destino cifrado, la instantánea va cifrada con su clave pública (`arka-config.xml.age`) e **incluye las contraseñas de los servidores**. Se cifra con la clave pública, así que las copias programadas no necesitan la contraseña. En un destino sin cifrar la instantánea **nunca** incluye secretos.
+   - Las propias versiones, con su `manifest.json` y su `.sha256`, para reconstruir el registro (RF-25).
+2. **Asistente "Recuperar Arka"**: en el primer arranque (o desde Ajustes) se ofrece *Empezar de cero* o *Recuperar desde mis copias*:
+   1. Elegir dónde están: un disco o carpeta (se detectan solos los volúmenes con `.arka/`) o un destino remoto (SFTP, S3…, con sus credenciales).
+   2. Si el destino está cifrado: **pedir la contraseña** (o la clave de recuperación). Se descifra la identidad en memoria.
+   3. Vista previa: "Se recuperarán 3 grupos, 12 servidores, 18 tareas y 1.240 versiones (última copia: hoy 03:15)".
+   4. Se importa la configuración (§9.5) **con las contraseñas** si venían cifradas, se reconstruye el registro escaneando las versiones y se dejan las tareas **en pausa** hasta que el usuario revise y pulse "Reanudar todo".
+   5. Las huellas SSH se vuelven a comprobar en la primera conexión (TOFU).
+3. **Dónde vive cada secreto en el equipo**: las contraseñas de los servidores y de los destinos siguen en el almacén del sistema (llavero o Administrador de credenciales). La contraseña del cifrado **no se guarda** por defecto ("Recordar en el llavero" es opcional): se pide al restaurar o al recuperar.
+4. **Sin Arka**: con la CLI `age` y la contraseña (o la clave de recuperación) se descifra la identidad, después cualquier versión y la instantánea de la configuración. La hoja de recuperación imprimible explica los pasos.
+5. **Cifrado opcional y desactivado por defecto** en todos los destinos. El asistente lo ofrece de forma visible, explicando la clave de recuperación. Si un pendrive, un disco externo, un NAS o la nube guardan copias sin cifrar, Arka muestra un aviso discreto (que se puede descartar). En *Este Mac* avisa si el disco del sistema no está cifrado con FileVault o BitLocker.
+
+---
+
+## 17. Observabilidad
+
+- `tracing` con *spans* por ejecución (`run_id`, `plan_id`, `server_id`), por fase y por conector.
+- Logs: fichero rotativo de la app en `~/Library/Logs/Arka/arka.log` (macOS) o `%LOCALAPPDATA%\Arka\logs\arka.log` (Windows), un log por ejecución (§8.2) y la tabla `activity` para la UI. Los datos (`arka.db`, el estado del scheduler) van en `~/Library/Application Support/Arka` o `%APPDATA%\Arka`.
+- Métricas para las gráficas: duración por fase, throughput, tamaño original y comprimido, ratio, tasa de éxito y crecimiento del repositorio.
+- *Ajustes → Diagnóstico*: rutas, versión, estado de los proyectores y del scheduler, y "Exportar paquete de soporte" (sin secretos).
+
+---
+
+## 18. Estrategia de pruebas
+
+| Nivel | Qué | Herramientas |
+|---|---|---|
+| Dominio | Invariantes, máquina de estados de `BackupRun`, **`RetentionEvaluator`** (propiedades §7.2 y §7.4) y `NextFireCalculator` | `cargo test`, `proptest`, `insta` |
+| Aplicación | Handlers con *fakes* (repos, conectores, `Clock`, `StagingArea` y `DestinationStore` en memoria) | `tokio::test` |
+| Contrato | La misma batería para cada implementación de `FileSource`, `DatabaseDumper` y `DestinationStore` | tests genéricos |
+| Integración | MySQL 8 y MariaDB 11, Postgres 16, `atmoz/sftp` y servidor FTP | `testcontainers` (`--ignored`) |
+| Ida y vuelta | BD: volcar → restaurar → `CHECKSUM TABLE` idéntico, con datos difíciles (binarios, emojis, `NULL`, fechas cero, JSON, decimales). Ficheros: zip → extraer → árbol y hashes idénticos | `testcontainers` + *fixtures* |
+| Pipeline | Cancelación en cada fase, *panic* inyectado, disco lleno, red cortada, volumen desmontado, **fallo seguido de retención (no debe borrar nada)**, fallo de una copia (la ejecución sigue siendo correcta) | *fakes* con fallos programables |
+| Repositorio | Escritura atómica (`.partial` huérfanos tras un *kill* -9) y `RebuildCatalog` | `tempfile` |
+| Destinos | La misma batería de contrato para cada `DestinationStore` (volumen, SFTP, FTP, WebDAV y S3): nada visible con el nombre definitivo hasta `commit`, huérfanos limpiados, `scan` coherente. Volumen desmontado a mitad de escritura, FAT32 con más de 4 GB, sincronizador al volver un destino | `tempfile`, `testcontainers` (`atmoz/sftp`, FTP, WebDAV y MinIO), *fakes* HTTP para Drive, Dropbox y OneDrive |
+| Cifrado | Ida y vuelta (cifrar → descifrar con Arka y con la CLI `age` → mismos hashes), cambio de contraseña sin tocar versiones, contraseña errónea rechazada y ningún secreto en `arka.db` ni en los logs | `age`, `insta` |
+| Contenedores | `GroupMembershipResolver` (propiedades: cada contenedor en un solo grupo, prioridad por orden, regla exacta antes que patrón, un contenedor recreado conserva su grupo) y `MoveContainerToGroup` entre agregados. `ContainerInventory`: transiciones, bucle de reinicios y observaciones idénticas sin eventos. Monitor: con `Off` o en pausa **no se conecta**, `OnDemand` cierra a los 30 s y `Always` cambia de cadencia. Contrato de `ContainerProbe` (API y CLI) e integración con `docker:dind` + `sshd`; endpoints fuera de la lista blanca rechazados | `proptest`, *fakes* con `Clock`, `testcontainers` |
+| Frontend | Componentes y hooks con IPC simulado; lógica de estados de las líneas | `vitest`, `@testing-library/react` |
+| E2E / visual | Esquema con cada estado de línea y la expansión de nodos (*snapshots* en *frames* clave); flujo del asistente | `playwright` |
+
+---
+
+## 19. Roadmap por fases
+
+| Fase | Objetivo | Entregables |
+|---|---|---|
+| **0 · Cimientos** | Repositorio listo | Workspace Cargo + Tauri 2 + Vite, tauri-specta, CI (fmt, clippy, test, lint), tokens, presets de motion, **esquema con datos simulados** y todos los estados de línea y la expansión animados |
+| **1 · MVP** | Copias reales y automáticas a este Mac | Servidores (MySQL, SFTP, Local), tareas de BD y ficheros, pipeline completo con verificación, **scheduler**, retención "últimas N" + `min_keep`, proteger versiones, **registro de copias y de actividad**, esquema en vivo, **grupos de servidores**, **restaurar BD, ficheros o ambos a un momento, con copia previa**, barra de menús, login item y anti-reposo |
+| **2 · Robustez** | Funciona sola durante meses | Retención completa (días, GFS, espacio máximo) con previsualización, reintentos, FTP/FTPS, PostgreSQL, túnel SSH, notificaciones, verificación periódica, `RebuildCatalog`, **destinos** (disco externo, pendrive, NAS, SFTP y FTP/FTPS, con copias pendientes y sincronizador), **cifrado con contraseña por destino** y **monitorización de contenedores** (acceso Docker, modos `Off`/`OnDemand`/`Always`, pestaña Contenedores, insignia en el esquema y actividad) |
+| **3 · Recuperación** | Cerrar el ciclo | Restaurar desde destinos remotos y cifrados, destinos **S3-compatibles** (Amazon S3, Cloudflare R2, Backblaze B2, MinIO) y **WebDAV**, SQLite, gráficas y *sunburst* de espacio, **acciones sobre contenedores** con confirmación, histórico reducido de métricas y copias desde contenedores de BD |
+| **4 · Más allá** | Escala y offsite | Ficheros incrementales por hash, límite de ancho de banda, versiones para Windows y Linux |
+
+---
+
+## 20. Riesgos y preguntas abiertas
+
+### Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| Casos límite del volcado nativo de MySQL (`DEFINER`, tipos espaciales, charsets) | Pruebas de ida y vuelta y `MysqldumpCliDumper` como alternativa |
+| Destino principal lleno o desconectado | Comprobación previa de espacio, aviso en el nodo del destino, retención por espacio y estado `DestinationUnavailable` |
+| El Mac duerme o la app está cerrada | Barra de menús, login item, *power assertion* durante las copias y recuperación de misfires |
+| Ficheros que cambian durante la copia | Avisos por fichero y versión "con avisos"; en el futuro, *snapshots* del lado del servidor |
+| Rendimiento del esquema con muchas líneas animadas | Capa de partículas en canvas, pausa cuando no es visible, presupuesto medido en CI |
+| Todas las copias en una sola máquina (sin offsite) | Destinos de copia (pendrive, NAS, SFTP o nube, ADR-011) y aviso en el asistente de tareas si ninguna copia queda fuera de este Mac |
+| El acceso al socket de Docker equivale a `root` | Solo lectura con lista blanca de endpoints, aviso en el asistente, `Off` sin conexión y pausa global |
+| El servidor prohíbe el reenvío de sockets o usa Docker *rootless* / Podman | Alternativa por `exec` + CLI y ruta del socket configurable; el error se explica en el nodo |
+| Muchos contenedores saturan la conexión o la UI | `stats` solo con alguien mirando, 8 canales como máximo, plegado y zoom semántico, y *sparklines* en canvas |
+| Contraseña de cifrado perdida | Clave de recuperación de 24 palabras (§16.1.10), aviso explícito, contraseña pedida dos veces, fortaleza mínima y hoja de recuperación imprimible. Sin contraseña ni clave de recuperación, Arka no puede recuperar las copias |
+| Reinstalar o cambiar de equipo | Todo lo necesario viaja con las copias en `.arka/` (configuración, claves cifradas y manifiestos): asistente "Recuperar Arka" con una sola contraseña (§16.2) |
+| Pendrive o disco desenchufado a mitad de escritura | Escritura atómica, limpieza de huérfanos al montar y botón Expulsar que espera a las escrituras |
+| Las APIs de Drive, Dropbox u OneDrive cambian o limitan peticiones | `opendal`, reintentos con *backoff*, alcance mínimo y fase 4; si un servicio no es fiable, cliente propio sobre `reqwest` |
+
+### Preguntas abiertas
+
+1. ¿Cuál será el destino principal habitual: disco interno del Mac mini, disco externo o NAS? Afecta a la ubicación del staging.
+2. Los servidores con BD, ¿exponen el puerto MySQL o hay que entrar siempre por túnel SSH? Si es lo segundo, el túnel pasaría a la fase 1.
+3. En las copias de ficheros, ¿siempre son completas (cada versión es un zip completo) o hace falta pronto un modo incremental para carpetas muy grandes?
+4. ¿Hace falta acceso desde otro equipo (ver el esquema del Mac mini desde un portátil)? Implicaría una UI web servida por el Mac (fase 4+).
+5. ¿Nombre definitivo e identidad visual (logo, color de acento)?
+6. Contenedores: ¿hace falta soportar Podman y Docker *rootless* desde el principio, o basta con el socket estándar?
+7. Contenedores: ¿los umbrales de "degradado" (CPU > 90 % durante 1 min, memoria > 90 %) deben ser configurables por servidor?
+8. Destinos cifrados: ¿hay que ocultar también los nombres de servidores y tareas en las carpetas del destino (nombres opacos)?
+9. ¿Se permite un destino remoto (S3, Drive…) como **principal**? El diseño lo admite, pero las copias pendientes se entregarían descargando desde él.

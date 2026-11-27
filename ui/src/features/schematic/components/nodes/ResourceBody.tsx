@@ -1,0 +1,225 @@
+/**
+ * Content of a resource (SDD §14.3 "Contenido de los nodos"): engine and
+ * version, size and tables/files, last and next copy, versions bar and space on
+ * the Mac. While copying, a progress ring surrounds the icon with the phase.
+ */
+import { Check, Database, Folder, TriangleAlert, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { cx } from '@/design-system/cx';
+import { celebrate, quick, reduced as reducedPreset } from '@/design-system/motion';
+import { ProgressRing, VersionBar } from '@/design-system/primitives';
+import { useMotionPreference } from '@/design-system/useMotionPreference';
+import type { ResourceNodeDto, RunProgressDto } from '@/lib/contracts';
+import { formatBytes, formatNextRun, formatPercent, formatRelative, formatThroughput } from '@/lib/format';
+import { useLocale, useNow } from '@/lib/hooks';
+import { progressFraction, useRunProgress } from '@/lib/live-store';
+import { useCelebration } from '../../hooks/useRunSignals';
+import { engineLabel } from '../../model/labels';
+import { StateIcon } from '../StateIcon';
+
+export function ResourceBody({ resource: r, className }: { resource: ResourceNodeDto; className?: string }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const progress = useRunProgress(r.lineState === 'copying' ? r.id : undefined);
+  const celebrating = useCelebration([r.id]) !== null;
+  const items =
+    r.itemCount === undefined
+      ? null
+      : r.kind === 'database'
+        ? t('schematic.resource.tables', { count: r.itemCount })
+        : t('schematic.resource.files', { count: r.itemCount });
+  const facts = [r.sizeBytes !== undefined ? formatBytes(r.sizeBytes, locale) : null, items].filter(Boolean).join(' · ');
+
+  return (
+    <div className={cx('flex flex-col gap-2 py-3 pr-4 pl-5', className)}>
+      <div className="flex items-center gap-3">
+        <ResourceGlyph resource={r} progress={progress} celebrating={celebrating} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3
+              className={cx(
+                'truncate font-semibold tracking-[-0.01em] text-fg-1',
+                r.kind === 'files' ? 'num text-[13.5px]' : 'text-[15px]',
+              )}
+              title={r.title}
+            >
+              {r.title}
+            </h3>
+            <span className="shrink-0 text-xs text-fg-3">{engineLabel(r, t(`access.${r.access}`))}</span>
+          </div>
+          <p className="num mt-0.5 truncate text-xs text-fg-3">{facts}</p>
+        </div>
+      </div>
+      <StatusLine resource={r} progress={progress} />
+      <div className="flex items-center justify-between gap-2">
+        <VersionBar
+          kept={r.versionsKept}
+          {...(r.versionsMax !== undefined ? { max: r.versionsMax } : {})}
+          label={t('schematic.resource.versions', { kept: r.versionsKept, max: r.versionsMax ?? r.versionsKept })}
+        />
+        <span className="num truncate text-xs text-fg-3">
+          {formatBytes(r.storedBytes, locale)} <span className="font-sans">{t('schematic.resource.onMac')}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function ResourceGlyph({
+  resource: r,
+  progress,
+  celebrating,
+}: {
+  resource: ResourceNodeDto;
+  progress: RunProgressDto | undefined;
+  celebrating: boolean;
+}) {
+  const { reduced } = useMotionPreference();
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const Icon = r.kind === 'database' ? Database : Folder;
+  const mode = progress ? 'copying' : celebrating ? 'done' : 'idle';
+  const value = progress ? progressFraction(progress) : celebrating ? 1 : 0;
+  // The identity colour of the server (the `--id-*` of the card); grey only when disabled.
+  const disabled = r.lineState === 'disabled';
+  const tint = disabled ? 'var(--surface-hover)' : 'var(--id-tint, var(--surface-hover))';
+  const ink = disabled ? 'var(--fg-3)' : mode === 'copying' ? 'var(--id-vivid, var(--line-active))' : 'var(--id-base, var(--fg-2))';
+  const badge = r.lineState === 'error' ? 'err' : r.lineState === 'warning' ? 'warn' : null;
+
+  return (
+    <ProgressRing
+      value={value}
+      size={40}
+      stroke={2.5}
+      color="var(--id-vivid, var(--line-active))"
+      trackColor={mode === 'idle' ? 'transparent' : 'var(--ring-track)'}
+      {...(progress
+        ? { label: t('schematic.resource.copyingAria', { title: r.title, phase: t(`phase.${progress.phase}`), percent: formatPercent(value, locale) }) }
+        : {})}
+    >
+      <span
+        className="relative grid size-[30px] place-items-center rounded-full"
+        style={{ background: tint, boxShadow: disabled ? undefined : 'inset 0 0 0 1.5px var(--id-base, transparent)', transition: 'background-color 400ms, box-shadow 400ms' }}
+      >
+        {badge && (
+          <span
+            aria-hidden
+            className={cx('absolute -right-1 -bottom-1 z-[1] grid size-[14px] place-items-center rounded-full text-bg-0', badge === 'err' ? 'bg-err' : 'bg-warn')}
+            style={{ boxShadow: '0 0 0 2px var(--bg-2)' }}
+          >
+            {badge === 'err' ? <X size={9} strokeWidth={3.4} /> : <TriangleAlert size={8} strokeWidth={3.2} />}
+          </span>
+        )}
+        <AnimatePresence mode="wait" initial={false}>
+          {mode === 'done' ? (
+            <motion.svg
+              key="done"
+              width={16}
+              height={16}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="var(--id-vivid, var(--line-active))"
+              strokeWidth={3}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              role="img"
+              aria-label={t('schematic.resource.done')}
+              exit={{ opacity: 0 }}
+              transition={reduced ? reducedPreset : quick}
+            >
+              <motion.path
+                d="M5 12.5l4.5 4.5L19 7.5"
+                initial={reduced ? { opacity: 0 } : { pathLength: 0 }}
+                animate={reduced ? { opacity: 1 } : { pathLength: 1 }}
+                transition={reduced ? reducedPreset : celebrate.check}
+              />
+            </motion.svg>
+          ) : (
+            <motion.span
+              key="icon"
+              initial={{ opacity: 0, scale: 0.7 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.7 }}
+              transition={reduced ? reducedPreset : quick}
+              className="grid place-items-center"
+            >
+              <Icon size={15} strokeWidth={2.2} aria-hidden style={{ color: ink }} />
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </span>
+    </ProgressRing>
+  );
+}
+
+function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; progress: RunProgressDto | undefined }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const now = useNow();
+
+  if (progress) {
+    return (
+      <div className="flex h-5 items-center justify-between gap-2 text-xs">
+        <span className="flex min-w-0 items-center gap-1.5 font-medium" style={{ color: 'var(--id-vivid, var(--line-active))' }}>
+          <StateIcon state="copying" size={13} color="var(--id-vivid, var(--line-active))" />
+          <span className="truncate">{t(`phase.${progress.phase}`)}</span>
+          <span className="num">{formatPercent(progressFraction(progress), locale)}</span>
+        </span>
+        <span className="num shrink-0 text-fg-2">{formatThroughput(progress.throughputBps, locale)}</span>
+      </div>
+    );
+  }
+
+  const last = r.lastRun;
+  const lastText = last
+    ? t(
+        last.outcome === 'failed'
+          ? 'schematic.resource.lastFailed'
+          : last.outcome === 'warnings'
+            ? 'schematic.resource.lastWarn'
+            : 'schematic.resource.lastOk',
+        { when: formatRelative(last.at, now, locale) },
+      )
+    : t('schematic.resource.never');
+  const LastIcon = !last ? null : last.outcome === 'failed' ? X : last.outcome === 'warnings' ? TriangleAlert : Check;
+  const lastColor = !last ? 'text-fg-3' : last.outcome === 'failed' ? 'text-err' : last.outcome === 'warnings' ? 'text-warn' : 'text-ok';
+
+  let right: ReactNode;
+  if (!r.enabled) {
+    right = (
+      <span className="flex items-center gap-1 text-fg-3">
+        <StateIcon state="disabled" size={12} />
+        {t('lineState.disabled')}
+      </span>
+    );
+  } else if (r.lineState === 'warning' || r.lineState === 'offline') {
+    // A damaged version (RF-22) says so instead of a generic "Aviso".
+    const damaged = r.lineState === 'warning' ? (r.damagedVersions ?? 0) : 0;
+    right = (
+      <span className={cx('flex items-center gap-1', r.lineState === 'warning' ? 'text-warn' : 'text-fg-3')} data-damaged={damaged > 0 || undefined}>
+        <StateIcon state={r.lineState} size={12} />
+        {damaged > 0 ? t('ops.schematic.damaged', { count: damaged }) : t(`lineState.${r.lineState}`)}
+      </span>
+    );
+  } else if (r.nextRunAt) {
+    right = (
+      <span className={cx('tabular-nums', r.lineState === 'pending' ? 'text-ok' : 'text-fg-3')}>
+        {t('schematic.resource.next', { when: formatNextRun(r.nextRunAt, now, locale) })}
+      </span>
+    );
+  } else {
+    right = <span className="text-fg-3">{t('schematic.resource.manual')}</span>;
+  }
+
+  return (
+    <div className="flex h-5 items-center justify-between gap-2 text-xs">
+      <span className={cx('flex min-w-0 items-center gap-1.5', lastColor)}>
+        {LastIcon && <LastIcon size={13} strokeWidth={2.5} aria-hidden />}
+        <span className="truncate">{lastText}</span>
+      </span>
+      <span className="shrink-0">{right}</span>
+    </div>
+  );
+}

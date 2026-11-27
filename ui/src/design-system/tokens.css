@@ -1,0 +1,222 @@
+/*
+ * Arka design tokens — SDD §14.5. The ONLY place where raw colors live.
+ * Components use var(--token) (or the Tailwind aliases declared in index.css).
+ */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-0: #0a0d12;
+  --bg-1: #10141b;
+  --bg-2: #161b24;
+  --grid-dot: #1c222d;
+
+  /* Text */
+  --fg-1: #e8ebf0;
+  --fg-2: #a0a8b8;
+  --fg-3: #687083;
+
+  /* Lines and states */
+  --line-active: #34d399;
+  --line-active-glow: #34d39966;
+  --line-warn: #fbbf24;
+  --line-err: #f87171;
+  --line-off: #3a4150;
+  --accent: #34d399;
+  --info: #60a5fa;
+
+  /* Terminal (SDD §14.11): the 16 ANSI colours of xterm.js, cursor and selection. */
+  --term-bg: #0d1117;
+  --term-fg: #e8ebf0;
+  --term-cursor: #34d399;
+  --term-selection: #60a5fa47;
+  --term-ansi-0: #1c222d;
+  --term-ansi-1: #f87171;
+  --term-ansi-2: #34d399;
+  --term-ansi-3: #fbbf24;
+  --term-ansi-4: #60a5fa;
+  --term-ansi-5: #c084fc;
+  --term-ansi-6: #22d3ee;
+  --term-ansi-7: #c9ced8;
+  --term-ansi-8: #687083;
+  --term-ansi-9: #fca5a5;
+  --term-ansi-10: #6ee7b7;
+  --term-ansi-11: #fde68a;
+  --term-ansi-12: #93c5fd;
+  --term-ansi-13: #d8b4fe;
+  --term-ansi-14: #67e8f9;
+  --term-ansi-15: #f5f7fa;
+
+  /* Pipeline phases (Gantt of a run) — one hue per phase, never alone (label + icon). */
+  --phase-preparing: #94a3b8;
+  --phase-extracting: #34d399;
+  --phase-compressing: #a78bfa;
+  --phase-verifying: #22d3ee;
+  --phase-storing: #2dd4bf;
+  --phase-cataloging: #60a5fa;
+  --phase-retention: #f0abfc;
+  --phase-cleanup: #7c8799;
+  /* Restore phases (SDD §10.7); preparing, verifying and cleanup share the run's. */
+  --phase-safety: #fbbf24;
+  --phase-fetching: #60a5fa;
+  --phase-restoring: #f0abfc;
+  --phase-validating: #2dd4bf;
+
+  /* Retention rules (why a version is kept) — wizard timeline lanes. */
+  --rule-pinned: var(--accent);
+  --rule-last: #34d399;
+  --rule-within: #2dd4bf;
+  --rule-daily: #60a5fa;
+  --rule-weekly: #a78bfa;
+  --rule-monthly: #f0abfc;
+  --rule-yearly: #fbbf24;
+
+  /*
+   * Identity colours of servers and groups (SDD §14.5): the `base` tone of the 12 tones of the
+   * palette, as `identityTones()` derives it (design-system/identity.ts; a test keeps both in
+   * sync). Hues avoid the state reds and ambers; every tone keeps AA contrast on --bg-0/--bg-2.
+   * Lines and nodes use the full tonality (vivid, base, muted, faint) computed in identity.ts.
+   */
+  --identity-1: #8cb05b; /* lima */
+  --identity-2: #66b679; /* verde */
+  --identity-3: #3fb996; /* esmeralda */
+  --identity-4: #14b9b2; /* turquesa */
+  --identity-5: #15b5cb; /* cian */
+  --identity-6: #43aedf; /* celeste */
+  --identity-7: #6ca4eb; /* azul */
+  --identity-8: #8c9bec; /* índigo */
+  --identity-9: #a792e4; /* violeta */
+  --identity-10: #bb8bd8; /* púrpura */
+  --identity-11: #ca86c7; /* fucsia */
+  --identity-12: #d682b3; /* rosa */
+
+  /* Derived (kept here so components never mix colors themselves) */
+  --accent-fg: #04120c;
+  --border-1: color-mix(in oklab, var(--fg-1) 8%, transparent);
+  --border-2: color-mix(in oklab, var(--fg-1) 14%, transparent);
+  --surface-glass: color-mix(in oklab, var(--bg-1) 72%, transparent);
+  --surface-raised: color-mix(in oklab, var(--bg-2) 92%, var(--fg-1));
+  --surface-hover: color-mix(in oklab, var(--fg-1) 6%, transparent);
+  --shadow-node: 0 1px 0 0 color-mix(in oklab, var(--fg-1) 5%, transparent) inset, 0 8px 24px -12px #000000cc;
+  --shadow-float: 0 1px 0 0 color-mix(in oklab, var(--fg-1) 6%, transparent) inset, 0 24px 48px -16px #000000e6;
+  --halo-ok: color-mix(in oklab, var(--line-active) 28%, transparent);
+  --halo-warn: color-mix(in oklab, var(--line-warn) 26%, transparent);
+  --halo-err: color-mix(in oklab, var(--line-err) 28%, transparent);
+  --tint-ok: color-mix(in oklab, var(--line-active) 12%, transparent);
+  --tint-warn: color-mix(in oklab, var(--line-warn) 12%, transparent);
+  --tint-err: color-mix(in oklab, var(--line-err) 12%, transparent);
+  --tint-info: color-mix(in oklab, var(--info) 14%, transparent);
+  --tint-off: color-mix(in oklab, var(--fg-3) 14%, transparent);
+  --mac-body: color-mix(in oklab, var(--fg-1) 20%, var(--bg-2));
+  --mac-edge: color-mix(in oklab, var(--fg-1) 38%, transparent);
+  --ring-other: color-mix(in oklab, var(--fg-3) 55%, transparent);
+  --ring-track: color-mix(in oklab, var(--fg-1) 7%, transparent);
+  --scrim: #000000a3;
+
+  /* Typography (SDD §14.5) */
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --text-3xl: 40px;
+
+  /* Radii and spacing (base 4) */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-node: 16px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-0: #f5f6f8;
+  --bg-1: #ffffff;
+  --bg-2: #ffffff;
+  --grid-dot: #e3e6eb;
+
+  --fg-1: #0e1218;
+  --fg-2: #485062;
+  --fg-3: #7a8394;
+
+  --line-active: #0e9f6e;
+  --line-active-glow: #0e9f6e40;
+  --line-warn: #b7791f;
+  --line-err: #d92d3f;
+  --line-off: #b8bfcb;
+  --accent: #0e9f6e;
+  --info: #2563eb;
+
+  /* Terminal (SDD §14.11): the 16 ANSI colours of xterm.js, cursor and selection. */
+  --term-bg: #fbfbfc;
+  --term-fg: #0e1218;
+  --term-cursor: #0e9f6e;
+  --term-selection: #2563eb33;
+  --term-ansi-0: #0e1218;
+  --term-ansi-1: #c42b3a;
+  --term-ansi-2: #0b7d57;
+  --term-ansi-3: #8a5a0b;
+  --term-ansi-4: #2257c9;
+  --term-ansi-5: #8b3fc4;
+  --term-ansi-6: #0b7285;
+  --term-ansi-7: #485062;
+  --term-ansi-8: #7a8394;
+  --term-ansi-9: #d92d3f;
+  --term-ansi-10: #0e9f6e;
+  --term-ansi-11: #b7791f;
+  --term-ansi-12: #2563eb;
+  --term-ansi-13: #a14fd8;
+  --term-ansi-14: #0e8ca3;
+  --term-ansi-15: #2a313d;
+
+  --phase-preparing: #64748b;
+  --phase-extracting: #0e9f6e;
+  --phase-compressing: #7c3aed;
+  --phase-verifying: #0891b2;
+  --phase-storing: #0f766e;
+  --phase-cataloging: #2563eb;
+  --phase-retention: #c026d3;
+  --phase-cleanup: #8a93a3;
+  --phase-safety: #b7791f;
+  --phase-fetching: #2563eb;
+  --phase-restoring: #c026d3;
+  --phase-validating: #0f766e;
+
+  --rule-last: #0e9f6e;
+  --rule-within: #0d9488;
+  --rule-daily: #2563eb;
+  --rule-weekly: #7c3aed;
+  --rule-monthly: #c026d3;
+  --rule-yearly: #b7791f;
+
+  --identity-1: #688f24;
+  --identity-2: #319751;
+  --identity-3: #009675;
+  --identity-4: #00948e;
+  --identity-5: #0090a2;
+  --identity-6: #008cbc;
+  --identity-7: #4081d2;
+  --identity-8: #6977d3;
+  --identity-9: #876cca;
+  --identity-10: #9c65bc;
+  --identity-11: #ac5faa;
+  --identity-12: #b95a93;
+
+  --accent-fg: #ffffff;
+  --border-1: color-mix(in oklab, var(--fg-1) 9%, transparent);
+  --border-2: color-mix(in oklab, var(--fg-1) 16%, transparent);
+  --surface-glass: color-mix(in oklab, var(--bg-1) 78%, transparent);
+  --surface-raised: color-mix(in oklab, var(--bg-0) 60%, var(--bg-1));
+  --surface-hover: color-mix(in oklab, var(--fg-1) 5%, transparent);
+  --shadow-node: 0 1px 2px 0 #0e12180f, 0 8px 24px -14px #0e121840;
+  --shadow-float: 0 1px 2px 0 #0e121814, 0 24px 48px -20px #0e121859;
+  --mac-body: color-mix(in oklab, var(--fg-1) 24%, var(--bg-1));
+  --mac-edge: color-mix(in oklab, var(--fg-1) 55%, transparent);
+  --scrim: #0e121852;
+}

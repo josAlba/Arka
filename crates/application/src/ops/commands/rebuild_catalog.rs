@@ -1,0 +1,248 @@
+//! `RebuildCatalog` (RF-25, Ajustes → Diagnóstico → "Reconstruir el registro"): rebuilds the
+//! registry of versions from the repository, reading the sidecar index of each version first
+//! and its `manifest.json` + `.sha256` otherwise ([`crate::ops::rebuild`]). The changes are
+//! applied in one transaction, after the scan.
+
+use std::sync::Arc;
+
+use arka_domain::catalog::{BackupVersion, NewVersion};
+use arka_domain::shared::{RunId, VersionId};
+use async_trait::async_trait;
+
+use crate::bus::{Command, CommandHandler, ErasedOutput, TransactionScope};
+use crate::context::AppContext;
+use crate::dto::{ActivityCategory, ActivityLevel};
+use crate::error::AppError;
+use crate::ops::OpsContext;
+use crate::ops::dto::RebuildResultDto;
+use crate::ops::ports::{ActivityRecorder, RepositoryScanner, VersionCatalog};
+use crate::ops::rebuild::plan_rebuild;
+use crate::ports::{Clock, PlanRepository, VersionRepository};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct RebuildCatalog;
+
+impl Command for RebuildCatalog {
+    type Output = RebuildResultDto;
+    const NAME: &'static str = "RebuildCatalog";
+    /// The scan reads the repository first; the changes then go in their own transaction.
+    const TRANSACTIONAL: bool = false;
+}
+
+pub struct RebuildCatalogHandler {
+    scanner: Arc<dyn RepositoryScanner>,
+    catalog: Arc<dyn VersionCatalog>,
+    plans: Arc<dyn PlanRepository>,
+    versions: Arc<dyn VersionRepository>,
+    activity: Arc<dyn ActivityRecorder>,
+    scope: Arc<dyn TransactionScope>,
+    clock: Arc<dyn Clock>,
+}
+
+impl RebuildCatalogHandler {
+    #[must_use]
+    pub fn new(ctx: &AppContext, ops: &OpsContext) -> Self {
+        Self {
+            scanner: ops.scanner.clone(),
+            catalog: ops.catalog.clone(),
+            plans: ctx.plans.clone(),
+            versions: ctx.versions.clone(),
+            activity: ops.activity.clone(),
+            scope: ops.scope.clone(),
+            clock: ctx.clock.clone(),
+        }
+    }
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+#[async_trait]
+impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
+    async fn handle(&self, _: RebuildCatalog) -> Result<RebuildResultDto, AppError> {
+        let plan = plan_rebuild(&*self.scanner, &*self.catalog, &*self.plans).await?;
+        let now = self.clock.now();
+        let result = RebuildResultDto {
+            added: count(plan.add.len()),
+            marked_missing: count(plan.mark_missing.len()),
+            recovered: count(plan.recover.len()),
+        };
+        let versions = self.versions.clone();
+        let activity = self.activity.clone();
+        let summary = result.clone();
+        self.scope
+            .run(Box::pin(async move {
+                for addition in plan.add {
+                    let s = addition.scanned;
+                    // Keep the id of the index when nobody uses it (same version, same id).
+                    let id = match s.version_id {
+                        Some(id) if versions.get(id).await?.is_none() => id,
+                        _ => VersionId::new(),
+                    };
+                    let mut version = BackupVersion::record(
+                        NewVersion {
+                            id,
+                            plan: addition.plan,
+                            server: addition.server,
+                            run: s.run_id.unwrap_or_else(RunId::new),
+                            kind: s.kind,
+                            created_at: s.created_at.unwrap_or(now),
+                            file: s.file,
+                            original_size: s.original_size,
+                            stored_size: s.stored_size,
+                            sha256: s.sha256,
+                            contents: s.contents,
+                            warnings: s.warnings,
+                        },
+                        now,
+                    );
+                    versions.save(&mut version).await?;
+                }
+                for mut version in plan.mark_missing {
+                    version.mark_missing(now)?;
+                    versions.save(&mut version).await?;
+                }
+                for mut version in plan.recover {
+                    version.mark_verified(now)?;
+                    versions.save(&mut version).await?;
+                }
+                if summary.added + summary.marked_missing + summary.recovered > 0 {
+                    activity
+                        .record(
+                            now,
+                            ActivityCategory::System,
+                            ActivityLevel::Info,
+                            "catalog.rebuilt",
+                            format!(
+                                "Registro reconstruido desde el repositorio: {} versiones \
+                                 añadidas, {} marcadas como desaparecidas y {} recuperadas",
+                                summary.added, summary.marked_missing, summary.recovered
+                            ),
+                        )
+                        .await?;
+                }
+                Ok(Box::new(()) as ErasedOutput)
+            }))
+            .await?;
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arka_domain::catalog::VersionStatus;
+    use futures::executor::block_on;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::ops::queries::PreviewRebuildCatalog;
+    use crate::ops::testing::{OpsFakes, scanned};
+    use crate::testing::{TestEnv, mysql_access};
+
+    #[test]
+    fn adds_marks_missing_recovers_and_is_idempotent() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        // In the registry and on disk.
+        let kept = env.seed_version(&plan, env.clock.now(), 100);
+        ops.scanner.push(scanned(
+            kept.file().as_str(),
+            Some(plan.id()),
+            kept.sha256(),
+        ));
+        // In the registry, gone from disk.
+        let gone = env.seed_version(&plan, env.clock.now() - chrono::TimeDelta::days(1), 100);
+        // On disk, unknown: named by its index, and found by its folder.
+        let by_id = scanned(
+            &format!("{}/2026-11-01_031500.zip", plan.repo_subdir().as_str()),
+            Some(plan.id()),
+            kept.sha256(),
+        );
+        let mut by_folder = scanned(
+            &format!("{}/2026-11-02_031500.zip", plan.repo_subdir().as_str()),
+            None,
+            kept.sha256(),
+        );
+        by_folder.origin = crate::ops::ports::ScanOrigin::Manifest;
+        ops.scanner.push(by_id.clone());
+        ops.scanner.push(by_folder);
+        // No task for it.
+        ops.scanner.push(scanned(
+            "other/db-x/2026-11-03_031500.zip",
+            None,
+            kept.sha256(),
+        ));
+        ops.scanner
+            .unreadable("web-01/db-shop/broken.zip", "manifest.json missing");
+
+        let preview = block_on(ops.queries(&env).ask(PreviewRebuildCatalog)).unwrap();
+        assert_eq!(preview.scanned, 5);
+        assert_eq!(preview.unchanged, 1);
+        assert_eq!(preview.to_add.len(), 2);
+        assert_eq!(
+            preview.to_add[0].plan_name.as_deref(),
+            Some(plan.name().as_str())
+        );
+        assert_eq!(preview.to_mark_missing.len(), 1);
+        assert_eq!(preview.to_mark_missing[0].file, gone.file().as_str());
+        assert_eq!(preview.unassigned.len(), 1);
+        assert_eq!(preview.unreadable.len(), 1);
+        assert!(env.versions.all().len() == 2, "the preview changes nothing");
+
+        let bus = ops.commands(&env);
+        let done = block_on(bus.dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(
+            done,
+            RebuildResultDto {
+                added: 2,
+                marked_missing: 1,
+                recovered: 0
+            }
+        );
+        assert_eq!(env.version(gone.id()).status(), VersionStatus::Missing);
+        let all = env.versions.all();
+        assert_eq!(all.len(), 4);
+        let added = all
+            .iter()
+            .find(|v| v.file().as_str() == by_id.file.as_str())
+            .unwrap();
+        assert_eq!(
+            added.id(),
+            by_id.version_id.unwrap(),
+            "the id of the index is kept"
+        );
+        assert_eq!(added.plan_id(), plan.id());
+        assert_eq!(ops.activity.keys(), vec!["catalog.rebuilt"]);
+
+        // Idempotent.
+        let again = block_on(bus.dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(
+            again,
+            RebuildResultDto {
+                added: 0,
+                marked_missing: 0,
+                recovered: 0
+            }
+        );
+        assert_eq!(env.versions.all().len(), 4);
+        assert_eq!(ops.activity.keys().len(), 1, "nothing changed: no entry");
+
+        // The missing file comes back with the same hash: recovered.
+        ops.scanner.push(scanned(
+            gone.file().as_str(),
+            Some(plan.id()),
+            gone.sha256(),
+        ));
+        let back = block_on(bus.dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(back.recovered, 1);
+        assert_eq!(env.version(gone.id()).status(), VersionStatus::Available);
+    }
+}

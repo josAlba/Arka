@@ -1,0 +1,263 @@
+//! JSON of the tasks value objects (`source_json`, `schedule_json`, `retention_json`,
+//! `options_json`).
+
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use arka_application::ports::RepoError;
+use arka_domain::shared::ByteSize;
+use arka_domain::tasks::{
+    BackupOptions, CompressionLevel, CronExpr, DbName, Gfs, Glob, RemotePath, RetentionPolicy,
+    Schedule, ScheduleInterval, Source, TableFilter, TableName, TableSelection,
+};
+use serde::{Deserialize, Serialize};
+
+use super::enums;
+use crate::persistence::codec::{corrupt, valid};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SourceJson {
+    Database {
+        access: String,
+        database: String,
+        /// `None`: every table.
+        tables: Option<Vec<String>>,
+        exclude_data: Vec<String>,
+    },
+    Files {
+        access: String,
+        root: String,
+        include: Vec<String>,
+        exclude: Vec<String>,
+        follow_symlinks: bool,
+        preserve_metadata: bool,
+    },
+}
+
+fn names(list: &[TableName]) -> Vec<String> {
+    list.iter().map(|t| t.as_str().to_owned()).collect()
+}
+
+fn patterns(list: &[Glob]) -> Vec<String> {
+    list.iter().map(|g| g.as_str().to_owned()).collect()
+}
+
+impl From<&Source> for SourceJson {
+    fn from(source: &Source) -> Self {
+        match source {
+            Source::Database {
+                access,
+                database,
+                selection,
+            } => Self::Database {
+                access: access.as_str().to_owned(),
+                database: database.as_str().to_owned(),
+                tables: match selection.tables() {
+                    TableFilter::All => None,
+                    TableFilter::Only(list) => Some(names(list)),
+                },
+                exclude_data: names(selection.exclude_data()),
+            },
+            Source::Files {
+                access,
+                root,
+                include,
+                exclude,
+                follow_symlinks,
+                preserve_metadata,
+            } => Self::Files {
+                access: access.as_str().to_owned(),
+                root: root.as_str().to_owned(),
+                include: patterns(include),
+                exclude: patterns(exclude),
+                follow_symlinks: *follow_symlinks,
+                preserve_metadata: *preserve_metadata,
+            },
+        }
+    }
+}
+
+fn tables(list: Vec<String>) -> Result<Vec<TableName>, RepoError> {
+    list.into_iter().map(|t| valid(TableName::new(t))).collect()
+}
+
+fn globs(list: Vec<String>) -> Result<Vec<Glob>, RepoError> {
+    list.into_iter().map(|g| valid(Glob::new(g))).collect()
+}
+
+impl SourceJson {
+    /// `(kind, access, title)` as stored strings: title is the database name or the root.
+    pub(crate) fn summary(&self) -> (&'static str, &str, &str) {
+        match self {
+            Self::Database {
+                access, database, ..
+            } => ("database", access, database),
+            Self::Files { access, root, .. } => ("files", access, root),
+        }
+    }
+
+    pub(crate) fn into_domain(self) -> Result<Source, RepoError> {
+        Ok(match self {
+            Self::Database {
+                access,
+                database,
+                tables: only,
+                exclude_data,
+            } => Source::Database {
+                access: enums::access_kind(&access)?,
+                database: valid(DbName::new(database))?,
+                selection: valid(TableSelection::new(
+                    match only {
+                        None => TableFilter::All,
+                        Some(list) => TableFilter::Only(tables(list)?),
+                    },
+                    tables(exclude_data)?,
+                ))?,
+            },
+            Self::Files {
+                access,
+                root,
+                include,
+                exclude,
+                follow_symlinks,
+                preserve_metadata,
+            } => Source::Files {
+                access: enums::access_kind(&access)?,
+                root: valid(RemotePath::new(root))?,
+                include: globs(include)?,
+                exclude: globs(exclude)?,
+                follow_symlinks,
+                preserve_metadata,
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum ScheduleJson {
+    Manual,
+    Cron { expr: String },
+    Interval { every_secs: u64 },
+}
+
+impl From<&Schedule> for ScheduleJson {
+    fn from(schedule: &Schedule) -> Self {
+        match schedule {
+            Schedule::Manual => Self::Manual,
+            Schedule::Cron(expr) => Self::Cron {
+                expr: expr.as_str().to_owned(),
+            },
+            Schedule::Interval(every) => Self::Interval {
+                every_secs: every.get().as_secs(),
+            },
+        }
+    }
+}
+
+impl ScheduleJson {
+    pub(crate) fn into_domain(self) -> Result<Schedule, RepoError> {
+        Ok(match self {
+            Self::Manual => Schedule::Manual,
+            Self::Cron { expr } => Schedule::Cron(valid(CronExpr::new(expr))?),
+            Self::Interval { every_secs } => Schedule::Interval(valid(ScheduleInterval::new(
+                Duration::from_secs(every_secs),
+            ))?),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct GfsJson {
+    daily: u32,
+    weekly: u32,
+    monthly: u32,
+    yearly: u32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct RetentionJson {
+    keep_last: Option<u32>,
+    keep_within_days: Option<u32>,
+    gfs: Option<GfsJson>,
+    max_total_size: Option<u64>,
+    min_keep: u32,
+}
+
+impl From<&RetentionPolicy> for RetentionJson {
+    fn from(p: &RetentionPolicy) -> Self {
+        Self {
+            keep_last: p.keep_last().map(NonZeroU32::get),
+            keep_within_days: p.keep_within_days().map(NonZeroU32::get),
+            gfs: p.gfs().map(|g| GfsJson {
+                daily: g.daily(),
+                weekly: g.weekly(),
+                monthly: g.monthly(),
+                yearly: g.yearly(),
+            }),
+            max_total_size: p.max_total_size().map(ByteSize::bytes),
+            min_keep: p.min_keep().get(),
+        }
+    }
+}
+
+fn non_zero(value: u32, field: &str) -> Result<NonZeroU32, RepoError> {
+    NonZeroU32::new(value).ok_or_else(|| corrupt(format!("{field} must be > 0")))
+}
+
+impl RetentionJson {
+    pub(crate) fn into_domain(self) -> Result<RetentionPolicy, RepoError> {
+        valid(RetentionPolicy::new(
+            self.keep_last
+                .map(|n| non_zero(n, "keep_last"))
+                .transpose()?,
+            self.keep_within_days
+                .map(|n| non_zero(n, "keep_within_days"))
+                .transpose()?,
+            self.gfs
+                .map(|g| valid(Gfs::new(g.daily, g.weekly, g.monthly, g.yearly)))
+                .transpose()?,
+            self.max_total_size.map(ByteSize::new),
+            non_zero(self.min_keep, "min_keep")?,
+        ))
+    }
+}
+
+/// Durations in nanoseconds (exact round trip).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct OptionsJson {
+    compression: String,
+    level: u8,
+    connect_timeout_ns: u64,
+    run_timeout_ns: Option<u64>,
+    max_retries: u8,
+}
+
+fn nanos(d: Duration) -> u64 {
+    u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
+}
+
+impl From<&BackupOptions> for OptionsJson {
+    fn from(o: &BackupOptions) -> Self {
+        Self {
+            compression: o.compression().as_str().to_owned(),
+            level: o.level().get(),
+            connect_timeout_ns: nanos(o.connect_timeout()),
+            run_timeout_ns: o.run_timeout().map(nanos),
+            max_retries: o.max_retries(),
+        }
+    }
+}
+
+impl OptionsJson {
+    pub(crate) fn into_domain(self) -> Result<BackupOptions, RepoError> {
+        valid(BackupOptions::new(
+            enums::compression(&self.compression)?,
+            valid(CompressionLevel::new(self.level))?,
+            Duration::from_nanos(self.connect_timeout_ns),
+            self.run_timeout_ns.map(Duration::from_nanos),
+            self.max_retries,
+        ))
+    }
+}

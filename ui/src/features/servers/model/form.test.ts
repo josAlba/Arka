@@ -1,0 +1,198 @@
+import { describe, expect, it } from 'vitest';
+import type { ServerDto } from '@/lib/contracts';
+import { chunkFingerprint, shortFingerprint } from './fingerprint';
+import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, toAccessInput, toServerInput, withTrustedKey } from './form';
+import { hasErrors, validateAccess, validateHost, validateServerForm } from './validation';
+
+const existing = [
+  { id: 'a', name: 'web-01' },
+  { id: 'b', name: 'nas-media' },
+];
+
+function filled() {
+  return {
+    name: 'db-02',
+    host: 'db-02.lan',
+    accesses: [{ ...emptyAccess('mysql'), user: 'backup', password: 's3cret' }],
+  };
+}
+
+describe('validateServerForm', () => {
+  it('accepts a complete form', () => {
+    expect(hasErrors(validateServerForm(filled(), existing, 'create'))).toBe(false);
+  });
+
+  it('requires name, host and at least one access', () => {
+    const e = validateServerForm(emptyServerForm(), existing, 'create');
+    expect(e.name).toBe('required');
+    expect(e.host).toBe('required');
+    expect(e.accesses).toBe('required');
+  });
+
+  it('rejects a duplicated name (case-insensitive) except itself', () => {
+    expect(validateServerForm({ ...filled(), name: 'WEB-01' }, existing, 'create').name).toBe('taken');
+    expect(validateServerForm({ ...filled(), name: 'web-01' }, existing, 'edit', 'a').name).toBeUndefined();
+  });
+
+  it('checks ports, users, key paths and passwords', () => {
+    const form = {
+      ...filled(),
+      accesses: [
+        { ...emptyAccess('mysql'), port: 70_000, user: '' },
+        { ...emptyAccess('sftp'), user: 'deploy', privateKeyPath: ' ' },
+      ],
+    };
+    const e = validateServerForm(form, existing, 'create');
+    expect(e.access.mysql).toEqual({ port: 'range', user: 'required', password: 'required' });
+    expect(e.access.sftp).toEqual({ keyPath: 'required' });
+  });
+
+  it('an access with a stored secret does not need it again when editing', () => {
+    const form = { ...filled(), accesses: [{ ...emptyAccess('mysql'), user: 'backup', hasSecret: true }] };
+    expect(validateServerForm(form, existing, 'edit', 'x').access.mysql).toBeUndefined();
+    expect(validateServerForm(form, existing, 'create').access.mysql).toEqual({ password: 'required' });
+  });
+
+  it('local accesses have no fields to validate', () => {
+    expect(hasErrors(validateServerForm({ name: 'mac', host: 'localhost', accesses: [emptyAccess('local')] }, existing, 'create'))).toBe(false);
+  });
+
+  it('validates hosts', () => {
+    expect(validateHost('10.0.0.12')).toBeNull();
+    expect(validateHost('web01.example.com')).toBeNull();
+    expect(validateHost('[fe80::1]')).toBeNull();
+    expect(validateHost('web 01')).toBe('invalid');
+    expect(validateHost('  ')).toBe('required');
+  });
+});
+
+describe('form → DTO', () => {
+  it('omits empty secrets so the keychain entry is kept', () => {
+    expect(toAccessInput({ ...emptyAccess('mysql'), user: ' backup ', hasSecret: true })).toEqual({
+      kind: 'mysql',
+      port: 3306,
+      user: 'backup',
+      tls: 'preferred',
+    });
+    expect(toAccessInput({ ...emptyAccess('mysql'), user: 'b', password: 'x' })).toMatchObject({ password: 'x' });
+  });
+
+  it('builds the SFTP variant for each auth method', () => {
+    expect(toAccessInput({ ...emptyAccess('sftp'), user: 'deploy', auth: 'password', password: 'p' })).toEqual({
+      kind: 'sftp',
+      port: 22,
+      user: 'deploy',
+      auth: 'password',
+      password: 'p',
+    });
+    expect(toAccessInput({ ...emptyAccess('sftp'), user: 'deploy', privateKeyPath: ' ~/.ssh/k ' })).toEqual({
+      kind: 'sftp',
+      port: 22,
+      user: 'deploy',
+      auth: 'key',
+      privateKeyPath: '~/.ssh/k',
+    });
+    expect(toAccessInput(emptyAccess('local'))).toEqual({ kind: 'local' });
+  });
+
+  it('round-trips a stored server without secrets and trims the identity', () => {
+    const server: ServerDto = {
+      id: 's',
+      name: 'web-01',
+      host: '10.0.0.12',
+      health: 'online',
+      accesses: ['mysql', 'sftp'],
+      identity: { hue: 163, source: 'accent' },
+      planIds: [],
+      accessConfigs: [
+        { kind: 'mysql', port: 3306, user: 'backup', tls: 'required', hasSecret: true },
+        { kind: 'sftp', port: 22, user: 'deploy', auth: 'key', privateKeyPath: '~/.ssh/id', hasSecret: false, hostKey: 'SHA256:abc' },
+      ],
+    };
+    const form = formFromServer(server);
+    expect(form.accesses[1]?.hostKey).toBe('SHA256:abc');
+    expect(toServerInput({ ...form, name: ' web-01 ' })).toEqual({
+      name: 'web-01',
+      host: '10.0.0.12',
+      accesses: [
+        { kind: 'mysql', port: 3306, user: 'backup', tls: 'required' },
+        { kind: 'sftp', port: 22, user: 'deploy', auth: 'key', privateKeyPath: '~/.ssh/id' },
+      ],
+      groupId: null,
+    });
+    expect(addableKinds(form)).toEqual(['postgres', 'ftp', 'local', 'docker']);
+    // The group travels with the form (a change moves the server).
+    expect(toServerInput(formFromServer({ ...server, groupId: 'g1' })).groupId).toBe('g1');
+  });
+});
+
+describe('PostgreSQL, FTP and SSH tunnels', () => {
+  const tunnelled: ServerDto = {
+    id: 's',
+    name: 'db-interna',
+    host: 'db.internal',
+    health: 'online',
+    accesses: ['postgres', 'ftp'],
+    identity: { hue: 163, source: 'accent' },
+    planIds: [],
+    accessConfigs: [
+      {
+        kind: 'postgres',
+        port: 5432,
+        user: 'backup',
+        tls: 'disabled',
+        hasSecret: true,
+        tunnel: { host: 'bastion.example.com', port: 2222, user: 'jump', auth: 'password', hostKey: 'SHA256:bastion' },
+      },
+      { kind: 'ftp', port: 990, user: 'web', security: 'implicitTls', hasSecret: true, certificate: 'SHA256:cert' },
+    ],
+  };
+
+  it('round-trips a tunnel (the stored secrets are kept) and an FTPS access', () => {
+    const form = formFromServer(tunnelled);
+    const [pg, ftp] = form.accesses;
+    expect(pg?.tunnel).toMatchObject({ enabled: true, host: 'bastion.example.com', port: 2222, auth: 'password', hasSecret: true, hostKey: 'SHA256:bastion' });
+    expect(ftp).toMatchObject({ ftpSecurity: 'implicitTls', hostKey: 'SHA256:cert' });
+    expect(toServerInput(form).accesses).toEqual([
+      { kind: 'postgres', port: 5432, user: 'backup', tls: 'disabled', tunnel: { host: 'bastion.example.com', port: 2222, user: 'jump', auth: 'password' } },
+      { kind: 'ftp', port: 990, user: 'web', security: 'implicitTls' },
+    ]);
+    expect(validateServerForm(form, [], 'edit').access).toEqual({});
+  });
+
+  it('a disabled tunnel is not sent and a new one needs its fields', () => {
+    const pg = { ...emptyAccess('postgres'), user: 'u', password: 'pw' };
+    expect(toAccessInput(pg)).toEqual({ kind: 'postgres', port: 5432, user: 'u', tls: 'preferred', password: 'pw' });
+    const on = { ...pg, tunnel: { ...pg.tunnel, enabled: true, auth: 'password' as const } };
+    expect(validateAccess(on, 'create')).toEqual({ tunnelHost: 'required', tunnelUser: 'required', tunnelPassword: 'required' });
+    const bad = { ...on, tunnel: { ...on.tunnel, host: 'no válido', user: 'jump', password: 'x', port: 0 } };
+    expect(validateAccess(bad, 'create')).toEqual({ tunnelHost: 'invalid', tunnelPort: 'range' });
+    const key = { ...on, tunnel: { ...on.tunnel, host: 'bastion', user: 'jump', auth: 'key' as const, privateKeyPath: '' } };
+    expect(validateAccess(key, 'create')).toEqual({ tunnelKeyPath: 'required' });
+  });
+
+  it('FTP needs a password and follows the implicit TLS port', () => {
+    const ftp = { ...emptyAccess('ftp'), user: 'web' };
+    expect(validateAccess(ftp, 'create')).toEqual({ password: 'required' });
+    expect(ftpPortFor('implicitTls', 21)).toBe(990);
+    expect(ftpPortFor('explicitTls', 990)).toBe(21);
+    expect(ftpPortFor('implicitTls', 2121)).toBe(2121);
+  });
+
+  it('a trusted key goes to the tunnel of a database, else to the access', () => {
+    const pg = formFromServer(tunnelled).accesses[0];
+    const ftp = formFromServer(tunnelled).accesses[1];
+    if (!pg || !ftp) throw new Error('accesses');
+    expect(withTrustedKey(pg, 'SHA256:new').tunnel?.hostKey).toBe('SHA256:new');
+    expect(withTrustedKey(ftp, 'SHA256:new')).toEqual({ hostKey: 'SHA256:new' });
+    expect(isDatabase('postgres') && isDatabase('mysql') && !isDatabase('ftp')).toBe(true);
+  });
+});
+
+describe('fingerprints', () => {
+  it('splits the hash and groups the body', () => {
+    expect(chunkFingerprint('SHA256:abcdefghij')).toEqual({ hash: 'SHA256', groups: ['abcd', 'efgh', 'ij'] });
+    expect(shortFingerprint('SHA256:abcdefghijkl')).toBe('SHA256:abcd…ijkl');
+    expect(chunkFingerprint('abcd1234').hash).toBe('');
+  });
+});

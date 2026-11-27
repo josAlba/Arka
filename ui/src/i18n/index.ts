@@ -1,0 +1,50 @@
+import i18n from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import { applyPlatformTexts } from '@/lib/platform';
+import { en } from './locales/en';
+import { es } from './locales/es';
+import { containersEn, containersEs } from '@/features/containers/i18n';
+import { filesEn, filesEs } from '@/features/files/i18n';
+import { terminalEn, terminalEs } from '@/features/terminal/i18n';
+import { gitEn, gitEs } from '@/features/git/i18n';
+import { alertsEn, alertsEs } from '@/features/alerts/i18n';
+import { trayEn, trayEs } from '@/features/tray/i18n';
+
+export const LANGUAGES = ['es', 'en'] as const;
+export type Language = (typeof LANGUAGES)[number];
+const LANG_KEY = 'arka.lang';
+
+function initialLanguage(): Language {
+  try {
+    const stored = globalThis.localStorage?.getItem(LANG_KEY);
+    return LANGUAGES.find((l) => l === stored) ?? 'es';
+  } catch {
+    return 'es';
+  }
+}
+
+void i18n.use(initReactI18next).init({
+  // The Containers tab has its own namespace: its texts stay out of the big flat type.
+  resources: {
+    es: { translation: es, containers: containersEs, files: filesEs, terminal: terminalEs, git: gitEs, alerts: alertsEs, tray: trayEs },
+    en: { translation: en, containers: containersEn, files: filesEn, terminal: terminalEn, git: gitEn, alerts: alertsEn, tray: trayEn },
+  },
+  lng: initialLanguage(),
+  fallbackLng: 'es',
+  interpolation: { escapeValue: false },
+  returnNull: false,
+});
+
+// "Este equipo", "Mostrar en el Explorador"… on Windows (no-op elsewhere).
+applyPlatformTexts(i18n);
+
+i18n.on('languageChanged', (lng) => {
+  try {
+    globalThis.localStorage?.setItem(LANG_KEY, lng);
+  } catch {
+    // ignore unavailable storage
+  }
+  if (typeof document !== 'undefined') document.documentElement.lang = lng;
+});
+
+export default i18n;

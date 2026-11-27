@@ -1,0 +1,462 @@
+//! Connector ports (SDD §11.1): databases, file trees, health and access tests.
+//!
+//! Rules for every adapter:
+//! - Respect the [`CancellationToken`] at safe points (between tables, every few MB, between
+//!   files) and return [`ConnectorErrorKind::Cancelled`].
+//! - Classify errors with [`ConnectorErrorKind`] (transient: network, timeout, lock).
+//! - Over SSH, refuse an unknown or changed host key (`HostKeyUnknown` / `HostKeyMismatch`);
+//!   only [`AccessTester`] reports the presented key so the user can trust it (TOFU).
+//! - Never log secrets: they are only reachable through [`ResolvedAccess::secret`].
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use arka_domain::inventory::{
+    Access, AccessKind, Host, HostKeyFingerprint, SecretRef, Server, ServerHealth, SshAuth,
+};
+use arka_domain::shared::{ByteSize, ServerId};
+use arka_domain::tasks::{DbName, Glob, RemotePath, TableSelection};
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use futures::io::{AsyncRead, AsyncWrite};
+use futures::stream::BoxStream;
+use secrecy::SecretString;
+use tokio_util::sync::CancellationToken;
+
+use super::{ConnectorError, ConnectorErrorKind};
+use crate::dto::{DbEngine, EntryKind, TableKind};
+
+/// An access of a server with its secrets fetched from the keychain, ready to connect.
+#[derive(Debug, Clone)]
+pub struct ResolvedAccess {
+    pub server_id: ServerId,
+    pub host: Host,
+    pub access: Access,
+    pub connect_timeout: Duration,
+    secrets: Vec<(SecretRef, SecretString)>,
+}
+
+impl ResolvedAccess {
+    #[must_use]
+    pub fn new(
+        server_id: ServerId,
+        host: Host,
+        access: Access,
+        connect_timeout: Duration,
+        secrets: Vec<(SecretRef, SecretString)>,
+    ) -> Self {
+        Self {
+            server_id,
+            host,
+            access,
+            connect_timeout,
+            secrets,
+        }
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> AccessKind {
+        self.access.kind()
+    }
+
+    /// The secret behind a reference of [`Self::access`] (password, key passphrase…).
+    #[must_use]
+    pub fn secret(&self, reference: &SecretRef) -> Option<&SecretString> {
+        self.secrets
+            .iter()
+            .find(|(r, _)| r == reference)
+            .map(|(_, s)| s)
+    }
+}
+
+/// Every secret reference used by an access (including its SSH tunnel).
+#[must_use]
+pub fn secret_refs(access: &Access) -> Vec<SecretRef> {
+    fn ssh(auth: &SshAuth, out: &mut Vec<SecretRef>) {
+        match auth {
+            SshAuth::Password(r) => out.push(r.clone()),
+            SshAuth::PrivateKey {
+                passphrase: Some(r),
+                ..
+            } => out.push(r.clone()),
+            SshAuth::PrivateKey { .. } => {}
+        }
+    }
+    let mut out = Vec::new();
+    match access {
+        Access::MySql { secret, tunnel, .. } | Access::Postgres { secret, tunnel, .. } => {
+            out.push(secret.clone());
+            if let Some(t) = tunnel {
+                ssh(t.auth(), &mut out);
+            }
+        }
+        Access::Sftp { auth, .. } => ssh(auth, &mut out),
+        Access::Ftp { secret, .. } => out.push(secret.clone()),
+        Access::Docker {
+            transport: arka_domain::inventory::DockerTransport::Ssh { auth, .. },
+            ..
+        } => ssh(auth, &mut out),
+        // `SftpCredentials` uses the secrets of the SFTP access (resolved through
+        // `Server::effective_access`); this Mac needs none.
+        Access::Docker { .. } | Access::Local => {}
+    }
+    out
+}
+
+/// Cumulative progress of one connector operation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Transfer {
+    pub bytes: u64,
+    pub items: u64,
+    pub current_item: Option<String>,
+}
+
+type ProgressFn = Arc<dyn Fn(Transfer) + Send + Sync>;
+
+/// Cancellation and progress reporting handed to long operations.
+#[derive(Clone)]
+pub struct TransferContext {
+    pub cancel: CancellationToken,
+    progress: ProgressFn,
+}
+
+impl TransferContext {
+    pub fn new(
+        cancel: CancellationToken,
+        progress: impl Fn(Transfer) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            cancel,
+            progress: Arc::new(progress),
+        }
+    }
+
+    /// Without progress reporting.
+    #[must_use]
+    pub fn detached(cancel: CancellationToken) -> Self {
+        Self::new(cancel, |_| {})
+    }
+
+    /// Reports the cumulative progress of the operation (cheap; call it often).
+    pub fn report(&self, transfer: Transfer) {
+        (self.progress)(transfer);
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    /// `Err(Cancelled)` once the token is cancelled.
+    pub fn check(&self) -> Result<(), ConnectorError> {
+        if self.is_cancelled() {
+            Err(ConnectorError::cancelled())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl std::fmt::Debug for TransferContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransferContext")
+            .field("cancelled", &self.cancel.is_cancelled())
+            .finish_non_exhaustive()
+    }
+}
+
+// --- Databases -----------------------------------------------------------------------------
+
+/// A database visible through an access (`BrowseSource`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseInfo {
+    pub name: String,
+    pub size: Option<ByteSize>,
+    pub tables: Option<u32>,
+}
+
+/// A table of a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableInfo {
+    pub name: String,
+    pub kind: TableKind,
+    pub rows: Option<u64>,
+    pub size: ByteSize,
+}
+
+/// Structure of a database (`information_schema`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbCatalog {
+    pub engine: DbEngine,
+    pub server_version: String,
+    pub tables: Vec<TableInfo>,
+}
+
+/// What a dump wrote for one table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableDumpStats {
+    pub name: String,
+    pub rows: u64,
+    /// Bytes of SQL written for the table (DDL + data).
+    pub bytes: u64,
+    /// What the index of the version keeps about the table (SDD §12.3); connectors that do
+    /// not know it leave the default.
+    pub detail: TableDumpDetail,
+}
+
+/// Details of a dumped table for the index of the version (`db_tables`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableDumpDetail {
+    pub schema: Option<String>,
+    pub engine: Option<String>,
+    pub collation: Option<String>,
+    /// `DATA_LENGTH` / `INDEX_LENGTH` of `information_schema`.
+    pub data_bytes: Option<u64>,
+    pub index_bytes: Option<u64>,
+    /// SHA-256 (hex) of the section of the table in the dump.
+    pub sha256: Option<String>,
+    /// `CREATE TABLE …` as dumped.
+    pub create_sql: Option<String>,
+}
+
+/// A view, routine, trigger or event written by a dump (`db_objects` of the index).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DbObjectStats {
+    /// `view`, `procedure`, `function`, `trigger` or `event`.
+    pub kind: String,
+    pub name: String,
+    /// SHA-256 (hex) of the definition as dumped.
+    pub definition_sha256: Option<String>,
+    pub definer: Option<String>,
+}
+
+/// Result of a dump.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DumpStats {
+    pub engine: DbEngine,
+    pub server_version: String,
+    pub tables: u32,
+    pub rows: u64,
+    /// Bytes of SQL written.
+    pub bytes: u64,
+    /// Per-table statistics, in dump order (empty if the connector does not report them).
+    pub per_table: Vec<TableDumpStats>,
+    /// Views, routines, triggers and events (empty if the connector does not report them).
+    pub objects: Vec<DbObjectStats>,
+}
+
+#[async_trait]
+pub trait DatabaseDumper: Send + Sync {
+    fn supports(&self, access: AccessKind) -> bool;
+    async fn list_databases(
+        &self,
+        conn: &ResolvedAccess,
+    ) -> Result<Vec<DatabaseInfo>, ConnectorError>;
+    async fn inspect(
+        &self,
+        conn: &ResolvedAccess,
+        db: &DbName,
+    ) -> Result<DbCatalog, ConnectorError>;
+    /// Estimated size of the dump (Preparing).
+    async fn estimate(
+        &self,
+        conn: &ResolvedAccess,
+        db: &DbName,
+        selection: &TableSelection,
+    ) -> Result<ByteSize, ConnectorError>;
+    /// Consistent dump to `out` (SDD §11.3). Reports bytes written and tables done.
+    async fn dump(
+        &self,
+        conn: &ResolvedAccess,
+        db: &DbName,
+        selection: &TableSelection,
+        out: &mut (dyn AsyncWrite + Unpin + Send),
+        ctx: &TransferContext,
+    ) -> Result<DumpStats, ConnectorError>;
+}
+
+// --- Files ---------------------------------------------------------------------------------
+
+/// Filters of a file source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFilter {
+    /// Empty = everything. Applied to the path relative to the root.
+    pub include: Vec<Glob>,
+    /// Excluded files and directories (a matching directory is not descended).
+    pub exclude: Vec<Glob>,
+    pub follow_symlinks: bool,
+}
+
+/// An entry of a remote (or local) tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEntry {
+    /// Absolute path on the server.
+    pub path: String,
+    /// `/`-separated path relative to the listed root (no leading `/`).
+    pub relative: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub modified: Option<DateTime<Utc>>,
+    /// Unix permissions, when `preserve_metadata`.
+    pub mode: Option<u32>,
+    /// The rest of the metadata the source gives (index of the version, SDD §12.3).
+    pub stat: FileStat,
+}
+
+/// Metadata of an entry beyond size, `mtime` and mode. `None` where the source does not
+/// give it: SFTP v3 has `atime`, owner and group but no `ctime` nor creation time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileStat {
+    pub accessed: Option<DateTime<Utc>>,
+    /// Change of the inode (`ctime`).
+    pub changed: Option<DateTime<Utc>>,
+    /// Creation (`btime`: macOS, Windows and some Linux file systems).
+    pub created: Option<DateTime<Utc>>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    /// Target of a symbolic link.
+    pub symlink_target: Option<String>,
+    /// Unix permissions as the source reports them (also without `preserve_metadata`).
+    pub mode: Option<u32>,
+}
+
+/// Stream of entries of a listing.
+pub type EntryStream = BoxStream<'static, Result<RemoteEntry, ConnectorError>>;
+
+#[async_trait]
+pub trait FileSource: Send + Sync {
+    fn supports(&self, access: AccessKind) -> bool;
+    /// Recursive listing of `root` with the filters: files and the directories that contain
+    /// them, depth first. A path the listing could not read (a folder without permission, an
+    /// entry that vanished, a name that is not UTF-8) is an `Err` item of kind
+    /// `PermissionDenied`, `NotFound` or `InvalidInput` and the stream goes on: the pipeline
+    /// counts it as a warning of the version. Any other `Err` item is fatal.
+    async fn list(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+    ) -> Result<EntryStream, ConnectorError>;
+    /// One level of a directory (`BrowseSource`).
+    async fn read_dir(
+        &self,
+        conn: &ResolvedAccess,
+        path: &RemotePath,
+    ) -> Result<Vec<RemoteEntry>, ConnectorError>;
+    /// Opens a file for streaming. A file that no longer exists → `NotFound`.
+    async fn open(
+        &self,
+        conn: &ResolvedAccess,
+        path: &str,
+    ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError>;
+}
+
+// --- Health and access tests ---------------------------------------------------------------
+
+/// Result of a health probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HealthReport {
+    pub health: ServerHealth,
+    pub latency_ms: Option<u32>,
+}
+
+#[async_trait]
+pub trait HealthProbe: Send + Sync {
+    async fn probe(&self, server: &Server) -> HealthReport;
+}
+
+/// Result of a successful access test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessTestReport {
+    pub latency_ms: u32,
+    pub server_version: Option<String>,
+    /// The SSH host key the server presented (SFTP and tunnels).
+    pub host_key: Option<HostKeyFingerprint>,
+}
+
+#[async_trait]
+pub trait AccessTester: Send + Sync {
+    fn supports(&self, access: AccessKind) -> bool;
+    /// Connects and authenticates. Unlike the other connectors, an unknown host key is not an
+    /// error: it is returned for the user to confirm. A changed one is `HostKeyMismatch`.
+    async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError>;
+}
+
+// --- Registry ------------------------------------------------------------------------------
+
+/// Resolves the connector of an access kind (OCP: new protocols are registered, no `match`).
+#[derive(Clone, Default)]
+pub struct ConnectorRegistry {
+    dumpers: Vec<Arc<dyn DatabaseDumper>>,
+    file_sources: Vec<Arc<dyn FileSource>>,
+    testers: Vec<Arc<dyn AccessTester>>,
+}
+
+impl ConnectorRegistry {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with_dumper(mut self, dumper: Arc<dyn DatabaseDumper>) -> Self {
+        self.dumpers.push(dumper);
+        self
+    }
+
+    #[must_use]
+    pub fn with_file_source(mut self, source: Arc<dyn FileSource>) -> Self {
+        self.file_sources.push(source);
+        self
+    }
+
+    #[must_use]
+    pub fn with_tester(mut self, tester: Arc<dyn AccessTester>) -> Self {
+        self.testers.push(tester);
+        self
+    }
+
+    pub fn dumper(&self, kind: AccessKind) -> Result<Arc<dyn DatabaseDumper>, ConnectorError> {
+        self.dumpers
+            .iter()
+            .find(|d| d.supports(kind))
+            .cloned()
+            .ok_or_else(|| unsupported("database", kind))
+    }
+
+    pub fn file_source(&self, kind: AccessKind) -> Result<Arc<dyn FileSource>, ConnectorError> {
+        self.file_sources
+            .iter()
+            .find(|d| d.supports(kind))
+            .cloned()
+            .ok_or_else(|| unsupported("files", kind))
+    }
+
+    pub fn tester(&self, kind: AccessKind) -> Result<Arc<dyn AccessTester>, ConnectorError> {
+        self.testers
+            .iter()
+            .find(|d| d.supports(kind))
+            .cloned()
+            .ok_or_else(|| unsupported("test", kind))
+    }
+}
+
+fn unsupported(what: &str, kind: AccessKind) -> ConnectorError {
+    ConnectorError::new(
+        ConnectorErrorKind::Unsupported,
+        format!("no {what} connector for {kind}"),
+    )
+}
+
+impl std::fmt::Debug for ConnectorRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectorRegistry")
+            .field("dumpers", &self.dumpers.len())
+            .field("file_sources", &self.file_sources.len())
+            .field("testers", &self.testers.len())
+            .finish()
+    }
+}

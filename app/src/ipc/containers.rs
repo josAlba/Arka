@@ -1,0 +1,257 @@
+//! Containers (SDD §9.2, §9.3, §15, ADR-010): the tab, the user groups, the monitoring
+//! mode of each server, the global pause and the telemetry (`set_container_watch`).
+//! Everything is read-only on the servers.
+
+use arka_application::containers::commands::{
+    ChangeContainerGroupAppearance, CreateContainerGroup, DeleteContainerGroup,
+    MoveContainerToGroup, PauseContainerMonitoring, RenameContainerGroup, ReorderContainerGroups,
+    ResumeContainerMonitoring, SetContainerGroupSelectors, SetContainerMonitoring,
+};
+use arka_application::containers::dto::{
+    ContainerConnectionEvent, ContainerDetailDto, ContainerMapDto, ContainerMetricsEvent,
+    ContainerTargetDto, MembershipPreviewDto, MetricsSeriesDto, MonitoringModeDto, MoveOutcomeDto,
+    SelectorDto,
+};
+use arka_application::containers::queries::{
+    GetContainerDetail, GetContainerMap, PreviewGroupMembership,
+};
+use arka_application::dto::{IconRefDto, IdentityColorDto};
+use arka_domain::shared::ServerId;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use super::{AppState, IpcError, backend};
+use crate::events::{CONTAINERS_CONNECTION, CONTAINERS_METRICS};
+
+/// `GetContainerMap`: servers with Docker, compose projects, containers and groups.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_container_map(state: State<'_, AppState>) -> Result<ContainerMapDto, IpcError> {
+    Ok(backend(&state).await?.ask(GetContainerMap).await?)
+}
+
+/// `PreviewGroupMembership`: who would enter, leave or stay out (rule editor).
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_group_membership(
+    state: State<'_, AppState>,
+    group_id: Option<String>,
+    selectors: Vec<SelectorDto>,
+) -> Result<MembershipPreviewDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(PreviewGroupMembership {
+            group_id,
+            selectors,
+        })
+        .await?)
+}
+
+/// `GetContainerDetail`: the side panel (live part only with monitoring active).
+#[tauri::command]
+#[specta::specta]
+pub async fn get_container_detail(
+    state: State<'_, AppState>,
+    server_id: String,
+    container_id: String,
+) -> Result<ContainerDetailDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(GetContainerDetail {
+            server_id,
+            container_id,
+        })
+        .await?)
+}
+
+/// `CreateContainerGroup` (at the end). Resolves with its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_container_group(
+    state: State<'_, AppState>,
+    name: String,
+    color: Option<IdentityColorDto>,
+    icon: Option<IconRefDto>,
+) -> Result<String, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(CreateContainerGroup { name, color, icon })
+        .await?
+        .to_string())
+}
+
+/// `RenameContainerGroup`.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_container_group(
+    state: State<'_, AppState>,
+    group_id: String,
+    name: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(RenameContainerGroup { group_id, name })
+        .await?)
+}
+
+/// `ChangeContainerGroupAppearance`: colour and library icon.
+#[tauri::command]
+#[specta::specta]
+pub async fn change_container_group_appearance(
+    state: State<'_, AppState>,
+    group_id: String,
+    color: IdentityColorDto,
+    icon: Option<IconRefDto>,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(ChangeContainerGroupAppearance {
+            group_id,
+            color,
+            icon,
+        })
+        .await?)
+}
+
+/// `ReorderContainerGroups`: every group id, in the new order.
+#[tauri::command]
+#[specta::specta]
+pub async fn reorder_container_groups(
+    state: State<'_, AppState>,
+    group_ids: Vec<String>,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(ReorderContainerGroups { group_ids })
+        .await?)
+}
+
+/// `SetContainerGroupSelectors`: the rules of a group.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_container_group_selectors(
+    state: State<'_, AppState>,
+    group_id: String,
+    selectors: Vec<SelectorDto>,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(SetContainerGroupSelectors {
+            group_id,
+            selectors,
+        })
+        .await?)
+}
+
+/// `MoveContainerToGroup` (`groupId: null` = "Sin grupo"). Reports an earlier pattern that
+/// keeps the container.
+#[tauri::command]
+#[specta::specta]
+pub async fn move_container_to_group(
+    state: State<'_, AppState>,
+    target: ContainerTargetDto,
+    group_id: Option<String>,
+) -> Result<MoveOutcomeDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(MoveContainerToGroup { target, group_id })
+        .await?)
+}
+
+/// `DeleteContainerGroup`: its containers go to "Sin grupo".
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_container_group(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(DeleteContainerGroup { group_id })
+        .await?)
+}
+
+/// `SetContainerMonitoring`: `off` | `onDemand` | `always` of a server.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_container_monitoring(
+    state: State<'_, AppState>,
+    server_id: String,
+    mode: MonitoringModeDto,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(SetContainerMonitoring { server_id, mode })
+        .await?)
+}
+
+/// `PauseContainerMonitoring` / `ResumeContainerMonitoring` (global switch).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_container_monitoring_paused(
+    state: State<'_, AppState>,
+    paused: bool,
+) -> Result<(), IpcError> {
+    let backend = backend(&state).await?;
+    if paused {
+        backend.dispatch(PauseContainerMonitoring).await?;
+    } else {
+        backend.dispatch(ResumeContainerMonitoring).await?;
+    }
+    // A setting, not a domain event: the tab refetches on its own.
+    backend.containers_changed();
+    Ok(())
+}
+
+/// The servers the UI is looking at (the tab visible or a panel open; empty when it
+/// hides). Not a CQRS command and it leaves no trace: it only changes the cadence of the
+/// monitor (SDD §10.5).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_container_watch(
+    state: State<'_, AppState>,
+    server_ids: Vec<String>,
+) -> Result<(), IpcError> {
+    let ids = server_ids
+        .iter()
+        .map(|id| id.parse::<ServerId>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(arka_application::AppError::from)?;
+    backend(&state).await?.containers().monitor.set_watch(&ids);
+    Ok(())
+}
+
+/// The last 10 minutes of the metrics of the containers of a server (telemetry in memory).
+#[tauri::command]
+#[specta::specta]
+pub async fn get_container_metrics(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<Vec<MetricsSeriesDto>, IpcError> {
+    let id = server_id
+        .parse::<ServerId>()
+        .map_err(arka_application::AppError::from)?;
+    Ok(backend(&state)
+        .await?
+        .containers()
+        .monitor
+        .metrics_history(id))
+}
+
+/// `containers://metrics`: one per watched server, ≤ 1 every 2 s.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(transparent)]
+pub struct ContainerMetricsPayload(pub ContainerMetricsEvent);
+
+impl tauri_specta::Event for ContainerMetricsPayload {
+    const NAME: &'static str = CONTAINERS_METRICS;
+}
+
+/// `containers://connection`: off | connecting | live | idle | unreachable.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(transparent)]
+pub struct ContainerConnectionPayload(pub ContainerConnectionEvent);
+
+impl tauri_specta::Event for ContainerConnectionPayload {
+    const NAME: &'static str = CONTAINERS_CONNECTION;
+}

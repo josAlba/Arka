@@ -1,0 +1,76 @@
+name: Release
+
+# Se ejecuta al empujar un tag vX.Y.Z (o a mano). Compila los instaladores de
+# macOS (.dmg universal, Apple Silicon + Intel) y Windows (.exe NSIS) y los
+# adjunta a un BORRADOR de release, que se publica a mano tras revisarlo.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Instalador (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS universal
+            os: macos-latest
+            args: --target universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: Windows x64
+            os: windows-latest
+            args: ''
+            rust-targets: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.os }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Dependencias de la interfaz
+        run: pnpm --dir ui install --frozen-lockfile
+      - name: Compilar y adjuntar a la release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # `pnpm --dir ../ui exec tauri` runs the CLI inside ui/, which only looks for
+          # tauri.conf.json below the current folder: point it at app/ (sibling folder).
+          TAURI_APP_PATH: ${{ github.workspace }}/app
+        with:
+          projectPath: app
+          tauriScript: pnpm --dir ../ui exec tauri
+          args: ${{ matrix.args }}
+          tagName: ${{ github.ref_name }}
+          releaseName: Arka ${{ github.ref_name }}
+          releaseDraft: true
+          prerelease: false
+          releaseBody: |
+            ## Descargas
+
+            | Sistema | Fichero |
+            |---|---|
+            | macOS 13+ (Apple Silicon e Intel) | `Arka_*_universal.dmg` |
+            | Windows 10/11 (x64) | `Arka_*_x64-setup.exe` |
+
+            > Los instaladores **no están firmados** todavía.
+            > - **macOS**: la primera vez, clic derecho sobre Arka → **Abrir** → **Abrir**. Si dice que la app "está dañada", ejecuta `xattr -cr /Applications/Arka.app`.
+            > - **Windows**: si aparece SmartScreen, pulsa **Más información** → **Ejecutar de todas formas**.
+
+            Consulta el [CHANGELOG](https://github.com/josAlba/Arka/blob/main/CHANGELOG.md) para ver los cambios.

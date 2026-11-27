@@ -1,0 +1,40 @@
+name: 🐞 Informar de un error
+description: Algo no funciona como debería
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: ¿Qué ha pasado?
+      description: Describe el problema y lo que esperabas que ocurriera.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducirlo
+      placeholder: |
+        1. Crear una tarea de MySQL…
+        2. Pulsar "Copiar ahora"…
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión de Arka
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema operativo
+      options: [macOS (Apple Silicon), macOS (Intel), Windows 10, Windows 11]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log de la ejecución
+      description: Registro → detalle de la ejecución → copia el log. **Revisa que no contenga datos sensibles.**
+      render: text

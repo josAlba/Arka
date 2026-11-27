@@ -1,0 +1,1407 @@
+//! Composition root (AGENTS.md §4.1): the only place where concrete adapters are created and
+//! connected. [`Backend`] is independent of Tauri, so it runs headless in the tests.
+//!
+//! Start-up order:
+//! 1. `arka.db` → [`Persistence`] (repositories, readers, projectors, transaction scope).
+//! 2. Settings → [`LocalStorage`] (staging + *Este Mac* destination); OS secret store, clock, sleeper, power guard, system
+//!    info.
+//! 3. Connector registry, zip archiver and progress registry.
+//! 4. Executor (limits from the settings).
+//! 5. [`AppContext`] → command and query buses.
+//! 6. [`BackupPipeline`] → `executor.bind` → `executor.recover_interrupted`.
+//! 7. UI bridge subscribed to the [`EventBus`], then the [`OutboxRelay`].
+//! 8. [`Scheduler`] with a [`FileFireLog`] (same calendar as the read models).
+//! 9. [`HealthMonitor`] (latency → read model + `server://health`).
+//! 10. Progress sampler (100 ms → `run://progress`).
+//! 11. Repository monitor (`repository://status`, the space of *Este Mac*) and the space
+//!     monitor of the servers.
+//! 12. Run log rotation (older than 90 days: at start-up and daily).
+//! 13. System entries in the activity log.
+//!
+//! Shutdown ([`Backend::shutdown`]): cancel the shared token (scheduler, health, sampler,
+//! monitors) → `executor.shutdown(grace)` → last relay pass and stop it → `db.close()`.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use arka_application::bus::{Command, CommandBus, Query, QueryBus, TransactionScope};
+use arka_application::commands::{self, RunPlanNow, UpdateSettings};
+use arka_application::dto::{
+    ActivityCategory, ActivityLevel, LineState, MacModel, ReadModelInvalidatedEvent,
+};
+use arka_application::execution::{
+    BackoffPolicy, BackupPipeline, MemoryProgressRegistry, PipelineDeps, RestoreContext,
+    RestoreDeps, RestorePipeline, RestoreProgress,
+};
+use arka_application::ports::{
+    Clock, DestinationStore, ProgressRegistry, RepoError, RestoreExecutor, SecretError,
+    SecretStore, Settings, SettingsRepository, SystemInfo, VersionRepository,
+};
+use arka_application::queries::{self, ListPlans};
+use arka_application::{AppContext, AppError, ConflictKind};
+use arka_domain::inventory::SecretRef;
+use arka_domain::services::NextFireCalculator;
+use arka_domain::shared::VersionId;
+use arka_infrastructure::compression::ZipArchiver;
+use arka_infrastructure::connectors::{
+    CompositeHealthProbe, ZipArchiveReader, default_registry, default_restore_registry,
+};
+use arka_infrastructure::events::{EventBus, OutboxRelay};
+use arka_infrastructure::execution::{
+    ExecutorDeps, FileRunLog, PROGRESS_INTERVAL, RUN_LOG_ROTATION_EVERY, TokioRunExecutor,
+    ZipVersionAdopter, spawn_progress_sampler,
+};
+use arka_infrastructure::persistence::{Database, Persistence, SqliteActivityLog};
+use arka_infrastructure::repository::{
+    LocalStaging, LocalStorage, StoreConfig, VolumeDestination, default_repository_root,
+    default_staging_root, home_dir,
+};
+use arka_infrastructure::scheduling::{FileFireLog, HealthMonitor, RunDispatcher, Scheduler};
+use arka_infrastructure::secrets::{MemorySecretStore, OsSecretStore};
+use arka_infrastructure::system::{HostPowerGuard, HostSystemInfo, SystemClock, TokioSleeper};
+use arka_infrastructure::version_index::{SqliteIndexReader, SqliteIndexWriter, index_host};
+use chrono::Utc;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use crate::events::{
+    BridgeTargets, UiEmitter, UiEvent, health_observer, spawn_domain_bridge,
+    spawn_repository_monitor, spawn_restore_progress_sampler,
+};
+
+/// Environment variable that moves every file of the app into one folder (development and
+/// tests): `arka.db`, the fire log, `logs/` (run logs included), `ArkaBackups/` and `staging/`.
+pub const DATA_DIR_ENV: &str = "ARKA_DATA_DIR";
+
+/// Environment variable that chooses the secret store: `memory` (development and tests: nothing
+/// reaches the OS store and secrets are lost on exit) or `keychain` (the default: the macOS
+/// keychain or the Windows Credential Manager).
+pub const SECRETS_ENV: &str = "ARKA_SECRETS";
+
+/// Where the app keeps its own files and where the repository and the staging live until the
+/// settings choose others (SDD §13, §17):
+///
+/// | | macOS | Windows |
+/// |---|---|---|
+/// | data (`arka.db`, scheduler) | `~/Library/Application Support/Arka` | `%APPDATA%\Arka` |
+/// | logs | `~/Library/Logs/Arka` | `%LOCALAPPDATA%\Arka\logs` |
+/// | staging | `~/Library/Caches/Arka/staging` | `%LOCALAPPDATA%\Arka\staging` |
+/// | repository | `~/ArkaBackups` | `%USERPROFILE%\ArkaBackups` |
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPaths {
+    pub data_dir: PathBuf,
+    pub logs_dir: PathBuf,
+    /// Default repository root (`~/ArkaBackups`).
+    pub repository_root: PathBuf,
+    /// Default parent of `staging/<run>` (`~/Library/Caches/Arka/staging`).
+    pub staging_root: PathBuf,
+    /// Secrets in memory instead of the OS store ([`SECRETS_ENV`]` = memory`).
+    pub memory_secrets: bool,
+}
+
+impl AppPaths {
+    /// The locations of SDD §13/§17 for this platform, or everything under [`DATA_DIR_ENV`]
+    /// when set.
+    #[must_use]
+    pub fn standard() -> Self {
+        let data_dir = std::env::var_os(DATA_DIR_ENV)
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from);
+        let memory_secrets =
+            std::env::var(SECRETS_ENV).is_ok_and(|v| v.eq_ignore_ascii_case("memory"));
+        let paths = data_dir.map_or_else(Self::home, |dir| Self::in_dir(&dir));
+        Self {
+            memory_secrets,
+            ..paths
+        }
+    }
+
+    /// The per-user folders of this platform (see the table above).
+    #[must_use]
+    pub fn home() -> Self {
+        let home = home_dir();
+        // `dirs`: `~/Library/Application Support` / `%APPDATA%` (roaming) / `~/.local/share`.
+        let data = dirs::data_dir().unwrap_or_else(|| home.join(".local").join("share"));
+        Self {
+            data_dir: data.join("Arka"),
+            logs_dir: standard_logs_dir(&home),
+            repository_root: default_repository_root(),
+            staging_root: default_staging_root(),
+            memory_secrets: false,
+        }
+    }
+
+    /// Everything inside `dir` ([`DATA_DIR_ENV`]).
+    #[must_use]
+    pub fn in_dir(dir: &Path) -> Self {
+        Self {
+            data_dir: dir.to_path_buf(),
+            logs_dir: dir.join("logs"),
+            repository_root: dir.join("ArkaBackups"),
+            staging_root: dir.join("staging"),
+            memory_secrets: false,
+        }
+    }
+}
+
+/// `~/Library/Logs/Arka` on macOS (Console.app shows it), `%LOCALAPPDATA%\Arka\logs` on
+/// Windows (logs must not roam), `~/.cache/Arka/logs` elsewhere.
+fn standard_logs_dir(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library").join("Logs").join("Arka")
+    } else {
+        dirs::data_local_dir()
+            .or_else(dirs::cache_dir)
+            .unwrap_or_else(|| home.join(".cache"))
+            .join("Arka")
+            .join("logs")
+    }
+}
+
+/// Everything [`Backend::start`] needs from the outside world.
+#[derive(Clone)]
+pub struct BackendConfig {
+    /// `arka.db` (created with its folder if missing).
+    pub database: PathBuf,
+    /// Repository root until the user chooses one in the settings.
+    pub repository_root: PathBuf,
+    /// Parent of `staging/<run>` while the settings keep the default staging.
+    pub staging_root: PathBuf,
+    /// Last fire of every plan (misfires across restarts).
+    pub fire_log: PathBuf,
+    /// Folder of the run logs (`<run_id>.log`).
+    pub run_logs_dir: PathBuf,
+    /// The OS secret store in the app; `MemorySecretStore` in the tests.
+    pub secrets: Arc<dyn SecretStore>,
+    /// Facts about this computer (`None`: detected at start-up).
+    pub system: Option<Arc<dyn SystemInfo>>,
+    /// `None`: the system clock. Tests inject one to drive the scheduler.
+    pub clock: Option<Arc<dyn Clock>>,
+    /// Receives the UI events.
+    pub emitter: Arc<dyn UiEmitter>,
+    pub health_interval: Duration,
+    pub repository_status_interval: Duration,
+    /// How long `shutdown` waits for runs to clean up.
+    pub shutdown_grace: Duration,
+    /// Intervals of the container monitor (SDD §10.5; tests shorten them).
+    pub container_monitor: arka_infrastructure::containers::MonitorConfig,
+    /// System notifications (the Tauri plugin in the app; `None` headless: only
+    /// `app://notification` reaches the UI).
+    pub notifications: Option<Arc<dyn crate::ops_runtime::SystemNotifications>>,
+    /// When the space of the servers is measured (SDD §10.9; tests shorten it).
+    pub space_monitor: arka_infrastructure::space::SpaceMonitorConfig,
+}
+
+impl BackendConfig {
+    /// The app on this computer: the folders of [`AppPaths`] and the OS secret store (or the
+    /// memory store with [`SECRETS_ENV`]` = memory`).
+    #[must_use]
+    pub fn standard(paths: &AppPaths, emitter: Arc<dyn UiEmitter>) -> Self {
+        let secrets: Arc<dyn SecretStore> = if paths.memory_secrets {
+            tracing::warn!("secrets are kept in memory ({SECRETS_ENV}=memory)");
+            Arc::new(MemorySecretStore::new())
+        } else {
+            Arc::new(OsSecretStore::new())
+        };
+        Self {
+            database: paths.data_dir.join("arka.db"),
+            repository_root: paths.repository_root.clone(),
+            staging_root: paths.staging_root.clone(),
+            fire_log: paths.data_dir.join("scheduler.state"),
+            run_logs_dir: paths.logs_dir.join("runs"),
+            secrets,
+            system: None,
+            clock: None,
+            emitter,
+            health_interval: HealthMonitor::DEFAULT_INTERVAL,
+            repository_status_interval: Duration::from_secs(60),
+            shutdown_grace: Duration::from_secs(10),
+            container_monitor: arka_infrastructure::containers::MonitorConfig::default(),
+            notifications: None,
+            space_monitor: arka_infrastructure::space::SpaceMonitorConfig::default(),
+        }
+    }
+
+    /// Everything inside `dir` (tests, previews).
+    #[must_use]
+    pub fn in_dir(dir: &Path, secrets: Arc<dyn SecretStore>, emitter: Arc<dyn UiEmitter>) -> Self {
+        Self {
+            database: dir.join("arka.db"),
+            repository_root: dir.join("ArkaBackups"),
+            staging_root: dir.join("staging"),
+            fire_log: dir.join("scheduler.state"),
+            run_logs_dir: dir.join("runs"),
+            secrets,
+            system: Some(Arc::new(HostSystemInfo::new(
+                "Mac de pruebas",
+                MacModel::Other,
+            ))),
+            clock: None,
+            emitter,
+            health_interval: HealthMonitor::DEFAULT_INTERVAL,
+            repository_status_interval: Duration::from_secs(60),
+            shutdown_grace: Duration::from_secs(5),
+            container_monitor: arka_infrastructure::containers::MonitorConfig::default(),
+            notifications: None,
+            space_monitor: arka_infrastructure::space::SpaceMonitorConfig::default(),
+        }
+    }
+}
+
+/// Why the backend could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum BackendError {
+    #[error("database: {0}")]
+    Database(#[from] RepoError),
+    #[error(transparent)]
+    App(#[from] AppError),
+}
+
+/// Store configuration from the settings: the chosen staging, or the configured default.
+fn store_config(settings: &Settings, default_staging: &Path) -> StoreConfig {
+    let config = StoreConfig::from_settings(settings);
+    if settings.staging_dir.is_some() {
+        config
+    } else {
+        config.with_staging(default_staging)
+    }
+}
+
+/// System entries of the activity log (not domain events).
+struct ActivityLog(Arc<SqliteActivityLog>);
+
+impl ActivityLog {
+    async fn record(&self, level: ActivityLevel, key: &'static str, message: String) {
+        if let Err(e) = self
+            .0
+            .record(Utc::now(), ActivityCategory::System, level, key, message)
+            .await
+        {
+            tracing::warn!(key, error = %e, "activity entry not recorded");
+        }
+    }
+}
+
+/// Counts of the plans for the menu bar (`ListPlans`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlansSummary {
+    pub total: usize,
+    pub copying: usize,
+    pub errors: usize,
+    pub warnings: usize,
+}
+
+/// Runtime facts for Ajustes → Diagnóstico.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendDiagnostics {
+    pub database_path: PathBuf,
+    pub run_logs_dir: PathBuf,
+    pub scheduler_running: bool,
+    pub repository_mounted: bool,
+    pub keychain_available: bool,
+    /// Domain events not relayed yet (at most 1000 are counted).
+    pub pending_outbox: u64,
+    pub active_runs: u64,
+    pub uptime_s: u64,
+}
+
+/// The running backend: buses, runtime components and their tasks.
+pub struct Backend {
+    commands: Arc<CommandBus>,
+    queries: Arc<QueryBus>,
+    persistence: Persistence,
+    events: EventBus,
+    executor: TokioRunExecutor,
+    storage: Arc<LocalStorage>,
+    destination: Arc<VolumeDestination>,
+    scheduler: Arc<Scheduler>,
+    health: Arc<HealthMonitor>,
+    progress: Arc<MemoryProgressRegistry>,
+    restore_progress: Arc<RestoreProgress>,
+    /// The data explorer (SDD §14.13): its temporary databases go at shutdown.
+    explorer: crate::ipc::explorer_runtime::ExplorerParts,
+    /// The file explorer (SDD §14.12): its transfers are cancelled at shutdown.
+    files: crate::ipc::files_runtime::FilesParts,
+    relay: OutboxRelay,
+    staging_root: PathBuf,
+    run_logs_dir: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+    emitter: Arc<dyn UiEmitter>,
+    started: std::time::Instant,
+    shutdown_grace: Duration,
+    /// Scheduler, health monitor, sampler and monitors.
+    cancel: CancellationToken,
+    /// The outbox relay and the UI bridge: they stop last.
+    relay_cancel: CancellationToken,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+    relay_tasks: Mutex<Vec<JoinHandle<()>>>,
+    stopped: AtomicBool,
+    /// The Containers context (ADR-010): the monitor and its telemetry.
+    containers: crate::ipc::containers_runtime::ContainersRuntime,
+    /// The open terminals (SDD §14.11): closed at shutdown.
+    terminals: Arc<arka_application::terminal::TerminalSessions>,
+    /// The operations context (2A-ops).
+    ops: crate::ops_runtime::OpsRuntime,
+    /// Arka in the background (SDD §14.15): the pause and the first-close hint.
+    background: Arc<arka_infrastructure::persistence::SqliteBackgroundStore>,
+}
+
+impl std::fmt::Debug for Backend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Backend")
+            .field("database", &self.persistence.db.path())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Backend {
+    /// Starts every component in the documented order. Must run inside a tokio runtime.
+    #[allow(clippy::too_many_lines)]
+    pub async fn start(config: BackendConfig) -> Result<Self, BackendError> {
+        // 1. Persistence. The read models and the scheduler share the calendar.
+        let db = Database::open(&config.database).await?;
+        let clock: Arc<dyn Clock> = config
+            .clock
+            .clone()
+            .unwrap_or_else(|| Arc::new(SystemClock));
+        let calendar = Arc::new(NextFireCalculator::new(chrono::Local));
+        let p = Persistence::new(
+            db.clone(),
+            config.repository_root.clone(),
+            calendar.clone(),
+            clock.clone(),
+        );
+
+        // 2. Repository, secrets and system adapters.
+        let settings = p.settings.get().await?;
+        let storage = Arc::new(LocalStorage::new(store_config(
+            &settings,
+            &config.staging_root,
+        )));
+        let staging = Arc::new(LocalStaging::new(storage.clone()));
+        let destination = Arc::new(VolumeDestination::new(storage.clone()));
+        if let Err(e) = storage.ensure_root().await {
+            tracing::warn!(error = %e, "repository root not ready");
+        }
+        let secrets = config.secrets.clone();
+        let system: Arc<dyn SystemInfo> = match config.system.clone() {
+            Some(system) => system,
+            None => Arc::new(HostSystemInfo::detect_async().await),
+        };
+        let power = Arc::new(HostPowerGuard::new());
+
+        // 3. Connectors, archiver and live progress.
+        let connectors = Arc::new(default_registry());
+        let archiver = Arc::new(ZipArchiver::new());
+        let progress = Arc::new(MemoryProgressRegistry::new(clock.clone()));
+
+        // 4. Executor (bound to the pipeline below: the handlers need it first).
+        let executor = TokioRunExecutor::from_settings(
+            ExecutorDeps {
+                runs: p.runs.clone(),
+                staging: staging.clone(),
+                destination: destination.clone(),
+                clock: clock.clone(),
+            },
+            &*p.settings,
+        )
+        .await?;
+
+        // 5. Context and buses.
+        let ctx = AppContext {
+            servers: p.servers.clone(),
+            server_groups: p.server_groups.clone(),
+            plans: p.plans.clone(),
+            runs: p.runs.clone(),
+            versions: p.versions.clone(),
+            settings: p.settings.clone(),
+            outbox: p.outbox.clone(),
+            images: p.images.clone(),
+            restores: p.restores.clone(),
+            schematic: p.schematic.clone(),
+            catalog: p.catalog.clone(),
+            activity: p.activity.clone(),
+            connectors: connectors.clone(),
+            staging: staging.clone(),
+            destination: destination.clone(),
+            secrets: secrets.clone(),
+            clock: clock.clone(),
+            system,
+            executor: Arc::new(executor.clone()),
+            run_logs: Arc::new(FileRunLog::new(&config.run_logs_dir)),
+            calendar: calendar.clone(),
+            image_normalizer: Arc::new(arka_infrastructure::images::PngImageNormalizer),
+        };
+        // The space watch (SDD §10.9): its measures take the slots of the executor.
+        let space = crate::space_runtime::prepare(
+            &p,
+            secrets.clone(),
+            destination.clone(),
+            Arc::new(executor.clone()),
+            clock.clone(),
+        );
+        let restore_ctx = RestoreContext {
+            space: Some(space.measurer.clone()),
+            executor: Arc::new(executor.clone()),
+            registry: Arc::new(default_restore_registry()),
+            archives: Arc::new(ZipArchiveReader::new()),
+            reader: p.restore_history.clone(),
+            // The index of each version (SDD §12.3).
+            index: Arc::new(SqliteIndexReader::new(destination.clone())),
+        };
+        let scope: Arc<dyn TransactionScope> = p.scope.clone();
+        // The operations context (2A-ops): notifications, verification, rebuild, config XML.
+        let ops = crate::ops_runtime::prepare(
+            &p,
+            crate::ops_runtime::OpsInputs {
+                destination: destination.clone(),
+                secrets: secrets.clone(),
+                system: ctx.system.clone(),
+                clock: clock.clone(),
+                emitter: config.emitter.clone(),
+                notifications: config.notifications.clone(),
+                scope: scope.clone(),
+            },
+        );
+        // The data explorer of a dump (SDD §14.13): sandbox, workspace and conversions.
+        let explorer =
+            crate::ipc::explorer_runtime::prepare(crate::ipc::explorer_runtime::ExplorerInputs {
+                storage: storage.clone(),
+                versions: p.versions.clone(),
+                destination: destination.clone(),
+                staging: staging.clone(),
+                archives: restore_ctx.archives.clone(),
+            })
+            .await;
+        // The Containers context (ADR-010): its repositories, read models and the pause.
+        let containers = crate::ipc::containers_runtime::prepare(&p, clock.clone()).await?;
+        // The terminal (SDD §14.11): PTYs over SSH and on this computer.
+        let terminal = crate::ipc::terminal::context(&p, secrets.clone(), clock.clone());
+        // Git on the servers (SDD §6.14): its operations take the slots of the executor.
+        let git = crate::ipc::git_runtime::prepare(
+            &p,
+            connectors.clone(),
+            secrets.clone(),
+            Arc::new(executor.clone()),
+            clock.clone(),
+            &config.staging_root.with_file_name("git"),
+        );
+        // The server file explorer (SDD §14.12): RemoteFs and the transfer queue.
+        let files = crate::ipc::files_runtime::prepare(
+            &p,
+            crate::ipc::files_runtime::FilesInputs {
+                secrets: secrets.clone(),
+                clock: clock.clone(),
+                power: power.clone(),
+                destination: destination.clone(),
+                archives: restore_ctx.archives.clone(),
+                index: restore_ctx.index.clone(),
+            },
+        );
+        // Arka in the background (SDD §14.15): the pause of the scheduled copies.
+        let background_store =
+            Arc::new(arka_infrastructure::persistence::SqliteBackgroundStore::new(db.clone()));
+        let background = arka_application::background::BackgroundContext {
+            pause: background_store.clone(),
+            alerts: ops.ctx.alert_reader.clone(),
+            activity: p.activity_log.clone(),
+        };
+        let command_bus = Arc::new(
+            arka_application::background::register_commands(
+                arka_application::space::register_commands(
+                    arka_application::files::register_commands(
+                        arka_application::source_control::register_commands(
+                            arka_application::terminal::register_commands(
+                                arka_application::ops::register_commands(
+                                    arka_application::containers::register_commands(
+                                        commands::register_explorer(
+                                            commands::register_restore(
+                                                commands::register_all(
+                                                    CommandBus::builder(scope),
+                                                    &ctx,
+                                                ),
+                                                &ctx,
+                                                &restore_ctx,
+                                            ),
+                                            &ctx,
+                                            &restore_ctx,
+                                            &explorer.ctx,
+                                        ),
+                                        &containers.ctx,
+                                    ),
+                                    &ctx,
+                                    &ops.ctx,
+                                ),
+                                &terminal,
+                            ),
+                            &git.ctx,
+                        ),
+                        &files.ctx,
+                    ),
+                    &space.ctx,
+                ),
+                &ctx,
+                &background,
+            )
+            .build(),
+        );
+        let query_bus = Arc::new(
+            arka_application::background::register_queries(
+                arka_application::space::register_queries(
+                    arka_application::files::register_queries(
+                        arka_application::source_control::register_queries(
+                            arka_application::terminal::register_queries(
+                                arka_application::ops::register_queries(
+                                    arka_application::containers::register_queries(
+                                        queries::register_explorer(
+                                            queries::register_restore(
+                                                queries::register_all(QueryBus::builder(), &ctx),
+                                                &ctx,
+                                                &restore_ctx,
+                                            ),
+                                            &ctx,
+                                            &restore_ctx,
+                                            &explorer.ctx,
+                                        ),
+                                        &containers.ctx,
+                                    ),
+                                    &ctx,
+                                    &ops.ctx,
+                                ),
+                                &terminal,
+                            ),
+                            &git.ctx,
+                        ),
+                        &files.ctx,
+                    ),
+                    &space.ctx,
+                ),
+                &ctx,
+                &background,
+            )
+            .build(),
+        );
+
+        git.bind(command_bus.clone());
+
+        // 6. Pipelines, then the runs and restores a previous process left unfinished.
+        let restore_progress = Arc::new(RestoreProgress::new(clock.clone()));
+        let restore_pipeline = Arc::new(RestorePipeline::new(RestoreDeps {
+            space: Some(space.measurer.clone()),
+            restores: p.restores.clone(),
+            versions: p.versions.clone(),
+            servers: p.servers.clone(),
+            runs: p.runs.clone(),
+            secrets: secrets.clone(),
+            registry: restore_ctx.registry.clone(),
+            archives: restore_ctx.archives.clone(),
+            archiver: archiver.clone(),
+            destination: destination.clone(),
+            staging: staging.clone(),
+            clock: clock.clone(),
+            sleeper: Arc::new(TokioSleeper),
+            slots: Arc::new(executor.clone()),
+            launcher: command_bus.clone(),
+            run_executor: Arc::new(executor.clone()),
+            progress: restore_progress.clone(),
+            power: power.clone(),
+        }));
+        let pipeline = BackupPipeline::new(PipelineDeps {
+            runs: p.runs.clone(),
+            versions: p.versions.clone(),
+            outbox: p.outbox.clone(),
+            secrets: secrets.clone(),
+            connectors,
+            archiver,
+            staging,
+            destination: destination.clone(),
+            clock: clock.clone(),
+            sleeper: Arc::new(TokioSleeper),
+            calendar: calendar.clone(),
+            progress: progress.clone(),
+            power,
+            backoff: BackoffPolicy::default(),
+        })
+        .with_index(Arc::new(SqliteIndexWriter::new()), index_host(&*ctx.system));
+        executor.bind(Arc::new(pipeline))?;
+        executor.set_adopter(Arc::new(ZipVersionAdopter::new(
+            destination.clone(),
+            p.versions.clone(),
+            clock.clone(),
+        )));
+        let recovery = executor.recover_interrupted().await?;
+        executor.bind_restore(restore_pipeline.clone())?;
+        for restore in restore_pipeline.recover_interrupted().await? {
+            RestoreExecutor::submit(&executor, restore)?;
+        }
+
+        // 7. Events: the bridge subscribes before the relay publishes anything.
+        let cancel = CancellationToken::new();
+        let relay_cancel = CancellationToken::new();
+        let events = EventBus::default();
+        let bridge_rx = events.subscribe();
+        let ops_rx = events.subscribe();
+        let relay =
+            OutboxRelay::new(db.clone(), events.clone()).with_projections(p.projections.clone());
+        let relay_task = relay.clone().spawn(relay_cancel.clone());
+
+        // 8. Scheduler.
+        let dispatcher: Arc<dyn RunDispatcher> = command_bus.clone();
+        let scheduler = Arc::new(
+            Scheduler::new(
+                p.plans.clone(),
+                dispatcher,
+                clock.clone(),
+                Arc::new(FileFireLog::new(&config.fire_log)),
+            )
+            .with_calculator(NextFireCalculator::new(chrono::Local))
+            .with_pause(
+                background_store.clone(),
+                Some(p.activity_log.clone()),
+                Some({
+                    // The pause ended by itself: the panel, the band and the activity refetch.
+                    let emitter = config.emitter.clone();
+                    Arc::new(move || {
+                        emitter.emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                            keys: arka_application::background::pause_invalidated_keys(),
+                        }));
+                    })
+                }),
+            ),
+        );
+
+        // 9. Health monitor.
+        let health = Arc::new(
+            HealthMonitor::new(
+                p.servers.clone(),
+                Arc::new(CompositeHealthProbe::standard(&secrets)),
+                clock.clone(),
+            )
+            .with_interval(config.health_interval)
+            .with_observer(health_observer(
+                config.emitter.clone(),
+                p.schematic_projector.clone(),
+                p.schematic.clone(),
+            )),
+        );
+
+        let repository_signal = Arc::new(Notify::new());
+        let bridge = spawn_domain_bridge(
+            bridge_rx,
+            BridgeTargets {
+                emitter: config.emitter.clone(),
+                scheduler: scheduler.clone(),
+                health: health.clone(),
+                repository: repository_signal.clone(),
+            },
+            relay_cancel.clone(),
+        );
+
+        // 10. Live progress.
+        let emitter = config.emitter.clone();
+        let registry: Arc<dyn ProgressRegistry> = progress.clone();
+        let sampler = spawn_progress_sampler(registry, PROGRESS_INTERVAL, cancel.clone(), {
+            move |sample| emitter.emit(UiEvent::RunProgress(sample))
+        });
+        let restore_sampler = spawn_restore_progress_sampler(
+            restore_progress.clone(),
+            config.emitter.clone(),
+            PROGRESS_INTERVAL,
+            cancel.clone(),
+        );
+
+        // 11. Repository status.
+        let log = Arc::new(ActivityLog(p.activity_log.clone()));
+        let monitor = spawn_repository_monitor(
+            destination.clone(),
+            p.schematic.clone(),
+            config.emitter.clone(),
+            command_bus.clone(),
+            repository_signal,
+            config.repository_status_interval,
+            cancel.clone(),
+        );
+
+        // Run logs older than the days of the settings (90 by default): purged now, once a
+        // day and when the days change.
+        let rotation = arka_infrastructure::execution::spawn_run_log_rotation_with_settings(
+            FileRunLog::new(&config.run_logs_dir),
+            clock.clone(),
+            p.settings.clone(),
+            RUN_LOG_ROTATION_EVERY,
+            ops.rotation.clone(),
+            cancel.clone(),
+        );
+
+        // Container monitor: its own SSH connections, never the semaphores of the runs.
+        let (containers, containers_task) = containers.start(
+            command_bus.clone(),
+            p.servers.clone(),
+            secrets.clone(),
+            config.emitter.clone(),
+            config.container_monitor,
+            cancel.clone(),
+        );
+        let mut tasks = vec![
+            containers_task,
+            scheduler.clone().spawn(cancel.clone()),
+            health.clone().spawn(cancel.clone()),
+            sampler,
+            restore_sampler,
+            monitor,
+            rotation,
+            explorer.spawn_sampler(config.emitter.clone(), cancel.clone()),
+            files.spawn_sampler(config.emitter.clone(), cancel.clone()),
+            // The space of the servers every 30 minutes (SDD §10.9).
+            crate::space_runtime::start(
+                &p,
+                command_bus.clone(),
+                config.space_monitor,
+                cancel.clone(),
+            ),
+        ];
+        tasks.extend(ops.start(command_bus.clone(), ops_rx, &cancel));
+
+        // 12. System entries.
+        let version = env!("CARGO_PKG_VERSION");
+        log.record(
+            ActivityLevel::Info,
+            "system.started",
+            format!("Arka {version} iniciada"),
+        )
+        .await;
+        if !recovery.resubmitted.is_empty() {
+            log.record(
+                ActivityLevel::Info,
+                "system.recovered",
+                format!(
+                    "{} copias pendientes se reanudaron tras el reinicio",
+                    recovery.resubmitted.len()
+                ),
+            )
+            .await;
+        }
+        if !recovery.adopted.is_empty() {
+            log.record(
+                ActivityLevel::Info,
+                "system.version_recovered",
+                format!(
+                    "{} copias terminadas justo antes del cierre se verificaron y se añadieron al registro",
+                    recovery.adopted.len()
+                ),
+            )
+            .await;
+        }
+        for discarded in &recovery.discarded {
+            log.record(
+                ActivityLevel::Warn,
+                "system.version_discarded",
+                format!(
+                    "Se borró {}: la copia quedó a medias al cerrarse la app ({})",
+                    discarded.file, discarded.reason
+                ),
+            )
+            .await;
+        }
+        tracing::info!(database = %db.path().display(), "backend started");
+
+        Ok(Self {
+            commands: command_bus,
+            queries: query_bus,
+            persistence: p,
+            events,
+            executor,
+            storage,
+            destination,
+            scheduler,
+            health,
+            progress,
+            restore_progress,
+            explorer,
+            files,
+            relay,
+            staging_root: config.staging_root,
+            run_logs_dir: config.run_logs_dir,
+            secrets,
+            emitter: config.emitter.clone(),
+            started: std::time::Instant::now(),
+            shutdown_grace: config.shutdown_grace,
+            cancel,
+            relay_cancel,
+            tasks: Mutex::new(tasks),
+            relay_tasks: Mutex::new(vec![relay_task, bridge]),
+            stopped: AtomicBool::new(false),
+            containers,
+            terminals: terminal.sessions.clone(),
+            ops,
+            background: background_store,
+        })
+    }
+
+    /// Dispatches a command through the bus.
+    pub async fn dispatch<C: Command>(&self, command: C) -> Result<C::Output, AppError> {
+        self.commands.dispatch(command).await
+    }
+
+    /// Asks a query through the bus.
+    pub async fn ask<Q: Query>(&self, query: Q) -> Result<Q::Output, AppError> {
+        self.queries.ask(query).await
+    }
+
+    /// `UpdateSettings`, then the runtime follows: executor limits, repository and staging.
+    pub async fn update_settings(&self, command: UpdateSettings) -> Result<(), AppError> {
+        self.dispatch(command).await?;
+        self.executor
+            .reload_settings(&*self.persistence.settings)
+            .await?;
+        let settings = self.persistence.settings.get().await?;
+        self.storage
+            .reconfigure(store_config(&settings, &self.staging_root));
+        if let Err(e) = self.storage.ensure_root().await {
+            tracing::warn!(error = %e, "repository root not ready");
+        }
+        self.ops.settings_changed(&settings);
+        self.settings_changed();
+        Ok(())
+    }
+
+    /// `ImportConfig`; the runtime then follows the imported settings (executor limits,
+    /// verification schedule, run log days).
+    pub async fn import_config(
+        &self,
+        command: arka_application::ops::commands::ImportConfig,
+    ) -> Result<arka_application::ops::dto::ImportResultDto, AppError> {
+        let result = self.dispatch(command).await?;
+        if result.settings {
+            self.executor
+                .reload_settings(&*self.persistence.settings)
+                .await?;
+            let settings = self.persistence.settings.get().await?;
+            self.ops.settings_changed(&settings);
+        }
+        self.settings_changed();
+        Ok(result)
+    }
+
+    /// "Exportar…" wrote a file: an entry of the activity log (category `config`).
+    pub async fn config_exported(
+        &self,
+        path: &str,
+        counts: &arka_application::ops::dto::ConfigCountsDto,
+    ) {
+        let message = format!(
+            "Configuración exportada a {path}: {} grupos, {} servidores y {} tareas{}",
+            counts.groups,
+            counts.servers,
+            counts.tasks,
+            if counts.secrets > 0 {
+                format!(", con {} contraseñas cifradas", counts.secrets)
+            } else {
+                ", sin contraseñas".to_owned()
+            }
+        );
+        if let Err(e) = self
+            .persistence
+            .activity_log
+            .record(
+                Utc::now(),
+                ActivityCategory::Config,
+                ActivityLevel::Info,
+                "config.exported",
+                message,
+            )
+            .await
+        {
+            tracing::warn!(error = %e, "activity entry not recorded");
+        }
+    }
+
+    /// The operations context (notifications, verification, configuration).
+    #[must_use]
+    pub const fn ops(&self) -> &crate::ops_runtime::OpsRuntime {
+        &self.ops
+    }
+
+    /// The settings are not domain events: tells the UI to refetch them (and the
+    /// diagnostics) after `UpdateSettings` or a change of the login item.
+    pub fn settings_changed(&self) {
+        self.emitter
+            .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                keys: vec![vec!["settings".to_owned()], vec!["diagnostics".to_owned()]],
+            }));
+    }
+
+    /// Absolute path of the file of a version (`reveal_in_finder`).
+    pub async fn version_file(&self, version_id: &str) -> Result<PathBuf, AppError> {
+        let id: VersionId = version_id
+            .parse()
+            .map_err(|_| AppError::not_found("version", version_id))?;
+        let version = self
+            .persistence
+            .versions
+            .get(id)
+            .await?
+            .ok_or_else(|| AppError::not_found("version", version_id))?;
+        Ok(self.storage.absolute(version.file()))
+    }
+
+    /// `RunPlanNow` for every enabled plan that is not running ("Copiar todo ahora").
+    /// Returns how many runs were queued.
+    pub async fn run_all_now(&self) -> Result<usize, AppError> {
+        let plans = self.ask(ListPlans::default()).await?;
+        let mut queued = 0;
+        for plan in plans
+            .iter()
+            .filter(|p| p.enabled && p.active_run_id.is_none())
+        {
+            let command = RunPlanNow {
+                plan_id: plan.id.clone(),
+                trigger: None,
+            };
+            match self.dispatch(command).await {
+                Ok(_) => queued += 1,
+                Err(AppError::Conflict(
+                    ConflictKind::AlreadyRunning
+                    | ConflictKind::PlanDisabled
+                    | ConflictKind::ServerOffline,
+                )) => {}
+                Err(e) => tracing::warn!(plan_id = %plan.id, error = %e, "run not queued"),
+            }
+        }
+        Ok(queued)
+    }
+
+    /// Facts for Ajustes → Diagnóstico.
+    pub async fn diagnostics(&self) -> BackendDiagnostics {
+        let probe = SecretRef::new("arka/diagnostics/probe").ok();
+        let keychain_available = match &probe {
+            Some(r) => !matches!(self.secrets.get(r).await, Err(SecretError::Unavailable(_))),
+            None => false,
+        };
+        let pending_outbox = self
+            .persistence
+            .outbox
+            .pending(1000)
+            .await
+            .map_or(0, |b| b.events.len() as u64);
+        let repository_mounted = self.destination.status().await.is_ok_and(|s| s.mounted);
+        BackendDiagnostics {
+            database_path: self.persistence.db.path().to_path_buf(),
+            run_logs_dir: self.run_logs_dir.clone(),
+            scheduler_running: !self.cancel.is_cancelled(),
+            repository_mounted,
+            keychain_available,
+            pending_outbox,
+            active_runs: self.executor.active_runs().len() as u64,
+            uptime_s: self.started.elapsed().as_secs(),
+        }
+    }
+
+    /// [`Self::shutdown`] has run: the database is closed.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Counts for the menu bar.
+    pub async fn plans_summary(&self) -> Result<PlansSummary, AppError> {
+        let plans = self.ask(ListPlans::default()).await?;
+        let count = |state: LineState| plans.iter().filter(|p| p.line_state == state).count();
+        Ok(PlansSummary {
+            total: plans.len(),
+            copying: count(LineState::Copying),
+            errors: count(LineState::Error),
+            warnings: count(LineState::Warning),
+        })
+    }
+
+    /// Arka in the background: the pause store and the first-close hint (SDD §14.15).
+    #[must_use]
+    pub const fn background(
+        &self,
+    ) -> &Arc<arka_infrastructure::persistence::SqliteBackgroundStore> {
+        &self.background
+    }
+
+    /// `PauseSchedule` / `ResumeSchedule` are not domain events: tells the UI (and the tray)
+    /// to refetch the panel, the band of the schematic and the activity.
+    pub fn pause_changed(&self) {
+        self.emitter
+            .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                keys: arka_application::background::pause_invalidated_keys(),
+            }));
+    }
+
+    /// Copies and restores in progress ("Salir de Arka" asks while there are any).
+    pub async fn active_work(&self) -> (usize, usize) {
+        let runs = self.executor.active_runs().len();
+        let restores = match arka_application::ports::RestoreRepository::list_active(
+            &*self.persistence.restores,
+        )
+        .await
+        {
+            Ok(list) => list.len(),
+            Err(e) => {
+                tracing::warn!(error = %e, "restores in progress unknown");
+                0
+            }
+        };
+        (runs, restores)
+    }
+
+    /// The open terminals: their input and size (SDD §14.11).
+    #[must_use]
+    pub const fn terminals(&self) -> &Arc<arka_application::terminal::TerminalSessions> {
+        &self.terminals
+    }
+
+    /// The Containers context (the monitor).
+    #[must_use]
+    pub const fn containers(&self) -> &crate::ipc::containers_runtime::ContainersRuntime {
+        &self.containers
+    }
+
+    /// The global pause is a setting: tells the UI to refetch the tab.
+    pub fn containers_changed(&self) {
+        self.emitter
+            .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                keys: vec![vec!["containers".to_owned()]],
+            }));
+    }
+
+    /// A capability probe is not a domain event: tells the UI to refetch the Git view.
+    pub fn git_changed(&self) {
+        self.emitter
+            .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                keys: vec![vec!["git".to_owned()]],
+            }));
+    }
+
+    #[must_use]
+    pub fn commands(&self) -> &Arc<CommandBus> {
+        &self.commands
+    }
+
+    #[must_use]
+    pub fn queries(&self) -> &Arc<QueryBus> {
+        &self.queries
+    }
+
+    /// The SQLite adapters (diagnostics and tests).
+    #[must_use]
+    pub const fn persistence(&self) -> &Persistence {
+        &self.persistence
+    }
+
+    /// The domain events after projection.
+    #[must_use]
+    pub const fn events(&self) -> &EventBus {
+        &self.events
+    }
+
+    #[must_use]
+    pub const fn executor(&self) -> &TokioRunExecutor {
+        &self.executor
+    }
+
+    #[must_use]
+    pub const fn storage(&self) -> &Arc<LocalStorage> {
+        &self.storage
+    }
+
+    #[must_use]
+    pub const fn scheduler(&self) -> &Arc<Scheduler> {
+        &self.scheduler
+    }
+
+    #[must_use]
+    pub const fn health(&self) -> &Arc<HealthMonitor> {
+        &self.health
+    }
+
+    #[must_use]
+    pub const fn progress(&self) -> &Arc<MemoryProgressRegistry> {
+        &self.progress
+    }
+
+    /// Live progress of the restore items in flight (`restore://progress`).
+    #[must_use]
+    pub const fn restore_progress(&self) -> &Arc<RestoreProgress> {
+        &self.restore_progress
+    }
+
+    /// Ordered shutdown (idempotent): background tasks → runs (cleanup included) → last
+    /// relay pass → database. Returns `false` if some run had to be aborted.
+    pub async fn shutdown(&self) -> bool {
+        if self.stopped.swap(true, Ordering::SeqCst) {
+            return true;
+        }
+        tracing::info!("backend stopping");
+        self.cancel.cancel();
+        self.explorer.shutdown().await;
+        self.files.shutdown();
+        self.terminals.close_all().await;
+        join_all(take(&self.tasks)).await;
+        let drained = self.executor.shutdown(self.shutdown_grace).await;
+        if let Err(e) = self.relay.run_once().await {
+            tracing::warn!(error = %e, "last outbox pass failed");
+        }
+        self.relay_cancel.cancel();
+        join_all(take(&self.relay_tasks)).await;
+        self.persistence.db.close().await;
+        tracing::info!(drained, "backend stopped");
+        drained
+    }
+}
+
+impl Drop for Backend {
+    fn drop(&mut self) {
+        // Without `shutdown` (tests, panics) the background tasks must not outlive us.
+        self.cancel.cancel();
+        self.relay_cancel.cancel();
+    }
+}
+
+fn take(tasks: &Mutex<Vec<JoinHandle<()>>>) -> Vec<JoinHandle<()>> {
+    std::mem::take(&mut *tasks.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+async fn join_all(tasks: Vec<JoinHandle<()>>) {
+    for task in tasks {
+        match tokio::time::timeout(Duration::from_secs(5), task).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "background task failed"),
+            Err(_) => tracing::warn!("background task did not stop in time"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use arka_application::queries::{GetSchematic, GetSettings};
+
+    use super::*;
+    use crate::events::{REPOSITORY_STATUS, RecordingEmitter};
+
+    /// SDD §13/§17: the folders of each platform, or everything in `ARKA_DATA_DIR`.
+    #[test]
+    fn app_paths_follow_the_platform() {
+        let paths = AppPaths::home();
+        #[cfg(target_os = "macos")]
+        {
+            let home = home_dir();
+            assert_eq!(
+                paths.data_dir,
+                home.join("Library/Application Support/Arka")
+            );
+            assert_eq!(paths.logs_dir, home.join("Library/Logs/Arka"));
+            assert!(paths.staging_root.ends_with("Library/Caches/Arka/staging"));
+        }
+        #[cfg(windows)]
+        {
+            let env = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
+            assert_eq!(paths.data_dir, env("APPDATA").join("Arka"));
+            assert_eq!(
+                paths.logs_dir,
+                env("LOCALAPPDATA").join("Arka").join("logs")
+            );
+            assert_eq!(
+                paths.staging_root,
+                env("LOCALAPPDATA").join("Arka").join("staging")
+            );
+            assert_eq!(
+                paths.repository_root,
+                env("USERPROFILE").join("ArkaBackups")
+            );
+        }
+        assert_eq!(paths.repository_root, home_dir().join("ArkaBackups"));
+        let dir = PathBuf::from("data");
+        let inside = AppPaths::in_dir(&dir);
+        assert_eq!(inside.logs_dir, dir.join("logs"));
+        assert_eq!(inside.staging_root, dir.join("staging"));
+    }
+
+    #[tokio::test]
+    async fn starts_answers_and_stops_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let emitter = Arc::new(RecordingEmitter::new());
+        let backend = Backend::start(BackendConfig::in_dir(
+            dir.path(),
+            Arc::new(MemorySecretStore::new()),
+            emitter.clone(),
+        ))
+        .await
+        .unwrap();
+        let schematic = backend.ask(GetSchematic).await.unwrap();
+        assert!(schematic.servers.is_empty());
+        assert_eq!(schematic.local_node.host_name, "Mac de pruebas");
+        let settings = backend.ask(GetSettings).await.unwrap();
+        assert_eq!(
+            settings.repository_root,
+            dir.path().join("ArkaBackups").to_string_lossy()
+        );
+        assert_eq!(
+            backend.plans_summary().await.unwrap(),
+            PlansSummary::default()
+        );
+        assert_eq!(backend.run_all_now().await.unwrap(), 0);
+        // The repository monitor reports right away.
+        for _ in 0..100 {
+            if emitter.count(REPOSITORY_STATUS) > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(emitter.count(REPOSITORY_STATUS), 1);
+        assert!(backend.version_file("nope").await.is_err());
+        assert!(backend.shutdown().await);
+        assert!(backend.shutdown().await, "idempotent");
+    }
+
+    #[tokio::test]
+    async fn settings_reconfigure_the_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Backend::start(BackendConfig::in_dir(
+            dir.path(),
+            Arc::new(MemorySecretStore::new()),
+            Arc::new(crate::events::NoopEmitter),
+        ))
+        .await
+        .unwrap();
+        let root = dir.path().join("Other");
+        backend
+            .update_settings(UpdateSettings {
+                repository_root: Some(root.to_string_lossy().into_owned()),
+                staging_dir: None,
+                max_concurrent_runs: Some(2),
+                max_runs_per_server: None,
+                default_min_keep: None,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(backend.storage().config().root, root);
+        assert_eq!(
+            backend.storage().config().staging_root,
+            dir.path().join("staging")
+        );
+        assert_eq!(backend.executor().limits().max_concurrent_runs, 2);
+        assert!(
+            root.join(arka_infrastructure::repository::MARKER_FILE)
+                .exists()
+        );
+        backend.shutdown().await;
+    }
+
+    /// The restore commands and queries are registered and the history starts empty.
+    #[tokio::test]
+    async fn restores_are_wired() {
+        use arka_application::commands::CancelRestore;
+        use arka_application::queries::ListRestores;
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Backend::start(BackendConfig::in_dir(
+            dir.path(),
+            Arc::new(MemorySecretStore::new()),
+            Arc::new(crate::events::NoopEmitter),
+        ))
+        .await
+        .unwrap();
+        let page = backend.ask(ListRestores::default()).await.unwrap();
+        assert_eq!(page.total, 0);
+        let err = backend
+            .dispatch(CancelRestore {
+                restore_id: arka_domain::shared::RestoreId::new().to_string(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "not_found");
+        assert_eq!(backend.restore_progress().active(), 0);
+        backend.shutdown().await;
+    }
+
+    /// Run logs older than 90 days are purged at start-up (and daily); recent ones stay.
+    #[tokio::test]
+    async fn old_run_logs_are_purged_at_start_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        std::fs::create_dir_all(&runs).unwrap();
+        let old = runs.join("old.log");
+        let recent = runs.join("recent.log");
+        let other = runs.join("notes.txt");
+        for f in [&old, &recent, &other] {
+            std::fs::write(f, "x").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(91 * 24 * 3600);
+        for f in [&old, &other] {
+            std::fs::File::options()
+                .write(true)
+                .open(f)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        let backend = Backend::start(BackendConfig::in_dir(
+            dir.path(),
+            Arc::new(MemorySecretStore::new()),
+            Arc::new(crate::events::NoopEmitter),
+        ))
+        .await
+        .unwrap();
+        for _ in 0..100 {
+            if !old.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!old.exists(), "old run log purged");
+        assert!(recent.exists(), "recent run log kept");
+        assert!(other.exists(), "only run logs are touched");
+        backend.shutdown().await;
+    }
+
+    /// Settings are not domain events: `UpdateSettings` must still invalidate the settings
+    /// and diagnostics queries of the UI.
+    #[tokio::test]
+    async fn settings_changes_invalidate_the_settings_queries() {
+        let dir = tempfile::tempdir().unwrap();
+        let emitter = Arc::new(RecordingEmitter::new());
+        let backend = Backend::start(BackendConfig::in_dir(
+            dir.path(),
+            Arc::new(MemorySecretStore::new()),
+            emitter.clone(),
+        ))
+        .await
+        .unwrap();
+        let invalidated = |emitter: &RecordingEmitter| {
+            emitter
+                .events()
+                .into_iter()
+                .filter_map(|e| match e {
+                    UiEvent::ReadModelInvalidated(p) => Some(p.keys),
+                    _ => None,
+                })
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        backend
+            .update_settings(UpdateSettings {
+                repository_root: None,
+                staging_dir: None,
+                max_concurrent_runs: Some(3),
+                max_runs_per_server: None,
+                default_min_keep: None,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let keys = invalidated(&emitter);
+        assert!(keys.contains(&vec!["settings".to_owned()]), "{keys:?}");
+        assert!(keys.contains(&vec!["diagnostics".to_owned()]), "{keys:?}");
+        backend.shutdown().await;
+    }
+}

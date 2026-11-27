@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import type { PlanDto } from '@/lib/contracts';
+import { accessFor, draftFromPlan, draftToInput, draftToUpdate, initialDraft, kindsOf, suggestName, uniqueName } from './draft';
+
+const server = { id: 's1', accesses: ['mysql', 'sftp'] as PlanDto['source']['access'][] };
+
+describe('kinds and accesses', () => {
+  it('derives the kinds a server can provide', () => {
+    expect(kindsOf(['mysql'])).toEqual(['database']);
+    expect(kindsOf(['sftp', 'local'])).toEqual(['files']);
+    expect(kindsOf(['mysql', 'sftp'])).toEqual(['database', 'files']);
+    expect(accessFor('files', ['mysql', 'local'])).toBe('local');
+    expect(accessFor('database', ['sftp'])).toBeNull();
+  });
+  it('suggests "title (ACCESS)"', () => {
+    expect(suggestName({ ...initialDraft('s1'), database: 'shop' }, ['mysql'])).toBe('shop (MySQL)');
+    expect(suggestName({ ...initialDraft('s1'), kind: 'files', root: '/var/www' }, ['sftp'])).toBe('/var/www (SFTP)');
+    expect(suggestName(initialDraft('s1'), ['mysql'])).toBe('');
+  });
+  it('makes the suggestion unique on the server', () => {
+    expect(uniqueName('shop (MySQL)', ['Shop (MySQL)', 'shop (MySQL) 2'])).toBe('shop (MySQL) 3');
+    expect(uniqueName('www', ['shop'])).toBe('www');
+  });
+});
+
+describe('draft → contract', () => {
+  it('builds a database PlanInputDto with a partial selection', () => {
+    const d = { ...initialDraft('s1'), database: 'shop', allTables: false, tables: ['orders', 'users'], structureOnly: ['users'], name: ' shop (MySQL) ' };
+    const input = draftToInput(d, server);
+    expect(input).toMatchObject({
+      name: 'shop (MySQL)',
+      serverId: 's1',
+      source: { kind: 'database', access: 'mysql', database: 'shop', selection: { all: false, tables: ['orders', 'users'], structureOnly: ['users'] } },
+      schedule: { kind: 'cron', expression: '15 3 * * *' },
+      enabled: true,
+    });
+  });
+  it('builds a files source and drops empty globs', () => {
+    const d = { ...initialDraft('s1'), kind: 'files' as const, root: ' /var/www ', include: ['*.php', ' '], exclude: ['*.log'], name: 'www' };
+    expect(draftToInput(d, server)?.source).toEqual({
+      kind: 'files',
+      access: 'sftp',
+      root: '/var/www',
+      include: ['*.php'],
+      exclude: ['*.log'],
+      followSymlinks: false,
+      preserveMetadata: true,
+    });
+  });
+  it('returns null without a usable source', () => {
+    expect(draftToInput({ ...initialDraft('s1'), database: null }, server)).toBeNull();
+    expect(draftToInput({ ...initialDraft('s1'), kind: 'files', root: '/x' }, { id: 's1', accesses: ['mysql'] })).toBeNull();
+  });
+});
+
+describe('plan → draft → update (edit round trip)', () => {
+  it('keeps schedule, retention, options and selection', () => {
+    const plan = {
+      id: 'p1',
+      name: 'api (MariaDB)',
+      serverId: 's1',
+      serverName: 'api-02',
+      source: { kind: 'database', access: 'mysql', database: 'api', selection: { all: false, tables: ['events'], structureOnly: [] } },
+      schedule: { kind: 'interval', everyMinutes: 360 },
+      retention: { gfs: { daily: 7, weekly: 4, monthly: 6, yearly: 1 }, minKeep: 3 },
+      options: { method: 'zstd', compressionLevel: 7, timeoutMinutes: 30, retries: 1 },
+      enabled: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      lineState: 'disabled',
+      versionsKept: 3,
+      storedBytes: 1,
+    } satisfies PlanDto;
+    const d = draftFromPlan(plan);
+    expect(d.nameTouched).toBe(true);
+    expect(d.tables).toEqual(['events']);
+    expect(d.schedule).toEqual({ mode: 'interval', hours: 6 });
+    expect(draftToUpdate(d)).toEqual({
+      name: 'api (MariaDB)',
+      schedule: { kind: 'interval', everyMinutes: 360 },
+      retention: plan.retention,
+      options: plan.options,
+      enabled: false,
+    });
+  });
+});
