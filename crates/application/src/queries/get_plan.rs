@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::bus::{Query, QueryHandler};
 use crate::commands::inputs::{
-    MisfireInput, OptionsInput, RetentionInput, ScheduleInput, SourceInput,
+    MisfireInput, OptionsInput, RetentionInput, ScheduleInput, SourceInput, TargetInput,
 };
 use crate::context::AppContext;
 use crate::error::AppError;
@@ -41,6 +41,8 @@ pub struct PlanDefinitionDto {
     pub misfire: MisfireInput,
     pub retention: RetentionInput,
     pub options: OptionsInput,
+    /// The destinations (primary first) with their retention (SDD §6.3).
+    pub targets: Vec<TargetInput>,
     pub enabled: bool,
     /// Folder of its versions, relative to the repository root.
     pub repo_subdir: String,
@@ -87,6 +89,7 @@ pub(crate) fn plan_definition(plan: &arka_domain::tasks::BackupPlan) -> PlanDefi
         misfire: plan.misfire_policy().into(),
         retention: plan.retention().into(),
         options: plan.options().into(),
+        targets: plan.targets().iter().map(TargetInput::from).collect(),
         enabled: plan.is_enabled(),
         repo_subdir: plan.repo_subdir().as_str().to_owned(),
     }

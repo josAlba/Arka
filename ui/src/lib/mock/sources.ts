@@ -186,6 +186,11 @@ const TREE_SPECS: Record<string, TreeSpec[]> = {
   'srv-legacy': [
     { root: '/srv/legacy-app', files: 6_412, bytes: 870 * MB, dirs: ['src', 'templates', 'public/assets', 'cache', 'logs'], exts: [['php', 50], ['tpl', 22], ['js', 10], ['log', 5], ['gif', 8]] },
   ],
+  // `?localServer=1`: this Mac, with a photo pen drive (removable sources, SDD §6.3.1).
+  'srv-this-mac': [
+    { root: '/Users/me/Documents', files: 1_200, bytes: 2.4 * GB, dirs: ['Facturas', 'Proyectos', 'Notas'], exts: [['pdf', 20], ['docx', 6], ['md', 8]] },
+    { root: '/Volumes/FOTOS/Fotos', files: 3_480, bytes: 21 * GB, dirs: ['2026/11', '2026/10', '2025/verano'], exts: [['jpg', 60], ['heic', 30], ['mov', 4]] },
+  ],
   'srv-nas-media': [
     { root: '/volume1/media', files: 9_412, bytes: 48.6 * GB, dirs: ['video/2026', 'video/2025', 'raw/2026-11', 'raw/2026-10', 'audio/podcast', 'audio/music'], exts: [['mov', 3], ['mp4', 2], ['NEF', 40], ['wav', 18], ['mp3', 8], ['jpg', 20]] },
     { root: '/volume1/docs', files: 2_810, bytes: 6.2 * GB, dirs: ['contabilidad/2026', 'contabilidad/2025', 'contratos', 'escaneos'], exts: [['pdf', 50], ['xlsx', 10], ['docx', 10], ['jpg', 6]] },

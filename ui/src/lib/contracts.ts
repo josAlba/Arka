@@ -10,6 +10,7 @@
 import type { NotificationSettingsDto, VerificationStatusDto } from './contracts-ops';
 import type { DockerAccessConfigDto, DockerAccessInputDto } from './contracts-containers';
 import type { LowSpacePolicyDto } from './contracts-alerts';
+import type { DestinationDto, VersionCopyDto } from './contracts-destinations';
 
 // ---------------------------------------------------------------------------
 // Contract (PLAN-MVP) — do not change without updating the plan.
@@ -54,6 +55,10 @@ export interface ResourceNodeDto {
   transit?: TransitDto;
   /** Versions in `corrupt` or `missing` (RF-22): the line turns `warning`. */
   damagedVersions?: number;
+  /** Its destinations (SDD §14.3: hovering highlights them). Absent or empty: only Este Mac. */
+  targets?: { destinationId: string; role: string }[];
+  /** The removable volume of the source (SDD §6.3.1). */
+  sourceVolume?: { label: string; mounted: boolean; whenConnected: boolean };
 }
 /** How the data travels from the server to this Mac. */
 export type TransitChannel = 'ssh' | 'sshTunnel' | 'tls' | 'tlsIfOffered' | 'ftps' | 'plainFtp' | 'plainDatabase';
@@ -62,6 +67,8 @@ export interface SchematicDto {
   localNode: LocalNodeDto; servers: ServerNodeDto[]; resources: ResourceNodeDto[];
   /** Server groups by position. Absent or empty: the schematic has no containers. */
   groups?: ServerGroupDto[];
+  /** The destinations (fourth column, SDD §14.3). Only Este Mac: the schematic does not change. */
+  destinations?: DestinationDto[];
 }
 
 export interface RunProgressDto {
@@ -81,6 +88,8 @@ export interface VersionDto {
   deletedReason?: string; trigger: 'manual' | 'scheduled' | 'retry'; warnings: number;
   /** The run that produced it (the real backend sends it; the mock does not). */
   runId?: string;
+  /** Its copies, one per destination (SDD §8.1). */
+  copies?: VersionCopyDto[];
 }
 export interface ActivityDto {
   id: number; ts: string; category: 'run' | 'retention' | 'health' | 'config' | 'system' | 'restore' | 'terminal' | 'files' | 'git';
@@ -207,7 +216,9 @@ export type ActivityLevel = ActivityDto['level'];
 export type ScheduleDto =
   | { kind: 'manual' }
   | { kind: 'cron'; expression: string }
-  | { kind: 'interval'; everyMinutes: number };
+  | { kind: 'interval'; everyMinutes: number }
+  /** «Al conectarlo» (SDD §6.3.1): when the removable volume of the source is plugged in. */
+  | { kind: 'whenConnected'; minIntervalHours: number };
 
 // --- Retention (SDD §7.1) ---
 
@@ -245,7 +256,12 @@ export type SourceDto =
   | {
       kind: 'files'; access: 'sftp' | 'ftp' | 'local'; root: string;
       include: string[]; exclude: string[]; followSymlinks: boolean; preserveMetadata: boolean;
+      /** The removable volume of a local source (SDD §6.3.1). */
+      volume?: VolumeRefDto;
     };
+
+/** A folder of a removable volume: its UUID, the path relative to its root and its name. */
+export interface VolumeRefDto { uuid: string; relativeRoot: string; label: string }
 
 /** `BackupOptions`: compression and robustness (encryption is phase 2). */
 export interface BackupOptionsDto {
@@ -276,12 +292,19 @@ export interface PlanDto {
   lastRun?: ResourceNodeDto['lastRun']; nextRunAt?: string;
   sizeBytes?: number; itemCount?: number;
   versionsKept: number; versionsMax?: number; storedBytes: number;
+  /** Its destinations, the primary first (absent: only Este Mac). */
+  targets?: PlanTargetDto[];
 }
+
+/** A destination of a task (SDD §6.3) with its own retention, or the task's (`undefined`). */
+export interface PlanTargetDto { destinationId: string; role: 'primary' | 'copy'; retention?: RetentionPolicyDto }
 
 /** `CreatePlan`. The repository folder is derived from server + source and never changes. */
 export interface PlanInputDto {
   name: string; serverId: string; source: SourceDto; schedule: ScheduleDto;
   retention: RetentionPolicyDto; options: BackupOptionsDto; enabled: boolean;
+  /** `ChangePlanTargets` after saving (absent: unchanged / only Este Mac). */
+  targets?: PlanTargetDto[];
 }
 /** `UpdatePlan`: the server and the source of a task can not change (domain rule). */
 export type PlanUpdateDto = Omit<PlanInputDto, 'serverId' | 'source'>;
@@ -548,6 +571,7 @@ export interface DiagnosticsDto {
 // Restores (SDD §6.12, §14.9): see ./contracts-restore.
 // ---------------------------------------------------------------------------
 export type * from './contracts-restore';
+export type * from './contracts-destinations';
 
 // ---------------------------------------------------------------------------
 // Version index (SDD §12.3): report, file tree, search, comparison and export.

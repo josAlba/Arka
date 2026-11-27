@@ -339,6 +339,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
                 exclude: vec![],
                 follow_symlinks: false,
                 preserve_metadata: true,
+                volume: None,
             },
             schedule: ScheduleInput::Manual,
             misfire: None,

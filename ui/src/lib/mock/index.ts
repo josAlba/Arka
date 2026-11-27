@@ -14,6 +14,8 @@ import { MockGit } from './git';
 import { MockAlerts } from './alerts';
 import { MockFiles } from './files';
 import { MockTray } from './tray';
+import { BackendError } from '../errors';
+import { MockDestinations } from './destinations';
 import { MockTerminal } from './terminal';
 import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
@@ -29,6 +31,8 @@ export interface MockBackendOptions {
   calm?: boolean;
   /** `?paused=1`: the scheduled copies start paused for two hours. */
   paused?: boolean;
+  /** `?localServer=1`: a server "Este Mac" with local access (removable sources, SDD §6.3.1). */
+  localServer?: boolean;
   seed?: number | undefined;
   /** Start the 10 Hz driver (tests drive the engine by hand). */
   autoStart?: boolean;
@@ -59,6 +63,8 @@ export interface MockBackend extends Backend {
   readonly alerts: MockAlerts;
   /** Arka in the background (SDD §14.15): the quick panel and the pause. */
   readonly tray: MockTray;
+  /** The destinations (2B-dest): volumes, copies and the synchronizer. */
+  readonly destinations: MockDestinations;
   stop(): void;
 }
 
@@ -123,6 +129,18 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   const random = createRandom(options.seed ?? (options.stress ? 11 : 7));
   const world = options.empty ? buildEmptyWorld() : options.stress ? buildStressWorld(now) : buildBaseWorld(now, 7, 90, options.showcase === true);
   if (options.calm) calmDown(world, now);
+  if (options.localServer) {
+    world.servers.push({
+      id: 'srv-this-mac',
+      name: 'Este Mac',
+      host: 'localhost',
+      health: 'online',
+      latencyMs: 0,
+      accesses: ['local'],
+      accessConfigs: [{ kind: 'local' }],
+      versions: {},
+    });
+  }
   const engine = new MockEngine(
     world,
     {
@@ -167,6 +185,15 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   if (options.paused) engine.pauseSchedule(new Date(Math.ceil((now + 2 * 3_600_000) / 3_600_000) * 3_600_000).toISOString(), now);
   if (options.loginItemBlocked) engine.loginItemError = 'El sistema no permite cambiar los elementos de inicio (perfil gestionado).';
   restores.spaceAt = (serverId, path) => alerts.freeAt(serverId, path);
+  const destinations = new MockDestinations((keys) => engine.invalidated.emit({ keys }), now, !options.empty && !options.stress);
+  const allVersions = () => [...world.plans, ...world.deletedPlans].flatMap((p) => p.versions);
+  // The e2e plug and unplug volumes like a person with a pen drive (mock only).
+  if (typeof window !== 'undefined') {
+    (window as unknown as { __arkaMockVolumes?: unknown }).__arkaMockVolumes = {
+      plug: (uuid: string) => destinations.plug(uuid, Date.now()),
+      unplug: (uuid: string) => destinations.unplug(uuid, Date.now()),
+    };
+  }
   let lastTick = now;
 
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -196,12 +223,13 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     git,
     alerts,
     tray,
+    destinations,
     capabilities: MOCK_CAPABILITIES,
     stop: () => {
       if (timer) clearInterval(timer);
       timer = null;
     },
-    getSchematic: () => delay(latency, () => engine.schematic(Date.now())),
+    getSchematic: () => delay(latency, () => destinations.decorateSchematic(engine.schematic(Date.now()), allVersions(), engine.listPlans(Date.now()))),
     getPlanDetail: (planId) => delay(latency, () => engine.planDetail(planId, Date.now())),
     runPlanNow: (planId) => delay(latency, () => engine.startRun(planId, 'manual', Date.now())),
     cancelRun: (runId) => delay(latency, () => engine.cancelRun(runId, Date.now())),
@@ -210,9 +238,18 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     deleteVersion: (versionId) => delay(latency, () => engine.deleteVersion(versionId, Date.now())),
     revealInFinder: () => Promise.reject(new Error('unsupported')),
 
-    listPlans: () => delay(latency, () => engine.listPlans(Date.now())),
-    createPlan: (input) => delay(latency * 3, () => engine.createPlan(input, Date.now())),
-    updatePlan: (planId, input) => delay(latency * 2, () => engine.updatePlan(planId, input, Date.now())),
+    listPlans: () => delay(latency, () => destinations.decoratePlans(engine.listPlans(Date.now()))),
+    createPlan: (input) =>
+      delay(latency * 3, () => {
+        const id = engine.createPlan(input, Date.now());
+        destinations.setTargets(id, input.targets);
+        return id;
+      }),
+    updatePlan: (planId, input) =>
+      delay(latency * 2, () => {
+        engine.updatePlan(planId, input, Date.now());
+        destinations.setTargets(planId, input.targets);
+      }),
     changeRetention: (planId, policy) => delay(latency, () => engine.changeRetention(planId, policy, Date.now())),
     duplicatePlan: (planId) => delay(latency, () => engine.duplicatePlan(planId, Date.now())),
     deletePlan: (planId) => delay(latency, () => engine.deletePlan(planId, Date.now())),
@@ -245,7 +282,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     previewSchedule: (schedule) => delay(latency / 2, () => engine.previewSchedule(schedule, Date.now())),
     previewRetention: (req) => delay(latency / 2, () => engine.previewRetention(req, Date.now())),
 
-    listVersions: (filter, req) => delay(latency, () => engine.listVersions(filter, req)),
+    listVersions: (filter, req) => delay(latency, () => destinations.decorateVersions(engine.listVersions(filter, req), allVersions())),
     listActivity: (filter, req) => delay(latency, () => engine.listActivity(filter, req)),
     listRunOutcomes: (filter) => delay(latency, () => engine.listRunOutcomes(filter)),
     getRunDetail: (runId) => delay(latency, () => engine.runDetail(runId, Date.now())),
@@ -401,6 +438,27 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     resizeTrayPanel: () => Promise.resolve(),
     hideTrayPanel: () => Promise.resolve(),
     setTrayReducedMotion: () => Promise.resolve(),
+    // Destinations (2B-dest).
+    listDestinations: () => delay(latency, () => destinations.list(allVersions(), engine.listPlans(Date.now()), engine.schematic(Date.now()).localNode)),
+    getDestinationDetail: (id) => delay(latency, () => destinations.detail(id, allVersions(), engine.listPlans(Date.now()))),
+    detectVolumes: () => delay(latency, () => destinations.detect()),
+    browseDestination: (target, path) =>
+      delay(latency, () => {
+        // Like the backend: a remote draft cannot be browsed before it is saved (keychain).
+        if ('draft' in target && target.draft.location.type === 'remote') throw new BackendError('invalid_input');
+        return destinations.browse(path);
+      }),
+    locateVolume: (path) => delay(latency, () => destinations.locate(path)),
+    addDestination: (name, draft) => delay(latency * 2, () => destinations.add(name, draft, Date.now())),
+    updateDestination: (id, name, kind) => delay(latency, () => destinations.update(id, name, kind)),
+    removeDestination: (id) => delay(latency, () => destinations.remove(id)),
+    testDestination: (target) => delay(latency * 6, () => destinations.test(target)),
+    trustDestinationHostKey: (id, fingerprint) => delay(latency, () => destinations.trust(id, fingerprint)),
+    moveDestinationRoot: (id, root) => delay(latency * 4, () => destinations.move(id, root)),
+    ejectDestination: (id) => delay(latency * 3, () => destinations.eject(id)),
+    ejectVolume: (target) => delay(latency * 3, () => destinations.ejectVolume(target)),
+    deliverPendingCopies: (id) => delay(latency, () => destinations.deliver(id, allVersions(), engine.listPlans(Date.now()))),
+    onDestinationProgress: (listener) => destinations.progress.on(listener),
     onAppNotification: (listener) => engine.appNotification.on(listener),
     onAppNavigate: (listener) => engine.appNavigate.on(listener),
   };

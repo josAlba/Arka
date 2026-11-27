@@ -25,6 +25,15 @@ const VALIDATION: Record<string, string> = {
   'errors.validation.imageTooLarge': 'image_too_large',
   'errors.validation.gitNotConfirmed': 'git_not_confirmed',
   'errors.validation.gitReadOnly': 'git_read_only',
+  // Destinations (2B-dest).
+  'errors.validation.invalidTargets': 'invalid_targets',
+  'errors.validation.destinationInUse': 'destination_in_use',
+  'errors.validation.defaultDestination': 'default_destination',
+  'errors.validation.destinationKindMismatch': 'destination_kind_mismatch',
+  'errors.validation.primaryHasPendingCopies': 'primary_has_pending',
+  'errors.validation.copyNotFound': 'copy_not_found',
+  'errors.validation.whenConnectedNeedsVolume': 'when_connected_needs_volume',
+  'errors.validation.sourceVolumeIsDestination': 'source_volume_is_destination',
 };
 
 /** `not_found` details start with the entity: `plan '…' not found`. */

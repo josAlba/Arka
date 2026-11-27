@@ -38,6 +38,8 @@ pub struct DeleteVersionHandler {
     versions: Arc<dyn VersionRepository>,
     destination: Arc<dyn DestinationStore>,
     clock: Arc<dyn Clock>,
+    /// With destinations: every copy is deleted where it is (SDD §6.5).
+    storage: Option<crate::storage::StorageContext>,
 }
 
 impl DeleteVersionHandler {
@@ -47,7 +49,16 @@ impl DeleteVersionHandler {
             versions: ctx.versions.clone(),
             destination: ctx.destination.clone(),
             clock: ctx.clock.clone(),
+            storage: None,
         }
+    }
+
+    /// Deletes the copy of every destination (a disconnected one keeps its file until the
+    /// synchronizer finds it deleted when it comes back).
+    #[must_use]
+    pub fn with_storage(mut self, storage: crate::storage::StorageContext) -> Self {
+        self.storage = Some(storage);
+        self
     }
 }
 
@@ -56,10 +67,36 @@ impl CommandHandler<DeleteVersion> for DeleteVersionHandler {
     async fn handle(&self, cmd: DeleteVersion) -> Result<(), AppError> {
         let mut version = load_version(&*self.versions, parse_id(&cmd.version_id)?).await?;
         // The domain decides first (pinned / already deleted), then the file goes.
+        let holding: Vec<_> = version
+            .copies()
+            .iter()
+            .filter(|c| c.state().holds_file())
+            .map(arka_domain::catalog::VersionCopy::destination)
+            .collect();
         version.delete(DeletionReason::Manual, self.clock.now())?;
-        match self.destination.delete(version.file()).await {
-            Ok(()) | Err(StoreError::NotFound(_)) => {}
-            Err(e) => return Err(e.into()),
+        let Some(storage) = &self.storage else {
+            match self.destination.delete(version.file()).await {
+                Ok(()) | Err(StoreError::NotFound(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+            self.versions.save(&mut version).await?;
+            return Ok(());
+        };
+        for id in holding {
+            let Some(destination) = storage.destinations.get(id).await? else {
+                continue;
+            };
+            let Ok(store) = storage.stores.store(&destination).await else {
+                continue;
+            };
+            if !store.status().await.is_ok_and(|s| s.mounted) {
+                tracing::info!(destination = %id, "copy deleted while its destination is away");
+                continue;
+            }
+            match store.delete(version.file()).await {
+                Ok(()) | Err(StoreError::NotFound(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
         }
         self.versions.save(&mut version).await?;
         Ok(())

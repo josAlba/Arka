@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { SchematicDto } from '@/lib/contracts';
+import { useVolumes } from '@/lib/ipc-destinations';
 import {
   ADD_ID,
   GROUP_PADDING,
@@ -40,7 +41,7 @@ export interface SchematicFlow {
   release: () => void;
 }
 
-function handlesFor(node: GraphNode, width: number, height: number) {
+function handlesFor(node: GraphNode, width: number, height: number, fourth: boolean) {
   const source = { type: 'source' as const, position: Position.Right, x: width - 1, y: height / 2 - 0.5, width: 1, height: 1 };
   const target = { type: 'target' as const, position: Position.Left, x: 0, y: height / 2 - 0.5, width: 1, height: 1 };
   switch (node.kind) {
@@ -50,7 +51,11 @@ function handlesFor(node: GraphNode, width: number, height: number) {
     case 'resource':
       return [target, source];
     case 'mac':
+      // With a fourth column, lines also leave the Mac towards the destinations.
+      return fourth ? [target, source] : [target];
+    case 'destination':
       return [target];
+    case 'ghost':
     case 'add':
     case 'group':
       return [];
@@ -59,6 +64,8 @@ function handlesFor(node: GraphNode, width: number, height: number) {
 
 export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: boolean): SchematicFlow {
   const { t } = useTranslation();
+  const { t: td } = useTranslation('destinations');
+  const volumes = useVolumes().data;
   const collapsed = useSchematicUi((s) => s.collapsed);
   const closing = useSchematicUi((s) => s.closing);
   const userPositions = useSchematicUi((s) => s.userPositions);
@@ -72,9 +79,13 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
   const graph = useMemo<Graph>(
     () =>
       dto
-        ? buildGraph(dto, { collapsed, closing, defaultCollapsed, collapsedGroups, closingGroups, hiddenGroups })
+        ? buildGraph(
+            dto,
+            { collapsed, closing, defaultCollapsed, collapsedGroups, closingGroups, hiddenGroups },
+            volumes ? { volumes } : {},
+          )
         : { nodes: [], edges: [], grouped: false },
-    [dto, collapsed, closing, defaultCollapsed, collapsedGroups, closingGroups, hiddenGroups],
+    [dto, collapsed, closing, defaultCollapsed, collapsedGroups, closingGroups, hiddenGroups, volumes],
   );
 
   // ELK runs only when the structure changes, not on every live update.
@@ -143,6 +154,7 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
 
   const nodes = useMemo<Node[]>(() => {
     const out: Node[] = [];
+    const fourth = graph.nodes.some((n) => n.kind === 'destination');
     for (const node of graph.nodes) {
       const p = positions.get(node.id);
       if (!p) continue;
@@ -157,7 +169,7 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
         width,
         height,
         measured: { width, height },
-        handles: handlesFor(node, width, height),
+        handles: handlesFor(node, width, height, fourth),
         // Groups: servers move between containers, headers reorder them, resources stay.
         draggable:
           node.kind === 'server' ||
@@ -169,11 +181,11 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
         connectable: false,
         deletable: false,
         zIndex: node.id === dragging && !container ? 20 : node.kind === 'mac' ? 2 : container ? -1 : 1,
-        ariaLabel: ariaFor(node, t),
+        ariaLabel: ariaFor(node, t, td),
       });
     }
     return out;
-  }, [graph, positions, layout, dragging, t]);
+  }, [graph, positions, layout, dragging, t, td]);
 
   const edges = useMemo<Edge[]>(() => {
     const mac = positions.get(MAC_ID);
@@ -216,7 +228,7 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
   };
 }
 
-function ariaFor(node: GraphNode, t: TFunction<'translation'>): string {
+function ariaFor(node: GraphNode, t: TFunction<'translation'>, td: TFunction<'destinations'>): string {
   switch (node.kind) {
     case 'server':
       return t('schematic.server.aria', {
@@ -242,6 +254,14 @@ function ariaFor(node: GraphNode, t: TFunction<'translation'>): string {
         ? t('groups.header.aria', { name: node.data.group.name, servers, tasks, state: t(`lineState.${node.data.aggregate}`) })
         : t('groups.header.ungroupedAria', { servers, tasks });
     }
+    case 'destination':
+      return td('schematic.nodeAria', {
+        name: node.data.destination.name,
+        kind: td(`kind.${node.data.destination.kind}`),
+        state: t(`lineState.${node.data.destination.lineState}`),
+      });
+    case 'ghost':
+      return td('schematic.ghost', { name: node.data.volume.name });
     case 'folded':
       return t('groups.folded.aria', {
         name: node.data.group.name,

@@ -71,6 +71,7 @@ fn repo_subdir_is_deterministic() {
         exclude: vec![],
         follow_symlinks: false,
         preserve_metadata: true,
+        volume: None,
     };
     assert_eq!(
         RepoSubdir::derive("web-01", &db).unwrap().as_str(),

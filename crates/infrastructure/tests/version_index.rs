@@ -182,6 +182,7 @@ impl Harness {
                     exclude: vec![],
                     follow_symlinks: false,
                     preserve_metadata: true,
+                    volume: None,
                 },
                 schedule: Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
                 misfire: MisfirePolicy::RunOnce,

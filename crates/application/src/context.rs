@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use arka_domain::catalog::BackupVersion;
-use arka_domain::services::{NextFireCalculator, RetentionDecision, RetentionEvaluator};
-use arka_domain::shared::VersionId;
+use arka_domain::services::{
+    DestinationRetention, NextFireCalculator, RetentionDecision, RetentionEvaluator,
+};
+use arka_domain::shared::{DestinationId, VersionId};
 use arka_domain::tasks::{RetentionPolicy, Schedule};
 use chrono::{DateTime, TimeZone, Utc};
 
@@ -34,6 +36,17 @@ pub trait FireCalendar: Send + Sync {
         now: DateTime<Utc>,
         just_created: Option<VersionId>,
     ) -> RetentionDecision;
+
+    /// [`DestinationRetention::evaluate_in`] with this calendar's time zone (SDD §7.4).
+    fn destination_retention(
+        &self,
+        policy: &RetentionPolicy,
+        versions: &[BackupVersion],
+        destination: DestinationId,
+        is_primary: bool,
+        now: DateTime<Utc>,
+        just_created: Option<VersionId>,
+    ) -> RetentionDecision;
 }
 
 impl<Tz> FireCalendar for NextFireCalculator<Tz>
@@ -58,6 +71,26 @@ where
         just_created: Option<VersionId>,
     ) -> RetentionDecision {
         RetentionEvaluator::evaluate_in(self.time_zone(), policy, versions, now, just_created)
+    }
+
+    fn destination_retention(
+        &self,
+        policy: &RetentionPolicy,
+        versions: &[BackupVersion],
+        destination: DestinationId,
+        is_primary: bool,
+        now: DateTime<Utc>,
+        just_created: Option<VersionId>,
+    ) -> RetentionDecision {
+        DestinationRetention::evaluate_in(
+            self.time_zone(),
+            policy,
+            versions,
+            destination,
+            is_primary,
+            now,
+            just_created,
+        )
     }
 }
 

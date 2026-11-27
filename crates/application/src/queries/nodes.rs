@@ -54,7 +54,8 @@ pub(crate) fn expected_interval(
     now: DateTime<Utc>,
 ) -> Option<TimeDelta> {
     match schedule {
-        Schedule::Manual => None,
+        // «Al conectarlo» has no expected rhythm: an absent pen drive is not "late".
+        Schedule::Manual | Schedule::WhenConnected { .. } => None,
         Schedule::Interval(every) => TimeDelta::from_std(every.get()).ok(),
         Schedule::Cron(_) => match calendar.upcoming(schedule, now, 2).as_slice() {
             [a, b] => Some(*b - *a),
@@ -126,6 +127,8 @@ pub(crate) fn resource_node(
         // Filled by the queries that read the server aggregates (`with_transit`).
         transit: None,
         damaged_versions: row.damaged_versions,
+        source_volume: None,
+        targets: Default::default(),
     }
 }
 

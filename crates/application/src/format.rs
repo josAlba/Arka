@@ -160,6 +160,7 @@ fn cron_label(expr: &str) -> Option<String> {
 pub fn schedule_label(schedule: &Schedule) -> String {
     match schedule {
         Schedule::Manual => "Manual".to_owned(),
+        Schedule::WhenConnected { .. } => "Al conectarlo".to_owned(),
         Schedule::Interval(every) => {
             let secs = every.get().as_secs();
             match secs {

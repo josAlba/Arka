@@ -59,6 +59,18 @@ pub struct RepositoryStatus {
     pub free: ByteSize,
 }
 
+/// A folder entry while choosing the root of a destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowseEntry {
+    pub name: String,
+    /// `/`-separated, relative to the root of the volume or absolute on the server.
+    pub path: String,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    /// It holds `.arka-repository.json`.
+    pub is_repository: bool,
+}
+
 /// What the destination may do with the staged file it receives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
@@ -132,6 +144,24 @@ pub trait DestinationStore: Send + Sync {
     /// (a restore then reads it in place instead of copying it to the staging area).
     fn local_file(&self, path: &RepositoryPath) -> Option<PathBuf> {
         let _ = path;
+        None
+    }
+    /// Lists a folder (`dir`: relative to the volume root, or absolute on a server) to choose
+    /// the root of the destination (`BrowseDestination`).
+    async fn browse(&self, dir: &str) -> Result<Vec<BrowseEntry>, StoreError> {
+        Err(StoreError::Unavailable(format!(
+            "{dir}: this destination cannot be browsed"
+        )))
+    }
+    /// The versions found in the repository of the destination (`RebuildCatalog` over every
+    /// connected destination). Destinations that cannot be scanned answer `Unavailable`.
+    async fn scan(&self) -> Result<crate::ops::ports::RepositoryScan, StoreError> {
+        Err(StoreError::Unavailable(
+            "this destination cannot be scanned".into(),
+        ))
+    }
+    /// The file system of the destination (`fat32`…), when it is a volume.
+    fn file_system(&self) -> Option<arka_domain::storage::FileSystemKind> {
         None
     }
 }

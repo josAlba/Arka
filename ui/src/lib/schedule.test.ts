@@ -128,3 +128,11 @@ describe('describeSchedule — hourly steps', () => {
     expect(describeSchedule({ kind: 'cron', expression: '0 */6 * * *' }, t, 'es')).toBe(t('schedule.summary.hourlyAt', { count: 6, minute: '00' }));
   });
 });
+
+describe('«Al conectarlo» (SDD §6.3.1)', () => {
+  it('has no fire times and is valid', () => {
+    const s = { kind: 'whenConnected' as const, minIntervalHours: 12 };
+    expect(nextFires(s, Date.now(), 5)).toEqual([]);
+    expect(validateSchedule(s, Date.now())).toBeNull();
+  });
+});

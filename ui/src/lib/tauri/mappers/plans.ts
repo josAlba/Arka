@@ -13,12 +13,14 @@ import type {
   RetentionInput,
   ScheduleInput,
   SourceInput,
+  TargetInput,
   UpdatePlan,
 } from '@/bindings';
 import type {
   BackupOptionsDto,
   PlanDto,
   PlanInputDto,
+  PlanTargetDto,
   PlanUpdateDto,
   RetentionPolicyDto,
   ScheduleDto,
@@ -36,6 +38,8 @@ export function scheduleFromBackend(s: ScheduleInput): ScheduleDto {
       return { kind: 'cron', expression: s.expr };
     case 'interval':
       return { kind: 'interval', everyMinutes: Math.max(1, Math.round(s.everySecs / 60)) };
+    case 'whenConnected':
+      return { kind: 'whenConnected', minIntervalHours: Math.max(1, Math.round((s.minIntervalSecs ?? 12 * 3600) / 3600)) };
   }
 }
 
@@ -47,6 +51,8 @@ export function scheduleToBackend(s: ScheduleDto): ScheduleInput {
       return { type: 'cron', expr: s.expression.trim() };
     case 'interval':
       return { type: 'interval', everySecs: Math.round(s.everyMinutes * 60) };
+    case 'whenConnected':
+      return { type: 'whenConnected', minIntervalSecs: Math.round(s.minIntervalHours * 3600) };
   }
 }
 
@@ -99,6 +105,7 @@ export function sourceFromBackend(s: SourceInput): SourceDto {
     exclude: s.exclude ?? [],
     followSymlinks: s.followSymlinks ?? false,
     preserveMetadata: s.preserveMetadata ?? false,
+    ...(s.volume ? { volume: { uuid: s.volume.uuid, relativeRoot: s.volume.relativeRoot, label: s.volume.label } } : {}),
   };
 }
 
@@ -120,7 +127,31 @@ export function sourceToBackend(s: SourceDto): SourceInput {
     exclude: [...s.exclude],
     followSymlinks: s.followSymlinks,
     preserveMetadata: s.preserveMetadata,
+    ...(s.volume ? { volume: { ...s.volume } } : {}),
   };
+}
+
+// --- Destinations of a task (SDD §6.3) ---------------------------------------------------
+
+export function targetsFromBackend(targets: readonly TargetInput[] | null | undefined): PlanTargetDto[] {
+  return (targets ?? []).map((t) => ({
+    destinationId: t.destinationId,
+    role: t.role,
+    ...(t.retention ? { retention: retentionFromBackend(t.retention) } : {}),
+  }));
+}
+
+export function targetsToBackend(targets: readonly PlanTargetDto[]): TargetInput[] {
+  return targets.map((t) => ({
+    destinationId: t.destinationId,
+    role: t.role,
+    retention: t.retention ? retentionToBackend(t.retention) : null,
+  }));
+}
+
+/** Same destinations (order, roles and retentions). */
+export function sameTargets(a: readonly PlanTargetDto[], b: readonly PlanTargetDto[]): boolean {
+  return JSON.stringify(targetsToBackend(a)) === JSON.stringify(targetsToBackend(b));
 }
 
 // --- Options -----------------------------------------------------------------------------
@@ -181,6 +212,8 @@ export function planFromBackend(summary: PlanSummaryDto, definition: PlanDefinit
     versionsKept: s.versionsKept,
     ...some('versionsMax', resource?.versionsMax),
     storedBytes: s.storedBytes,
+    // Older answers (and fixtures) have no targets: only Este Mac.
+    ...((definition.targets ?? []).length > 0 ? { targets: targetsFromBackend(definition.targets) } : {}),
   };
 }
 

@@ -63,7 +63,7 @@ where
         savepoint.commit().await.map_err(db_err)?;
         Ok(out)
     } else {
-        let mut tx = db.write.begin().await.map_err(db_err)?;
+        let mut tx = db.begin_write().await?;
         let out = f(&mut tx).await?;
         tx.commit().await.map_err(db_err)?;
         db.notify_commit();
@@ -97,7 +97,7 @@ where
     if current().is_some() {
         return work.await;
     }
-    let tx = db.write.begin().await.map_err(|e| E::from(db_err(e)))?;
+    let tx = db.begin_write().await.map_err(E::from)?;
     let cell = Arc::new(TxCell {
         tx: Mutex::new(Some(tx)),
     });

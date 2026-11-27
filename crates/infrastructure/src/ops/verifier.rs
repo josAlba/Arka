@@ -185,4 +185,25 @@ impl VersionVerifier for VolumeVerifier {
             .await
             .map_err(|e| StoreError::Io(format!("verification task failed: {e}")))?
     }
+
+    /// A copy on another volume of this computer (a disk, a pen drive, a mounted NAS).
+    async fn verify_file(
+        &self,
+        file: &Path,
+        expected: &Sha256,
+        ctx: &TransferContext,
+    ) -> Result<IntegrityReport, StoreError> {
+        let zip = file.to_path_buf();
+        let name = zip
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| index_sidecar_name(n, false))
+            .ok_or_else(|| StoreError::Io(format!("{}: no file name", zip.display())))?;
+        let sidecar = zip.with_file_name(name);
+        let expected = expected.as_str().to_owned();
+        let ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || verify(&zip, &sidecar, &expected, &ctx))
+            .await
+            .map_err(|e| StoreError::Io(format!("verification task failed: {e}")))?
+    }
 }

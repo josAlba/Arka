@@ -2,16 +2,24 @@
 
 use chrono::{DateTime, Utc};
 
-use super::{ContentsSummary, DeletionReason, RepositoryPath, VersionStatus};
-use crate::shared::{
-    ByteSize, DomainError, DomainEvent, PlanId, RunId, ServerId, Sha256, VersionId,
+use super::{
+    ContentsSummary, CopyState, DeletionReason, RepositoryPath, VersionCopy, VersionStatus,
 };
-use crate::tasks::SourceKind;
+use crate::shared::{
+    ByteSize, DestinationId, DomainError, DomainEvent, PlanId, RunId, ServerId, Sha256, VersionId,
+};
+use crate::storage::{StorageEvent, THIS_MAC_DESTINATION};
+use crate::tasks::{SourceKind, TargetRole};
 
-/// One entry of the registry of copies: a verified `.zip` in the local repository.
+/// One entry of the registry of copies: a verified `.zip`, with one copy per destination of
+/// its plan (SDD §6.5). Every copy lives at the same repository path in its destination.
 ///
-/// Invariants: a pinned version cannot be deleted (by retention or by hand) without
-/// unpinning it first; `Deleted` is final (the entry stays as history, only the file goes).
+/// Invariants: a pinned version cannot be deleted (by retention or by hand, in any
+/// destination) without unpinning it first; `Deleted` is final (the entry stays as history,
+/// only the files go) and only happens once every copy is deleted; the copy of the primary is
+/// never deleted while another copy is `Pending` (it is their source). `status` summarises
+/// the copies: `Available` if any copy is available, else `Corrupt` if any is corrupt, else
+/// `Missing`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupVersion {
     id: VersionId,
@@ -29,6 +37,7 @@ pub struct BackupVersion {
     pinned: bool,
     status: VersionStatus,
     last_verified_at: Option<DateTime<Utc>>,
+    copies: Vec<VersionCopy>,
     events: Vec<DomainEvent>,
 }
 
@@ -68,13 +77,56 @@ pub struct VersionParts {
     pub pinned: bool,
     pub status: VersionStatus,
     pub last_verified_at: Option<DateTime<Utc>>,
+    pub copies: Vec<VersionCopy>,
 }
 
 impl BackupVersion {
-    /// Records a verified version as `Available` (verified at `created_at`). Emits
-    /// `VersionRecorded`.
+    /// Records a verified version as `Available` (verified at `created_at`), with its only
+    /// copy in *Este Mac*. Emits `VersionRecorded`.
     #[must_use]
     pub fn record(new: NewVersion, now: DateTime<Utc>) -> Self {
+        let mut version = Self::record_bare(new, now);
+        version.copies = vec![VersionCopy::stored(
+            THIS_MAC_DESTINATION,
+            TargetRole::Primary,
+            version.stored_size,
+            version.sha256.clone(),
+            version.created_at,
+        )];
+        version
+    }
+
+    /// Records a version delivered to the primary destination of its plan (`Storing`), with
+    /// the size and SHA-256 of the file as it is there. The copies are added with
+    /// [`Self::copy_stored`], [`Self::copy_pending`] and [`Self::copy_failed`]. Emits
+    /// `VersionRecorded` and `VersionCopyStored`.
+    #[must_use]
+    pub fn record_delivered(
+        new: NewVersion,
+        primary: DestinationId,
+        stored: (ByteSize, Sha256),
+        now: DateTime<Utc>,
+    ) -> Self {
+        let mut version = Self::record_bare(new, now);
+        let (size, sha256) = stored;
+        version.copies = vec![VersionCopy::stored(
+            primary,
+            TargetRole::Primary,
+            size,
+            sha256,
+            now,
+        )];
+        version.push_copy(StorageEvent::VersionCopyStored {
+            version_id: version.id,
+            plan_id: version.plan,
+            destination_id: primary,
+            stored_size: size,
+            occurred_at: now,
+        });
+        version
+    }
+
+    fn record_bare(new: NewVersion, now: DateTime<Utc>) -> Self {
         let NewVersion {
             id,
             plan,
@@ -105,6 +157,7 @@ impl BackupVersion {
             pinned: false,
             status: VersionStatus::Available,
             last_verified_at: Some(created_at),
+            copies: Vec::new(),
             events: Vec::new(),
         };
         version.events.push(DomainEvent::VersionRecorded {
@@ -139,6 +192,7 @@ impl BackupVersion {
             pinned,
             status,
             last_verified_at,
+            copies,
         } = parts;
         Self {
             id,
@@ -156,6 +210,7 @@ impl BackupVersion {
             pinned,
             status,
             last_verified_at,
+            copies,
             events: Vec::new(),
         }
     }
@@ -199,6 +254,68 @@ impl BackupVersion {
         if self.pinned {
             return Err(DomainError::VersionPinned);
         }
+        let live: Vec<DestinationId> = self
+            .copies
+            .iter()
+            .filter(|c| !c.state().is_deleted())
+            .map(VersionCopy::destination)
+            .collect();
+        for destination in live {
+            self.mark_copy_deleted(destination, reason, now);
+        }
+        self.finish_deletion(reason, now);
+        Ok(())
+    }
+
+    /// Deletes the copy of one destination (its retention, SDD §7.4): fails if the version
+    /// is pinned, if there is no live copy there, or if it is the copy of the primary and
+    /// another copy is still pending. When it was the last copy the version is `Deleted`.
+    /// Emits `VersionCopyDeleted` (and `VersionDeleted`).
+    pub fn delete_copy(
+        &mut self,
+        destination: DestinationId,
+        reason: DeletionReason,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        if self.pinned {
+            return Err(DomainError::VersionPinned);
+        }
+        let copy = self
+            .copy(destination)
+            .filter(|c| !c.state().is_deleted())
+            .ok_or(DomainError::CopyNotFound)?;
+        if copy.is_primary() && self.has_pending_copies() {
+            return Err(DomainError::PrimaryHasPendingCopies);
+        }
+        self.mark_copy_deleted(destination, reason, now);
+        if self.copies.iter().all(|c| c.state().is_deleted()) {
+            self.finish_deletion(reason, now);
+        } else {
+            self.summarize(now);
+        }
+        Ok(())
+    }
+
+    fn mark_copy_deleted(
+        &mut self,
+        destination: DestinationId,
+        reason: DeletionReason,
+        now: DateTime<Utc>,
+    ) {
+        if let Some(copy) = self.copy_mut(destination) {
+            copy.set_state(CopyState::Deleted { reason, at: now });
+            self.push_copy(StorageEvent::VersionCopyDeleted {
+                version_id: self.id,
+                plan_id: self.plan,
+                destination_id: destination,
+                reason,
+                occurred_at: now,
+            });
+        }
+    }
+
+    fn finish_deletion(&mut self, reason: DeletionReason, now: DateTime<Utc>) {
         self.status = VersionStatus::Deleted { reason, at: now };
         self.events.push(DomainEvent::VersionDeleted {
             version_id: self.id,
@@ -206,13 +323,248 @@ impl BackupVersion {
             reason,
             occurred_at: now,
         });
+    }
+
+    /// The copy of `destination` was written and checked. Emits `VersionCopyStored`.
+    pub fn copy_stored(
+        &mut self,
+        destination: DestinationId,
+        role: TargetRole,
+        stored: (ByteSize, Sha256),
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        let (size, sha256) = stored;
+        self.copy_entry(destination, role)
+            .set_stored(size, sha256, now);
+        self.push_copy(StorageEvent::VersionCopyStored {
+            version_id: self.id,
+            plan_id: self.plan,
+            destination_id: destination,
+            stored_size: size,
+            occurred_at: now,
+        });
+        self.summarize(now);
         Ok(())
+    }
+
+    /// The destination was not available: the copy waits (the synchronizer delivers it from
+    /// the primary). Emits `VersionCopyPending` when it was not pending yet.
+    pub fn copy_pending(
+        &mut self,
+        destination: DestinationId,
+        role: TargetRole,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        let copy = self.copy_entry(destination, role);
+        if copy.state().holds_file() {
+            return Err(DomainError::InvalidTransition {
+                from: "stored",
+                action: "make a stored copy pending",
+            });
+        }
+        let was_pending = copy.state().is_pending() && copy.pending_since().is_some();
+        copy.set_pending(now);
+        if !was_pending {
+            self.push_copy(StorageEvent::VersionCopyPending {
+                version_id: self.id,
+                plan_id: self.plan,
+                destination_id: destination,
+                occurred_at: now,
+            });
+        }
+        Ok(())
+    }
+
+    /// The copy cannot be delivered. Emits `VersionCopyFailed`.
+    pub fn copy_failed(
+        &mut self,
+        destination: DestinationId,
+        role: TargetRole,
+        code: impl Into<String>,
+        message: impl Into<String>,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        let (code, message) = (code.into(), message.into());
+        let copy = self.copy_entry(destination, role);
+        if copy.state().holds_file() {
+            return Err(DomainError::InvalidTransition {
+                from: "stored",
+                action: "fail a stored copy",
+            });
+        }
+        copy.set_state(CopyState::Failed {
+            code: code.clone(),
+            message: message.clone(),
+        });
+        self.push_copy(StorageEvent::VersionCopyFailed {
+            version_id: self.id,
+            plan_id: self.plan,
+            destination_id: destination,
+            code,
+            message,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// A verification of the copy of `destination` passed.
+    pub fn mark_copy_verified(
+        &mut self,
+        destination: DestinationId,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.set_copy_check(destination, CopyState::Available, now)
+    }
+
+    /// The copy of `destination` does not match its SHA-256.
+    pub fn mark_copy_corrupt(
+        &mut self,
+        destination: DestinationId,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.set_copy_check(destination, CopyState::Corrupt, now)
+    }
+
+    /// The file of the copy of `destination` is not there.
+    pub fn mark_copy_missing(
+        &mut self,
+        destination: DestinationId,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.set_copy_check(destination, CopyState::Missing, now)
+    }
+
+    fn set_copy_check(
+        &mut self,
+        destination: DestinationId,
+        state: CopyState,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        let copy = self
+            .copy_mut(destination)
+            .ok_or(DomainError::CopyNotFound)?;
+        if !copy.state().holds_file() {
+            return Err(DomainError::CopyNotFound);
+        }
+        copy.set_state(state);
+        if !matches!(copy.state(), CopyState::Missing) {
+            copy.set_verified_at(now);
+        }
+        self.summarize(now);
+        Ok(())
+    }
+
+    /// Recomputes `status` from the copies; emits `VersionVerified`, `VersionCorruptDetected`
+    /// or `VersionMissingDetected` when it changes (like the verification of one copy).
+    fn summarize(&mut self, now: DateTime<Utc>) {
+        let live: Vec<&VersionCopy> = self
+            .copies
+            .iter()
+            .filter(|c| !c.state().is_deleted())
+            .collect();
+        if live.is_empty() {
+            return;
+        }
+        let next = if live.iter().any(|c| c.state().is_available()) {
+            VersionStatus::Available
+        } else if live.iter().any(|c| matches!(c.state(), CopyState::Corrupt)) {
+            VersionStatus::Corrupt
+        } else {
+            VersionStatus::Missing
+        };
+        if let Some(at) = live
+            .iter()
+            .filter(|c| c.state().is_available())
+            .filter_map(|c| c.last_verified_at())
+            .max()
+        {
+            self.last_verified_at = Some(at);
+        }
+        if next == self.status {
+            return;
+        }
+        self.status = next;
+        let (version_id, plan_id) = (self.id, self.plan);
+        self.events.push(match next {
+            VersionStatus::Available => DomainEvent::VersionVerified {
+                version_id,
+                plan_id,
+                occurred_at: now,
+            },
+            VersionStatus::Corrupt => DomainEvent::VersionCorruptDetected {
+                version_id,
+                plan_id,
+                occurred_at: now,
+            },
+            _ => DomainEvent::VersionMissingDetected {
+                version_id,
+                plan_id,
+                occurred_at: now,
+            },
+        });
+    }
+
+    fn copy_entry(&mut self, destination: DestinationId, role: TargetRole) -> &mut VersionCopy {
+        let index = match self
+            .copies
+            .iter()
+            .position(|c| c.destination() == destination)
+        {
+            Some(index) => index,
+            None => {
+                self.copies.push(VersionCopy::empty(destination, role));
+                self.copies.len() - 1
+            }
+        };
+        &mut self.copies[index]
+    }
+
+    fn copy_mut(&mut self, destination: DestinationId) -> Option<&mut VersionCopy> {
+        self.copies
+            .iter_mut()
+            .find(|c| c.destination() == destination)
+    }
+
+    fn push_copy(&mut self, event: StorageEvent) {
+        self.events.push(DomainEvent::Storage(event));
+    }
+
+    /// How the version looks in one destination, for its retention (SDD §7.4): a copy of the
+    /// version with the status and size of that copy, pinned if `protect` (the copy of the
+    /// primary while other copies are pending). `None` if the destination holds no file of
+    /// it (pending, failed or no copy).
+    #[must_use]
+    pub fn as_seen_in(&self, destination: DestinationId, protect: bool) -> Option<Self> {
+        let copy = self.copy(destination)?;
+        let status = match copy.state() {
+            CopyState::Available => VersionStatus::Available,
+            CopyState::Missing => VersionStatus::Missing,
+            CopyState::Corrupt => VersionStatus::Corrupt,
+            CopyState::Deleted { reason, at } => VersionStatus::Deleted {
+                reason: *reason,
+                at: *at,
+            },
+            CopyState::Pending | CopyState::Failed { .. } => return None,
+        };
+        let mut view = self.clone();
+        view.events = Vec::new();
+        view.status = status;
+        view.stored_size = copy.stored_size().unwrap_or(self.stored_size);
+        view.pinned = self.pinned || protect;
+        Some(view)
     }
 
     /// A verification (CRC + SHA-256) passed: back to `Available`. Emits `VersionVerified`
     /// only when the status changes (a corrupt or missing version is fine again): the weekly
     /// re-hash of hundreds of intact versions must not flood the activity log.
     pub fn mark_verified(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+        if let Some(primary) = self.home_copy() {
+            return self.mark_copy_verified(primary, now);
+        }
         self.ensure_not_deleted()?;
         self.last_verified_at = Some(now);
         if self.status != VersionStatus::Available {
@@ -228,6 +580,9 @@ impl BackupVersion {
 
     /// A verification failed. Emits `VersionCorruptDetected` when the status changes.
     pub fn mark_corrupt(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+        if let Some(primary) = self.home_copy() {
+            return self.mark_copy_corrupt(primary, now);
+        }
         self.ensure_not_deleted()?;
         self.last_verified_at = Some(now);
         if self.status != VersionStatus::Corrupt {
@@ -244,6 +599,9 @@ impl BackupVersion {
     /// The file is not in the repository. Emits `VersionMissingDetected` when the status
     /// changes.
     pub fn mark_missing(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+        if let Some(primary) = self.home_copy() {
+            return self.mark_copy_missing(primary, now);
+        }
         self.ensure_not_deleted()?;
         if self.status != VersionStatus::Missing {
             self.status = VersionStatus::Missing;
@@ -259,6 +617,16 @@ impl BackupVersion {
     /// Takes the pending domain events.
     pub fn pull_events(&mut self) -> Vec<DomainEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// The copy the single-destination operations ([`Self::mark_verified`]…) act on: the
+    /// primary's if it holds a file, else the first one that does.
+    fn home_copy(&self) -> Option<DestinationId> {
+        self.copies
+            .iter()
+            .filter(|c| c.state().holds_file())
+            .min_by_key(|c| !c.is_primary())
+            .map(VersionCopy::destination)
     }
 
     fn ensure_not_deleted(&self) -> Result<(), DomainError> {
@@ -345,6 +713,41 @@ impl BackupVersion {
     pub const fn last_verified_at(&self) -> Option<DateTime<Utc>> {
         self.last_verified_at
     }
+
+    /// One copy per destination of the plan (the primary first when the version was
+    /// recorded).
+    #[must_use]
+    pub fn copies(&self) -> &[VersionCopy] {
+        &self.copies
+    }
+
+    #[must_use]
+    pub fn copy(&self, destination: DestinationId) -> Option<&VersionCopy> {
+        self.copies.iter().find(|c| c.destination() == destination)
+    }
+
+    /// The copy of the primary destination (the source of the pending copies).
+    #[must_use]
+    pub fn primary_copy(&self) -> Option<&VersionCopy> {
+        self.copies.iter().find(|c| c.is_primary())
+    }
+
+    #[must_use]
+    pub fn has_pending_copies(&self) -> bool {
+        self.copies.iter().any(|c| c.state().is_pending())
+    }
+
+    /// The destinations where the version can be read, the primary first.
+    #[must_use]
+    pub fn readable_in(&self) -> Vec<DestinationId> {
+        let mut out: Vec<&VersionCopy> = self
+            .copies
+            .iter()
+            .filter(|c| c.state().is_available())
+            .collect();
+        out.sort_by_key(|c| !c.is_primary());
+        out.into_iter().map(VersionCopy::destination).collect()
+    }
 }
 
 #[cfg(test)]
@@ -412,7 +815,12 @@ mod tests {
         let names: Vec<_> = v.pull_events().iter().map(DomainEvent::name).collect();
         assert_eq!(
             names,
-            vec!["VersionPinned", "VersionUnpinned", "VersionDeleted"]
+            vec![
+                "VersionPinned",
+                "VersionUnpinned",
+                "VersionCopyDeleted",
+                "VersionDeleted"
+            ]
         );
     }
 
@@ -490,6 +898,7 @@ mod tests {
             pinned: true,
             status: VersionStatus::Available,
             last_verified_at: None,
+            copies: Vec::new(),
         });
         assert!(restored.pull_events().is_empty());
         assert!(restored.is_pinned());

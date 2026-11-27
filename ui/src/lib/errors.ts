@@ -38,6 +38,16 @@ const KNOWN = [
   'git_busy',
   // G-alerts: a measure of the space waits for the backup of the server.
   'server_busy',
+  // Destinations (2B-dest).
+  'invalid_targets',
+  'destination_in_use',
+  'host_key_unknown',
+  'default_destination',
+  'destination_kind_mismatch',
+  'primary_has_pending',
+  'copy_not_found',
+  'when_connected_needs_volume',
+  'source_volume_is_destination',
 ] as const;
 
 type Known = (typeof KNOWN)[number];

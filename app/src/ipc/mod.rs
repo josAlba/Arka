@@ -23,6 +23,7 @@ mod index;
 mod inventory;
 mod ops;
 mod restore;
+mod storage;
 mod system;
 mod tasks;
 pub(crate) mod terminal;
@@ -201,6 +202,21 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             explorer::export_explorer_result,
             explorer::close_data_explorer,
             // Server file explorer (SDD §14.12).
+            storage::list_destinations,
+            storage::get_destination_detail,
+            storage::detect_volumes,
+            storage::browse_destination,
+            storage::locate_volume,
+            storage::add_destination,
+            storage::update_destination,
+            storage::remove_destination,
+            storage::test_destination,
+            storage::trust_destination_host_key,
+            storage::move_destination_root,
+            storage::eject_destination,
+            storage::eject_volume,
+            storage::deliver_pending_copies,
+            storage::change_plan_targets,
             files::get_file_explorer,
             files::list_remote_dir,
             files::create_remote_folder,
@@ -301,6 +317,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             RestoreStatePayload,
             ExplorerProgressPayload,
             files::FileTransfersPayload,
+            storage::DestinationProgressPayload,
             containers::ContainerMetricsPayload,
             containers::ContainerConnectionPayload,
             events::AppNotificationPayload,

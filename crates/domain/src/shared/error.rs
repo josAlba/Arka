@@ -130,9 +130,52 @@ pub enum DomainError {
     /// operation.
     #[error("the repository is read-only")]
     GitReadOnly,
+
+    /// The destinations of a plan must have exactly one primary and no repetitions
+    /// (SDD §6.3).
+    #[error("invalid destinations of the plan: {0}")]
+    InvalidTargets(&'static str),
+
+    /// A destination used by plans (as primary or copy) cannot be removed.
+    #[error("the destination is used by {plans} backup plan(s)")]
+    DestinationInUse { plans: usize },
+
+    /// The default destination (*Este Mac*) cannot be removed.
+    #[error("the default destination cannot be removed")]
+    DefaultDestination,
+
+    /// The kind of a destination does not fit its location (SDD §6.11).
+    #[error("a {kind} destination cannot use a {location} location")]
+    DestinationKindMismatch {
+        kind: &'static str,
+        location: &'static str,
+    },
+
+    /// The copy in the primary destination is the source of copies still pending
+    /// (SDD §7.4).
+    #[error("the version still has pending copies that are delivered from this one")]
+    PrimaryHasPendingCopies,
+
+    /// The version has no copy in that destination.
+    #[error("the version has no copy in this destination")]
+    CopyNotFound,
+
+    /// `WhenConnected` needs a source on a removable volume (SDD §6.3.1).
+    #[error("\"when connected\" needs a source on a removable volume")]
+    WhenConnectedNeedsVolume,
+
+    /// The source volume of a plan cannot be the volume of one of its destinations.
+    #[error("the source volume is also a destination of the plan")]
+    SourceVolumeIsDestination,
 }
 
 impl DomainError {
+    /// The root folder of a destination changes only with `MoveDestinationRoot`.
+    #[must_use]
+    pub fn invalid_root() -> Self {
+        Self::invalid("root", "the folder moves with \"Mover la carpeta\"")
+    }
+
     pub(crate) fn invalid(field: &'static str, reason: impl Into<String>) -> Self {
         Self::InvalidValue {
             field,

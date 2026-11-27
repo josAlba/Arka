@@ -174,6 +174,8 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | RF-58 | **Volúmenes Docker** como origen (§11.7): copiar el contenido de un volumen por SSH, opcionalmente con el contenedor en pausa durante la copia. | 3 |
 | RF-59 | **Ficheros abiertos en Windows** (§11.7): instantánea VSS de los volúmenes de origen locales para copiar ficheros en uso. | 4 |
 | RF-60 | **Actualizaciones automáticas** (§16.3): Arka comprueba si hay una versión nueva en las releases de GitHub, la descarga, verifica su firma y se actualiza al reiniciar, sin interrumpir copias en curso. | F |
+| RF-61 | **Velocidad y fiabilidad de los destinos** (§6.11.1): cada destino se clasifica por su velocidad **medida** (tortuga, lento, normal, rápido o rayo) y por su fiabilidad, con un símbolo en el esquema y en Destinos, la estimación de cuánto tardará cada copia y la recomendación de qué destino usar como principal. | 2 |
+| RF-62 | **Disposición personal del esquema** (§14.3): se guardan las posiciones arrastradas (también dentro de los grupos), los plegados y el encuadre, y un botón **Restablecer** (solo visible si se ha tocado, con deshacer) vuelve a la disposición por defecto. | 2 |
 | RF-20 | Impedir que el Mac entre en reposo mientras haya copias en curso. | 1 |
 | RF-21 | Notificaciones de macOS (fallo siempre; éxito opcional) y webhook opcional. | 2 |
 | RF-22b | **Exportar e importar la configuración en XML** (§9.5): servidores con sus accesos, grupos, apariencia, tareas y ajustes, todo o solo una selección; secretos excluidos por defecto o incluidos cifrados con una contraseña; importación con vista previa y resolución de conflictos. | 2 |
@@ -529,6 +531,7 @@ pub enum Schedule { Manual, Cron(CronExpr), Interval(Duration), WhenConnected { 
 - **Al terminar**: la notificación "Copia de *Pendrive fotos* terminada · ya puedes expulsarlo" (con el botón **Expulsar**, `VolumeWatcher::eject`) solo para las tareas «Al conectarlo». Arka **nunca escribe** en un volumen de origen; solo lo lee.
 - **En el esquema**: el recurso muestra el icono `usb` o `hard-drive` y su línea pasa a *Sin conexión* con "Pendrive no conectado · última copia hace 3 días"; con «Al conectarlo», la insignia dice "Se copiará al conectarlo". Al enchufarlo, la línea vuelve a su estado con `stateCrossfade` y, si toca copia, empiezan las partículas.
 - **Invariantes**: `WhenConnected` exige un origen con `volume`; un volumen de origen no puede ser a la vez la raíz de un destino de la misma tarea (copiaría el destino dentro de sí mismo).
+- **Implementado (2B-dest)**: `Source::Files.volume: Option<VolumeRef>` (solo con acceso `Local`), `Schedule::WhenConnected { min_interval }` (≥ 5 min, 12 h por defecto; `is_scheduled` es `false`: no dispara por tiempo), `SkipReason::SourceVolumeAbsent` (el pipeline lo decide **antes** de empezar). La consulta `LocateVolume(path)` dice si una carpeta está en un volumen extraíble; la notificación lleva el destino `EjectSource(plan)` y el comando `EjectVolume` expulsa el volumen. La exportación XML (formato 1) aún no lleva volúmenes: una tarea «Al conectarlo» se exporta como manual.
 - **Origen y destino en volúmenes distintos** (USB → USB, disco → pendrive) es simplemente un origen extraíble con un destino de volumen (§6.11): cada uno con su estado y sus avisos.
 
 
@@ -608,6 +611,8 @@ pub enum DeletionReason { Retention{rule: String}, Manual, MissingOnDisk }
 
 **Invariantes**: una versión `pinned` no se puede borrar por retención ni a mano sin desprotegerla antes; `Deleted` es un estado final (la entrada **se mantiene en el registro** como histórico y solo se borra el fichero); `pinned` protege la versión en todos los destinos; la versión pasa a `Deleted` solo cuando lo están todas sus copias; una copia `Pending` se entrega siempre desde la copia del principal.
 **Eventos**: `VersionRecorded`, `VersionPinned`, `VersionUnpinned`, `VersionDeleted`, `VersionVerified`, `VersionCorruptDetected`, `VersionCopyStored`, `VersionCopyPending`, `VersionCopyFailed`, `VersionCopyDeleted`.
+
+**Detalle de lo implementado (2B-dest)**: cada copia guarda además su papel (`Primary` o `Copy`) y desde cuándo está pendiente (`pending_since`, la regla de 3 días de §10.10). `status` resume las copias: `Available` si alguna lo está, si no `Corrupt` si alguna lo está, si no `Missing`; sus cambios siguen emitiendo `VersionVerified`, `VersionCorruptDetected` y `VersionMissingDetected`. `delete_copy` aplica la retención de un destino (y falla si la versión está protegida o si es la copia del principal con copias pendientes); `delete` borra todas. Las versiones anteriores a la migración 0010 tienen una copia en *Este Mac* con el estado que tenían. El `RetentionEvaluator` se aplica a la "vista" de cada destino (`BackupVersion::as_seen_in`) desde `DestinationRetention`.
 
 ### 6.6 Value Objects
 
@@ -799,7 +804,40 @@ pub struct DestinationEncryption {
 - **Invariantes**: nombre único; el tipo es coherente con la ubicación (un tipo de volumen exige `Volume`, `Sftp` exige `Sftp`…); un destino que es principal o copia de alguna tarea no se puede borrar (primero se cambian los destinos de esas tareas); un volumen de solo lectura no se puede dar de alta.
 - **Eventos**: `DestinationAdded`, `DestinationUpdated`, `DestinationRemoved`, `DestinationConnected`, `DestinationDisconnected`, `DestinationEncryptionEnabled`, `DestinationEncryptionDisabled`, `DestinationPasswordChanged` y `DestinationKeyRotated`. Todos, salvo conectar y desconectar, quedan en la auditoría de configuración.
 
+**Detalle de lo implementado (2B-dest)**
+
+- **Contexto** `domain::storage` (`Destination`, `DestinationKind`, `DestinationLocation`, `DestinationStatus`, `StorageEvent`); `PlanTarget`/`PlanTargets`/`TargetRole` en `tasks` y `VersionCopy`/`CopyState` en `catalog`. Los eventos viajan como `DomainEvent::Storage(StorageEvent)`; `TargetsChanged` es un evento de *Tasks*.
+- **Tipos de la fase 2**: `ThisMac`, `ExternalDisk`, `UsbStick`, `NetworkShare`, `Sftp` y `Ftp` (WebDAV, S3 y OAuth llegan en las oleadas 3 y 4).
+- **Ubicación**: `ThisMac` (la carpeta del repositorio de los ajustes, `repository_root`: solo el destino por defecto, con id fijo `00000000-0000-7000-8000-000000000001`), `Volume { volume, root, share? }` y `Remote { host, access, root }`, donde `access` es un `Access::Sftp` o `Access::Ftp` igual que en un servidor (sus `SecretRef` se derivan del id del destino, y las huellas TOFU viven en él).
+- **Estado**: `Unknown`, `Connected { since }`, `Disconnected { since }` o `Unavailable { reason, since }`. Pasar a `Unavailable` emite **`DestinationError { code, message }`** (credenciales rechazadas, solo lectura…), que abre la alerta "Destino con error".
+- **`DestinationEncryption`** existe pero siempre es `None` hasta 2B-crypt (`AgeRecipient`, `KeyId`); el pipeline y el sincronizador ya llaman al puerto `CopyEncryptor` (`ClearCopies` mientras tanto), que devuelve el fichero cifrado y su sufijo (`.age`).
+- **Invariantes** añadidos: el destino por defecto no se puede borrar ni cambiar de tipo; solo hay un `ThisMac`; un volumen de origen no puede ser destino de su propia tarea (`check_targets`).
+
 ---
+
+### 6.11.1 Velocidad y fiabilidad de los destinos
+
+> Responde a: *¿qué destino es mejor para esta tarea?* y *¿cuánto va a tardar esta copia aquí?*
+
+- **Medida, no declarada**: el `DestinationStats` de cada destino guarda la **mediana móvil** de la velocidad de escritura y de lectura de sus últimas 10 transferencias de más de 50 MB (entregas de `Storing` y del sincronizador, restauraciones y verificaciones), la latencia de abrir una escritura y la **disponibilidad** (porcentaje de comprobaciones y entregas que encontraron el destino conectado en los últimos 30 días) y la **tasa de éxito** de las entregas. Es un read model proyectado de los eventos de copias (`rm_destination_stats`), no parte del agregado.
+- **Medir ahora**: "Probar" (y el asistente de alta) mide la velocidad escribiendo y leyendo un fichero temporal de 64 MB (16 MB en destinos remotos lentos; se aborta a los 30 s) con la misma escritura atómica y lo borra; queda como primera muestra.
+- **Niveles de velocidad** (servicio de dominio puro `SpeedTier::from(write_mbps)`; los umbrales son de escritura sostenida):
+
+| Nivel | Escritura | Icono (`lucide`) | Ejemplo típico |
+|---|---|---|---|
+| **Tortuga** | < 5 MB/s | `turtle` | FTP por internet, pendrive USB 2.0 viejo |
+| **Lento** | 5–25 MB/s | `snail` | SFTP remoto, NAS por Wi-Fi |
+| **Normal** | 25–100 MB/s | `gauge` | NAS por cable, pendrive USB 3 |
+| **Rápido** | 100–400 MB/s | `rabbit` | disco externo USB 3, NAS 10 GbE |
+| **Rayo** | > 400 MB/s | `zap` | SSD interno o externo por Thunderbolt/USB-C |
+| *Sin medir* | — | `gauge` atenuado | destino nuevo sin transferencias |
+
+- **Dónde se ve**: el icono del nivel junto al nombre del destino (nodo del esquema, tarjetas de Destinos, paso *Destinos* del asistente de tareas y del de restauración), con *tooltip* "Rápido · 184 MB/s escribiendo · 212 MB/s leyendo · disponible el 99 % · medido hace 2 h". En la línea Mac → destino, la velocidad real de la entrega en curso sigue siendo la de las partículas (§14.3): el nivel es la referencia y las partículas lo que pasa ahora. El nivel nunca usa los colores de estado; con movimiento reducido es solo icono y texto.
+- **Grosor de la línea**: la línea Mac → destino es más o menos gruesa según el nivel (Tortuga 1,25 px · Lento 1,75 · Normal 2,25 · Rápido 2,75 · Rayo 3,25), así que de un vistazo se ve cuál es la "autopista". El estado se suma encima sin perder la lectura: *Copiando* añade 1 px y el *glow*, y el tono, el patrón y la insignia siguen siendo los de la tabla de §14.3. Las partículas de una entrega en curso también van más densas en las líneas más gruesas. Sin medir, la línea usa el grosor *Normal*. El grosor cambia con `stateCrossfade` cuando cambia el nivel; con movimiento reducido, sin transición. Así el grosor nunca es el único indicador: el icono y el *tooltip* dicen lo mismo.
+- **Estimaciones**: con la velocidad y el tamaño de la última versión de cada tarea, el paso *Destinos* muestra "~4 min por copia aquí" en cada destino, y el detalle del destino el tiempo de una entrega completa de sus copias pendientes. Una estimación sin muestras se marca como aproximada.
+- **Recomendación**: el asistente marca **"Recomendado como principal"** el destino con mejor puntuación entre los conectados, ponderando disponibilidad (el principal tiene que estar siempre), velocidad y espacio libre para las próximas copias (§10.9); y **"Recomendado como copia fuera de este equipo"** el mejor que no sea un volumen local. Avisa si se elige como principal un destino *Tortuga* o con disponibilidad < 90 % ("Las copias tardarán ~40 min y este destino a menudo no está conectado: mejor como copia"). Es una sugerencia: nunca cambia nada sola.
+- **Degradación**: si la velocidad medida cae a menos de la mitad de su mediana en tres entregas seguidas, el destino muestra un aviso discreto ("Más lento de lo habitual") en su panel; no abre una alerta.
+- **Pruebas**: `SpeedTier` en los límites de cada nivel; la mediana con muestras atípicas; la puntuación de la recomendación (propiedades: un destino desconectado nunca se recomienda como principal, más disponibilidad nunca empeora la puntuación); la medida rápida se borra siempre, también al cancelar.
 
 ### 6.12 Agregado `RestoreJob` (contexto *Restore*)
 
@@ -1016,7 +1054,7 @@ pub trait QueryHandler<Q: Query>: Send + Sync {
 | Catalog | `PinVersion`, `UnpinVersion`, `DeleteVersion`, `VerifyVersion` (devuelve el resultado: `VersionIntegrityDto`), `StartVerification` ("Verificar todo ahora", en segundo plano), `RebuildCatalog` (§10.8), `ExportCatalog` |
 | Restore | `StartRestore(items, safety_backup)` (un trabajo con uno o varios elementos; pide la contraseña si alguna versión elegida está cifrada), `CancelRestore` |
 | Explorador de datos (§14.13) | `OpenDataExplorer(version, tables?, sampleRows?, createIndexes)` → id (valida la versión y el espacio libre, y encola la conversión), `CloseDataExplorer(explorer)` (cancela, detiene sus sentencias y borra la base temporal), `StopExplorerQuery(explorer, queryId)` ("Detener") |
-| Storage | `AddDestination`, `UpdateDestination`, `RemoveDestination`, `TestDestination`, `ConnectOAuthDestination`, `MoveDestinationRoot` (con migración guiada de las versiones), `EnableDestinationEncryption`, `ChangeDestinationPassword`, `RotateDestinationKey`, `DisableDestinationEncryption`, `EjectDestination`, `DeliverPendingCopies(destination?)` |
+| Storage | `AddDestination`, `UpdateDestination`, `RemoveDestination`, `TestDestination`, `ConnectOAuthDestination`, `MoveDestinationRoot` (con migración guiada de las versiones), `EnableDestinationEncryption`, `ChangeDestinationPassword`, `RotateDestinationKey`, `DisableDestinationEncryption`, `EjectDestination`, `DeliverPendingCopies(destination?)`, `EjectVolume(volume? \| plan?)` («Ya puedes expulsarlo»), `ObserveDestination` (interno: el `VolumeWatcher` y las comprobaciones de los remotos, sin IPC). `ChangePlanTargets` está en *Tasks* |
 | Settings | `UpdateSettings` (también los límites por servidor, los días de los logs, las notificaciones y la programación de la verificación, y los de segundo plano: `dockIcon` y `openWindowAtLogin`, §14.15), `SetWebhook(url?)` (la URL al llavero), `TestWebhook(url?)`; los umbrales de espacio por defecto (`Settings.space`, §10.9) |
 | Segundo plano (§14.15) | `PauseSchedule(until?)` y `ResumeSchedule` (contexto `application::background`; la pausa se guarda en `settings.schedule_pause` y queda en la actividad: `schedule.paused`, `schedule.resumed`) |
 | Avisos (§10.9, §10.10) | `SetSpaceWatch(subject, enabled, policy?)` (vigilar o no el espacio de un servidor o un destino, con su umbral propio o el general), `CheckSpaceNow(subject)` (mide ahora: "Comprobar ahora", el monitor y tras probar un acceso), `ObserveSpace(subject, measures)` (interno: una observación medida por otro componente, sin IPC), `MarkAlertsRead(ids \| all)`, `ResolveAlert(id)` (resolver a mano), `ClearResolvedAlerts(olderThanDays?)` ("Limpiar resueltas"; el motor purga a diario las de más de 90 días), `ApplyAlertSignals(signals)` (interno: solo lo despacha el `AlertEngine`, sin IPC) |
@@ -1073,6 +1111,7 @@ El filtro de grupo (`groupId`) de `ListPlans`, `ListServers`, `ListVersions` y `
 | `GetDestinationDetail(destination)` | `rm_destinations` + `version_copies` | Panel lateral del destino: espacio por tarea, copias pendientes y cifrado |
 | `DetectVolumes` | en vivo (`VolumeWatcher`) | Asistente: volúmenes montados con su tipo detectado, sistema de ficheros y espacio |
 | `BrowseDestination(destination, path)` | en vivo (destino) | Asistente: elegir la carpeta raíz en un volumen, servidor o bucket |
+| `LocateVolume(path)` | en vivo (`VolumeWatcher`) | Asistente de tareas: si una carpeta está en un volumen extraíble (su UUID y la ruta relativa, §6.3.1) |
 
 ### 9.4 Proyecciones
 
@@ -1266,6 +1305,14 @@ Entrega las copias `Pending` a sus destinos fuera de las ejecuciones (ADR-011):
 - **Progreso**: `destination://progress` (§15), dibujado como partículas en la línea Mac → destino.
 - **Errores**: los transitorios (red, volumen desmontado) dejan la copia pendiente; los permanentes (credenciales, FAT32 con versiones de más de 4 GB, cuota llena) la dejan con error, con la línea en rojo y un mensaje accionable. Nada de esto cambia el resultado de la ejecución que creó la versión.
 
+**Detalle de lo implementado (2B-dest)**
+
+- `application::storage::CopySynchronizer` hace una pasada por un destino: entrega sus copias `Pending` leyendo la del **principal** (en su sitio si es un volumen, `local_file`; si es remoto, descargándola a `staging/<id propio>` y borrándola después), aplica después la retención de ese destino, borra los ficheros de copias que se borraron mientras estaba desconectado y los restos de entregas interrumpidas (`remove_orphans`).
+- `infrastructure::scheduling::SyncRuntime` la dirige: peticiones por `SyncHandle` ("Entregar ahora", un volumen montado, un destino que vuelve), pasada periódica de 60 s con *backoff* por destino (1 min → 1 h), semáforo de 2 entregas y una por destino, y la *power assertion*.
+- `DestinationMonitor` escucha el `VolumeWatcher`: al montarse un volumen, sus destinos pasan a `Connected` (y se pide entregar) y, tras 10 s, lanza las tareas «Al conectarlo» de ese volumen si pasó su intervalo mínimo; al desmontarse, `Disconnected`. Cada 5 min comprueba los destinos remotos.
+- Tras cada entrega (`Storing` y sincronizador) se mide el espacio del destino (`CheckSpaceNow` con `SpaceSubject::Destination`, §10.9).
+- **Restaurar, verificar y explorar** leen la versión del destino que la tenga (`CatalogReadStore`: primero *Este Mac*, después cada volumen conectado y, para `open`, los remotos). `VerifyVersion` comprueba cada copia de un destino conectado; `DeleteVersion` borra cada copia (la de un destino desconectado se borra cuando vuelve). `RebuildCatalog` escanea todos los destinos conectados.
+
 ---
 
 ### 10.7 Pipeline de restauración
@@ -1348,7 +1395,7 @@ Responde a: *¿se va a quedar sin disco algún servidor?* y *¿cabe la próxima 
 - **Cuándo, de verdad**: *Este Mac* en cada pasada del monitor del repositorio (60 s; sustituye al antiguo aviso de poco espacio del repositorio, que ya no existe aparte); cada servidor que no está `Offline`, cada 30 min (`SpaceMonitor`, la primera pasada 90 s tras arrancar) y tras un `TestAccess` correcto de un acceso de ficheros, siempre con `CheckSpaceNow`: comprueba la vigilancia y la salud, **toma la plaza** del servidor (espera hasta 20 s; si una copia o una restauración la tiene, responde `server_busy` y se reintenta en la siguiente pasada) y nunca conecta con la vigilancia desactivada o el servidor `Offline`. Dos observaciones del mismo sujeto a la vez (el monitor y "Comprobar ahora") se reintentan sobre la versión guardada.
 - **Restaurar**: `PreviewRestore` devuelve, por elemento, `freeBytes`, `spacePath` (la carpeta medida: el destino o su padre existente más cercano; en una BD, su carpeta de datos) e `insufficientSpace`; `Preparing` falla con `InsufficientSpace` ("Se escribirán X y quedan Y en /ruta") si no cabe. Un elemento de ficheros con una selección solo lo comprueba el asistente (su tamaño exacto se conoce al abrir la versión). La medida de una restauración **no** toma la plaza (la restauración ya la tiene) y no cuenta como observación.
 - **Actividad**: los cambios de nivel en la categoría `health` (servidores) o `system` (este Mac y destinos), y `SpaceWatchChanged` en `config`.
-- **Destinos (2B)**: el tipo de sujeto `Destination`, `DestinationId`, el puerto `SpaceProbe` (registro `SpaceProbes` por método) y `ObserveSpace` ya existen; falta que cada familia de destinos registre su sonda (volúmenes, SFTP, FTP, WebDAV, S3, OAuth) y que el sincronizador y `Storing` midan después de cada entrega.
+- **Destinos (2B-dest)**: `CheckSpaceNow` mide `SpaceSubject::Destination` con las sondas de `SpaceProbes`: un volumen con la sonda `Local` (`statvfs`) donde está montado ahora; un destino SFTP con `statvfs@openssh.com` y uno FTP con `AVBL`, en la raíz del repositorio (acceso resuelto con los `SecretRef` del destino). "La próxima copia no cabe" se calcula por destino con las tareas que lo usan. `Storing` y el sincronizador miden después de cada entrega. WebDAV, S3 y OAuth llegan con sus destinos.
 
 **Qué pasa con cada nivel**:
 
@@ -1388,7 +1435,7 @@ Guarda **lo que necesita atención**, a diferencia del registro de actividad (§
 **Detalle de lo implementado (G-alerts)**
 
 - **Dominio** (`domain::ops::alerts`): `Alert` (`raise`, `repeat` —suma una vez, actualiza los valores y la gravedad, y vuelve a no leída—, `resolve(Auto | Manual)` y `mark_read`) y `AlertPolicy`, **pura y con estado** (desde cuándo está caído un servidor, si la ejecución en curso de una tarea superó la cuota, los problemas de cada contenedor por nombre, las copias pendientes por destino), que traduce cada evento en señales `Open`, `Resolve` o `ResolveServer`. **Sujeto** (`AlertSubject`): servidor, tarea (`Plan`), restauración, versión, contenedor (servidor + nombre), ruta medida (`Space`: sujeto + ruta) o destino; la agrupación es por tipo y sujeto (un índice único sobre las abiertas en `alerts`). Los parámetros guardan los nombres tal como eran (`planName`, `serverName`, `message`, `path`, `free`, `total`, `needed`, `shortfallPlan`…) y los ids de sus acciones (`runId`, `restoreId`, `versionId`, `serverId`, `planId`); el título es la clave i18n `alerts.kind.<tipo>`.
-- **Reglas que la tabla no dice**: una copia fallida y la cuota son de la **tarea** (se resuelven con la siguiente `RunSucceeded`; la cuota, solo si en esa ejecución no volvió a superarse); la huella cambiada se resuelve con `ServerUpdated` (`TrustHostKey` lo emite) o con una copia correcta de ese servidor; borrar una tarea resuelve sus alertas y quitar un servidor, todas las suyas; una versión dañada se resuelve con `VersionVerified` o `VersionDeleted`; el disco, cuando su ruta vuelve a `Ok` o deja de vigilarse; los contenedores solo con `Always` (pasar a otro modo resuelve los de ese servidor), con una alerta por contenedor que se actualiza cuando cambia el problema (detenido con error, OOM, `dead`, *unhealthy* o bucle de reinicios, que deja de contar 10 min después de detectarse) y una por servidor para "Docker no responde". Al arrancar, los servidores `Offline` cuentan desde ese momento (sin repetir la alerta si ya estaba abierta). Los tipos de destino (`destinationDisconnected`, `destinationError`, `copyFailed`) y `missedSchedule` existen pero aún no hay eventos que los abran; `copiesPending` tiene su regla de 3 días lista (`AlertPolicy::copy_pending` / `copy_settled`) a la espera de 2B.
+- **Reglas que la tabla no dice**: una copia fallida y la cuota son de la **tarea** (se resuelven con la siguiente `RunSucceeded`; la cuota, solo si en esa ejecución no volvió a superarse); la huella cambiada se resuelve con `ServerUpdated` (`TrustHostKey` lo emite) o con una copia correcta de ese servidor; borrar una tarea resuelve sus alertas y quitar un servidor, todas las suyas; una versión dañada se resuelve con `VersionVerified` o `VersionDeleted`; el disco, cuando su ruta vuelve a `Ok` o deja de vigilarse; los contenedores solo con `Always` (pasar a otro modo resuelve los de ese servidor), con una alerta por contenedor que se actualiza cuando cambia el problema (detenido con error, OOM, `dead`, *unhealthy* o bucle de reinicios, que deja de contar 10 min después de detectarse) y una por servidor para "Docker no responde". Al arrancar, los servidores `Offline` cuentan desde ese momento (sin repetir la alerta si ya estaba abierta). Desde 2B-dest: `DestinationDisconnected` abre `destinationDisconnected` a los 5 min si el destino es remoto o el principal de alguna tarea (un pendrive, solo si tiene copias pendientes de más de 3 días) y `DestinationConnected` la resuelve; `DestinationError` abre `destinationError` (se resuelve al conectar o con la siguiente entrega correcta); `VersionCopyFailed` abre `copyFailed` (se resuelve con la siguiente entrega a ese destino); `VersionCopyPending`/`Stored`/`Failed`/`Deleted` alimentan `copiesPending`; quitar un destino resuelve sus alertas. Al arrancar, los destinos desconectados y las copias pendientes se vuelven a sembrar. Los parámetros llevan `destinationName`. `missedSchedule` sigue sin eventos.
 - **Aplicación**: `AlertEngine` (escucha el `EventBus` después de la proyección y el paso del tiempo cada 10 s; despacha `ApplyAlertSignals`, que repite o abre y resuelve en una transacción) y el `NotificationCenter`, que ya no clasifica los hechos: notifica `AlertRaised` / `AlertRepeated` (con el *throttling* de §10.8 y la notificación apuntando a la alerta, `target = alert`) y, aparte, las copias correctas si el usuario las quiere. Los tipos sin preferencia propia (servidor caído, contenedores, cuota, destinos) solo van al centro.
 - **Lectura**: `ListAlerts(filter, page)` (abiertas o todas, no leídas, tipos, gravedades, servidor, grupo, tarea, destino y búsqueda en nombres y motivo; resueltas de los últimos 90 días; más recientes primero) y `GetAlertSummary` (no leídas, no leídas críticas, abiertas y abiertas por gravedad), sobre `rm_alerts`, que se proyecta **solo** de los eventos de alerta y se reconstruye desde el outbox.
 
@@ -1520,6 +1567,7 @@ pub trait VolumeWatcher: Send + Sync {
 }
 ```
 
+- **Implementado (2B-dest)**: `DestinationStore` mantiene la forma `store(fichero, destino, sha256, entrega)` (la escritura atómica `.partial` → *rename*, o temporal → `rename`/`RNFR`, va dentro de cada implementación) y añade `open`, `local_file`, `browse`, `scan` y `file_system`. Puertos nuevos del contexto *Storage* (`application::storage::ports`): `DestinationRepository`, `DestinationStores` (registro de *stores* por destino, con `wait_idle` para expulsar), `VolumeWatcher` (`mounted`, `subscribe`, `locate`, `eject`, `refresh`), `DestinationReader`, `CopyEncryptor` (gancho de 2B-crypt), `SyncTrigger` y `DeliveryObserver`. Un *store* que no puede escribir un fichero de ese tamaño responde `StoreError::TooLarge` (FAT32) y uno que rechaza las credenciales, `StoreError::Denied`; ambos son permanentes.
 - **ISP**: SFTP implementa `FileSource` + `HealthProbe`; MySQL implementa `DatabaseDumper` + `HealthProbe`; Docker implementa `ContainerProbe` y el probador de accesos (`AccessTester`), pero **no** `HealthProbe`: la salud periódica no debe abrir conexiones a Docker con la monitorización en `Off`. Cada familia de destinos (volumen, SFTP, FTP, WebDAV, S3 y OAuth) implementa `DestinationStore`; el cifrado es un `Encryptor` aparte que envuelve el *stream*, no una variante de cada destino.
 - **DIP**: los handlers reciben `Arc<dyn Puerto>` y el *wiring* se hace en `app/src/wiring.rs`.
 - **OCP**: un `ConnectorRegistry` resuelve la implementación por `AccessKind`, y un `DestinationRegistry` por `DestinationKind`.
@@ -1863,9 +1911,10 @@ versions(id PK, plan_id, server_id, run_id, kind, created_at, file, original_siz
          sha256, contents_json, pinned, status, deleted_reason, deleted_at, last_verified_at)
 destinations(id PK, name UNIQUE, kind, location_json, encryption_json, status_json, enabled,
              created_at, updated_at, version)               -- sin secretos: solo SecretRef y claves públicas
-plan_targets(plan_id, destination_id, role, retention_json NULL, PRIMARY KEY(plan_id, destination_id))
-version_copies(version_id, destination_id, state, key_id, stored_size, sha256, stored_at,
-               deleted_reason, deleted_at, last_verified_at, PRIMARY KEY(version_id, destination_id))
+-- plans.targets_json: los destinos de la tarea (el principal primero); '[]' = solo Este Mac (migración 0010)
+version_copies(version_id, destination_id, role, state, key_id, stored_size, sha256, stored_at,
+               pending_since, last_verified_at, deleted_reason, deleted_at, error_code, error_message,
+               PRIMARY KEY(version_id, destination_id))
 activity(id PK AUTOINCREMENT, ts, category, level, server_id, plan_id, run_id, version_id,
          message_key, params_json)                    -- registro de actividad (append-only)
 container_inventories(server_id PK, reachability_json, containers_json, observed_at, version)   -- migración 0007
@@ -1888,7 +1937,9 @@ rm_servers(…, color, icon, group_color)     -- apariencia propia y color del g
 rm_server_groups(id PK, name, color, icon, position, updated_at)
 rm_schematic_nodes(id PK, kind, parent_id, data_json, state, updated_at)
 rm_schematic_edges(id PK, from_id, to_id, plan_id, state, data_json, updated_at)
-rm_local_node(...), rm_plan_detail(...), rm_versions(...), rm_activity(...), rm_plan_stats(...), rm_destinations(...)
+rm_local_node(...), rm_plan_detail(...), rm_versions(..., copies_json), rm_activity(...), rm_plan_stats(...)
+rm_destinations(id PK, position, versions, used_bytes, pending, failed, last_delivery_at, plans, primary_of, updated_at)
+-- (los datos del agregado se leen de `destinations`; rm_destinations solo guarda los recuentos)
 -- rm_resources.damaged_versions: versiones corruptas o desaparecidas de la tarea (migración 0006, §10.8)
 rm_container_servers(server_id PK, monitoring, via, reachability_json, observed_at, updated_at)
 rm_container_map(server_id, container_id, name, project, image, state, health, data_json, last_changed_at,
@@ -1968,7 +2019,14 @@ projection_offsets(projector PK, last_event_id)
 - El nodo **Este Mac** es el **hub**, grande y centrado verticalmente: anclado a la derecha o, si hay destinos además de *Este Mac*, en la tercera columna, con los destinos a su derecha. Muestra la silueta del modelo detectado (Mac mini, MacBook o iMac) y el **nombre real del equipo**.
 - En el modo **Convergente** (por defecto), los servidores van en la columna izquierda, sus recursos en la columna central y todas las líneas convergen hacia el Mac con curvas Bézier suaves, como un embudo. Se calcula con ELK (`layered`, de izquierda a derecha).
 - En el modo **Radial** (conmutador en la esquina), el Mac queda en el centro con los servidores en círculo y los recursos como satélites de su servidor. Es ideal para pocos servidores y para modo presentación.
-- Hay zoom, *pan* y minimapa. Las posiciones arrastradas por el usuario se guardan. Botón "Reorganizar" con transición animada a la posición calculada.
+- Hay zoom, *pan* y minimapa.
+- **Disposición personal** (RF-62): el esquema se queda **como lo deja el usuario**.
+  - **Qué se guarda**: la posición de cada nodo que se arrastra (servidores, recursos, *Este Mac* y destinos), también **dentro de los grupos** (posición relativa a su contenedor, que crece para abarcarlos), la posición de cada **grupo** (arrastrándolo por una zona vacía del contenedor; reordenar sigue siendo arrastrar la cabecera por su asa), los grupos y servidores plegados, los grupos ocultos por los *chips* y el **encuadre** (zoom y desplazamiento).
+  - **Dónde**: en la base de datos de la app (preferencias de interfaz `ui_prefs`, consulta `GetUiPreferences` y comando `SetUiPreferences`, con escritura agrupada cada 500 ms), no en el almacenamiento del navegador: sobrevive a reinicios y a limpiezas de la caché de la vista web. Va en el modo **Convergente** y en el **Radial** por separado.
+  - **Lo nuevo no desordena lo tuyo**: un servidor, recurso o destino nuevo se coloca donde diga el *layout* automático, empujando solo lo imprescindible para no solaparse; uno borrado libera su sitio. Si una posición guardada deja de ser válida (por ejemplo, el nodo cambió de grupo), se usa la calculada.
+  - **Botón "Restablecer"**: aparece en la barra de controles **solo cuando la disposición se ha tocado** (entra con `quick`), con un punto que indica "personalizado". Al pulsarlo, todos los nodos vuelven a la disposición calculada con la transición animada (`spring.soft`, escalonada) y el encuadre se ajusta a la vista; un aviso "Disposición restablecida · **Deshacer**" permite volver a la tuya durante 10 s. Su menú ofrece también "Restablecer solo el encuadre" y "Restablecer solo este grupo".
+  - Con movimiento reducido, los nodos cambian de sitio con un *fade* de 120 ms.
+  - **Pruebas**: guardar y recuperar la disposición (también dentro de grupos y en los dos modos), un nodo nuevo que no mueve los guardados, el botón que solo aparece con cambios, restablecer y deshacer.
 
 **Expansión servidor → recursos**
 

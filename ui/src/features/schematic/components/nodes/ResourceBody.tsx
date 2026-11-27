@@ -3,7 +3,7 @@
  * version, size and tables/files, last and next copy, versions bar and space on
  * the Mac. While copying, a progress ring surrounds the icon with the phase.
  */
-import { Check, Database, Folder, TriangleAlert, X } from 'lucide-react';
+import { Check, Database, Folder, PlugZap, TriangleAlert, Usb, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -79,7 +79,8 @@ function ResourceGlyph({
   const { reduced } = useMotionPreference();
   const { t } = useTranslation();
   const locale = useLocale();
-  const Icon = r.kind === 'database' ? Database : Folder;
+  // A source on a removable volume (SDD §6.3.1) shows the drive.
+  const Icon = r.kind === 'database' ? Database : r.sourceVolume ? Usb : Folder;
   const mode = progress ? 'copying' : celebrating ? 'done' : 'idle';
   const value = progress ? progressFraction(progress) : celebrating ? 1 : 0;
   // The identity colour of the server (the `--id-*` of the card); grey only when disabled.
@@ -172,6 +173,8 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
     );
   }
 
+  if (r.sourceVolume && !r.sourceVolume.mounted && r.enabled) return <AbsentSource resource={r} volume={r.sourceVolume} />;
+
   const last = r.lastRun;
   const lastText = last
     ? t(
@@ -220,6 +223,35 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
         <span className="truncate">{lastText}</span>
       </span>
       <span className="shrink-0">{right}</span>
+    </div>
+  );
+}
+
+/** The removable volume of the source is not plugged in (SDD §6.3.1): not a failure. */
+function AbsentSource({ resource: r, volume }: { resource: ResourceNodeDto; volume: NonNullable<ResourceNodeDto['sourceVolume']> }) {
+  const { t } = useTranslation('destinations');
+  const locale = useLocale();
+  const now = useNow();
+  const text = r.lastRun
+    ? t('schematic.sourceAbsentSince', { label: volume.label, when: formatRelative(r.lastRun.at, now, locale) })
+    : t('schematic.sourceAbsent', { label: volume.label });
+  return (
+    <div className="flex h-5 items-center justify-between gap-2 text-xs" data-testid="source-absent">
+      <span className="flex min-w-0 items-center gap-1.5 text-fg-2" title={text}>
+        <PlugZap size={12} aria-hidden className="shrink-0 text-fg-3" />
+        <span className="truncate">{text}</span>
+      </span>
+      {volume.whenConnected && (
+        <span
+          className="flex shrink-0 items-center gap-1 rounded-full bg-bg-1 px-1.5 py-px text-[11px] text-fg-1 ring-1 ring-border-1"
+          title={t('schematic.whenConnected')}
+          aria-label={t('schematic.whenConnected')}
+          data-testid="when-connected-badge"
+        >
+          <Usb size={11} aria-hidden />
+          {t('schematic.whenConnectedShort')}
+        </span>
+      )}
     </div>
   );
 }

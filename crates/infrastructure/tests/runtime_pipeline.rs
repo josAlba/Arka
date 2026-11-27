@@ -879,6 +879,7 @@ async fn local_files_plan(h: &Harness, root: &Path) -> BackupPlan {
                 exclude: vec![],
                 follow_symlinks: false,
                 preserve_metadata: true,
+                volume: None,
             },
             schedule: Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
             misfire: MisfirePolicy::RunOnce,

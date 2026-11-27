@@ -10,10 +10,13 @@ import {
   retentionFromBackend,
   retentionToBackend,
   sameRetention,
+  sameTargets,
   scheduleFromBackend,
   scheduleToBackend,
   sourceFromBackend,
   sourceToBackend,
+  targetsFromBackend,
+  targetsToBackend,
 } from './plans';
 
 describe('schedule', () => {
@@ -108,6 +111,7 @@ const definition: PlanDefinitionDto = {
   serverId: 's1',
   source: { kind: 'database', access: 'mysql', database: 'shop', tables: null, excludeData: [] },
   schedule: { type: 'cron', expr: '15 3 * * *' },
+  targets: [],
   misfire: 'runOnce',
   retention: { keepLast: 7, keepWithinDays: null, gfs: null, maxTotalBytes: null, minKeep: 1 },
   options: { compression: 'deflate', level: 6, connectTimeoutSecs: 10, runTimeoutSecs: 3_600, maxRetries: 2 },
@@ -212,5 +216,23 @@ describe('plans', () => {
       expect(edit.retention).toEqual({ keepLast: null, keepWithinDays: 30, gfs: null, maxTotalBytes: null, minKeep: 2 });
       expect(edit.enabled).toBe(false);
     });
+  });
+});
+
+describe('destinations of a task (2B-dest)', () => {
+  it('round-trips targets and compares them', () => {
+    const targets = [
+      { destinationId: 'mac', role: 'primary' as const },
+      { destinationId: 'usb', role: 'copy' as const, retention: { keepLast: 4, minKeep: 1 } },
+    ];
+    const back = targetsFromBackend(targetsToBackend(targets));
+    expect(sameTargets(back, targets)).toBe(true);
+    expect(sameTargets(back, targets.slice(0, 1))).toBe(false);
+    expect(targetsFromBackend(null)).toEqual([]);
+  });
+
+  it('«Al conectarlo» keeps its minimum interval in hours', () => {
+    const s = { kind: 'whenConnected' as const, minIntervalHours: 12 };
+    expect(scheduleFromBackend(scheduleToBackend(s))).toEqual(s);
   });
 });

@@ -13,6 +13,8 @@ import ServersScreen from '@/features/servers';
 import SettingsScreen from '@/features/settings';
 import TasksScreen from '@/features/tasks';
 import AlertsScreen from '@/features/alerts';
+import DestinationsScreen from '@/features/destinations';
+import { DestinationsHost } from '@/features/destinations/DestinationsHost';
 import { RunDetailHost } from '@/features/catalog/RunDetailHost';
 import { RestoreDetailHost } from '@/features/restore/RestoreDetailHost';
 import { DataExplorerHost } from '@/features/data-explorer/DataExplorerHost';
@@ -22,6 +24,7 @@ import { ServerEditorHost } from '@/features/servers/ServerEditorHost';
 import { GroupDialogsHost } from '@/features/servers/components/groups/GroupDialogsHost';
 import { TaskWizardHost } from '@/features/tasks/TaskWizardHost';
 import { getBackend, useBackendEvents } from '@/lib/ipc';
+import { useDestinationEvents } from '@/lib/ipc-destinations';
 import { OpsDialogsHost } from '@/features/settings/components/OpsDialogsHost';
 import { useAppNotifications } from '@/shell/useAppNotifications';
 import { CommandPalette } from '@/shell/CommandPalette';
@@ -38,6 +41,7 @@ const SCREENS: Record<Route, ComponentType> = {
   tasks: TasksScreen,
   catalog: CatalogScreen,
   servers: ServersScreen,
+  destinations: DestinationsScreen,
   restore: RestoreScreen,
   settings: SettingsScreen,
   notifications: AlertsScreen,
@@ -45,6 +49,7 @@ const SCREENS: Record<Route, ComponentType> = {
 
 function Root() {
   useBackendEvents();
+  useDestinationEvents();
   useAppNotifications();
   const { theme } = useTheme();
   const { reduced } = useMotionPreference();
@@ -107,6 +112,7 @@ function Root() {
         <FilesHost />
         <GitHost />
         <OpsDialogsHost />
+        <DestinationsHost />
         <Toaster />
       </div>
     </MotionConfig>

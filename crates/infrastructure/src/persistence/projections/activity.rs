@@ -291,6 +291,53 @@ async fn group_name(c: &mut SqliteConnection, id: ServerGroupId) -> Result<Strin
     )
 }
 
+/// Whether a version still has a copy that is not deleted.
+async fn has_live_copies(c: &mut SqliteConnection, version: VersionId) -> Result<bool, RepoError> {
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM version_copies WHERE version_id = ? AND state <> 'deleted'",
+    )
+    .bind(version.to_string())
+    .fetch_one(&mut *c)
+    .await
+    .map_err(db_err)?;
+    Ok(live > 0)
+}
+
+/// The name of a destination (`destinations` keeps removed ones).
+async fn destination_name(
+    c: &mut SqliteConnection,
+    id: arka_domain::shared::DestinationId,
+) -> Result<String, RepoError> {
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM destinations WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_optional(&mut *c)
+        .await
+        .map_err(db_err)?;
+    Ok(name.unwrap_or_else(|| "un destino".to_owned()))
+}
+
+const fn storage_plan(event: &arka_domain::storage::StorageEvent) -> Option<PlanId> {
+    use arka_domain::storage::StorageEvent as S;
+    match event {
+        S::VersionCopyStored { plan_id, .. }
+        | S::VersionCopyPending { plan_id, .. }
+        | S::VersionCopyFailed { plan_id, .. }
+        | S::VersionCopyDeleted { plan_id, .. } => Some(*plan_id),
+        _ => None,
+    }
+}
+
+const fn storage_version(event: &arka_domain::storage::StorageEvent) -> Option<VersionId> {
+    use arka_domain::storage::StorageEvent as S;
+    match event {
+        S::VersionCopyStored { version_id, .. }
+        | S::VersionCopyPending { version_id, .. }
+        | S::VersionCopyFailed { version_id, .. }
+        | S::VersionCopyDeleted { version_id, .. } => Some(*version_id),
+        _ => None,
+    }
+}
+
 async fn plan_name(c: &mut SqliteConnection, id: PlanId) -> Result<String, RepoError> {
     let id = id.to_string();
     if let Some((name, _)) = names::recall(c, NAME, PLAN, &id).await? {
@@ -467,6 +514,47 @@ async fn describe(
             return Ok(Some(
                 Entry::new(at, e.category, e.level, e.key, e.params, e.message).server(e.server_id),
             ));
+        }
+        E::Storage(event) => {
+            // The deletion of the last copy is the deletion of the version: its own entry
+            // (`VersionDeleted`) says it once.
+            if let arka_domain::storage::StorageEvent::VersionCopyDeleted { version_id, .. } = event
+                && !has_live_copies(c, *version_id).await?
+            {
+                return Ok(None);
+            }
+            let destination = destination_name(c, event.destination_id()).await?;
+            let plan = match storage_plan(event) {
+                Some(id) => Some(plan_name(c, id).await?),
+                None => None,
+            };
+            return Ok(
+                crate::storage::activity::describe(event, &destination, plan.as_deref()).map(|e| {
+                    let entry = Entry::new(at, e.category, e.level, e.key, e.params, e.message);
+                    match (storage_plan(event), storage_version(event)) {
+                        (Some(p), Some(v)) => entry.plan(p).version(v),
+                        _ => entry,
+                    }
+                }),
+            );
+        }
+        E::TargetsChanged {
+            plan_id,
+            server_id,
+            copies,
+            ..
+        } => {
+            let plan = plan_name(c, *plan_id).await?;
+            Entry::new(
+                at,
+                Cat::Config,
+                Lvl::Info,
+                "activity.plan.targetsChanged",
+                json!({ "plan": plan, "copies": copies.len() }),
+                format!("Destinos de {plan} cambiados ({} copias)", copies.len()),
+            )
+            .server(*server_id)
+            .plan(*plan_id)
         }
         // --- Inventory ---------------------------------------------------------------------
         E::ServerRegistered {

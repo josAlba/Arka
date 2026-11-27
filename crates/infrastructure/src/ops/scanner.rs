@@ -157,6 +157,7 @@ async fn from_index(found: &Found, sidecar: &Path, sha256: Sha256) -> Option<Sca
         contents,
         warnings: b.warnings,
         origin: ScanOrigin::Index,
+        destination: None,
     })
 }
 
@@ -196,6 +197,7 @@ fn from_manifest(found: &Found, sha256: Sha256) -> Result<ScannedVersion, String
         contents,
         warnings,
         origin: ScanOrigin::Manifest,
+        destination: None,
     })
 }
 
@@ -215,7 +217,14 @@ impl VolumeScanner {
 #[async_trait]
 impl RepositoryScanner for VolumeScanner {
     async fn scan(&self) -> Result<RepositoryScan, StoreError> {
-        let root = self.store.config().root.clone();
+        scan_root(self.store.config().root.clone()).await
+    }
+}
+
+/// Scans the repository at `root` (a folder of any volume of this computer): what
+/// [`VolumeScanner`] does for *Este Mac*, reused by the other volume destinations.
+pub async fn scan_root(root: PathBuf) -> Result<RepositoryScan, StoreError> {
+    {
         if !root.is_dir() {
             return Err(StoreError::Unavailable(format!(
                 "{} is not connected",

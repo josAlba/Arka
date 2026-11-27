@@ -110,6 +110,7 @@ mod tests {
             exclude: vec![],
             follow_symlinks: false,
             preserve_metadata: false,
+            volume: None,
         }
     }
 

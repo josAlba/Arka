@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::enums;
 use super::inventory::AccessJson;
-use super::tasks::{OptionsJson, RetentionJson, SourceJson};
+use super::tasks::{OptionsJson, RetentionJson, SourceJson, TargetJson, targets_json, targets_of};
 use crate::persistence::codec::{parse, parse_ts, ts, valid};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +26,9 @@ pub(crate) struct SnapshotJson {
     options: OptionsJson,
     retention: RetentionJson,
     repo_subdir: String,
+    /// Absent in runs queued before 2B: *Este Mac* only.
+    #[serde(default)]
+    targets: Vec<TargetJson>,
 }
 
 impl From<&PlanSnapshot> for SnapshotJson {
@@ -41,6 +44,7 @@ impl From<&PlanSnapshot> for SnapshotJson {
             options: s.options().into(),
             retention: s.retention().into(),
             repo_subdir: s.repo_subdir().as_str().to_owned(),
+            targets: targets_json(s.targets()),
         }
     }
 }
@@ -58,6 +62,7 @@ impl SnapshotJson {
             options: self.options.into_domain()?,
             retention: self.retention.into_domain()?,
             repo_subdir: valid(RepoSubdir::parse(&self.repo_subdir))?,
+            targets: targets_of(self.targets)?,
         }))
     }
 }

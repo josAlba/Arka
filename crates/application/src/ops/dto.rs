@@ -498,6 +498,10 @@ pub enum NotificationTargetDto {
     Settings,
     /// The notification centre ("Ver todas" in the quick panel of the menu bar).
     Alerts,
+    /// «Ya puedes expulsarlo»: the plan whose source volume can be ejected.
+    EjectSource {
+        plan_id: String,
+    },
 }
 
 impl From<NotificationTarget> for NotificationTargetDto {
@@ -519,6 +523,9 @@ impl From<NotificationTarget> for NotificationTargetDto {
                 server_id: id.to_string(),
             },
             NotificationTarget::Settings => Self::Settings,
+            NotificationTarget::EjectSource(id) => Self::EjectSource {
+                plan_id: id.to_string(),
+            },
         }
     }
 }

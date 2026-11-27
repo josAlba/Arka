@@ -166,7 +166,7 @@ export function nextCronFire(spec: CronSpec, after: number): number | null {
 /** Next `count` fires of a schedule after `now`. Interval schedules are anchored at `anchor`. */
 export function nextFires(schedule: ScheduleDto, now: number, count: number, anchor = now): number[] {
   const out: number[] = [];
-  if (schedule.kind === 'manual') return out;
+  if (schedule.kind === 'manual' || schedule.kind === 'whenConnected') return out;
   if (schedule.kind === 'interval') {
     const step = Math.max(1, schedule.everyMinutes) * MINUTE_MS;
     let t = anchor;
@@ -189,7 +189,7 @@ export function nextFires(schedule: ScheduleDto, now: number, count: number, anc
 /** Every fire in [from, to). Bounded by `max` (simulations). */
 export function firesBetween(schedule: ScheduleDto, from: number, to: number, max = 20_000, anchor = from): number[] {
   const out: number[] = [];
-  if (schedule.kind === 'manual') return out;
+  if (schedule.kind === 'manual' || schedule.kind === 'whenConnected') return out;
   if (schedule.kind === 'interval') {
     const step = Math.max(1, schedule.everyMinutes) * MINUTE_MS;
     let t = anchor;
@@ -228,6 +228,7 @@ function minGapMinutes(schedule: ScheduleDto, now: number): number {
 
 export function validateSchedule(schedule: ScheduleDto, now: number): ScheduleIssue | null {
   if (schedule.kind === 'manual') return null;
+  if (schedule.kind === 'whenConnected') return schedule.minIntervalHours < 1 ? 'tooFrequent' : null;
   if (schedule.kind === 'interval') {
     return schedule.everyMinutes < MIN_SEPARATION_MIN ? 'tooFrequent' : null;
   }
@@ -249,7 +250,9 @@ export type ScheduleDraft =
   | { mode: 'weekly'; days: IsoDay[]; hour: number; minute: number }
   | { mode: 'interval'; hours: number }
   | { mode: 'cron'; expression: string }
-  | { mode: 'manual' };
+  | { mode: 'manual' }
+  /** «Al conectarlo» (SDD §6.3.1): only for a source on a removable volume. */
+  | { mode: 'whenConnected'; minIntervalHours: number };
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -257,6 +260,8 @@ export function draftToSchedule(draft: ScheduleDraft): ScheduleDto {
   switch (draft.mode) {
     case 'manual':
       return { kind: 'manual' };
+    case 'whenConnected':
+      return { kind: 'whenConnected', minIntervalHours: Math.max(1, Math.round(draft.minIntervalHours)) };
     case 'interval':
       return { kind: 'interval', everyMinutes: Math.round(draft.hours * 60) };
     case 'cron':
@@ -272,6 +277,7 @@ export function draftToSchedule(draft: ScheduleDraft): ScheduleDto {
 /** Reads a stored schedule back into the picker (simple crons become "weekly"). */
 export function scheduleToDraft(schedule: ScheduleDto): ScheduleDraft {
   if (schedule.kind === 'manual') return { mode: 'manual' };
+  if (schedule.kind === 'whenConnected') return { mode: 'whenConnected', minIntervalHours: schedule.minIntervalHours };
   if (schedule.kind === 'interval') return { mode: 'interval', hours: schedule.everyMinutes / 60 };
   const m = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-7](?:,[0-7])*)$/.exec(schedule.expression.trim());
   if (m) {
@@ -290,7 +296,7 @@ export function scheduleToDraft(schedule: ScheduleDto): ScheduleDraft {
 
 /** Typical period between fires, for "stale" checks and size estimates. */
 export function typicalIntervalMs(schedule: ScheduleDto, now: number): number | null {
-  if (schedule.kind === 'manual') return null;
+  if (schedule.kind === 'manual' || schedule.kind === 'whenConnected') return null;
   if (schedule.kind === 'interval') return schedule.everyMinutes * MINUTE_MS;
   const fires = nextFires(schedule, now, 15);
   if (fires.length < 2) return null;
@@ -307,6 +313,8 @@ export function describeSchedule(schedule: ScheduleDto, t: TFunction, locale: st
   switch (draft.mode) {
     case 'manual':
       return t('schedule.summary.manual');
+    case 'whenConnected':
+      return t('schedule.summary.whenConnected', { count: draft.minIntervalHours });
     case 'interval': {
       const minutes = Math.round(draft.hours * 60);
       if (minutes % 60 !== 0) return t('schedule.summary.everyMinutes', { count: minutes });

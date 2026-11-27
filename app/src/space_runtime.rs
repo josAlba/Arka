@@ -47,6 +47,7 @@ pub fn prepare(
         slots,
         sleeper: Arc::new(TokioSleeper),
         clock,
+        storage: None,
     };
     SpaceParts {
         measurer: Arc::new(SpaceMeasurer::new(ctx.clone())),

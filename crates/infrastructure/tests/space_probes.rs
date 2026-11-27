@@ -146,6 +146,7 @@ async fn lab() -> Lab {
         slots: Arc::new(FakeServerSlots::default()),
         sleeper: Arc::new(InstantSleeper::default()),
         clock,
+        storage: None,
     };
     Lab {
         commands: register_commands(CommandBus::builder(p.scope.clone()), &space).build(),

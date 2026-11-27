@@ -87,9 +87,17 @@ enum Work {
 fn work(event: &DomainEvent) -> Work {
     use DomainEvent as E;
     match event {
-        E::Restore(_) | E::Containers(_) | E::SourceControl(_) | E::Space(_) | E::Alert(_) => {
-            Work::Nothing
+        E::Restore(_)
+        | E::Containers(_)
+        | E::SourceControl(_)
+        | E::Space(_)
+        | E::Alert(_)
+        | E::TargetsChanged { .. } => Work::Nothing,
+        // A copy deleted by the retention of a destination changes what the plan keeps.
+        E::Storage(arka_domain::storage::StorageEvent::VersionCopyDeleted { plan_id, .. }) => {
+            Work::Resource(plan_id.to_string())
         }
+        E::Storage(_) => Work::Nothing,
         E::ServerRegistered { server_id, .. }
         | E::ServerUpdated { server_id, .. }
         | E::AccessAdded { server_id, .. }

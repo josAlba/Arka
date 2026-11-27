@@ -3,7 +3,8 @@
 use chrono::{DateTime, Utc};
 
 use super::{
-    Appearance, ByteSize, IdentityColor, PlanId, RunId, ServerGroupId, ServerId, VersionId,
+    Appearance, ByteSize, DestinationId, IdentityColor, PlanId, RunId, ServerGroupId, ServerId,
+    VersionId,
 };
 use crate::catalog::{DeletionReason, RepositoryPath};
 use crate::containers::ContainerEvent;
@@ -12,6 +13,7 @@ use crate::inventory::{AccessKind, Host, ServerGroupName, ServerHealth, ServerNa
 use crate::ops::{AlertEvent, SpaceEvent};
 use crate::restore::RestoreEvent;
 use crate::source_control::SourceControlEvent;
+use crate::storage::StorageEvent;
 use crate::tasks::{PlanName, RetentionPolicy, SourceKind};
 
 /// Something that happened in the domain. Every variant carries `occurred_at`.
@@ -141,6 +143,15 @@ pub enum DomainEvent {
         server_id: ServerId,
         kept_size: ByteSize,
         limit: ByteSize,
+        occurred_at: DateTime<Utc>,
+    },
+
+    /// The destinations of the plan changed (SDD §6.3): its primary and its copies.
+    TargetsChanged {
+        plan_id: PlanId,
+        server_id: ServerId,
+        primary: DestinationId,
+        copies: Vec<DestinationId>,
         occurred_at: DateTime<Utc>,
     },
 
@@ -275,6 +286,10 @@ pub enum DomainEvent {
     /// Every event of the Git repositories of the servers (SDD §6.14).
     SourceControl(SourceControlEvent),
 
+    // --- Storage ---------------------------------------------------------------------------
+    /// The destinations and the copies of the versions in them (SDD §6.5, §6.11).
+    Storage(StorageEvent),
+
     // --- Ops -------------------------------------------------------------------------------
     /// The free space of a server, of this computer or of a destination (SDD §10.9).
     Space(SpaceEvent),
@@ -307,6 +322,7 @@ impl DomainEvent {
             | Self::PlanDeleted { occurred_at, .. }
             | Self::RetentionChanged { occurred_at, .. }
             | Self::RetentionQuotaExceeded { occurred_at, .. }
+            | Self::TargetsChanged { occurred_at, .. }
             | Self::RunQueued { occurred_at, .. }
             | Self::RunStarted { occurred_at, .. }
             | Self::RunPhaseStarted { occurred_at, .. }
@@ -327,6 +343,7 @@ impl DomainEvent {
             Self::Restore(event) => event.occurred_at(),
             Self::Containers(event) => event.occurred_at(),
             Self::SourceControl(event) => event.occurred_at(),
+            Self::Storage(event) => event.occurred_at(),
             Self::Space(event) => event.occurred_at(),
             Self::Alert(event) => event.occurred_at(),
         }
@@ -356,6 +373,7 @@ impl DomainEvent {
             Self::PlanDeleted { .. } => "PlanDeleted",
             Self::RetentionChanged { .. } => "RetentionChanged",
             Self::RetentionQuotaExceeded { .. } => "RetentionQuotaExceeded",
+            Self::TargetsChanged { .. } => "TargetsChanged",
             Self::RunQueued { .. } => "RunQueued",
             Self::RunStarted { .. } => "RunStarted",
             Self::RunPhaseStarted { .. } => "RunPhaseStarted",
@@ -376,6 +394,7 @@ impl DomainEvent {
             Self::Restore(event) => event.name(),
             Self::Containers(event) => event.name(),
             Self::SourceControl(event) => event.name(),
+            Self::Storage(event) => event.name(),
             Self::Space(event) => event.name(),
             Self::Alert(event) => event.name(),
         }

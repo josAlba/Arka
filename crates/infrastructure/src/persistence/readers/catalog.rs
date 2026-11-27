@@ -8,6 +8,7 @@ use arka_application::dto::{
 use arka_application::ports::{
     CatalogReader, FinishedRunFilter, PageRequest, RepoError, VersionFilter,
 };
+use arka_application::storage::dto::{DestinationKindDto, VersionCopyDto};
 use async_trait::async_trait;
 use sqlx::{QueryBuilder, Sqlite};
 
@@ -37,6 +38,58 @@ struct VersionRmRow {
     deleted_reason: Option<String>,
     trigger: String,
     warnings: i64,
+    copies_json: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyJson {
+    destination: String,
+    role: String,
+    state: String,
+    stored_size: Option<i64>,
+    stored_at: Option<String>,
+    pending_since: Option<String>,
+    message: Option<String>,
+}
+
+/// `id → (name, kind)` of every destination (removed ones included: history).
+type DestinationNames = std::collections::HashMap<String, (String, String)>;
+
+fn copies(raw: &str, names: &DestinationNames) -> Result<Vec<VersionCopyDto>, RepoError> {
+    let list: Vec<CopyJson> = crate::persistence::codec::from_json(raw)?;
+    list.into_iter()
+        .map(|c| {
+            let (name, kind) = names
+                .get(&c.destination)
+                .cloned()
+                .unwrap_or_else(|| ("—".to_owned(), "thisMac".to_owned()));
+            Ok(VersionCopyDto {
+                destination_id: c.destination,
+                destination_name: name,
+                kind: arka_domain::storage::DestinationKind::parse(&kind)
+                    .map_or(DestinationKindDto::ThisMac, Into::into),
+                role: c.role,
+                state: c.state,
+                stored_bytes: c.stored_size.map(uint).transpose()?,
+                stored_at: c
+                    .stored_at
+                    .as_deref()
+                    .map(parse_ts)
+                    .transpose()?
+                    .map(timestamp),
+                pending_since: c
+                    .pending_since
+                    .as_deref()
+                    .map(parse_ts)
+                    .transpose()?
+                    .map(timestamp),
+                message: c.message,
+                encrypted: false,
+                local_path: None,
+            })
+        })
+        .collect()
 }
 
 const fn status_str(s: VersionStatusDto) -> &'static str {
@@ -56,8 +109,9 @@ const fn kind_str(k: SourceKindDto) -> &'static str {
 }
 
 impl VersionRmRow {
-    fn into_dto(self) -> Result<VersionDto, RepoError> {
+    fn into_dto(self, names: &DestinationNames) -> Result<VersionDto, RepoError> {
         Ok(VersionDto {
+            copies: copies(&self.copies_json, names)?,
             id: self.id,
             plan_id: self.plan_id,
             run_id: self.run_id.unwrap_or_default(),
@@ -170,7 +224,7 @@ impl CatalogReader for SqliteCatalogReader {
         page: PageRequest,
     ) -> Result<Page<VersionDto>, RepoError> {
         let filter = filter.clone();
-        let (total, rows) = read(&self.db, move |c| {
+        let (total, rows, names) = read(&self.db, move |c| {
             Box::pin(async move {
                 let mut count = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM rm_versions");
                 push_filters(&mut count, &filter);
@@ -182,7 +236,7 @@ impl CatalogReader for SqliteCatalogReader {
                 let mut select = QueryBuilder::<Sqlite>::new(
                     "SELECT id, plan_id, run_id, plan_name, server_id, server_name, kind, created_at,
                             file, original_size, stored_size, sha256, duration_ms, contents,
-                            pinned, status, deleted_reason, trigger, warnings
+                            pinned, status, deleted_reason, trigger, warnings, copies_json
                      FROM rm_versions",
                 );
                 push_filters(&mut select, &filter);
@@ -196,13 +250,22 @@ impl CatalogReader for SqliteCatalogReader {
                     .fetch_all(&mut *c)
                     .await
                     .map_err(db_err)?;
-                Ok((total, rows))
+                let names: Vec<(String, String, String)> =
+                    sqlx::query_as("SELECT id, name, kind FROM destinations")
+                        .fetch_all(&mut *c)
+                        .await
+                        .map_err(db_err)?;
+                Ok((total, rows, names))
             })
         })
         .await?;
+        let names: DestinationNames = names
+            .into_iter()
+            .map(|(id, name, kind)| (id, (name, kind)))
+            .collect();
         Ok(page_of(
             rows.into_iter()
-                .map(VersionRmRow::into_dto)
+                .map(|r| r.into_dto(&names))
                 .collect::<Result<_, _>>()?,
             total,
             page,

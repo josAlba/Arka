@@ -12,11 +12,13 @@ use crate::persistence::codec::{
     conflict_or_backend, db_err, int, json_err, name_key, parse, to_json, ts, uint, valid,
 };
 use crate::persistence::model::enums;
-use crate::persistence::model::tasks::{OptionsJson, RetentionJson, ScheduleJson, SourceJson};
+use crate::persistence::model::tasks::{
+    OptionsJson, RetentionJson, ScheduleJson, SourceJson, TargetJson, targets_json, targets_of,
+};
 use crate::persistence::tx::{read, write};
 
 const COLUMNS: &str = "id, server_id, name, source_json, schedule_json, misfire, retention_json,
-                       options_json, enabled, deleted, repo_subdir, version";
+                       options_json, enabled, deleted, repo_subdir, version, targets_json";
 
 #[derive(sqlx::FromRow)]
 struct PlanRow {
@@ -32,6 +34,7 @@ struct PlanRow {
     deleted: bool,
     repo_subdir: String,
     version: i64,
+    targets_json: String,
 }
 
 fn json<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, RepoError> {
@@ -53,6 +56,7 @@ impl PlanRow {
             enabled: self.enabled,
             deleted: self.deleted,
             version: uint(self.version)?,
+            targets: targets_of(json::<Vec<TargetJson>>(&self.targets_json)?)?,
         }))
     }
 }
@@ -70,6 +74,7 @@ struct PlanRecord {
     enabled: bool,
     deleted: bool,
     repo_subdir: String,
+    targets_json: String,
 }
 
 impl PlanRecord {
@@ -87,6 +92,7 @@ impl PlanRecord {
             enabled: plan.is_enabled(),
             deleted: plan.is_deleted(),
             repo_subdir: plan.repo_subdir().as_str().to_owned(),
+            targets_json: to_json(&targets_json(plan.targets()))?,
         })
     }
 }
@@ -235,6 +241,12 @@ impl PlanRepository for SqlitePlanRepository {
                         });
                     }
                 }
+                sqlx::query("UPDATE plans SET targets_json = ? WHERE id = ?")
+                    .bind(&rec.targets_json)
+                    .bind(&rec.id)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(db_err)?;
                 insert_events(c, &events).await
             })
         })

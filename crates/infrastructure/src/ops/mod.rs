@@ -7,7 +7,7 @@ mod verification;
 mod verifier;
 mod webhook;
 
-pub use scanner::VolumeScanner;
+pub use scanner::{VolumeScanner, scan_root};
 pub use verification::{
     LocalTime, MemoryVerificationLog, PassSummary, VerificationDeps, VerificationLog,
     VerificationService, VerificationTiming, VerifyDispatcher,

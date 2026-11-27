@@ -23,6 +23,7 @@ async function fillWizard(page: Page) {
   await next(page);
   await w.getByRole('radio', { name: /Básico/ }).click();
   await next(page);
+  await next(page); // Destinos (2B-dest): Este Mac as the primary
   await next(page);
   await expect(w.getByRole('figure')).toBeVisible();
   return w;

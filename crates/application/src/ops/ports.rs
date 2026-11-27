@@ -84,6 +84,9 @@ pub enum NotificationTarget {
     Version(VersionId),
     Server(ServerId),
     Settings,
+    /// «Ya puedes expulsarlo» (SDD §6.3.1): the plan whose removable source volume can be
+    /// ejected; the click offers «Expulsar».
+    EjectSource(arka_domain::shared::PlanId),
 }
 
 impl NotificationTarget {
@@ -97,6 +100,7 @@ impl NotificationTarget {
             Self::Version(id) => ("version", Some(id.to_string())),
             Self::Server(id) => ("server", Some(id.to_string())),
             Self::Settings => ("settings", None),
+            Self::EjectSource(id) => ("ejectSource", Some(id.to_string())),
         }
     }
 }
@@ -288,6 +292,21 @@ pub trait VersionVerifier: Send + Sync {
         expected: &Sha256,
         ctx: &TransferContext,
     ) -> Result<IntegrityReport, StoreError>;
+
+    /// Re-hashes a copy on any volume of this computer (another destination than *Este
+    /// Mac*, SDD §10.8: "en todos los destinos conectados").
+    async fn verify_file(
+        &self,
+        file: &std::path::Path,
+        expected: &Sha256,
+        ctx: &TransferContext,
+    ) -> Result<IntegrityReport, StoreError> {
+        let _ = (expected, ctx);
+        Err(StoreError::Unavailable(format!(
+            "{} cannot be verified",
+            file.display()
+        )))
+    }
 }
 
 /// State of the periodic verification (Ajustes → Verificación).
@@ -340,6 +359,8 @@ pub struct ScannedVersion {
     pub contents: ContentsSummary,
     pub warnings: u32,
     pub origin: ScanOrigin,
+    /// Where it was found (`None`: *Este Mac*), wave 2B.
+    pub destination: Option<arka_domain::shared::DestinationId>,
 }
 
 /// A file that looks like a version but cannot be read.

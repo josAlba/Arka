@@ -173,6 +173,36 @@ export const commands = {
 	exportExplorerResult: (input: ExportExplorerResult, options?: InvokeOptions) => __TAURI_INVOKE<ExplorerExportDto>("export_explorer_result", { input }, options),
 	/**  `CloseDataExplorer`: cancels, stops and deletes the temporary database. */
 	closeDataExplorer: (explorerId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("close_data_explorer", { explorerId }, options),
+	/**  `ListDestinations`: the Destinos screen and the fourth column of the schematic. */
+	listDestinations: (options?: InvokeOptions) => __TAURI_INVOKE<DestinationDto[]>("list_destinations", undefined, options),
+	/**  `GetDestinationDetail`: the side panel of a destination. */
+	getDestinationDetail: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationDetailDto>("get_destination_detail", { destinationId }, options),
+	/**  `DetectVolumes`: the mounted volumes (wizard, ghost node). */
+	detectVolumes: (options?: InvokeOptions) => __TAURI_INVOKE<VolumeDto[]>("detect_volumes", undefined, options),
+	/**  `BrowseDestination`: the folders of a destination or of a draft. */
+	browseDestination: (destinationId: string | null, draft: DestinationDraftInput | null, path: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationListingDto>("browse_destination", { destinationId, draft, path }, options),
+	/**  `LocateVolume`: is a folder of this computer on a removable volume? */
+	locateVolume: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<VolumeLocationDto>("locate_volume", { path }, options),
+	/**  `AddDestination`: returns its id. */
+	addDestination: (name: string, kind: DestinationKindDto, location: DestinationLocationInput, options?: InvokeOptions) => __TAURI_INVOKE<string>("add_destination", { name, kind, location }, options),
+	/**  `UpdateDestination`. */
+	updateDestination: (destinationId: string, name: string, kind: DestinationKindDto, location: DestinationLocationInput | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_destination", { destinationId, name, kind, location }, options),
+	/**  `RemoveDestination`. */
+	removeDestination: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_destination", { destinationId }, options),
+	/**  `TestDestination` ("Probar"). */
+	testDestination: (destinationId: string | null, draft: DestinationDraftInput | null, options?: InvokeOptions) => __TAURI_INVOKE<DestinationTestDto>("test_destination", { destinationId, draft }, options),
+	/**  `TrustDestinationHostKey`: confirm the key shown by "Probar" (TOFU). */
+	trustDestinationHostKey: (destinationId: string, fingerprint: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("trust_destination_host_key", { destinationId, fingerprint }, options),
+	/**  `MoveDestinationRoot`. */
+	moveDestinationRoot: (destinationId: string, root: string, options?: InvokeOptions) => __TAURI_INVOKE<MoveRootReportDto>("move_destination_root", { destinationId, root }, options),
+	/**  `EjectDestination` ("Expulsar"). */
+	ejectDestination: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<EjectReportDto>("eject_destination", { destinationId }, options),
+	/**  `EjectVolume` («Ya puedes expulsarlo»). */
+	ejectVolume: (volumeUuid: string | null, planId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<EjectReportDto>("eject_volume", { volumeUuid, planId }, options),
+	/**  `DeliverPendingCopies` ("Entregar ahora"). */
+	deliverPendingCopies: (destinationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<DeliveryRequestDto>("deliver_pending_copies", { destinationId }, options),
+	/**  `ChangePlanTargets`: the primary destination and the copies of a task. */
+	changePlanTargets: (planId: string, targets: TargetInput[], options?: InvokeOptions) => __TAURI_INVOKE<null>("change_plan_targets", { planId, targets }, options),
 	/**  `GetFileExplorer`: accesses with their locks, where it opens and the quick places. */
 	getFileExplorer: (input: GetFileExplorer, options?: InvokeOptions) => __TAURI_INVOKE<FsExplorerDto>("get_file_explorer", { input }, options),
 	/**  `ListRemoteDir`: one level, folders first. */
@@ -379,6 +409,7 @@ export const events = {
 	appNotification: makeEvent<AppNotificationPayload, AppNotificationPayload>("app://notification"),
 	containersConnection: makeEvent<ContainerConnectionPayload, ContainerConnectionPayload>("containers://connection"),
 	containersMetrics: makeEvent<ContainerMetricsPayload, ContainerMetricsPayload>("containers://metrics"),
+	destinationProgress: makeEvent<DestinationProgressPayload, DestinationProgressPayload>("destination://progress"),
 	explorerProgress: makeEvent<ExplorerProgressPayload, ExplorerProgressPayload>("explorer://progress"),
 	filesTransfers: makeEvent<FileTransfersPayload, FileTransfersPayload>("files://transfers"),
 	readmodelInvalidated: makeEvent<ReadModelInvalidatedPayload, ReadModelInvalidatedPayload>("readmodel://invalidated"),
@@ -875,6 +906,178 @@ export type DeleteRemotePaths = {
 	paths: string[],
 };
 
+/**  One delivery of the synchronizer in flight (`destination://progress`, ≤ 10 Hz). */
+export type DeliveryProgressDto = {
+	destinationId: string,
+	versionId: string,
+	planId: string,
+	bytesDone: number,
+	bytesTotal: number | null,
+	/**  Copies of this destination left, this one included. */
+	remaining: number,
+	throughputBps: number,
+};
+
+/**  What `DeliverPendingCopies` started. */
+export type DeliveryRequestDto = {
+	/**  Copies waiting in the destinations asked for. */
+	pending: number,
+	/**  Destinations that are not connected now (the copies wait for them). */
+	disconnected: number,
+};
+
+/**  The side panel of a destination (`GetDestinationDetail`). */
+export type DestinationDetailDto = {
+	destination: DestinationDto,
+	plans: DestinationPlanUsageDto[],
+	pending: PendingCopyDto[],
+	/**  The detected volume while it is mounted. */
+	volume: VolumeDto | null,
+};
+
+/**  The kind and location of a destination being created. */
+export type DestinationDraftInput = {
+	kind: DestinationKindDto,
+	location: DestinationLocationInput,
+};
+
+/**
+ *  A destination card (Destinos screen) and a node of the fourth column of the
+ *  schematic (`ListDestinations`, `GetSchematic`).
+ */
+export type DestinationDto = {
+	id: string,
+	name: string,
+	kind: DestinationKindDto,
+	group: DestinationGroupDto,
+	location: DestinationLocationDto,
+	status: DestinationStatusDto,
+	/**  Since when it is connected or disconnected. */
+	statusSince: string | null,
+	/**  Why it cannot be used (`unavailable`). */
+	statusReason: string | null,
+	enabled: boolean,
+	isDefault: boolean,
+	/**  At-rest padlock (wave 2B-crypt fills it; always `false` until then). */
+	encrypted: boolean,
+	/**  Last measure (`rm_space`): `None` if never measured. */
+	totalBytes: number | null,
+	freeBytes: number | null,
+	/**  `unknown` | `ok` | `low` | `critical`. */
+	spaceLevel: string,
+	/**  Bytes of the available copies kept here. */
+	usedByArka: number,
+	versions: number,
+	pending: number,
+	failed: number,
+	lastDeliveryAt: string | null,
+	/**  Plans that use it (as primary or copy). */
+	plans: number,
+	/**  Plans whose primary it is. */
+	primaryOf: number,
+	/**  The line Mac → destination (SDD §14.3): same states as the resource lines. */
+	lineState: LineState,
+	/**  `apfs`, `fat32`… for volumes, when mounted. */
+	fileSystem: string | null,
+	/**  The volume is mounted now (volumes) or answered the last check (remote). */
+	mounted: boolean,
+};
+
+/**  A folder while choosing the root of a destination (`BrowseDestination`). */
+export type DestinationEntryDto = {
+	name: string,
+	path: string,
+	isDir: boolean,
+	size: number | null,
+	/**  The folder already holds an Arka repository (`.arka-repository.json`). */
+	isRepository: boolean,
+};
+
+/**  The groups of cards of the Destinos screen (SDD §14.4). */
+export type DestinationGroupDto = "thisMac" | "drives" | "network" | "cloud";
+
+/**  What a destination is (its icon in the schematic, SDD §14.3). */
+export type DestinationKindDto = "thisMac" | "externalDisk" | "usbStick" | "networkShare" | "sftp" | "ftp";
+
+/**  The listing of a folder of a destination. */
+export type DestinationListingDto = {
+	path: string,
+	entries: DestinationEntryDto[],
+};
+
+/**  Where a destination keeps its versions, as shown. */
+export type DestinationLocationDto = {
+	/**  `thisMac` | `volume` | `remote`. */
+	kind: string,
+	/**  Volumes: the UUID of the volume. */
+	volumeUuid: string | null,
+	/**  Folder inside the volume or the server. */
+	root: string,
+	share: string | null,
+	host: string | null,
+	port: number | null,
+	user: string | null,
+	/**  `sftp` | `ftp`. */
+	access: AccessKindDto | null,
+	/**  FTP without TLS: an open padlock in transit. */
+	plainFtp: boolean,
+};
+
+/**  Where a destination keeps its versions, as typed in the wizard. */
+export type DestinationLocationInput = 
+/**  The repository of the settings (only the default destination). */
+{ type: "thisMac" } | 
+/**  A folder of a mounted volume (`DetectVolumes` gives its UUID). */
+{ type: "volume"; volumeUuid: string; 
+/**  Relative to the root of the volume (`Arka`, `Copias/Arka`; empty = the root). */
+root?: string; 
+/**  `smb://nas/backups`: Arka mounts the share itself. */
+share?: string | null } | 
+/**
+ *  A folder of an SFTP or FTP server. `access` is the same form as a server access
+ *  (`sftp` or `ftp`); its passwords go to the keychain.
+ */
+{ type: "remote"; host: string; access: AccessInput; root: string; 
+/**  The fingerprint the user confirmed after "Probar" (`SHA256:…`). */
+hostKey?: string | null };
+
+/**  What a plan keeps in a destination (detail panel). */
+export type DestinationPlanUsageDto = {
+	planId: string,
+	planName: string,
+	serverName: string,
+	role: string,
+	versions: number,
+	bytes: number,
+	pending: number,
+	retentionLabel: string,
+};
+
+/**  `destination://progress`: the deliveries of the synchronizer in flight (≤ 10 Hz). */
+export type DestinationProgressPayload = DeliveryProgressDto[];
+
+/**  Whether the destination can be reached. */
+export type DestinationStatusDto = "unknown" | "connected" | "disconnected" | "unavailable";
+
+/**  The result of `TestDestination` ("Probar"). */
+export type DestinationTestDto = {
+	ok: boolean,
+	/**  Stable code when it failed (`unavailable`, `readOnly`, `auth`…). */
+	code: string | null,
+	message: string | null,
+	totalBytes: number | null,
+	freeBytes: number | null,
+	fileSystem: string | null,
+	/**  FAT32: the largest file it can hold. */
+	maxFileBytes: number | null,
+	latencyMs: number | null,
+	/**
+	 *  The SSH host key (or FTPS certificate) presented and not trusted yet: confirm it
+	 *  with `TrustDestinationHostKey` (or send it as `hostKey` when adding a draft).
+	 */
+	hostKey: string | null,
+};
+
 /**  Ajustes → Diagnóstico: the app plus the state of the runtime. */
 export type DiagnosticsDto = {
 	app: AppInfoDto,
@@ -929,6 +1132,14 @@ socket?: string | null } |
 
 /**  How the Docker access travels: its own SSH login, the SFTP one, or this Mac. */
 export type DockerViaDto = "ssh" | "sftp" | "local";
+
+/**  What `EjectDestination` did. */
+export type EjectReportDto = {
+	ejected: boolean,
+	/**  Deliveries it waited for. */
+	waitedWrites: boolean,
+	message: string | null,
+};
 
 /**  Docker version, CPUs and memory of the host, and the transport in use. */
 export type EngineSummaryDto = {
@@ -1994,6 +2205,12 @@ export type MoveOutcomeDto = {
 	shadowedBy?: ShadowDto | null,
 };
 
+/**  What `MoveDestinationRoot` moved. */
+export type MoveRootReportDto = {
+	movedFiles: number,
+	movedBytes: number,
+};
+
 /**  The kinds of notification. */
 export type NotificationKindDto = "runFailed" | "restoreFailed" | "lowSpace" | "hostKeyChanged" | "verificationFailed" | "runSucceeded";
 
@@ -2024,7 +2241,9 @@ export type NotificationSettingsDto = {
 /**  Where a click on a notification takes the user. */
 export type NotificationTargetDto = { kind: "alert"; alertId: string } | { kind: "run"; runId: string } | { kind: "restore"; restoreId: string } | { kind: "version"; versionId: string } | { kind: "server"; serverId: string } | { kind: "settings" } | 
 /**  The notification centre ("Ver todas" in the quick panel of the menu bar). */
-{ kind: "alerts" };
+{ kind: "alerts" } | 
+/**  «Ya puedes expulsarlo»: the plan whose source volume can be ejected. */
+{ kind: "ejectSource"; planId: string };
 
 export type OpenDataExplorer = {
 	versionId: string,
@@ -2070,6 +2289,19 @@ export type PageRequest = {
 /**  `'identity-1' | … | 'identity-12'`: a tone of the palette (CSS token `--identity-N`). */
 export type PaletteColorDto = "identity-1" | "identity-2" | "identity-3" | "identity-4" | "identity-5" | "identity-6" | "identity-7" | "identity-8" | "identity-9" | "identity-10" | "identity-11" | "identity-12";
 
+/**  A copy waiting for its destination. */
+export type PendingCopyDto = {
+	versionId: string,
+	planId: string,
+	planName: string,
+	createdAt: string,
+	pendingSince: string | null,
+	bytes: number,
+	/**  `pending` | `failed`. */
+	state: string,
+	message: string | null,
+};
+
 /**  One phase of one attempt (a bar of the Gantt). */
 export type PhaseDto = {
 	phase: RunPhaseDto,
@@ -2092,6 +2324,8 @@ export type PlanDefinitionDto = {
 	misfire: MisfireInput,
 	retention: RetentionInput,
 	options: OptionsInput,
+	/**  The destinations (primary first) with their retention (SDD §6.3). */
+	targets: TargetInput[],
 	enabled: boolean,
 	/**  Folder of its versions, relative to the repository root. */
 	repoSubdir: string,
@@ -2419,6 +2653,20 @@ export type ResourceNodeDto = {
 	transit?: TransitDto | null,
 	/**  Versions the verification found corrupt or missing (RF-22): the line warns. */
 	damagedVersions?: number,
+	/**
+	 *  Its destinations (SDD §14.3: hovering a resource highlights them). Empty: only Este
+	 *  Mac.
+	 */
+	targets?: ResourceTargetDto[],
+	/**  The removable volume of the source (SDD §6.3.1). */
+	sourceVolume?: SourceVolumeDto | null,
+};
+
+/**  A destination of a resource. */
+export type ResourceTargetDto = {
+	destinationId: string,
+	/**  `primary` | `copy`. */
+	role: string,
 };
 
 /**  `GetRestoreDetail`: the result cards, the Gantt of phases per item and the log. */
@@ -2820,7 +3068,12 @@ export type SaveTextFile = {
 /**  When a plan runs. */
 export type ScheduleInput = { type: "manual" } | 
 /**  5-field cron, evaluated in the local time zone. */
-{ type: "cron"; expr: string } | { type: "interval"; everySecs: number };
+{ type: "cron"; expr: string } | { type: "interval"; everySecs: number } | 
+/**
+ *  «Al conectarlo»: when the removable volume of the source is plugged in, at most once
+ *  every `min_interval_secs` (12 h by default).
+ */
+{ type: "whenConnected"; minIntervalSecs?: number | null };
 
 /**  The pause of the scheduled copies (`until` absent: until the user resumes). */
 export type SchedulePauseDto = {
@@ -2842,6 +3095,11 @@ export type SchematicDto = {
 	resources: ResourceNodeDto[],
 	/**  Server groups by position (empty: the schematic has no containers). */
 	groups?: ServerGroupDto[],
+	/**
+	 *  The destinations (fourth column, SDD §14.3). Only *Este Mac* → it lives in the Mac
+	 *  node and the schematic does not change.
+	 */
+	destinations?: DestinationDto[],
 };
 
 export type SearchFiles = {
@@ -3047,10 +3305,23 @@ export type SourceInput = { kind: "database"; access: AccessKindDto; database: s
 /**  `None`: every table. */
 tables?: string[] | null; 
 /**  Tables dumped without data. */
-excludeData?: string[] } | { kind: "files"; access: AccessKindDto; root: string; include?: string[]; exclude?: string[]; followSymlinks?: boolean; preserveMetadata?: boolean };
+excludeData?: string[] } | { kind: "files"; access: AccessKindDto; root: string; include?: string[]; exclude?: string[]; followSymlinks?: boolean; preserveMetadata?: boolean; 
+/**
+ *  The removable volume of a `local` source (SDD §6.3.1), as `DetectVolumes` or
+ *  `ResolveVolumePath` returned it.
+ */
+volume?: VolumeRefInput | null };
 
 /**  `'database' | 'files'`. */
 export type SourceKindDto = "database" | "files";
+
+/**  The removable volume a source lives on. */
+export type SourceVolumeDto = {
+	label: string,
+	mounted: boolean,
+	/**  «Al conectarlo»: "Se copiará al conectarlo". */
+	whenConnected: boolean,
+};
 
 /**  `unknown` until measured. */
 export type SpaceLevelDto = "unknown" | "ok" | "low" | "critical";
@@ -3152,6 +3423,17 @@ export type TableEntryDto = {
 
 /**  Table or view (database browser). */
 export type TableKind = "table" | "view";
+
+/**  A destination of a plan (SDD §6.3): its role and, optionally, a retention of its own. */
+export type TargetInput = {
+	destinationId: string,
+	role: TargetRoleInput,
+	/**  `None`: the retention of the plan. */
+	retention?: RetentionInput | null,
+};
+
+/**  Primary or copy. */
+export type TargetRoleInput = "primary" | "copy";
 
 /**  The end of a session (sent once, on the channel of that session). */
 export type TerminalEndDto = {
@@ -3420,6 +3702,25 @@ export type VersionContentsDto = {
 	totalBytes: number,
 };
 
+/**  The copy of a version in a destination (Registro, SDD §8.1). */
+export type VersionCopyDto = {
+	destinationId: string,
+	destinationName: string,
+	kind: DestinationKindDto,
+	/**  `primary` | `copy`. */
+	role: string,
+	/**  `pending` | `available` | `missing` | `corrupt` | `failed` | `deleted`. */
+	state: string,
+	storedBytes: number | null,
+	storedAt: string | null,
+	pendingSince: string | null,
+	message: string | null,
+	/**  At-rest padlock (2B-crypt). */
+	encrypted: boolean,
+	/**  Absolute path when the copy is on a volume of this computer ("Mostrar en Finder"). */
+	localPath: string | null,
+};
+
 /**  One row of the registry of copies. */
 export type VersionDto = {
 	id: string,
@@ -3446,6 +3747,8 @@ export type VersionDto = {
 	deletedReason?: string | null,
 	trigger: TriggerDto,
 	warnings: number,
+	/**  Its copies, one per destination (SDD §8.1: "Este Mac ✓ · Pendrive azul ⏳"). */
+	copies?: VersionCopyDto[],
 };
 
 /**  An entry of one folder of a files version (the tree of the wizard). */
@@ -3519,6 +3822,44 @@ export type VersionTableDto = {
 	name: string,
 	rows?: number | null,
 	bytes?: number | null,
+};
+
+/**  A mounted volume (`DetectVolumes`): the wizard and the ghost node of the schematic. */
+export type VolumeDto = {
+	uuid: string,
+	name: string,
+	mountPoint: string,
+	kind: VolumeKindDto,
+	suggestedKind: DestinationKindDto,
+	/**  `apfs`, `exfat`, `fat32`, `ntfs`… */
+	fileSystem: string,
+	totalBytes: number,
+	freeBytes: number,
+	readOnly: boolean,
+	isSystem: boolean,
+	/**  FAT32: no file of 4 GB or more. */
+	maxFileBytes: number | null,
+	/**  The destination that uses it, if any (`None`: an unknown volume). */
+	destinationId: string | null,
+};
+
+/**  What the OS says a volume is. */
+export type VolumeKindDto = "internal" | "external" | "removable" | "network";
+
+/**  The folder of a volume chosen as a source (`LocateVolume`, SDD §6.3.1). */
+export type VolumeLocationDto = {
+	/**  `None`: the folder is on the system disk (not removable). */
+	volume: VolumeDto | null,
+	relativeRoot: string,
+	/**  The volume is removable or external (offer «Al conectarlo»). */
+	removable: boolean,
+};
+
+/**  A folder of a removable volume: its UUID, the path relative to its root and its name. */
+export type VolumeRefInput = {
+	uuid: string,
+	relativeRoot: string,
+	label: string,
 };
 
 /**  Result of "Probar" (`TestWebhook`). */

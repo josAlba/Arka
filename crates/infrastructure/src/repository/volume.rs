@@ -41,13 +41,13 @@ impl VolumeDestination {
 }
 
 /// The sidecar index of a version file (`a.zip` → `a.index.sqlite`, SDD §12.3).
-fn index_path(version: &Path) -> Option<PathBuf> {
+pub(crate) fn index_path(version: &Path) -> Option<PathBuf> {
     let name = version.file_name()?.to_str()?;
     Some(version.with_file_name(arka_application::ports::index_sidecar_name(name, false)))
 }
 
 /// Places `file` at `target` (sidecar first) without ever showing a half-written version.
-fn deliver(
+pub(crate) fn deliver(
     config: &StoreConfig,
     file: &Path,
     target: &RepositoryPath,
@@ -223,5 +223,10 @@ impl DestinationStore for VolumeDestination {
     /// A volume of this computer: restores read the version in place.
     fn local_file(&self, path: &RepositoryPath) -> Option<PathBuf> {
         Some(self.absolute(path))
+    }
+
+    /// `RebuildCatalog` over *Este Mac* (the same walk as [`crate::ops::VolumeScanner`]).
+    async fn scan(&self) -> Result<arka_application::ops::ports::RepositoryScan, StoreError> {
+        crate::ops::scan_root(self.config().root.clone()).await
     }
 }

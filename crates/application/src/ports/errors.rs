@@ -124,6 +124,33 @@ pub enum StoreError {
     DiskFull(String),
     #[error("i/o error: {0}")]
     Io(String),
+    /// The file system cannot hold a file that big (FAT32: 4 GB): permanent.
+    #[error("file too large: {0}")]
+    TooLarge(String),
+    /// The destination rejected the credentials or the fingerprint changed: permanent.
+    #[error("access denied: {0}")]
+    Denied(String),
+}
+
+impl StoreError {
+    /// Worth retrying later (the destination may come back); the others are permanent.
+    #[must_use]
+    pub const fn is_transient(&self) -> bool {
+        matches!(self, Self::Unavailable(_) | Self::Io(_))
+    }
+
+    /// Stable code (the `code` of `VersionCopyFailed` / `DestinationError`).
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Unavailable(_) => "DestinationUnavailable",
+            Self::NotFound(_) => "StorageNotFound",
+            Self::DiskFull(_) => "DiskFull",
+            Self::Io(_) => "StorageIo",
+            Self::TooLarge(_) => "FileTooLarge",
+            Self::Denied(_) => "AccessDenied",
+        }
+    }
 }
 
 /// Error of the [`super::Archiver`] and its writers.

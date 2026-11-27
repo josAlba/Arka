@@ -9,10 +9,11 @@ use arka_domain::inventory::{
     MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshTunnel, TlsMode, Username,
 };
 use arka_domain::shared::{ByteSize, ServerId};
+use arka_domain::storage::{RelativePath, VolumeUuid};
 use arka_domain::tasks::{
     BackupOptions, CompressionLevel, CompressionMethod, CronExpr, DbName, Gfs, Glob, MisfirePolicy,
-    RemotePath, RetentionPolicy, Schedule, ScheduleInterval, Source, TableFilter, TableName,
-    TableSelection,
+    PlanTarget, PlanTargets, RemotePath, RetentionPolicy, Schedule, ScheduleInterval, Source,
+    TableFilter, TableName, TableSelection, TargetRole, VolumeRef,
 };
 use secrecy::SecretString;
 
@@ -697,7 +698,44 @@ pub enum SourceInput {
         follow_symlinks: bool,
         #[cfg_attr(feature = "ipc", serde(default))]
         preserve_metadata: bool,
+        /// The removable volume of a `local` source (SDD §6.3.1), as `DetectVolumes` or
+        /// `ResolveVolumePath` returned it.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        volume: Option<VolumeRefInput>,
     },
+}
+
+/// A folder of a removable volume: its UUID, the path relative to its root and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct VolumeRefInput {
+    pub uuid: String,
+    pub relative_root: String,
+    pub label: String,
+}
+
+impl VolumeRefInput {
+    pub fn parse(&self) -> Result<VolumeRef, AppError> {
+        Ok(VolumeRef::new(
+            VolumeUuid::new(&self.uuid)?,
+            RelativePath::new(&self.relative_root)?,
+            &self.label,
+        )?)
+    }
+}
+
+impl From<&VolumeRef> for VolumeRefInput {
+    fn from(v: &VolumeRef) -> Self {
+        Self {
+            uuid: v.uuid().as_str().to_owned(),
+            relative_root: v.relative_root().as_str().to_owned(),
+            label: v.label().to_owned(),
+        }
+    }
 }
 
 fn tables(names: &[String]) -> Result<Vec<TableName>, DomainError> {
@@ -734,6 +772,7 @@ impl SourceInput {
                 exclude,
                 follow_symlinks,
                 preserve_metadata,
+                volume,
             } => Source::Files {
                 access: (*access).into(),
                 root: RemotePath::new(root)?,
@@ -741,6 +780,7 @@ impl SourceInput {
                 exclude: globs(exclude)?,
                 follow_symlinks: *follow_symlinks,
                 preserve_metadata: *preserve_metadata,
+                volume: volume.as_ref().map(VolumeRefInput::parse).transpose()?,
             },
         };
         source.check_access_compatibility()?;
@@ -768,6 +808,12 @@ pub enum ScheduleInput {
     Interval {
         every_secs: u64,
     },
+    /// «Al conectarlo»: when the removable volume of the source is plugged in, at most once
+    /// every `min_interval_secs` (12 h by default).
+    WhenConnected {
+        #[cfg_attr(feature = "ipc", serde(default))]
+        min_interval_secs: Option<u64>,
+    },
 }
 
 impl ScheduleInput {
@@ -778,6 +824,11 @@ impl ScheduleInput {
             Self::Interval { every_secs } => {
                 Schedule::Interval(ScheduleInterval::new(Duration::from_secs(*every_secs))?)
             }
+            Self::WhenConnected { min_interval_secs } => Schedule::WhenConnected {
+                min_interval: ScheduleInterval::new(
+                    min_interval_secs.map_or(Schedule::DEFAULT_MIN_INTERVAL, Duration::from_secs),
+                )?,
+            },
         })
     }
 }
@@ -930,6 +981,70 @@ impl OptionsInput {
     }
 }
 
+/// A destination of a plan (SDD §6.3): its role and, optionally, a retention of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct TargetInput {
+    pub destination_id: String,
+    pub role: TargetRoleInput,
+    /// `None`: the retention of the plan.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub retention: Option<RetentionInput>,
+}
+
+/// Primary or copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub enum TargetRoleInput {
+    Primary,
+    Copy,
+}
+
+/// Parses the destinations of a plan (exactly one primary, no repetitions).
+pub fn parse_targets(
+    targets: &[TargetInput],
+    default_min_keep: NonZeroU32,
+) -> Result<PlanTargets, AppError> {
+    let parsed = targets
+        .iter()
+        .map(|t| {
+            let role = match t.role {
+                TargetRoleInput::Primary => TargetRole::Primary,
+                TargetRoleInput::Copy => TargetRole::Copy,
+            };
+            let retention = t
+                .retention
+                .as_ref()
+                .map(|r| r.parse(default_min_keep))
+                .transpose()?;
+            Ok(PlanTarget::new(t.destination_id.parse()?, role, retention))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    Ok(PlanTargets::new(parsed)?)
+}
+
+impl From<&PlanTarget> for TargetInput {
+    fn from(t: &PlanTarget) -> Self {
+        Self {
+            destination_id: t.destination().to_string(),
+            role: if t.is_primary() {
+                TargetRoleInput::Primary
+            } else {
+                TargetRoleInput::Copy
+            },
+            retention: t.own_retention().map(RetentionInput::from),
+        }
+    }
+}
+
 // --- Domain → input (the edit form starts from the stored definition) ----------------------
 
 impl From<&Source> for SourceInput {
@@ -957,6 +1072,7 @@ impl From<&Source> for SourceInput {
                 exclude,
                 follow_symlinks,
                 preserve_metadata,
+                volume,
             } => Self::Files {
                 access: (*access).into(),
                 root: root.as_str().to_owned(),
@@ -964,6 +1080,7 @@ impl From<&Source> for SourceInput {
                 exclude: patterns(exclude),
                 follow_symlinks: *follow_symlinks,
                 preserve_metadata: *preserve_metadata,
+                volume: volume.as_ref().map(VolumeRefInput::from),
             },
         }
     }
@@ -978,6 +1095,9 @@ impl From<&Schedule> for ScheduleInput {
             },
             Schedule::Interval(every) => Self::Interval {
                 every_secs: every.get().as_secs(),
+            },
+            Schedule::WhenConnected { min_interval } => Self::WhenConnected {
+                min_interval_secs: Some(min_interval.get().as_secs()),
             },
         }
     }
@@ -1303,6 +1423,7 @@ mod tests {
             exclude: vec!["cache/**".into()],
             follow_symlinks: true,
             preserve_metadata: false,
+            volume: None,
         };
         assert_eq!(SourceInput::from(&files.parse().unwrap()), files);
         for schedule in [
@@ -1350,6 +1471,7 @@ mod tests {
             exclude: vec![],
             follow_symlinks: false,
             preserve_metadata: true,
+            volume: None,
         };
         assert!(matches!(s.parse().unwrap(), Source::Files { .. }));
     }

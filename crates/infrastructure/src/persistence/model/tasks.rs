@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use arka_application::ports::RepoError;
 use arka_domain::shared::ByteSize;
+use arka_domain::storage::{RelativePath, VolumeUuid};
 use arka_domain::tasks::{
-    BackupOptions, CompressionLevel, CronExpr, DbName, Gfs, Glob, RemotePath, RetentionPolicy,
-    Schedule, ScheduleInterval, Source, TableFilter, TableName, TableSelection,
+    BackupOptions, CompressionLevel, CronExpr, DbName, Gfs, Glob, PlanTarget, PlanTargets,
+    RemotePath, RetentionPolicy, Schedule, ScheduleInterval, Source, TableFilter, TableName,
+    TableSelection, TargetRole, VolumeRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +34,17 @@ pub(crate) enum SourceJson {
         exclude: Vec<String>,
         follow_symlinks: bool,
         preserve_metadata: bool,
+        /// A removable volume (SDD §6.3.1); absent in rows written before 2B.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volume: Option<VolumeRefJson>,
     },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct VolumeRefJson {
+    uuid: String,
+    relative_root: String,
+    label: String,
 }
 
 fn names(list: &[TableName]) -> Vec<String> {
@@ -66,6 +78,7 @@ impl From<&Source> for SourceJson {
                 exclude,
                 follow_symlinks,
                 preserve_metadata,
+                volume,
             } => Self::Files {
                 access: access.as_str().to_owned(),
                 root: root.as_str().to_owned(),
@@ -73,6 +86,11 @@ impl From<&Source> for SourceJson {
                 exclude: patterns(exclude),
                 follow_symlinks: *follow_symlinks,
                 preserve_metadata: *preserve_metadata,
+                volume: volume.as_ref().map(|v| VolumeRefJson {
+                    uuid: v.uuid().as_str().to_owned(),
+                    relative_root: v.relative_root().as_str().to_owned(),
+                    label: v.label().to_owned(),
+                }),
             },
         }
     }
@@ -122,6 +140,7 @@ impl SourceJson {
                 exclude,
                 follow_symlinks,
                 preserve_metadata,
+                volume,
             } => Source::Files {
                 access: enums::access_kind(&access)?,
                 root: valid(RemotePath::new(root))?,
@@ -129,6 +148,15 @@ impl SourceJson {
                 exclude: globs(exclude)?,
                 follow_symlinks,
                 preserve_metadata,
+                volume: volume
+                    .map(|v| {
+                        valid(VolumeRef::new(
+                            valid(VolumeUuid::new(v.uuid))?,
+                            valid(RelativePath::new(v.relative_root))?,
+                            v.label,
+                        ))
+                    })
+                    .transpose()?,
             },
         })
     }
@@ -140,6 +168,7 @@ pub(crate) enum ScheduleJson {
     Manual,
     Cron { expr: String },
     Interval { every_secs: u64 },
+    WhenConnected { min_interval_secs: u64 },
 }
 
 impl From<&Schedule> for ScheduleJson {
@@ -151,6 +180,9 @@ impl From<&Schedule> for ScheduleJson {
             },
             Schedule::Interval(every) => Self::Interval {
                 every_secs: every.get().as_secs(),
+            },
+            Schedule::WhenConnected { min_interval } => Self::WhenConnected {
+                min_interval_secs: min_interval.get().as_secs(),
             },
         }
     }
@@ -164,6 +196,11 @@ impl ScheduleJson {
             Self::Interval { every_secs } => Schedule::Interval(valid(ScheduleInterval::new(
                 Duration::from_secs(every_secs),
             ))?),
+            Self::WhenConnected { min_interval_secs } => Schedule::WhenConnected {
+                min_interval: valid(ScheduleInterval::new(Duration::from_secs(
+                    min_interval_secs,
+                )))?,
+            },
         })
     }
 }
@@ -260,4 +297,44 @@ impl OptionsJson {
             self.max_retries,
         ))
     }
+}
+
+/// `targets_json` of a plan (SDD §6.3): the primary first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct TargetJson {
+    destination: String,
+    role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retention: Option<RetentionJson>,
+}
+
+pub(crate) fn targets_json(targets: &PlanTargets) -> Vec<TargetJson> {
+    targets
+        .iter()
+        .map(|t| TargetJson {
+            destination: t.destination().to_string(),
+            role: t.role().as_str().to_owned(),
+            retention: t.own_retention().map(RetentionJson::from),
+        })
+        .collect()
+}
+
+/// An empty list (rows written before 2B) is *Este Mac* only.
+pub(crate) fn targets_of(list: Vec<TargetJson>) -> Result<PlanTargets, RepoError> {
+    if list.is_empty() {
+        return Ok(PlanTargets::this_mac());
+    }
+    let targets = list
+        .into_iter()
+        .map(|t| {
+            Ok(PlanTarget::new(
+                t.destination
+                    .parse()
+                    .map_err(|e| corrupt(format!("target: {e}")))?,
+                valid(TargetRole::parse(&t.role))?,
+                t.retention.map(RetentionJson::into_domain).transpose()?,
+            ))
+        })
+        .collect::<Result<Vec<_>, RepoError>>()?;
+    valid(PlanTargets::new(targets))
 }

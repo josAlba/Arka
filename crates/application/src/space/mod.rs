@@ -22,7 +22,7 @@ use std::sync::Arc;
 use arka_domain::ops::{SpaceEvent, SpaceSubject};
 use async_trait::async_trait;
 
-pub use context::SpaceContext;
+pub use context::{SpaceContext, SpaceDestinations};
 pub use measure::SpaceMeasurer;
 pub use support::REFRESH_EVERY;
 

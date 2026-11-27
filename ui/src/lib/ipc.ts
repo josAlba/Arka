@@ -87,6 +87,8 @@ import type { FilesBackend } from './contracts-files';
 import type { AlertsBackend } from './contracts-alerts';
 /** Arka in the background (SDD §14.15): `contracts-tray.ts`, hooks in `ipc-tray.ts`. */
 import type { TrayBackend } from './contracts-tray';
+/** Destinations (2B-dest, SDD §6.11): `contracts-destinations.ts`, hooks in `ipc-destinations.ts`. */
+import type { DestinationsBackend } from './contracts-destinations';
 import type {
   AppNavigatePayload,
   AppNotificationPayload,
@@ -129,7 +131,8 @@ export interface BackendCapabilities {
 }
 
 /** The data explorer of a dump (SDD §14.13): `contracts-explorer.ts`, hooks in `ipc-explorer.ts`. */
-export interface Backend extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, FilesBackend, AlertsBackend, TrayBackend {
+export interface Backend
+  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend {
   /** What this backend supports. */
   readonly capabilities: BackendCapabilities;
   /** `GetSchematic` — the read model behind the main screen. */
@@ -345,6 +348,7 @@ function mockOptionsFromUrl() {
     loginItemBlocked: params.get('loginItem') === 'blocked',
     calm: params.get('calm') === '1',
     paused: params.get('paused') === '1',
+    localServer: params.get('localServer') === '1',
     seed: params.has('seed') ? Number(params.get('seed')) : undefined,
   };
 }

@@ -3,10 +3,12 @@
 use chrono::{DateTime, Utc};
 
 use super::{
-    BackupOptions, MisfirePolicy, PlanName, RepoSubdir, RetentionPolicy, Schedule, Source,
+    BackupOptions, MisfirePolicy, PlanName, PlanTargets, RepoSubdir, RetentionPolicy, Schedule,
+    Source,
 };
 use crate::inventory::Server;
 use crate::shared::{DomainError, DomainEvent, PlanId, ServerId};
+use crate::storage::Destination;
 
 /// A backup task: one source of one server, plus schedule, retention and options.
 /// It is drawn as **one line** of the schematic.
@@ -24,6 +26,8 @@ pub struct BackupPlan {
     schedule: Schedule,
     misfire: MisfirePolicy,
     retention: RetentionPolicy,
+    /// Exactly one primary and 0..n copies (SDD §6.3, §6.11).
+    targets: PlanTargets,
     options: BackupOptions,
     repo_subdir: RepoSubdir,
     enabled: bool,
@@ -54,6 +58,7 @@ pub struct PlanParts {
     pub schedule: Schedule,
     pub misfire: MisfirePolicy,
     pub retention: RetentionPolicy,
+    pub targets: PlanTargets,
     pub options: BackupOptions,
     pub repo_subdir: RepoSubdir,
     pub enabled: bool,
@@ -72,6 +77,38 @@ pub fn check_source_on_server(source: &Source, server: &Server) -> Result<(), Do
     Ok(())
 }
 
+/// `WhenConnected` needs a source on a removable volume (SDD §6.3.1).
+fn check_schedule(schedule: &Schedule, source: &Source) -> Result<(), DomainError> {
+    if schedule.is_when_connected() && source.volume().is_none() {
+        return Err(DomainError::WhenConnectedNeedsVolume);
+    }
+    Ok(())
+}
+
+/// Checks the destinations of a plan against what exists (SDD §6.3, §6.3.1): every target
+/// is a live destination in `destinations`, and the source volume is not the volume of one
+/// of them (it would copy the destination into itself).
+pub fn check_targets(
+    targets: &PlanTargets,
+    source: &Source,
+    destinations: &[Destination],
+) -> Result<(), DomainError> {
+    for target in targets.iter() {
+        let Some(destination) = destinations
+            .iter()
+            .find(|d| d.id() == target.destination() && !d.is_removed())
+        else {
+            return Err(DomainError::InvalidTargets("a destination does not exist"));
+        };
+        if let (Some(volume), Some(dest)) = (source.volume(), destination.location().volume())
+            && volume.uuid() == dest
+        {
+            return Err(DomainError::SourceVolumeIsDestination);
+        }
+    }
+    Ok(())
+}
+
 impl BackupPlan {
     /// Creates an enabled plan on `server`. The repository folder is derived from the server
     /// name and the source, adding `-2`, `-3`… if it is in `taken_subdirs`.
@@ -83,6 +120,7 @@ impl BackupPlan {
         now: DateTime<Utc>,
     ) -> Result<Self, DomainError> {
         check_source_on_server(&new.source, server)?;
+        check_schedule(&new.schedule, &new.source)?;
         let repo_subdir =
             RepoSubdir::derive_unique(server.name().as_str(), &new.source, taken_subdirs.iter())?;
         let NewPlan {
@@ -102,6 +140,7 @@ impl BackupPlan {
             schedule,
             misfire,
             retention,
+            targets: PlanTargets::this_mac(),
             options,
             repo_subdir,
             enabled: true,
@@ -151,6 +190,7 @@ impl BackupPlan {
             schedule,
             misfire,
             retention,
+            targets,
             options,
             repo_subdir,
             enabled,
@@ -165,6 +205,7 @@ impl BackupPlan {
             schedule,
             misfire,
             retention,
+            targets,
             options,
             repo_subdir,
             enabled,
@@ -200,6 +241,7 @@ impl BackupPlan {
         if source.resource_identity() != self.source.resource_identity() {
             return Err(DomainError::ResourceIdentityChanged);
         }
+        check_schedule(&self.schedule, &source)?;
         if self.source != source {
             self.source = source;
             self.push_updated(now);
@@ -215,6 +257,7 @@ impl BackupPlan {
         now: DateTime<Utc>,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
+        check_schedule(&schedule, &self.source)?;
         if self.schedule != schedule || self.misfire != misfire {
             self.schedule = schedule;
             self.misfire = misfire;
@@ -253,6 +296,27 @@ impl BackupPlan {
                 server_id: self.server,
                 previous,
                 current: retention,
+                occurred_at: now,
+            });
+        }
+        Ok(())
+    }
+
+    /// Changes the destinations (primary, copies and their retention). The caller checks
+    /// them against the existing destinations ([`check_targets`]). Emits `TargetsChanged`.
+    pub fn change_targets(
+        &mut self,
+        targets: PlanTargets,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        if self.targets != targets {
+            self.targets = targets;
+            self.events.push(DomainEvent::TargetsChanged {
+                plan_id: self.id,
+                server_id: self.server,
+                primary: self.targets.primary().destination(),
+                copies: self.targets.copies().map(|t| t.destination()).collect(),
                 occurred_at: now,
             });
         }
@@ -359,6 +423,11 @@ impl BackupPlan {
     }
 
     #[must_use]
+    pub const fn targets(&self) -> &PlanTargets {
+        &self.targets
+    }
+
+    #[must_use]
     pub const fn options(&self) -> &BackupOptions {
         &self.options
     }
@@ -378,10 +447,11 @@ impl BackupPlan {
         self.deleted
     }
 
-    /// Enabled and with a non-manual schedule: the scheduler must track it.
+    /// Enabled and with a timed schedule (cron or interval): the scheduler must track it.
+    /// `WhenConnected` plans are fired by the mount of their volume.
     #[must_use]
     pub const fn is_scheduled(&self) -> bool {
-        self.enabled && !self.deleted && !self.schedule.is_manual()
+        self.enabled && !self.deleted && self.schedule.is_timed()
     }
 
     /// Optimistic-concurrency version, managed by the repository.
@@ -545,6 +615,7 @@ mod tests {
             exclude: vec![Glob::new("**/cache/**").unwrap()],
             follow_symlinks: false,
             preserve_metadata: true,
+            volume: None,
         };
         let plan = BackupPlan::create(new_plan(files), &server, &[], now()).unwrap();
         assert_eq!(plan.repo_subdir().as_str(), "web-01/files-var-www");
@@ -648,6 +719,7 @@ mod tests {
             enabled: false,
             deleted: false,
             version: 4,
+            targets: Default::default(),
         });
         assert!(restored.pull_events().is_empty());
         assert_eq!(restored.version(), 4);

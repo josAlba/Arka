@@ -327,6 +327,7 @@ fn task(plan: &BackupPlan) -> TaskNode {
             exclude,
             follow_symlinks,
             preserve_metadata,
+            ..
         } => SourceNode {
             kind: source_kind(plan.source().kind()).to_owned(),
             access: access_kind(*access).to_owned(),
@@ -339,7 +340,8 @@ fn task(plan: &BackupPlan) -> TaskNode {
         },
     };
     let schedule = match plan.schedule() {
-        Schedule::Manual => ScheduleNode {
+        // The XML (format 1) has no removable volumes yet: «Al conectarlo» travels as manual.
+        Schedule::Manual | Schedule::WhenConnected { .. } => ScheduleNode {
             kind: "manual".to_owned(),
             ..ScheduleNode::default()
         },

@@ -241,6 +241,7 @@ fn engine(env: &TestEnv, fakes: &OpsFakes) -> AlertEngine {
         alerts: fakes.alerts.clone(),
         sink: Arc::new(fakes.commands(env)),
         clock: env.clock.clone(),
+        storage: None,
     })
 }
 

@@ -102,7 +102,8 @@ impl UiEmitter for TrayEmitter {
             | UiEvent::ContainerMetrics(_)
             | UiEvent::ContainerConnection(_)
             | UiEvent::AppNavigate(_)
-            | UiEvent::FileTransfers(_) => {}
+            | UiEvent::FileTransfers(_)
+            | UiEvent::DeliveryProgress(_) => {}
         }
     }
 }

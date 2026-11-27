@@ -38,6 +38,9 @@ test('create a complete task and copy it now', async ({ page }) => {
   // Retention: the basic preset.
   await w.getByRole('radio', { name: /Básico/ }).click();
   await next(page);
+  // Destinos: Este Mac as the primary (2B-dest).
+  await expect(w.getByTestId('step-destinations')).toBeVisible();
+  await next(page);
   // Options: the suggested name is there.
   await expect(w.getByLabel('Nombre de la tarea')).toHaveValue('api_test (MySQL)');
   await next(page);
@@ -103,6 +106,8 @@ test('captures · tasks and wizard', async ({ page }) => {
   await page.waitForTimeout(1200);
   await page.screenshot({ path: `${OUT}/2x-wizard-4-retention-custom.png` });
 
+  await next(page); // Destinos (2B-dest, captured in 16x-*)
+  await expect(wizard(page).getByTestId('step-destinations')).toBeVisible();
   await next(page);
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${OUT}/2x-wizard-5-options.png` });

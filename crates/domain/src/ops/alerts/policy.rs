@@ -18,6 +18,7 @@ use crate::inventory::{MonitoringMode, ServerHealth};
 use crate::ops::space::{SpaceEvent, SpaceLevel, SpaceSubject};
 use crate::restore::RestoreEvent;
 use crate::shared::{DestinationId, PlanId, ServerId, VersionId};
+use crate::storage::StorageEvent;
 
 /// Error code of a run blocked by a changed SSH host key or TLS certificate.
 pub const HOST_KEY_MISMATCH: &str = "HostKeyMismatch";
@@ -61,6 +62,20 @@ pub struct EventFacts {
     pub plan_name: Option<String>,
     /// The server of a container event monitors its containers with `Always`.
     pub containers_always: bool,
+    /// The name of the destination of a storage event.
+    pub destination_name: Option<String>,
+    /// A destination whose disconnection is a problem after 5 minutes: a remote one or the
+    /// primary of some plan. The others (a pen drive) only when they hold pending copies for
+    /// more than 3 days (SDD §10.10).
+    pub destination_strict: bool,
+}
+
+/// A destination that is not connected.
+#[derive(Debug, Clone)]
+struct DestinationDown {
+    since: DateTime<Utc>,
+    strict: bool,
+    open: bool,
 }
 
 /// What is known of a container (by name) to decide whether it has a problem.
@@ -91,6 +106,10 @@ pub struct AlertPolicy {
     pending: BTreeMap<DestinationId, BTreeMap<VersionId, DateTime<Utc>>>,
     /// Destinations whose `CopiesPending` is open, with the count it was opened with.
     pending_open: BTreeMap<DestinationId, usize>,
+    /// Destinations disconnected (wave 2B).
+    destinations_down: BTreeMap<DestinationId, DestinationDown>,
+    /// The names of the destinations seen (alerts keep them).
+    destination_names: BTreeMap<DestinationId, String>,
 }
 
 impl AlertPolicy {
@@ -98,6 +117,8 @@ impl AlertPolicy {
     pub const SERVER_DOWN_AFTER: TimeDelta = TimeDelta::minutes(5);
     /// A copy `Pending` for longer than this needs attention.
     pub const PENDING_TOO_LONG: TimeDelta = TimeDelta::days(3);
+    /// A remote destination or a primary disconnected for longer than this is an alert.
+    pub const DESTINATION_DOWN_AFTER: TimeDelta = TimeDelta::minutes(5);
     /// A restart loop counts as a problem this long after it was detected.
     pub const RESTART_LOOP_WINDOW: TimeDelta = TimeDelta::minutes(10);
 
@@ -118,6 +139,26 @@ impl AlertPolicy {
         if already_open {
             self.down.insert(server);
         }
+    }
+
+    /// At start-up: a destination that is not connected since `since`.
+    pub fn seed_disconnected(
+        &mut self,
+        destination: DestinationId,
+        name: String,
+        since: DateTime<Utc>,
+        strict: bool,
+        already_open: bool,
+    ) {
+        self.destination_names.insert(destination, name);
+        self.destinations_down.insert(
+            destination,
+            DestinationDown {
+                since,
+                strict,
+                open: already_open,
+            },
+        );
     }
 
     /// Wave 2B: a copy of `version` to `destination` is pending since `since`.
@@ -167,6 +208,7 @@ impl AlertPolicy {
             }
         }
         out.extend(self.pending_signals(now));
+        out.extend(self.destination_down_signals(now));
         let keys: Vec<_> = self.containers.keys().cloned().collect();
         for key in keys {
             out.extend(self.container_signal(&key, now, false));
@@ -210,7 +252,18 @@ impl AlertPolicy {
                         kind: AlertKind::CopiesPending,
                         severity: Severity::Warning,
                         subject,
-                        params: params([("count", n.to_string()), ("since", oldest.to_rfc3339())]),
+                        params: params([
+                            ("count", n.to_string()),
+                            ("since", oldest.to_rfc3339()),
+                            ("destinationId", destination.to_string()),
+                            (
+                                "destinationName",
+                                self.destination_names
+                                    .get(&destination)
+                                    .cloned()
+                                    .unwrap_or_default(),
+                            ),
+                        ]),
                         at: now,
                     });
                 }
@@ -218,6 +271,167 @@ impl AlertPolicy {
             }
         }
         out
+    }
+
+    /// Disconnected destinations that became a problem: strict ones after 5 minutes, the
+    /// others once they hold a copy pending for more than 3 days.
+    fn destination_down_signals(&mut self, now: DateTime<Utc>) -> Vec<AlertSignal> {
+        let mut out = Vec::new();
+        for (destination, down) in &mut self.destinations_down {
+            if down.open {
+                continue;
+            }
+            let due = if down.strict {
+                now - down.since >= Self::DESTINATION_DOWN_AFTER
+            } else {
+                self.pending.get(destination).is_some_and(|v| {
+                    v.values()
+                        .any(|since| now - *since >= Self::PENDING_TOO_LONG)
+                })
+            };
+            if due {
+                down.open = true;
+                let pending = self.pending.get(destination).map_or(0, BTreeMap::len);
+                out.push(AlertSignal::Open {
+                    kind: AlertKind::DestinationDisconnected,
+                    severity: Severity::Warning,
+                    subject: AlertSubject::Destination(*destination),
+                    params: params([
+                        (
+                            "destinationName",
+                            self.destination_names
+                                .get(destination)
+                                .cloned()
+                                .unwrap_or_default(),
+                        ),
+                        ("destinationId", destination.to_string()),
+                        ("since", down.since.to_rfc3339()),
+                        ("pending", pending.to_string()),
+                    ]),
+                    at: now,
+                });
+            }
+        }
+        out
+    }
+
+    /// The signals of a storage event (destinations and copies).
+    fn on_storage(&mut self, event: &StorageEvent, facts: &EventFacts) -> Vec<AlertSignal> {
+        use StorageEvent as S;
+        let destination = event.destination_id();
+        let name = facts
+            .destination_name
+            .clone()
+            .or_else(|| self.destination_names.get(&destination).cloned())
+            .unwrap_or_default();
+        self.destination_names.insert(destination, name.clone());
+        let subject = AlertSubject::Destination(destination);
+        let resolve = |kind, at| AlertSignal::Resolve {
+            kind,
+            subject: subject.clone(),
+            at,
+        };
+        match event {
+            S::DestinationDisconnected { occurred_at, .. } => {
+                self.destinations_down.insert(
+                    destination,
+                    DestinationDown {
+                        since: *occurred_at,
+                        strict: facts.destination_strict,
+                        open: false,
+                    },
+                );
+                Vec::new()
+            }
+            S::DestinationConnected { occurred_at, .. } => {
+                self.destinations_down.remove(&destination);
+                vec![
+                    resolve(AlertKind::DestinationDisconnected, *occurred_at),
+                    resolve(AlertKind::DestinationError, *occurred_at),
+                ]
+            }
+            S::DestinationError {
+                code,
+                message,
+                occurred_at,
+                ..
+            } => vec![AlertSignal::Open {
+                kind: AlertKind::DestinationError,
+                severity: Severity::Critical,
+                subject: subject.clone(),
+                params: params([
+                    ("destinationName", name),
+                    ("destinationId", destination.to_string()),
+                    ("code", code.clone()),
+                    ("message", message.clone()),
+                ]),
+                at: *occurred_at,
+            }],
+            S::DestinationRemoved { occurred_at, .. } => {
+                self.destinations_down.remove(&destination);
+                self.pending.remove(&destination);
+                self.pending_open.remove(&destination);
+                [
+                    AlertKind::DestinationDisconnected,
+                    AlertKind::DestinationError,
+                    AlertKind::CopiesPending,
+                    AlertKind::CopyFailed,
+                ]
+                .into_iter()
+                .map(|kind| resolve(kind, *occurred_at))
+                .collect()
+            }
+            S::VersionCopyPending {
+                version_id,
+                occurred_at,
+                ..
+            } => {
+                self.copy_pending(destination, *version_id, *occurred_at);
+                Vec::new()
+            }
+            S::VersionCopyStored {
+                version_id,
+                occurred_at,
+                ..
+            } => {
+                let mut out = self.copy_settled(destination, *version_id, *occurred_at);
+                out.push(resolve(AlertKind::CopyFailed, *occurred_at));
+                out.push(resolve(AlertKind::DestinationError, *occurred_at));
+                out
+            }
+            S::VersionCopyFailed {
+                version_id,
+                plan_id,
+                code,
+                message,
+                occurred_at,
+                ..
+            } => {
+                let mut out = self.copy_settled(destination, *version_id, *occurred_at);
+                out.push(AlertSignal::Open {
+                    kind: AlertKind::CopyFailed,
+                    severity: Severity::Warning,
+                    subject: subject.clone(),
+                    params: params([
+                        ("destinationName", name),
+                        ("destinationId", destination.to_string()),
+                        ("planName", facts.plan_name.clone().unwrap_or_default()),
+                        ("planId", plan_id.to_string()),
+                        ("versionId", version_id.to_string()),
+                        ("code", code.clone()),
+                        ("message", message.clone()),
+                    ]),
+                    at: *occurred_at,
+                });
+                out
+            }
+            S::VersionCopyDeleted {
+                version_id,
+                occurred_at,
+                ..
+            } => self.copy_settled(destination, *version_id, *occurred_at),
+            S::DestinationAdded { .. } | S::DestinationUpdated { .. } => Vec::new(),
+        }
     }
 
     /// The signals of a domain event.
@@ -547,6 +761,7 @@ impl AlertPolicy {
                 }
             }
             E::Containers(event) => self.on_container(event, facts),
+            E::Storage(event) => self.on_storage(event, facts),
             _ => Vec::new(),
         }
     }

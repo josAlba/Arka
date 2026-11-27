@@ -241,3 +241,19 @@ fn the_gauge_measures_the_nearest_existing_folder() {
     assert_eq!(path.as_str(), "/Users/me/restored");
     assert_eq!(env.slots.acquired(), 0, "the gauge never takes the slot");
 }
+
+#[test]
+fn a_destination_is_measured_where_its_volume_is_mounted() {
+    use crate::storage::testing::StorageFakes;
+    let mut env = SpaceEnv::new();
+    let fakes = StorageFakes::new(&env.base);
+    let (usb, _) = fakes.seed_usb(&env.base, "Pendrive azul", "1234-ABCD");
+    env.ctx.storage = Some(super::SpaceDestinations {
+        destinations: fakes.destinations.clone(),
+        stores: fakes.stores.clone(),
+    });
+    let dto = check(&env, SpaceSubject::Destination(usb.id())).unwrap();
+    assert_eq!(dto.paths.len(), 1);
+    assert_eq!(dto.paths[0].path, "/Volumes/Pendrive azul/Arka");
+    assert!(env.local.calls() > 0, "statvfs of the volume");
+}

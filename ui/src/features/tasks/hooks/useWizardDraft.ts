@@ -3,7 +3,7 @@
  * direction (for the slide), and whether anything changed (discard prompt).
  */
 import { useCallback, useReducer } from 'react';
-import type { BackupOptionsDto, ResourceKind, RetentionPolicyDto } from '@/lib/contracts';
+import type { BackupOptionsDto, PlanTargetDto, ResourceKind, RetentionPolicyDto, VolumeRefDto } from '@/lib/contracts';
 import type { ScheduleDraft } from '@/lib/schedule';
 import { STEPS, type StepId, type WizardDraft } from '../model/draft';
 
@@ -19,6 +19,8 @@ export type DraftAction =
   | { type: 'schedule'; schedule: ScheduleDraft }
   | { type: 'retention'; retention: RetentionPolicyDto }
   | { type: 'options'; options: Partial<BackupOptionsDto> }
+  | { type: 'targets'; targets: PlanTargetDto[] }
+  | { type: 'volume'; volume: VolumeRefDto | null }
   | { type: 'name'; name: string; touched?: boolean }
   | { type: 'enabled'; enabled: boolean };
 
@@ -27,7 +29,7 @@ export function draftReducer(draft: WizardDraft, action: DraftAction): WizardDra
     case 'server':
       if (draft.serverId === action.serverId) return draft;
       // Another server: the resource chosen on the previous one no longer applies.
-      return { ...draft, serverId: action.serverId, database: null, allTables: true, tables: [], structureOnly: [], root: '' };
+      return { ...draft, serverId: action.serverId, database: null, allTables: true, tables: [], structureOnly: [], root: '', volume: null };
     case 'kind':
       return { ...draft, kind: action.kind };
     case 'database':
@@ -65,6 +67,14 @@ export function draftReducer(draft: WizardDraft, action: DraftAction): WizardDra
       return { ...draft, retention: action.retention };
     case 'options':
       return { ...draft, options: { ...draft.options, ...action.options } };
+    case 'targets':
+      return { ...draft, targets: action.targets };
+    case 'volume': {
+      if (JSON.stringify(draft.volume) === JSON.stringify(action.volume)) return draft;
+      // Off a removable volume, «Al conectarlo» no longer applies.
+      const schedule = !action.volume && draft.schedule.mode === 'whenConnected' ? { mode: 'manual' as const } : draft.schedule;
+      return { ...draft, volume: action.volume, schedule };
+    }
     case 'name':
       return { ...draft, name: action.name, nameTouched: action.touched ?? true };
     case 'enabled':

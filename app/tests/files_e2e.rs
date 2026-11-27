@@ -119,6 +119,7 @@ async fn explore_edit_and_transfer_while_a_backup_of_the_same_server_runs() {
                 exclude: vec![],
                 follow_symlinks: false,
                 preserve_metadata: true,
+                volume: None,
             },
             schedule: ScheduleInput::Manual,
             misfire: None,

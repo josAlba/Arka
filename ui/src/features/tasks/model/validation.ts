@@ -33,7 +33,12 @@ export type WizardIssue =
   | 'nameTaken'
   | 'compression'
   | 'timeout'
-  | 'retries';
+  | 'retries'
+  | 'whenConnectedNeedsVolume'
+  | 'targetsPrimary'
+  | 'targetsDuplicate'
+  | 'targetsRetention'
+  | 'sourceVolumeIsDestination';
 
 export interface ValidationContext {
   /** Accesses of the selected server. */
@@ -44,6 +49,8 @@ export interface ValidationContext {
   planId?: string;
   /** Files the current globs select (from `PreviewFileSelection`), when known. */
   selectedFiles?: number;
+  /** The volume of each destination (the source volume cannot be one of them). */
+  destinationVolumes?: Readonly<Record<string, string | undefined>>;
   now: number;
 }
 
@@ -69,6 +76,7 @@ export function validateResourceStep(draft: WizardDraft, ctx: Pick<ValidationCon
 
 export function validateScheduleStep(draft: WizardDraft, now: number): WizardIssue[] {
   if (draft.schedule.mode === 'weekly' && draft.schedule.days.length === 0) return ['noDays'];
+  if (draft.schedule.mode === 'whenConnected' && !draft.volume) return ['whenConnectedNeedsVolume'];
   const issue = validateSchedule(draftToSchedule(draft.schedule), now);
   if (issue === null) return [];
   const map: Record<NonNullable<typeof issue>, WizardIssue> = {
@@ -84,6 +92,17 @@ export function validateScheduleStep(draft: WizardDraft, now: number): WizardIss
 
 export function validateRetentionStep(draft: WizardDraft): WizardIssue[] {
   return validateRetention(draft.retention);
+}
+
+export function validateDestinationsStep(draft: WizardDraft, ctx: Pick<ValidationContext, 'destinationVolumes'>): WizardIssue[] {
+  const issues: WizardIssue[] = [];
+  const t = draft.targets;
+  if (t.filter((x) => x.role === 'primary').length !== 1) issues.push('targetsPrimary');
+  if (new Set(t.map((x) => x.destinationId)).size !== t.length) issues.push('targetsDuplicate');
+  if (t.some((x) => x.retention && validateRetention(x.retention).length > 0)) issues.push('targetsRetention');
+  const source = draft.volume?.uuid;
+  if (source && t.some((x) => ctx.destinationVolumes?.[x.destinationId] === source)) issues.push('sourceVolumeIsDestination');
+  return issues;
 }
 
 export function validateOptionsStep(draft: WizardDraft, ctx: Pick<ValidationContext, 'plans' | 'planId'>): WizardIssue[] {
@@ -113,6 +132,8 @@ export function stepIssues(step: StepId, draft: WizardDraft, ctx: ValidationCont
       return validateScheduleStep(draft, ctx.now);
     case 'retention':
       return validateRetentionStep(draft);
+    case 'destinations':
+      return validateDestinationsStep(draft, ctx);
     case 'options':
       return validateOptionsStep(draft, ctx);
     case 'summary':
@@ -121,6 +142,7 @@ export function stepIssues(step: StepId, draft: WizardDraft, ctx: ValidationCont
         ...validateResourceStep(draft, ctx),
         ...validateScheduleStep(draft, ctx.now),
         ...validateRetentionStep(draft),
+        ...validateDestinationsStep(draft, ctx),
         ...validateOptionsStep(draft, ctx),
       ];
   }
@@ -128,6 +150,6 @@ export function stepIssues(step: StepId, draft: WizardDraft, ctx: ValidationCont
 
 /** First step with issues (where "Crear" sends the user back to), or null. */
 export function firstInvalidStep(draft: WizardDraft, ctx: ValidationContext): StepId | null {
-  const order: StepId[] = ['server', 'resource', 'schedule', 'retention', 'options'];
+  const order: StepId[] = ['server', 'resource', 'schedule', 'retention', 'destinations', 'options'];
   return order.find((s) => stepIssues(s, draft, ctx).length > 0) ?? null;
 }

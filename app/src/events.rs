@@ -62,6 +62,8 @@ pub const CONTAINERS_CONNECTION: &str = "containers://connection";
 pub const EXPLORER_PROGRESS: &str = "explorer://progress";
 /// `files://transfers` (the queue of the file explorer).
 pub const FILES_TRANSFERS: &str = "files://transfers";
+/// `destination://progress` (deliveries of the copy synchronizer, SDD §10.6).
+pub const DESTINATION_PROGRESS: &str = "destination://progress";
 /// `app://notification` (a system notification was shown, SDD §15).
 pub const APP_NOTIFICATION: &str = "app://notification";
 /// `app://navigate` (the user clicked a system notification).
@@ -91,6 +93,8 @@ pub enum UiEvent {
     AppNavigate(arka_application::ops::dto::AppNavigateDto),
     /// The whole transfer queue of the file explorer (SDD §14.12), whenever it changes.
     FileTransfers(Vec<arka_application::files::dto::FsTransferDto>),
+    /// The deliveries of the copy synchronizer in flight (≤ 10 Hz; empty when they end).
+    DeliveryProgress(Vec<arka_application::storage::dto::DeliveryProgressDto>),
 }
 
 impl UiEvent {
@@ -111,6 +115,7 @@ impl UiEvent {
             Self::AppNotification(_) => APP_NOTIFICATION,
             Self::AppNavigate(_) => APP_NAVIGATE,
             Self::FileTransfers(_) => FILES_TRANSFERS,
+            Self::DeliveryProgress(_) => DESTINATION_PROGRESS,
         }
     }
 
@@ -130,6 +135,7 @@ impl UiEvent {
             Self::AppNotification(p) => serde_json::to_value(p),
             Self::AppNavigate(p) => serde_json::to_value(p),
             Self::FileTransfers(p) => serde_json::to_value(p),
+            Self::DeliveryProgress(p) => serde_json::to_value(p),
         }
     }
 }

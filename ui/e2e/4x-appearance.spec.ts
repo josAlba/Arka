@@ -106,7 +106,8 @@ test('schematic · many identity colours, a copy in progress and every problem a
   // Error ✕, warning ⚠ and offline ⦸ badges; disabled is the only grey line.
   await expect(page.locator('[data-line-badge="cut"]')).toHaveCount(1);
   await expect(page.locator('[data-line-badge="warn"]').first()).toBeVisible();
-  await expect(page.locator('[data-line-badge="offline"]')).toHaveCount(1);
+  // crm-db and, in the fourth column (2B-dest), the NAS destination.
+  await expect(page.locator('[data-line-badge="offline"]')).toHaveCount(2);
   await expect(page.locator('[data-line-state="disabled"] path[stroke="var(--line-off)"]').first()).toBeAttached();
   await zoomTo(page, 2, 0.62, 0.42);
   await page.screenshot({ path: `${OUT}/4x-schematic-identity.png` });

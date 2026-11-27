@@ -27,12 +27,16 @@ import { useReorderServerGroups } from '@/lib/ipc';
 import { errorText } from '@/lib/errors';
 import { useToasts } from '@/shell/toasts';
 import { useGroupActions } from '@/features/servers/components/groups/useGroupActions';
+import { useDestinationsUi } from '@/features/destinations/store';
 import {
   ADD_ID,
   MAC_ID,
   groupRouteId,
   nodeSize,
   type BranchEdgeData,
+  type DeliveryEdgeData,
+  type DestinationNodeData,
+  type GhostNodeData,
   type FoldedGroupNodeData,
   type GraphNode,
   type LineEdgeData,
@@ -40,11 +44,14 @@ import {
 } from '../model/graph';
 import { containerAt } from '../model/layout';
 import { lineColor } from '../model/lineStates';
-import { identityTones } from '@/design-system/identity';
+import { ACCENT_HUE, identityTones } from '@/design-system/identity';
 import { useTheme } from '@/design-system/useTheme';
 import { useSchematicFlow } from '../hooks/useSchematicFlow';
 import { useSchematicUi, type OriginRect } from '../store';
 import { BranchEdge } from './edges/BranchEdge';
+import { DeliveryEdge } from './edges/DeliveryEdge';
+import { DestinationNode } from './nodes/DestinationNode';
+import { GhostVolumeNode } from './nodes/GhostVolumeNode';
 import { LineEdge } from './edges/LineEdge';
 import { AddServerNode } from './nodes/AddServerNode';
 import { FoldedGroupNode } from './nodes/FoldedGroupNode';
@@ -54,8 +61,17 @@ import { ResourceNode } from './nodes/ResourceNode';
 import { ServerNode } from './nodes/ServerNode';
 import { ParticleLayer } from './particles/ParticleLayer';
 
-const nodeTypes = { server: ServerNode, resource: ResourceNode, mac: MacNode, add: AddServerNode, serverGroup: GroupNode, folded: FoldedGroupNode };
-const edgeTypes = { line: LineEdge, branch: BranchEdge };
+const nodeTypes = {
+  server: ServerNode,
+  resource: ResourceNode,
+  mac: MacNode,
+  add: AddServerNode,
+  serverGroup: GroupNode,
+  folded: FoldedGroupNode,
+  destination: DestinationNode,
+  ghost: GhostVolumeNode,
+};
+const edgeTypes = { line: LineEdge, branch: BranchEdge, delivery: DeliveryEdge };
 
 function rectOf(nodeId: string): OriginRect | null {
   const el = document.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"] .node-card`);
@@ -240,6 +256,14 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         setAddServerOpen(true);
         return;
       }
+      if (node.type === 'destination') {
+        useDestinationsUi.getState().openDetail((node.data as DestinationNodeData).destination.id); // node.type guarantees the data shape
+        return;
+      }
+      if (node.type === 'ghost') {
+        useDestinationsUi.getState().openWizard((node.data as GhostNodeData).volume.uuid); // node.type guarantees the data shape
+        return;
+      }
       if (node.type === 'folded') {
         toggleGroupCollapsed((node.data as FoldedGroupNodeData).key, reduced); // node.type === 'folded' guarantees the data shape
         return;
@@ -279,6 +303,9 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
             ? { kind: 'plan', planId: only.id, serverId: data.server.id }
             : { kind: 'server', serverId: data.server.id },
         );
+      } else if (node.type === 'destination') {
+        const data = node.data as DestinationNodeData; // see onNodeClick
+        setHover({ kind: 'destination', destinationId: data.destination.id, planIds: data.planIds, serverIds: data.serverIds });
       } else if (node.type === 'folded') {
         const data = node.data as FoldedGroupNodeData; // see onNodeClick
         setHover({ kind: 'plans', planIds: data.resources.map((r) => r.id), serverId: groupRouteId(data.key) });
@@ -294,6 +321,11 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
 
   const onEdgeMouseEnter = useCallback<EdgeMouseHandler>(
     (_, edge: Edge) => {
+      if (edge.type === 'delivery') {
+        const d = edge.data as DeliveryEdgeData; // edge.type guarantees the data shape
+        setHover({ kind: 'destination', destinationId: d.destinationId, planIds: d.planIds, serverIds: d.serverIds });
+        return;
+      }
       const data = edge.data as LineEdgeData | BranchEdgeData | undefined; // our edges always carry data
       if (data) setHover({ kind: 'plans', planIds: data.planIds, serverId: data.serverId });
     },
@@ -421,6 +453,10 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
             if (n.type === 'folded') {
               const d = n.data as FoldedGroupNodeData; // folded group data
               return lineColor(d.aggregate, identityTones(d.group.identity.hue, theme));
+            }
+            if (n.type === 'destination') {
+              const d = n.data as DestinationNodeData; // destination node data
+              return lineColor(d.destination.lineState, identityTones(ACCENT_HUE, theme));
             }
             if (n.type === 'serverGroup') return 'color-mix(in oklab, var(--fg-3) 14%, transparent)';
             return 'var(--border-2)';

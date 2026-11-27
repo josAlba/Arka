@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanDto } from '@/lib/contracts';
 import { initialDraft, type WizardDraft } from './draft';
-import { firstInvalidStep, stepIssues, validateOptionsStep, validateResourceStep, validateRetentionStep, validateScheduleStep, validateServerStep } from './validation';
+import { firstInvalidStep, stepIssues, validateDestinationsStep, validateOptionsStep, validateResourceStep, validateRetentionStep, validateScheduleStep, validateServerStep } from './validation';
 
 const NOW = Date.parse('2026-11-26T12:00:00Z');
 const plans: Pick<PlanDto, 'id' | 'name' | 'serverId'>[] = [{ id: 'p1', name: 'shop (MySQL)', serverId: 's1' }];
@@ -83,5 +83,43 @@ describe('summary', () => {
     expect(stepIssues('summary', bad, { ...ctx, accesses: ['mysql'] })).toEqual(['databaseRequired', 'nameRequired']);
     expect(firstInvalidStep(bad, { ...ctx, accesses: ['mysql'] })).toBe('resource');
     expect(firstInvalidStep(draft(), { ...ctx, accesses: ['mysql'] })).toBeNull();
+  });
+});
+
+describe('destinations step (2B-dest)', () => {
+  const MAC = '00000000-0000-7000-8000-000000000001';
+  it('Este Mac as the primary is valid by default', () => {
+    expect(validateDestinationsStep(draft(), {})).toEqual([]);
+  });
+  it('exactly one primary, no repeated destination, valid retentions', () => {
+    expect(validateDestinationsStep(draft({ targets: [] }), {})).toEqual(['targetsPrimary']);
+    expect(
+      validateDestinationsStep(
+        draft({
+          targets: [
+            { destinationId: MAC, role: 'primary' },
+            { destinationId: MAC, role: 'copy' },
+          ],
+        }),
+        {},
+      ),
+    ).toEqual(['targetsDuplicate']);
+    expect(
+      validateDestinationsStep(draft({ targets: [{ destinationId: MAC, role: 'primary' }, { destinationId: 'usb', role: 'copy', retention: { keepLast: 0, minKeep: 0 } }] }), {}),
+    ).toContain('targetsRetention');
+  });
+  it('the removable source volume cannot be one of its destinations', () => {
+    const d = draft({
+      kind: 'files',
+      root: '/Volumes/FOTOS/Fotos',
+      volume: { uuid: 'F0705', relativeRoot: 'Fotos', label: 'FOTOS' },
+      targets: [{ destinationId: MAC, role: 'primary' }, { destinationId: 'usb', role: 'copy' }],
+    });
+    expect(validateDestinationsStep(d, { destinationVolumes: { usb: 'F0705' } })).toEqual(['sourceVolumeIsDestination']);
+    expect(validateDestinationsStep(d, { destinationVolumes: { usb: 'OTHER' } })).toEqual([]);
+  });
+  it('«Al conectarlo» needs a removable source', () => {
+    const d = draft({ kind: 'files', root: '/srv', schedule: { mode: 'whenConnected', minIntervalHours: 12 } });
+    expect(stepIssues('schedule', d, { accesses: ['local'], plans, now: NOW })).toContain('whenConnectedNeedsVolume');
   });
 });

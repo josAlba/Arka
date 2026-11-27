@@ -55,9 +55,37 @@ export const GROUP_GAP = 26;
 /** A container is at least this wide (room for its header). */
 const GROUP_MIN_WIDTH = 720;
 
+/** Gap between the Mac and the fourth column, and between two destinations. */
+export const DEST_GAP = 230;
+const DEST_SPACING = 18;
+
+const isFourth = (n: GraphNode) => n.kind === 'destination' || n.kind === 'ghost';
+
 export async function computeLayout(graph: Graph): Promise<Layout> {
-  if (graph.grouped) return computeGroupedLayout(graph);
-  return { positions: await computeFlatLayout(graph), sizes: new Map() };
+  // The fourth column is placed after the Mac: ELK never sees it.
+  const core: Graph = {
+    ...graph,
+    nodes: graph.nodes.filter((n) => !isFourth(n)),
+    edges: graph.edges.filter((e) => e.kind !== 'delivery'),
+  };
+  const layout = core.grouped ? await computeGroupedLayout(core) : { positions: await computeFlatLayout(core), sizes: new Map<string, Size>() };
+  placeDestinations(graph, layout.positions);
+  return layout;
+}
+
+/** Destinations right of the Mac, stacked and centred on it (SDD §14.3). */
+export function placeDestinations(graph: Graph, positions: Positions): void {
+  const fourth = graph.nodes.filter(isFourth);
+  const mac = positions.get(MAC_ID);
+  if (fourth.length === 0 || !mac) return;
+  const heights = fourth.map((n) => nodeSize(n).height);
+  const total = heights.reduce((s, h) => s + h, 0) + DEST_SPACING * (fourth.length - 1);
+  let y = mac.y + NODE_SIZE.mac.height / 2 - total / 2;
+  const x = mac.x + NODE_SIZE.mac.width + DEST_GAP;
+  fourth.forEach((n, i) => {
+    positions.set(n.id, { x, y });
+    y += (heights[i] ?? 0) + DEST_SPACING;
+  });
 }
 
 async function computeFlatLayout(graph: Graph): Promise<Positions> {

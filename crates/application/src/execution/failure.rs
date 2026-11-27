@@ -88,6 +88,11 @@ impl From<StoreError> for Failure {
             ),
             StoreError::NotFound(m) => permanent("StorageNotFound", format!("No existe: {m}")),
             StoreError::Io(m) => permanent("StorageIo", format!("Error de disco: {m}")),
+            StoreError::TooLarge(m) => permanent("FileTooLarge", m),
+            StoreError::Denied(m) => permanent(
+                "AccessDenied",
+                format!("El destino rechazó el acceso → Revisar el destino ({m})"),
+            ),
         }
     }
 }

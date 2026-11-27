@@ -8,6 +8,7 @@
 //! - [`restore`]: `RestoreJob` (restoring versions) and the `PointInTimeResolver`.
 //! - [`containers`]: `ContainerInventory` and `ContainerGroup` (Docker, read-only).
 //! - [`ops`]: the space watch and the alerts of the notification centre (SDD §10.9, §10.10).
+//! - [`storage`]: `Destination` (where versions are kept, SDD §6.11).
 //! - [`source_control`]: `GitRepository` (the Git repositories of the servers, SDD §6.14).
 //! - [`services`]: pure domain services (retention, next fire, version naming).
 //!
@@ -22,6 +23,7 @@ pub mod restore;
 pub mod services;
 pub mod shared;
 pub mod source_control;
+pub mod storage;
 pub mod tasks;
 
 pub use shared::{DomainError, DomainEvent};

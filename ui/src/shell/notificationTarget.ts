@@ -41,5 +41,8 @@ export function openNotificationTarget(target: NotificationTargetDto): void {
       useAlertsUi.getState().focus(null);
       navigate('notifications');
       return;
+    case 'ejectSource':
+      navigate('destinations');
+      return;
   }
 }

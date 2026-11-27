@@ -6,11 +6,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arka_application::ports::RepoError;
-use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{Sqlite, SqlitePool, Transaction};
 use tokio::sync::Notify;
 
 use super::codec::db_err;
+
+/// How long opening a connection may take (creating the file, the WAL pragmas). It is not
+/// the wait for the writer: that is [`DatabaseOptions::write_timeout`], applied in
+/// [`Database::begin_write`]. A short write timeout must not make the app fail to open on a
+/// busy machine, where starting SQLite's worker thread can take longer than the wait itself.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Tuning of [`Database::open_with`].
 #[derive(Debug, Clone)]
@@ -46,6 +52,7 @@ pub struct Database {
     pub(crate) read: SqlitePool,
     signal: Arc<Notify>,
     path: PathBuf,
+    write_timeout: Duration,
 }
 
 impl std::fmt::Debug for Database {
@@ -82,10 +89,12 @@ impl Database {
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
             .busy_timeout(options.busy_timeout);
+        let connect_timeout = CONNECT_TIMEOUT.max(options.write_timeout);
         let write = SqlitePoolOptions::new()
             .max_connections(1)
             .min_connections(1)
-            .acquire_timeout(options.write_timeout)
+            // Bounds the connection itself; waiting for it is bounded in `begin_write`.
+            .acquire_timeout(connect_timeout)
             // The writer is never recycled: it may hold the task-local transaction.
             .idle_timeout(None)
             .max_lifetime(None)
@@ -98,7 +107,7 @@ impl Database {
             .map_err(|e| RepoError::Backend(format!("migration failed: {e}")))?;
         let read = SqlitePoolOptions::new()
             .max_connections(options.readers.max(1))
-            .acquire_timeout(options.write_timeout)
+            .acquire_timeout(connect_timeout)
             .connect_with(base.read_only(true))
             .await
             .map_err(db_err)?;
@@ -107,7 +116,23 @@ impl Database {
             read,
             signal: Arc::new(Notify::new()),
             path,
+            write_timeout: options.write_timeout,
         })
+    }
+
+    /// Begins a transaction on the single write connection, waiting for it at most
+    /// [`DatabaseOptions::write_timeout`].
+    pub(crate) async fn begin_write(&self) -> Result<Transaction<'static, Sqlite>, RepoError> {
+        let conn = tokio::time::timeout(self.write_timeout, self.write.acquire())
+            .await
+            .map_err(|_| {
+                RepoError::Backend(format!(
+                    "timed out after {:?} waiting for the write connection",
+                    self.write_timeout
+                ))
+            })?
+            .map_err(db_err)?;
+        Transaction::begin(conn, None).await.map_err(db_err)
     }
 
     /// Path of the database file.

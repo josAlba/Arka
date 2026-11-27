@@ -1,5 +1,5 @@
 /** Step 3 — when: days + time, every N hours, advanced cron or manual, with the next 5 runs live. */
-import { CalendarClock, Clock3, Hand, Repeat, Terminal } from 'lucide-react';
+import { CalendarClock, Clock3, Hand, Repeat, Terminal, Usb } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
@@ -30,6 +30,8 @@ function switchMode(current: ScheduleDraft, mode: ScheduleDraft['mode']): Schedu
       return { mode, expression: describeCron(current) };
     case 'manual':
       return { mode };
+    case 'whenConnected':
+      return { mode, minIntervalHours: 12 };
   }
 }
 
@@ -42,37 +44,69 @@ export function StepSchedule({
   schedule,
   onChange,
   issues,
+  removable,
 }: {
   schedule: ScheduleDraft;
   onChange: (schedule: ScheduleDraft) => void;
   issues: WizardIssue[];
+  /** The source is on a removable volume (its name): «Al conectarlo» is offered (SDD §6.3.1). */
+  removable?: string | null;
 }) {
   const { t, i18n } = useTranslation();
+  const { t: td } = useTranslation('destinations');
   const dto = draftToSchedule(schedule);
   const valid = issues.length === 0;
   const preview = useSchedulePreview(valid ? dto : null);
 
+  // With «Al conectarlo» there are five modes: the selector takes the whole width.
+  const wide = Boolean(removable) || schedule.mode === 'whenConnected';
+  const modes = (
+    <Segmented
+      stretch
+      label={t('tasks.wizard.schedule.modeLabel')}
+      value={schedule.mode}
+      onChange={(mode) => onChange(switchMode(schedule, mode))}
+      options={[
+        { value: 'weekly', label: t('tasks.wizard.schedule.modes.weekly'), icon: <CalendarClock size={14} aria-hidden /> },
+        { value: 'interval', label: t('tasks.wizard.schedule.modes.interval'), icon: <Repeat size={14} aria-hidden /> },
+        { value: 'cron', label: t('tasks.wizard.schedule.modes.cron'), icon: <Terminal size={14} aria-hidden /> },
+        { value: 'manual', label: t('tasks.wizard.schedule.modes.manual'), icon: <Hand size={14} aria-hidden /> },
+        ...(removable || schedule.mode === 'whenConnected'
+          ? [{ value: 'whenConnected' as const, label: td('schedule.whenConnected'), icon: <Usb size={14} aria-hidden /> }]
+          : []),
+      ]}
+    />
+  );
+
   return (
     <div>
       <StepHeader title={t('tasks.wizard.schedule.title')} />
+      {wide && <div className="mb-5">{modes}</div>}
       <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-6">
         <div className="flex flex-col gap-5">
-          <Segmented
-            stretch
-            label={t('tasks.wizard.schedule.modeLabel')}
-            value={schedule.mode}
-            onChange={(mode) => onChange(switchMode(schedule, mode))}
-            options={[
-              { value: 'weekly', label: t('tasks.wizard.schedule.modes.weekly'), icon: <CalendarClock size={14} aria-hidden /> },
-              { value: 'interval', label: t('tasks.wizard.schedule.modes.interval'), icon: <Repeat size={14} aria-hidden /> },
-              { value: 'cron', label: t('tasks.wizard.schedule.modes.cron'), icon: <Terminal size={14} aria-hidden /> },
-              { value: 'manual', label: t('tasks.wizard.schedule.modes.manual'), icon: <Hand size={14} aria-hidden /> },
-            ]}
-          />
+          {!wide && modes}
           <div className="min-h-[188px] rounded-lg border border-border-1 bg-bg-2/60 p-5">
             {schedule.mode === 'weekly' && <WeeklyEditor draft={schedule} onChange={onChange} issues={issues} />}
             {schedule.mode === 'interval' && <IntervalEditor draft={schedule} onChange={onChange} />}
             {schedule.mode === 'cron' && <CronEditor draft={schedule} onChange={onChange} issues={issues} />}
+            {schedule.mode === 'whenConnected' && (
+              <div className="flex flex-col gap-4" data-testid="when-connected-editor">
+                <p className="flex max-w-[52ch] items-start gap-3 text-sm leading-relaxed text-fg-2">
+                  <Usb size={18} className="mt-0.5 shrink-0 text-fg-3" aria-hidden />
+                  {td('schedule.whenConnectedBody', { label: removable ?? '' })}
+                </p>
+                <div className="flex items-center gap-3">
+                  <NumberField
+                    value={schedule.minIntervalHours}
+                    min={1}
+                    max={720}
+                    onChange={(h) => onChange({ mode: 'whenConnected', minIntervalHours: h })}
+                    label={td('schedule.minInterval')}
+                  />
+                  <span className="text-sm text-fg-2">{td('schedule.hours')}</span>
+                </div>
+              </div>
+            )}
             {schedule.mode === 'manual' && (
               <p className="flex max-w-[52ch] items-start gap-3 text-sm leading-relaxed text-fg-2">
                 <Hand size={18} className="mt-0.5 shrink-0 text-fg-3" aria-hidden />
@@ -96,7 +130,11 @@ export function StepSchedule({
             </AnimatePresence>
           </div>
         </div>
-        <NextRuns runs={valid ? (preview.data ?? []) : []} manual={schedule.mode === 'manual'} />
+        <NextRuns
+          runs={valid ? (preview.data ?? []) : []}
+          manual={schedule.mode === 'manual'}
+          {...(schedule.mode === 'whenConnected' ? { emptyText: td('schedule.nextWhenConnected', { label: removable ?? '' }) } : {})}
+        />
       </div>
     </div>
   );
@@ -232,7 +270,7 @@ function CronEditor({ draft, onChange, issues }: { draft: Extract<ScheduleDraft,
   );
 }
 
-function NextRuns({ runs, manual }: { runs: string[]; manual: boolean }) {
+function NextRuns({ runs, manual, emptyText }: { runs: string[]; manual: boolean; emptyText?: string }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow(30_000);
@@ -246,7 +284,7 @@ function NextRuns({ runs, manual }: { runs: string[]; manual: boolean }) {
         {t('tasks.wizard.schedule.next')}
       </h3>
       {runs.length === 0 ? (
-        <p className="mt-6 text-sm text-fg-3">{manual ? t('tasks.wizard.schedule.manualBody') : t('tasks.wizard.schedule.nextEmpty')}</p>
+        <p className="mt-6 text-sm text-fg-3">{emptyText ?? (manual ? t('tasks.wizard.schedule.manualBody') : t('tasks.wizard.schedule.nextEmpty'))}</p>
       ) : (
         <ol className="relative mt-4 flex flex-col">
           <span aria-hidden className="absolute top-3 bottom-3 left-[5px] w-px bg-border-2" />

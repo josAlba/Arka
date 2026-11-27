@@ -5,6 +5,51 @@ use std::fmt;
 use super::{DbName, Glob, RemotePath, TableSelection};
 use crate::inventory::AccessKind;
 use crate::shared::DomainError;
+use crate::storage::{RelativePath, VolumeUuid};
+
+/// A source folder on a removable volume (SDD §6.3.1): the UUID of the volume and the path
+/// relative to its root. Each run resolves where it is mounted now. `label` is only shown.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VolumeRef {
+    uuid: VolumeUuid,
+    relative_root: RelativePath,
+    label: String,
+}
+
+impl VolumeRef {
+    pub fn new(
+        uuid: VolumeUuid,
+        relative_root: RelativePath,
+        label: impl AsRef<str>,
+    ) -> Result<Self, DomainError> {
+        let label = label.as_ref().trim();
+        let label = if label.is_empty() {
+            uuid.as_str().to_owned()
+        } else {
+            crate::shared::text::bounded_text("volume_label", label, 64)?
+        };
+        Ok(Self {
+            uuid,
+            relative_root,
+            label,
+        })
+    }
+
+    #[must_use]
+    pub const fn uuid(&self) -> &VolumeUuid {
+        &self.uuid
+    }
+
+    #[must_use]
+    pub const fn relative_root(&self) -> &RelativePath {
+        &self.relative_root
+    }
+
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
 
 /// What is copied from a server: one database or one file tree. One source per plan.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -21,10 +66,22 @@ pub enum Source {
         exclude: Vec<Glob>,
         follow_symlinks: bool,
         preserve_metadata: bool,
+        /// The removable volume of a `Local` source (`root` is where it was mounted when the
+        /// plan was created; each run resolves the current mount point).
+        volume: Option<VolumeRef>,
     },
 }
 
 impl Source {
+    /// The removable volume of the source, if any.
+    #[must_use]
+    pub const fn volume(&self) -> Option<&VolumeRef> {
+        match self {
+            Self::Files { volume, .. } => volume.as_ref(),
+            Self::Database { .. } => None,
+        }
+    }
+
     #[must_use]
     pub const fn kind(&self) -> SourceKind {
         match self {
@@ -43,6 +100,12 @@ impl Source {
     /// A database needs a database access; files need SFTP, FTP or Local.
     pub fn check_access_compatibility(&self) -> Result<(), DomainError> {
         let access = self.access();
+        if self.volume().is_some() && access != AccessKind::Local {
+            return Err(DomainError::IncompatibleAccess {
+                source_kind: "removable volume",
+                access: access.as_str(),
+            });
+        }
         let ok = match self.kind() {
             SourceKind::Database => access.supports_databases(),
             SourceKind::Files => access.supports_files(),
@@ -126,6 +189,7 @@ mod tests {
             exclude: vec![],
             follow_symlinks: false,
             preserve_metadata: true,
+            volume: None,
         };
         assert!(db(AccessKind::MySql).check_access_compatibility().is_ok());
         assert!(

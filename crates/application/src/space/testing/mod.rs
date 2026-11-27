@@ -306,6 +306,7 @@ impl SpaceEnv {
             slots: slots.clone(),
             sleeper: Arc::new(InstantSleeper::default()),
             clock: base.clock.clone(),
+            storage: None,
         };
         Self {
             base,

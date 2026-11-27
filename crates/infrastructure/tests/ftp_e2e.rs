@@ -193,6 +193,7 @@ async fn scenario(security: FtpSecurity, pasv: u16) {
             exclude: vec![],
             follow_symlinks: false,
             preserve_metadata: true,
+            volume: None,
         },
     );
 

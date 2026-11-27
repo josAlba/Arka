@@ -19,6 +19,7 @@ export function LineStroke({
   reduced,
   /** Particles run under the line (canvas): keep it half transparent. */
   particles = !reduced,
+  baseWidth,
 }: {
   id: string;
   state: LineState;
@@ -26,8 +27,16 @@ export function LineStroke({
   tones: IdentityTones;
   reduced: boolean;
   particles?: boolean;
+  /**
+   * Base width in px of the calm states (Mac → destination lines take it as an input):
+   * "copying" / "restoring" add 1 px plus the glow. Absent: the widths of the state table.
+   */
+  baseWidth?: number | undefined;
 }) {
-  const v = lineVisual(state);
+  const table = lineVisual(state);
+  const moving = state === 'copying' || state === 'restoring';
+  const v = baseWidth === undefined ? table : { ...table, width: moving ? baseWidth + 1 : baseWidth };
+  const glowWidth = baseWidth === undefined ? 10 : (baseWidth + 1) * 3.2;
   const color = lineColor(state, tones);
   const common = { d: path, fill: 'none', strokeLinecap: 'round' as const, style: STROKE_TRANSITION };
   switch (state) {
@@ -35,7 +44,7 @@ export function LineStroke({
     case 'restoring':
       return (
         <>
-          {!reduced && <path {...common} stroke={tones.glow} strokeWidth={10} opacity={0.75} style={{ ...STROKE_TRANSITION, filter: 'blur(5px)' }} />}
+          {!reduced && <path {...common} stroke={tones.glow} strokeWidth={glowWidth} opacity={0.75} style={{ ...STROKE_TRANSITION, filter: 'blur(5px)' }} />}
           <path {...common} stroke={color} strokeWidth={v.width} opacity={particles ? 0.55 : 1} />
           {reduced && (
             // Reduced motion: vivid tone with a static striped pattern (no particles).

@@ -43,6 +43,8 @@ pub struct VerifyVersionHandler {
     versions: Arc<dyn VersionRepository>,
     verifier: Arc<dyn VersionVerifier>,
     clock: Arc<dyn Clock>,
+    /// With destinations: every connected copy is checked (SDD §10.8).
+    storage: Option<crate::storage::StorageContext>,
 }
 
 impl VerifyVersionHandler {
@@ -52,7 +54,65 @@ impl VerifyVersionHandler {
             versions: ctx.versions.clone(),
             verifier: ops.verifier.clone(),
             clock: ctx.clock.clone(),
+            storage: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_storage(mut self, storage: crate::storage::StorageContext) -> Self {
+        self.storage = Some(storage);
+        self
+    }
+
+    /// Checks every copy that holds a file in a connected destination. *Este Mac* through
+    /// [`VersionVerifier::verify`], other volumes through `verify_file`, remote copies by
+    /// their presence. Returns the outcome of each and the index of the first one.
+    async fn verify_copies(
+        &self,
+        storage: &crate::storage::StorageContext,
+        version: &arka_domain::catalog::BackupVersion,
+        ctx: &TransferContext,
+    ) -> Result<
+        (
+            Vec<(arka_domain::shared::DestinationId, IntegrityOutcome)>,
+            IndexIntegrity,
+        ),
+        AppError,
+    > {
+        let mut outcomes = Vec::new();
+        let mut index = None;
+        for copy in version.copies().iter().filter(|c| c.state().holds_file()) {
+            let id = copy.destination();
+            let expected = copy.sha256().unwrap_or_else(|| version.sha256()).clone();
+            let Some(destination) = storage.destinations.get(id).await? else {
+                continue;
+            };
+            let report = if destination.is_default() {
+                Some(self.verifier.verify(version.file(), &expected, ctx).await?)
+            } else {
+                let Ok(store) = storage.stores.store(&destination).await else {
+                    continue;
+                };
+                if !store.status().await.is_ok_and(|s| s.mounted) {
+                    continue;
+                }
+                match store.local_file(version.file()) {
+                    Some(local) => Some(self.verifier.verify_file(&local, &expected, ctx).await?),
+                    None => match store.exists(version.file()).await {
+                        Ok(false) => Some(crate::ops::ports::IntegrityReport {
+                            outcome: IntegrityOutcome::Missing,
+                            index: IndexIntegrity::Absent,
+                        }),
+                        _ => None,
+                    },
+                }
+            };
+            if let Some(report) = report {
+                index.get_or_insert(report.index.clone());
+                outcomes.push((id, report.outcome));
+            }
+        }
+        Ok((outcomes, index.unwrap_or(IndexIntegrity::Absent)))
     }
 }
 
@@ -64,6 +124,33 @@ impl CommandHandler<VerifyVersion> for VerifyVersionHandler {
             return Err(DomainError::VersionDeleted.into());
         }
         let ctx = TransferContext::detached(CancellationToken::new());
+        if let Some(storage) = &self.storage
+            && !version.copies().is_empty()
+        {
+            let (outcomes, index) = self.verify_copies(storage, &version, &ctx).await?;
+            let mut fresh = match self.versions.get(version.id()).await? {
+                Some(fresh) if !fresh.status().is_deleted() => fresh,
+                _ => return Err(DomainError::VersionDeleted.into()),
+            };
+            let now = self.clock.now();
+            for (id, outcome) in outcomes {
+                let marked = match outcome {
+                    IntegrityOutcome::Intact => fresh.mark_copy_verified(id, now),
+                    IntegrityOutcome::Corrupt { .. } => fresh.mark_copy_corrupt(id, now),
+                    IntegrityOutcome::Missing => fresh.mark_copy_missing(id, now),
+                };
+                if let Err(e) = marked {
+                    tracing::debug!(destination = %id, error = %e, "copy changed while verified");
+                }
+            }
+            self.versions.save(&mut fresh).await?;
+            return Ok(VersionIntegrityDto {
+                version_id: fresh.id().to_string(),
+                status: VersionStatusDto::from(&fresh.status()),
+                index: index_dto(index),
+                checked_at: timestamp(now),
+            });
+        }
         let report = self
             .verifier
             .verify(version.file(), version.sha256(), &ctx)
@@ -105,6 +192,15 @@ impl CommandHandler<VerifyVersion> for VerifyVersionHandler {
             index,
             checked_at: timestamp(now),
         })
+    }
+}
+
+fn index_dto(index: IndexIntegrity) -> IndexIntegrityDto {
+    match index {
+        IndexIntegrity::Absent => IndexIntegrityDto::Absent,
+        IndexIntegrity::Intact => IndexIntegrityDto::Ok,
+        IndexIntegrity::Repaired => IndexIntegrityDto::Repaired,
+        IndexIntegrity::Unrepairable(_) => IndexIntegrityDto::Unrepairable,
     }
 }
 

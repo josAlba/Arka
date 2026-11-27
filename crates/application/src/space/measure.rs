@@ -264,13 +264,37 @@ impl SpaceMeasurer {
 
     /// The copies of the next 24 h that land on this computer.
     async fn upcoming_here(&self) -> Result<Vec<UpcomingCopy>, AppError> {
+        self.upcoming_for(arka_domain::storage::THIS_MAC_DESTINATION)
+            .await
+    }
+
+    /// The copies due in the next 24 h that go to `destination` (SDD §10.9, "la próxima
+    /// copia no cabe").
+    async fn upcoming_for(
+        &self,
+        destination: arka_domain::shared::DestinationId,
+    ) -> Result<Vec<UpcomingCopy>, AppError> {
         let horizon = self.ctx.clock.now() + UPCOMING_WINDOW;
+        let plans = self.ctx.plans.list().await?;
+        let ids = |wanted: bool| -> std::collections::BTreeSet<_> {
+            plans
+                .iter()
+                .filter(|p| p.targets().contains(destination) == wanted)
+                .map(arka_domain::tasks::BackupPlan::id)
+                .collect()
+        };
+        let (targeting, elsewhere) = (ids(true), ids(false));
+        // *Este Mac* also counts plans it does not know (the read model may be ahead).
+        let this_mac = destination == arka_domain::storage::THIS_MAC_DESTINATION;
         Ok(self
             .ctx
             .schematic
             .resources()
             .await?
             .into_iter()
+            .filter(|r| {
+                targeting.contains(&r.plan_id) || (this_mac && !elsewhere.contains(&r.plan_id))
+            })
             .filter(|r| r.enabled && r.next_run_at.is_some_and(|at| at <= horizon))
             .map(|r| UpcomingCopy {
                 plan: r.plan_id,
@@ -304,6 +328,93 @@ impl SpaceMeasurer {
         Ok(vec![
             PathObservation::measured(path, reading).with_upcoming(upcoming),
         ])
+    }
+
+    /// A destination (wave 2B): a volume is measured with `statvfs` where it is mounted
+    /// (the `Local` probe), an SFTP or FTP server with its probe (`statvfs@openssh.com`,
+    /// `AVBL`) at the root of the repository. Returns its name too.
+    pub async fn observe_destination(
+        &self,
+        id: arka_domain::shared::DestinationId,
+    ) -> Result<(String, Vec<PathObservation>), AppError> {
+        use arka_domain::storage::DestinationLocation;
+        let Some(storage) = &self.ctx.storage else {
+            return Err(AppError::Unavailable("no destinations".into()));
+        };
+        let destination = storage
+            .destinations
+            .get(id)
+            .await?
+            .filter(|d| !d.is_removed())
+            .ok_or_else(|| AppError::not_found("destination", id))?;
+        let name = destination.name().as_str().to_owned();
+        if destination.is_default() {
+            return Ok((name, self.observe_this_mac().await?));
+        }
+        let upcoming = self.upcoming_for(id).await?;
+        let observation = match destination.location() {
+            DestinationLocation::Remote { host, access, root } => {
+                let path = SpacePath::new(root.as_str())?;
+                let conn = resolve_access(
+                    &*self.ctx.secrets,
+                    arka_domain::shared::ServerId::from_uuid(*id.as_uuid()),
+                    host,
+                    access,
+                    BackupOptions::default().connect_timeout(),
+                )
+                .await;
+                match conn {
+                    Err(e) => PathObservation::unavailable(path, failed(&e)),
+                    Ok(conn) => {
+                        let method = if access.kind() == AccessKind::Ftp {
+                            SpaceMethod::FtpAvbl
+                        } else {
+                            SpaceMethod::SftpStatvfs
+                        };
+                        match self.measure_path(&conn, access.kind(), method, &path).await {
+                            Ok(reading) => PathObservation::measured(path, reading),
+                            Err(reason) => PathObservation::unavailable(path, reason),
+                        }
+                    }
+                }
+            }
+            DestinationLocation::Volume { .. } | DestinationLocation::ThisMac => {
+                let store = storage.stores.store(&destination).await;
+                let status = match store {
+                    Ok(store) => store.status().await,
+                    Err(e) => Err(e),
+                };
+                match status {
+                    Err(e) => PathObservation::unavailable(SpacePath::new(&name)?, failed(&e)),
+                    Ok(s) => {
+                        let path = SpacePath::new(s.root.to_string_lossy())?;
+                        if !s.mounted {
+                            PathObservation::unavailable(path, SpaceUnavailable::Disconnected)
+                        } else {
+                            let conn = ResolvedAccess::new(
+                                arka_domain::shared::ServerId::from_uuid(*id.as_uuid()),
+                                arka_domain::inventory::Host::localhost(),
+                                Access::Local,
+                                BackupOptions::default().connect_timeout(),
+                                Vec::new(),
+                            );
+                            match self
+                                .measure_path(&conn, AccessKind::Local, SpaceMethod::Local, &path)
+                                .await
+                            {
+                                Ok(reading) => PathObservation::measured(path, reading),
+                                // No local probe registered: the status of the store.
+                                Err(_) => PathObservation::measured(
+                                    path,
+                                    SpaceReading::new(Some(s.total), s.free.min(s.total))?,
+                                ),
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        Ok((name, vec![observation.with_upcoming(upcoming)]))
     }
 
     /// Whether the watch of `subject` lets Arka connect for it.

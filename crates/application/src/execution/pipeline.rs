@@ -35,10 +35,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arka_domain::catalog::{BackupVersion, ContentsSummary, NewVersion, RepositoryPath};
-use arka_domain::execution::{BackupRun, RunError, RunPhase, RunState};
+use arka_domain::execution::{BackupRun, RunError, RunPhase, RunState, SkipReason};
 use arka_domain::services::VersionNamer;
-use arka_domain::shared::{ByteSize, RunId, VersionId};
-use arka_domain::tasks::Source;
+use arka_domain::shared::{ByteSize, DestinationId, RunId, Sha256, VersionId};
+use arka_domain::storage::Destination;
+use arka_domain::tasks::{RemotePath, Source, TargetRole};
 use arka_domain::{DomainError, DomainEvent};
 use chrono::{DateTime, Utc};
 use futures::future::{Either, select};
@@ -63,6 +64,10 @@ use crate::ports::{
     ResolvedAccess, RunRepository, SecretStore, Sleeper, StagingArea, StoreError, Transfer,
     TransferContext, VersionIndexWriter, VersionRepository,
 };
+use crate::storage::StorageContext;
+use crate::storage::ports::mounted_volume;
+use crate::storage::support::{PlanRef, apply_retention, deliver};
+use crate::storage::sync::copy_failure_message;
 use crate::support::{load_run, resolve_access};
 
 /// Name of the tracing span that wraps the execution of a run (field `run_id`): the app
@@ -112,6 +117,14 @@ struct IndexDeps {
     host: IndexHost,
 }
 
+/// Destinations (ADR-011): with them, `Storing` delivers to the primary of the plan and to
+/// its copies, and retention runs per destination. Without them (tests, older wiring) the
+/// version goes to [`PipelineDeps::destination`] only.
+#[derive(Clone)]
+struct StorageDeps {
+    ctx: StorageContext,
+}
+
 /// Rows of files streamed to the index in batches of this size.
 const INDEX_BATCH: usize = 2000;
 
@@ -127,14 +140,24 @@ pub enum RunOutcome {
     },
     Failed(RunError),
     Cancelled,
+    /// Not started: the removable volume of the source is not connected (SDD §6.3.1).
+    Skipped,
+}
+
+/// The delivery of a version to one copy destination.
+#[derive(Debug, Clone)]
+enum CopyOutcome {
+    Stored(DestinationId, (ByteSize, Sha256)),
+    Pending(DestinationId),
+    Failed(DestinationId, String, String),
 }
 
 /// Files touched by the current attempt, removed by `Cleanup` (the staging folder is always
 /// removed).
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Scratch {
-    /// Delivered file whose version is not recorded yet.
-    committed: Option<RepositoryPath>,
+    /// Delivered files whose version is not recorded yet (one per destination).
+    committed: Vec<(Arc<dyn DestinationStore>, RepositoryPath)>,
     /// The index written in the staging area, still to be delivered.
     index: Option<std::path::PathBuf>,
 }
@@ -159,6 +182,10 @@ struct Exec {
     committing: Arc<AtomicBool>,
     /// Warnings and log of the attempt, for the index.
     journal: Journal,
+    /// Where the removable volume of the source is mounted now (SDD §6.3.1).
+    source_root: Option<RemotePath>,
+    /// The primary destination and its store, checked in `Preparing`.
+    primary: Option<(Destination, Arc<dyn DestinationStore>)>,
 }
 
 /// What Preparing found.
@@ -214,6 +241,7 @@ impl Drop for Registration<'_> {
 pub struct BackupPipeline {
     d: PipelineDeps,
     index: Option<IndexDeps>,
+    storage: Option<StorageDeps>,
 }
 
 impl BackupPipeline {
@@ -222,7 +250,15 @@ impl BackupPipeline {
         Self {
             d: deps,
             index: None,
+            storage: None,
         }
+    }
+
+    /// Delivers every version to the destinations of its plan (ADR-011, SDD §10.2).
+    #[must_use]
+    pub fn with_storage(mut self, storage: StorageContext) -> Self {
+        self.storage = Some(StorageDeps { ctx: storage });
+        self
     }
 
     /// Every version gets its index (SDD §12.3), written with `writer`; `host` is the
@@ -257,6 +293,15 @@ impl BackupPipeline {
             self.d.runs.save(&mut run).await?;
             return Ok(RunOutcome::Cancelled);
         }
+        let source_root = match self.source_root(&run) {
+            Ok(root) => root,
+            Err(()) => {
+                tracing::info!(run_id = %run_id, "source volume not connected: run skipped");
+                run.skip(SkipReason::SourceVolumeAbsent, self.now())?;
+                self.d.runs.save(&mut run).await?;
+                return Ok(RunOutcome::Skipped);
+            }
+        };
         let _power = self.d.power.hold("Arka: copia de seguridad en curso");
         let (plan, server) = (run.plan().plan_id(), run.plan().server_id());
         let sink = self.d.progress.open(run_id, plan, server);
@@ -272,6 +317,8 @@ impl BackupPipeline {
             meter: Meter::default(),
             committing: Arc::new(AtomicBool::new(false)),
             journal: Journal::default(),
+            source_root,
+            primary: None,
         };
         // Every event inside this span goes to the run log (`runs/<run_id>.log`).
         let span = tracing::info_span!(RUN_LOG_SPAN, run_id = %run_id);
@@ -288,6 +335,27 @@ impl BackupPipeline {
                 Err(e)
             }
         }
+    }
+
+    /// Where the removable volume of the source is mounted now: `Err` if it is not, `None`
+    /// when the source is not on a removable volume.
+    fn source_root(&self, run: &BackupRun) -> Result<Option<RemotePath>, ()> {
+        let (Some(volume), Some(storage)) = (run.plan().source().volume(), &self.storage) else {
+            return Ok(None);
+        };
+        let info = mounted_volume(&*storage.ctx.volumes, volume.uuid()).ok_or(())?;
+        let mut root = info.mount_point.clone();
+        for segment in volume
+            .relative_root()
+            .as_str()
+            .split('/')
+            .filter(|s| !s.is_empty())
+        {
+            root.push(segment);
+        }
+        RemotePath::new(root.to_string_lossy())
+            .map(Some)
+            .map_err(|_| ())
     }
 
     async fn drive(&self, exec: &mut Exec) -> Result<RunOutcome, AppError> {
@@ -397,7 +465,10 @@ impl BackupPipeline {
             ),
         };
         // The destination first: an unreachable destination is the clearer error.
-        let free = self.d.destination.free_space().await?;
+        let free = match &self.storage {
+            Some(storage) => self.prepare_primary(exec, storage).await?,
+            None => self.d.destination.free_space().await?,
+        };
         let free = free.min(self.d.staging.free_space().await?);
         if needed > free {
             return Err(insufficient_space(needed.saturating_sub(free)));
@@ -565,41 +636,73 @@ impl BackupPipeline {
         exec.meter.total = Some(exec.meter.base.saturating_add(verified.size.bytes()));
         check(exec)?; // Last cancellation point: after the delivery the version exists.
         exec.committing.store(true, Ordering::SeqCst);
-        self.store_index(exec, &target).await;
-        let ctx = self.transfer(exec, RunPhase::Storing, 0, Some(1));
-        let stored = self
-            .d
-            .destination
-            .store(&zip_path, &target, &verified.sha256, Delivery::Move, &ctx)
-            .await?;
-        exec.scratch.committed = Some(stored.path.clone());
+        let (primary_id, primary_stored, copies) = if let Some(storage) = &self.storage {
+            self.store_all(exec, storage, &zip_path, &target, &verified.sha256)
+                .await?
+        } else {
+            self.store_index(exec, &target).await;
+            let ctx = self.transfer(exec, RunPhase::Storing, 0, Some(1));
+            let stored = self
+                .d
+                .destination
+                .store(&zip_path, &target, &verified.sha256, Delivery::Move, &ctx)
+                .await?;
+            exec.scratch
+                .committed
+                .push((self.d.destination.clone(), stored.path.clone()));
+            (None, (stored.size, verified.sha256.clone()), Vec::new())
+        };
+        let stored_size = primary_stored.0;
         exec.meter.base = exec.meter.total.unwrap_or(exec.meter.base);
-        self.complete(exec, RunPhase::Storing, stored.size, 1)
-            .await?;
+        let delivered = 1 + copies
+            .iter()
+            .filter(|c| matches!(c, CopyOutcome::Stored(..)))
+            .count();
+        self.complete(
+            exec,
+            RunPhase::Storing,
+            stored_size,
+            u64::try_from(delivered).unwrap_or(u64::MAX),
+        )
+        .await?;
 
         // --- Cataloging ------------------------------------------------------------------
         self.begin(exec, RunPhase::Cataloging).await?;
         let now = self.now();
-        let mut version = BackupVersion::record(
-            NewVersion {
-                id: version_id,
-                plan: snapshot.plan_id(),
-                server: snapshot.server_id(),
-                run: run_id,
-                kind: snapshot.source().kind(),
-                created_at,
-                file: stored.path,
-                original_size: packed.original,
-                stored_size: stored.size,
-                sha256: verified.sha256,
-                contents: packed.contents,
-                warnings: packed.warnings,
-            },
-            now,
-        );
+        let new_version = NewVersion {
+            id: version_id,
+            plan: snapshot.plan_id(),
+            server: snapshot.server_id(),
+            run: run_id,
+            kind: snapshot.source().kind(),
+            created_at,
+            file: target.clone(),
+            original_size: packed.original,
+            stored_size,
+            sha256: verified.sha256,
+            contents: packed.contents,
+            warnings: packed.warnings,
+        };
+        let mut version = match primary_id {
+            Some(primary) => {
+                BackupVersion::record_delivered(new_version, primary, primary_stored, now)
+            }
+            None => BackupVersion::record(new_version, now),
+        };
+        for copy in copies {
+            match copy {
+                CopyOutcome::Stored(dest, stored) => {
+                    version.copy_stored(dest, TargetRole::Copy, stored, now)?;
+                }
+                CopyOutcome::Pending(dest) => version.copy_pending(dest, TargetRole::Copy, now)?,
+                CopyOutcome::Failed(dest, code, message) => {
+                    version.copy_failed(dest, TargetRole::Copy, code, message, now)?;
+                }
+            }
+        }
         self.d.versions.save(&mut version).await?;
-        exec.scratch.committed = None;
-        self.complete(exec, RunPhase::Cataloging, stored.size, 1)
+        exec.scratch.committed.clear();
+        self.complete(exec, RunPhase::Cataloging, stored_size, 1)
             .await?;
         Ok(version)
     }
@@ -635,7 +738,9 @@ impl BackupPipeline {
                     exclude: exclude.clone(),
                     follow_symlinks: *follow_symlinks,
                 };
-                let mut stream = source.list(conn, root, &filter, &exec.cancel).await?;
+                // A removable source is read where its volume is mounted now.
+                let root = exec.source_root.clone().unwrap_or_else(|| root.clone());
+                let mut stream = source.list(conn, &root, &filter, &exec.cancel).await?;
                 let (mut files, mut directories, mut total) = (Vec::new(), 0u64, 0u64);
                 let mut others = Vec::new();
                 let mut skipped = 0u32;
@@ -1027,6 +1132,255 @@ impl BackupPipeline {
         }
     }
 
+    /// Preparing with destinations: the primary must be reachable (SDD §10.2); its free
+    /// space is the one that counts.
+    async fn prepare_primary(
+        &self,
+        exec: &mut Exec,
+        storage: &StorageDeps,
+    ) -> Result<ByteSize, Failure> {
+        let unavailable = |name: &str, why: String| {
+            Failure::Run(RunError::permanent(
+                code("DestinationUnavailable"),
+                format!("El destino principal {name} no está disponible: {why}"),
+            ))
+        };
+        let target = exec.run.plan().targets().primary().destination();
+        let Some(primary) = storage
+            .ctx
+            .destinations
+            .get(target)
+            .await?
+            .filter(|d| !d.is_removed())
+        else {
+            return Err(unavailable("de la tarea", "ya no existe".into()));
+        };
+        let name = primary.name().as_str().to_owned();
+        let store = storage
+            .ctx
+            .stores
+            .store(&primary)
+            .await
+            .map_err(|e| unavailable(&name, e.to_string()))?;
+        match store.status().await {
+            Ok(s) if s.mounted => {}
+            Ok(_) => return Err(unavailable(&name, "disco no conectado".into())),
+            Err(e) => return Err(unavailable(&name, e.to_string())),
+        }
+        let free = store
+            .free_space()
+            .await
+            .map_err(|e| unavailable(&name, e.to_string()))?;
+        exec.primary = Some((primary, store));
+        Ok(free)
+    }
+
+    /// Storing with destinations: the primary first (its failure fails the attempt), then
+    /// every copy (an absent destination leaves the copy pending; a failure never fails the
+    /// run). Returns the primary, what was stored there and the outcome of each copy.
+    async fn store_all(
+        &self,
+        exec: &mut Exec,
+        storage: &StorageDeps,
+        zip: &std::path::Path,
+        target: &RepositoryPath,
+        sha256: &Sha256,
+    ) -> Result<(Option<DestinationId>, (ByteSize, Sha256), Vec<CopyOutcome>), Failure> {
+        let Some((primary, store)) = exec.primary.clone() else {
+            return Err(Failure::Internal(AppError::Internal(
+                "Storing without a prepared primary".into(),
+            )));
+        };
+        let copies: Vec<_> = exec.run.plan().targets().copies().copied().collect();
+        let index = exec.scratch.index.take();
+        let total = u64::try_from(copies.len() + 1).unwrap_or(u64::MAX);
+        // The index first, next to the version, in every destination that receives it.
+        if let Some(index) = &index {
+            self.deliver_index(&*store, index, target).await;
+        }
+        let ctx = self.transfer(exec, RunPhase::Storing, 0, Some(total));
+        let delivery = if copies.is_empty() {
+            Delivery::Move
+        } else {
+            Delivery::Copy
+        };
+        let stored = deliver(
+            &*storage.ctx.encryptor,
+            &primary,
+            &*store,
+            zip,
+            target,
+            sha256,
+            delivery,
+            &ctx,
+        )
+        .await?;
+        exec.scratch.committed.push((store.clone(), target.clone()));
+        storage.ctx.observer.delivered(primary.id());
+        let mut outcomes = Vec::with_capacity(copies.len());
+        for (i, copy) in copies.iter().enumerate() {
+            let id = copy.destination();
+            let destination = match storage.ctx.destinations.get(id).await? {
+                Some(d) if !d.is_removed() => d,
+                _ => {
+                    tracing::warn!(destination = %id, "copy skipped: the destination no longer exists");
+                    continue;
+                }
+            };
+            if !destination.is_enabled() {
+                outcomes.push(CopyOutcome::Pending(id));
+                continue;
+            }
+            let store = match storage.ctx.stores.store(&destination).await {
+                Ok(store) => store,
+                Err(e) if e.is_transient() => {
+                    outcomes.push(CopyOutcome::Pending(id));
+                    continue;
+                }
+                Err(e) => {
+                    outcomes.push(CopyOutcome::Failed(
+                        id,
+                        e.code().to_owned(),
+                        copy_failure_message(&destination, &e),
+                    ));
+                    continue;
+                }
+            };
+            if !store.status().await.is_ok_and(|s| s.mounted) {
+                tracing::info!(destination = %id, "copy pending: destination not connected");
+                outcomes.push(CopyOutcome::Pending(id));
+                continue;
+            }
+            if let Some(index) = &index {
+                self.deliver_index(&*store, index, target).await;
+            }
+            let ctx = self.transfer(
+                exec,
+                RunPhase::Storing,
+                0,
+                Some(total.saturating_sub(u64::try_from(i + 1).unwrap_or(0))),
+            );
+            match deliver(
+                &*storage.ctx.encryptor,
+                &destination,
+                &*store,
+                zip,
+                target,
+                sha256,
+                Delivery::Copy,
+                &ctx,
+            )
+            .await
+            {
+                Ok(stored) => {
+                    exec.scratch.committed.push((store.clone(), target.clone()));
+                    storage.ctx.observer.delivered(id);
+                    outcomes.push(CopyOutcome::Stored(id, stored));
+                }
+                Err(e) if e.is_transient() => {
+                    tracing::warn!(destination = %id, error = %e, "copy pending after an error");
+                    exec.journal.warn(
+                        self.now(),
+                        "CopyPending",
+                        None,
+                        format!("Copia pendiente en {}: {e}", destination.name()),
+                    );
+                    outcomes.push(CopyOutcome::Pending(id));
+                }
+                Err(e) => {
+                    tracing::warn!(destination = %id, error = %e, "copy failed");
+                    outcomes.push(CopyOutcome::Failed(
+                        id,
+                        e.code().to_owned(),
+                        copy_failure_message(&destination, &e),
+                    ));
+                }
+            }
+        }
+        Ok((Some(primary.id()), stored, outcomes))
+    }
+
+    /// Delivers the index next to the version (a failure is only logged: it is regenerated
+    /// from the zip).
+    async fn deliver_index(
+        &self,
+        store: &dyn DestinationStore,
+        index: &std::path::Path,
+        target: &RepositoryPath,
+    ) {
+        if let Err(e) = store.store_index(index, target, Delivery::Copy).await {
+            tracing::warn!(version = %target, error = %e, "version index not delivered (it stays inside the zip)");
+        }
+    }
+
+    /// Retention of every connected destination of the plan (SDD §7.4); the disconnected
+    /// ones wait for the synchronizer.
+    async fn retention_per_destination(
+        &self,
+        exec: &mut Exec,
+        storage: &StorageDeps,
+        created: &BackupVersion,
+    ) -> (u32, ByteSize) {
+        let snapshot = exec.run.plan().clone();
+        let plan = PlanRef {
+            id: snapshot.plan_id(),
+            targets: snapshot.targets(),
+            retention: snapshot.retention(),
+        };
+        let (mut deleted, mut freed) = (0u32, ByteSize::ZERO);
+        for target in snapshot.targets().iter() {
+            let id = target.destination();
+            let Ok(Some(destination)) = storage.ctx.destinations.get(id).await else {
+                continue;
+            };
+            let Ok(store) = storage.ctx.stores.store(&destination).await else {
+                continue;
+            };
+            if !store.status().await.is_ok_and(|s| s.mounted) {
+                continue;
+            }
+            match apply_retention(
+                &storage.ctx,
+                &*self.d.versions,
+                plan,
+                id,
+                &*store,
+                Some(created.id()),
+            )
+            .await
+            {
+                Ok(outcome) => {
+                    deleted += outcome.deleted;
+                    freed = freed + outcome.freed;
+                    if outcome.quota_exceeded
+                        && target.is_primary()
+                        && let Some(limit) =
+                            target.retention_or(snapshot.retention()).max_total_size()
+                    {
+                        let event = DomainEvent::RetentionQuotaExceeded {
+                            plan_id: snapshot.plan_id(),
+                            server_id: snapshot.server_id(),
+                            kept_size: outcome.kept,
+                            limit,
+                            occurred_at: self.now(),
+                        };
+                        if let Err(e) = self.d.outbox.append(vec![event]).await {
+                            tracing::error!(error = %e, "RetentionQuotaExceeded not stored");
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!(destination = %id, error = %e, "retention skipped"),
+            }
+            exec.sink.publish(ProgressUpdate {
+                items_done: u64::from(deleted),
+                bytes_done: exec.meter.total.unwrap_or(exec.meter.base),
+                bytes_total: exec.meter.total,
+                ..ProgressUpdate::phase_start(RunPhase::Retention)
+            });
+        }
+        (deleted, freed)
+    }
+
     /// Retention, then Cleanup, then `Succeeded`.
     async fn finish_success(
         &self,
@@ -1058,7 +1412,11 @@ impl BackupPipeline {
         let policy = *exec.run.plan().retention();
         let (plan_id, server_id) = (exec.run.plan().plan_id(), exec.run.plan().server_id());
         let (mut deleted, mut freed) = (0u32, ByteSize::ZERO);
-        if policy.may_delete() {
+        if let Some(storage) = &self.storage {
+            let (d, f) = self.retention_per_destination(exec, storage, created).await;
+            deleted = d;
+            freed = f;
+        } else if policy.may_delete() {
             match self.d.versions.list_by_plan(plan_id).await {
                 Err(e) => tracing::error!(error = %e, "retention skipped: cannot read versions"),
                 Ok(versions) => {
@@ -1161,18 +1519,17 @@ impl BackupPipeline {
     /// plan folder and the staging folder. Returns how many things were removed.
     async fn cleanup_files(&self, exec: &mut Exec) -> u64 {
         let mut removed = 0;
-        if let Some(path) = exec.scratch.committed.take() {
-            match self.d.destination.delete(&path).await {
+        for (store, path) in std::mem::take(&mut exec.scratch.committed) {
+            match store.delete(&path).await {
                 Ok(()) => removed += 1,
                 Err(e) => tracing::warn!(error = %e, "uncataloged file not removed"),
             }
         }
-        match self
-            .d
-            .destination
-            .remove_orphans(exec.run.plan().repo_subdir())
-            .await
-        {
+        let primary = exec
+            .primary
+            .as_ref()
+            .map_or_else(|| self.d.destination.clone(), |(_, store)| store.clone());
+        match primary.remove_orphans(exec.run.plan().repo_subdir()).await {
             Ok(n) => removed += u64::from(n),
             Err(e) => tracing::warn!(error = %e, "orphan files not removed"),
         }

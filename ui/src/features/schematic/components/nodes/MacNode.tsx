@@ -41,6 +41,8 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
       className="transition-opacity duration-150"
     >
       <Handle type="target" position={Position.Left} isConnectable={false} />
+      {/* Lines towards the destinations of the fourth column (SDD §14.3 "Destinos"). */}
+      <Handle type="source" position={Position.Right} isConnectable={false} />
       {empty && !reduced && (
         <>
           <span aria-hidden className="loop-halo pointer-events-none absolute inset-0 rounded-[28px] border border-ok/40" />

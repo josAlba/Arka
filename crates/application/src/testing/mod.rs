@@ -181,6 +181,7 @@ pub fn version_dto(plan: PlanId, file: &str) -> VersionDto {
         deleted_reason: None,
         trigger: TriggerDto::Scheduled,
         warnings: 0,
+        copies: Vec::new(),
     }
 }
 
@@ -556,6 +557,7 @@ impl TestEnv {
             exclude: vec![],
             follow_symlinks: false,
             preserve_metadata: true,
+            volume: None,
         };
         self.seed_plan(server, root, source, RetentionPolicy::basic())
     }

@@ -14,6 +14,9 @@ import {
   type ServerNodeDto,
   type TransitDto,
 } from '@/lib/contracts';
+import type { DestinationDto, VolumeDto } from '@/lib/contracts-destinations';
+import { ACCENT_HUE } from '@/design-system/identity';
+import { hasFourthColumn, unknownVolumes } from '@/features/destinations/model/destinations';
 import { aggregateLineState } from './lineStates';
 import { aggregateTransit } from './transit';
 
@@ -30,6 +33,10 @@ export const groupKeyOf = (server: Pick<ServerNodeDto, 'groupId'>) => server.gro
 export const groupNodeId = (key: string) => `g:${key}`;
 export const foldedGroupNodeId = (key: string) => `gf:${key}`;
 export const groupEdgeId = (key: string) => `ga:${key}`;
+/** The fourth column (SDD §14.3 "Destinos"). */
+export const destinationNodeId = (destinationId: string) => `d:${destinationId}`;
+export const ghostNodeId = (volumeUuid: string) => `dg:${volumeUuid}`;
+export const deliveryEdgeId = (destinationId: string) => `dl:${destinationId}`;
 /** Route key of a folded group's line (hover highlight). */
 export const groupRouteId = (key: string) => `group:${key}`;
 
@@ -43,6 +50,10 @@ export const NODE_SIZE = {
   add: { width: 268, height: 56 },
   /** A folded group: header, counts and state mini-indicators (as wide as the containers). */
   folded: { width: 720, height: 96 },
+  /** A destination of the fourth column. */
+  destination: { width: 264, height: 132 },
+  /** "¿Usar KINGSTON como destino?" */
+  ghost: { width: 264, height: 76 },
 } as const;
 
 /** Inner padding of a group container (the header lives in `top`). */
@@ -104,13 +115,28 @@ export interface MacNodeData extends Record<string, unknown> {
 
 export type AddNodeData = Record<string, unknown>;
 
+export interface DestinationNodeData extends Record<string, unknown> {
+  destination: DestinationDto;
+  /** Plans that keep copies here (hover highlight). */
+  planIds: string[];
+  serverIds: string[];
+  index: number;
+}
+
+export interface GhostNodeData extends Record<string, unknown> {
+  volume: VolumeDto;
+  index: number;
+}
+
 export type GraphNode =
   | { id: string; kind: 'group'; data: GroupNodeData; parentId?: undefined }
   | { id: string; kind: 'folded'; data: FoldedGroupNodeData; parentId?: undefined }
   | { id: string; kind: 'server'; data: ServerNodeData; parentId?: undefined }
   | { id: string; kind: 'resource'; data: ResourceNodeData; parentId: string }
   | { id: string; kind: 'mac'; data: MacNodeData; parentId?: undefined }
-  | { id: string; kind: 'add'; data: AddNodeData; parentId?: undefined };
+  | { id: string; kind: 'add'; data: AddNodeData; parentId?: undefined }
+  | { id: string; kind: 'destination'; data: DestinationNodeData; parentId?: undefined }
+  | { id: string; kind: 'ghost'; data: GhostNodeData; parentId?: undefined };
 
 export interface LineEdgeData extends Record<string, unknown> {
   state: LineState;
@@ -140,9 +166,34 @@ export interface BranchEdgeData extends Record<string, unknown> {
   closing: boolean;
 }
 
+/** The line Mac → destination: the same states as the resource lines (SDD §14.3). */
+export interface DeliveryEdgeData extends Record<string, unknown> {
+  state: LineState;
+  hue: number;
+  destinationId: string;
+  title: string;
+  planIds: string[];
+  serverIds: string[];
+  /** It is a copy of every task that uses it (the small "copia" label). */
+  copy: boolean;
+  /** At-rest padlock slot (wave 2B-crypt). */
+  encrypted: boolean;
+  offlineSince?: string;
+  index: number;
+  closing: boolean;
+  /**
+   * Base stroke width in px (the next wave sets it from the measured speed of the
+   * destination; "Copiando" adds 1 px plus the glow). Default: "Normal", 2.25 px.
+   */
+  strokeWidth?: number;
+  /** Particle density factor (1 = "Normal"). */
+  particleDensity?: number;
+}
+
 export type GraphEdge =
   | { id: string; kind: 'line'; source: string; target: string; data: LineEdgeData }
-  | { id: string; kind: 'branch'; source: string; target: string; data: BranchEdgeData };
+  | { id: string; kind: 'branch'; source: string; target: string; data: BranchEdgeData }
+  | { id: string; kind: 'delivery'; source: string; target: string; data: DeliveryEdgeData };
 
 export interface Graph {
   nodes: GraphNode[];
@@ -170,7 +221,12 @@ export function serverMode(resourceCount: number, collapsed: boolean): ServerMod
   return collapsed ? 'collapsed' : 'branch';
 }
 
-export function buildGraph(dto: SchematicDto, expansion: ExpansionState): Graph {
+/** What the schematic draws besides the read model: the volumes mounted now (ghost nodes). */
+export interface GraphExtras {
+  volumes?: readonly VolumeDto[];
+}
+
+export function buildGraph(dto: SchematicDto, expansion: ExpansionState, extras: GraphExtras = {}): Graph {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const byServer = new Map<string, ResourceNodeDto[]>();
@@ -240,7 +296,49 @@ export function buildGraph(dto: SchematicDto, expansion: ExpansionState): Graph 
 
   nodes.push({ id: MAC_ID, kind: 'mac', data: { local: dto.localNode, empty: dto.servers.length === 0 } });
   if (dto.servers.length > 0) nodes.push({ id: ADD_ID, kind: 'add', data: {} });
+  addDestinations(dto, extras, nodes, edges);
   return { nodes, edges, grouped: groups.length > 0 };
+}
+
+/**
+ * The fourth column: one node per destination besides Este Mac (with only Este Mac it lives in
+ * the Mac node and nothing changes), one line Mac → destination each, and a ghost node per
+ * volume mounted that no destination uses.
+ */
+function addDestinations(dto: SchematicDto, extras: GraphExtras, nodes: GraphNode[], edges: GraphEdge[]): void {
+  const destinations = hasFourthColumn(dto.destinations) ? (dto.destinations ?? []).filter((d) => !d.isDefault) : [];
+  let index = 0;
+  for (const d of destinations) {
+    const users = dto.resources.filter((r) => (r.targets ?? []).some((t) => t.destinationId === d.id));
+    const planIds = users.map((r) => r.id);
+    const serverIds = [...new Set(users.map((r) => r.serverId))];
+    const copy = users.length > 0 && users.every((r) => (r.targets ?? []).some((t) => t.destinationId === d.id && t.role === 'copy'));
+    const id = destinationNodeId(d.id);
+    nodes.push({ id, kind: 'destination', data: { destination: d, planIds, serverIds, index } });
+    edges.push({
+      id: deliveryEdgeId(d.id),
+      kind: 'delivery',
+      source: MAC_ID,
+      target: id,
+      data: {
+        state: d.lineState,
+        hue: ACCENT_HUE,
+        destinationId: d.id,
+        title: d.name,
+        planIds,
+        serverIds,
+        copy,
+        encrypted: d.encrypted,
+        ...(d.lineState === 'offline' && d.statusSince ? { offlineSince: d.statusSince } : {}),
+        index,
+        closing: false,
+      },
+    });
+    index++;
+  }
+  for (const v of unknownVolumes(extras.volumes)) {
+    nodes.push({ id: ghostNodeId(v.uuid), kind: 'ghost', data: { volume: v, index: index++ } });
+  }
 }
 
 /** A server node, its resources and their lines (merged, branched or folded). */
@@ -352,6 +450,10 @@ export function nodeSize(node: GraphNode): { width: number; height: number } {
       return NODE_SIZE.add;
     case 'folded':
       return NODE_SIZE.folded;
+    case 'destination':
+      return NODE_SIZE.destination;
+    case 'ghost':
+      return NODE_SIZE.ghost;
     case 'group':
       // Containers take the size of their members: the layout computes it.
       return { width: 0, height: 0 };

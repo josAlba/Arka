@@ -193,6 +193,9 @@ pub struct BackendConfig {
     pub notifications: Option<Arc<dyn crate::ops_runtime::SystemNotifications>>,
     /// When the space of the servers is measured (SDD §10.9; tests shorten it).
     pub space_monitor: arka_infrastructure::space::SpaceMonitorConfig,
+    /// The volumes of this computer (`None`: polled from the OS; tests inject a
+    /// `StaticVolumeWatcher` to plug and unplug pen drives).
+    pub volumes: Option<Arc<dyn arka_application::storage::ports::VolumeWatcher>>,
 }
 
 impl BackendConfig {
@@ -222,6 +225,7 @@ impl BackendConfig {
             container_monitor: arka_infrastructure::containers::MonitorConfig::default(),
             notifications: None,
             space_monitor: arka_infrastructure::space::SpaceMonitorConfig::default(),
+            volumes: None,
         }
     }
 
@@ -247,6 +251,9 @@ impl BackendConfig {
             container_monitor: arka_infrastructure::containers::MonitorConfig::default(),
             notifications: None,
             space_monitor: arka_infrastructure::space::SpaceMonitorConfig::default(),
+            volumes: Some(Arc::new(
+                arka_infrastructure::destinations::StaticVolumeWatcher::new(),
+            )),
         }
     }
 }
@@ -361,6 +368,8 @@ impl Backend {
     /// Starts every component in the documented order. Must run inside a tokio runtime.
     #[allow(clippy::too_many_lines)]
     pub async fn start(config: BackendConfig) -> Result<Self, BackendError> {
+        // Scheduler, health monitor, sampler, monitors and the volume watcher stop with it.
+        let cancel = CancellationToken::new();
         // 1. Persistence. The read models and the scheduler share the calendar.
         let db = Database::open(&config.database).await?;
         let clock: Arc<dyn Clock> = config
@@ -410,6 +419,26 @@ impl Backend {
         )
         .await?;
 
+        // The destinations (ADR-011): volumes, the store of each one and the synchronizer.
+        let storage_parts = crate::storage_runtime::prepare(
+            &p,
+            crate::storage_runtime::StorageInputs {
+                this_mac: destination.clone(),
+                staging: staging.clone(),
+                secrets: secrets.clone(),
+                clock: clock.clone(),
+                calendar: calendar.clone(),
+                connectors: connectors.clone(),
+                emitter: config.emitter.clone(),
+                volumes: config.volumes.clone(),
+            },
+            &cancel,
+        )
+        .await;
+        // Reads a version from whichever destination holds it.
+        let read_store: Arc<dyn arka_application::ports::DestinationStore> =
+            storage_parts.read_store.clone();
+
         // 5. Context and buses.
         let ctx = AppContext {
             servers: p.servers.clone(),
@@ -426,7 +455,7 @@ impl Backend {
             activity: p.activity.clone(),
             connectors: connectors.clone(),
             staging: staging.clone(),
-            destination: destination.clone(),
+            destination: read_store.clone(),
             secrets: secrets.clone(),
             clock: clock.clone(),
             system,
@@ -436,13 +465,20 @@ impl Backend {
             image_normalizer: Arc::new(arka_infrastructure::images::PngImageNormalizer),
         };
         // The space watch (SDD §10.9): its measures take the slots of the executor.
-        let space = crate::space_runtime::prepare(
+        let mut space = crate::space_runtime::prepare(
             &p,
             secrets.clone(),
             destination.clone(),
             Arc::new(executor.clone()),
             clock.clone(),
         );
+        space.ctx.storage = Some(arka_application::space::SpaceDestinations {
+            destinations: p.destinations.clone(),
+            stores: storage_parts.registry.clone(),
+        });
+        space.measurer = Arc::new(arka_application::space::SpaceMeasurer::new(
+            space.ctx.clone(),
+        ));
         let restore_ctx = RestoreContext {
             space: Some(space.measurer.clone()),
             executor: Arc::new(executor.clone()),
@@ -450,7 +486,7 @@ impl Backend {
             archives: Arc::new(ZipArchiveReader::new()),
             reader: p.restore_history.clone(),
             // The index of each version (SDD §12.3).
-            index: Arc::new(SqliteIndexReader::new(destination.clone())),
+            index: Arc::new(SqliteIndexReader::new(read_store.clone())),
         };
         let scope: Arc<dyn TransactionScope> = p.scope.clone();
         // The operations context (2A-ops): notifications, verification, rebuild, config XML.
@@ -458,6 +494,7 @@ impl Backend {
             &p,
             crate::ops_runtime::OpsInputs {
                 destination: destination.clone(),
+                stores: storage_parts.registry.clone(),
                 secrets: secrets.clone(),
                 system: ctx.system.clone(),
                 clock: clock.clone(),
@@ -471,7 +508,7 @@ impl Backend {
             crate::ipc::explorer_runtime::prepare(crate::ipc::explorer_runtime::ExplorerInputs {
                 storage: storage.clone(),
                 versions: p.versions.clone(),
-                destination: destination.clone(),
+                destination: read_store.clone(),
                 staging: staging.clone(),
                 archives: restore_ctx.archives.clone(),
             })
@@ -496,7 +533,7 @@ impl Backend {
                 secrets: secrets.clone(),
                 clock: clock.clone(),
                 power: power.clone(),
-                destination: destination.clone(),
+                destination: read_store.clone(),
                 archives: restore_ctx.archives.clone(),
                 index: restore_ctx.index.clone(),
             },
@@ -510,77 +547,96 @@ impl Backend {
             activity: p.activity_log.clone(),
         };
         let command_bus = Arc::new(
-            arka_application::background::register_commands(
-                arka_application::space::register_commands(
-                    arka_application::files::register_commands(
-                        arka_application::source_control::register_commands(
-                            arka_application::terminal::register_commands(
-                                arka_application::ops::register_commands(
-                                    arka_application::containers::register_commands(
-                                        commands::register_explorer(
-                                            commands::register_restore(
-                                                commands::register_all(
-                                                    CommandBus::builder(scope),
+            arka_application::storage::register_catalog_overrides(
+                arka_application::storage::register_commands(
+                    arka_application::background::register_commands(
+                        arka_application::space::register_commands(
+                            arka_application::files::register_commands(
+                                arka_application::source_control::register_commands(
+                                    arka_application::terminal::register_commands(
+                                        arka_application::ops::register_commands(
+                                            arka_application::containers::register_commands(
+                                                commands::register_explorer(
+                                                    commands::register_restore(
+                                                        commands::register_all(
+                                                            CommandBus::builder(scope),
+                                                            &ctx,
+                                                        ),
+                                                        &ctx,
+                                                        &restore_ctx,
+                                                    ),
                                                     &ctx,
+                                                    &restore_ctx,
+                                                    &explorer.ctx,
                                                 ),
-                                                &ctx,
-                                                &restore_ctx,
+                                                &containers.ctx,
                                             ),
                                             &ctx,
-                                            &restore_ctx,
-                                            &explorer.ctx,
+                                            &ops.ctx,
                                         ),
-                                        &containers.ctx,
+                                        &terminal,
                                     ),
-                                    &ctx,
-                                    &ops.ctx,
+                                    &git.ctx,
                                 ),
-                                &terminal,
+                                &files.ctx,
                             ),
-                            &git.ctx,
+                            &space.ctx,
                         ),
-                        &files.ctx,
+                        &ctx,
+                        &background,
                     ),
-                    &space.ctx,
+                    &storage_parts.ctx,
+                    p.settings.clone(),
                 ),
                 &ctx,
-                &background,
+                &ops.ctx,
+                &storage_parts.ctx,
             )
             .build(),
         );
         let query_bus = Arc::new(
-            arka_application::background::register_queries(
-                arka_application::space::register_queries(
-                    arka_application::files::register_queries(
-                        arka_application::source_control::register_queries(
-                            arka_application::terminal::register_queries(
-                                arka_application::ops::register_queries(
-                                    arka_application::containers::register_queries(
-                                        queries::register_explorer(
-                                            queries::register_restore(
-                                                queries::register_all(QueryBus::builder(), &ctx),
-                                                &ctx,
-                                                &restore_ctx,
+            arka_application::storage::register_query_overrides(
+                arka_application::storage::register_queries(
+                    arka_application::background::register_queries(
+                        arka_application::space::register_queries(
+                            arka_application::files::register_queries(
+                                arka_application::source_control::register_queries(
+                                    arka_application::terminal::register_queries(
+                                        arka_application::ops::register_queries(
+                                            arka_application::containers::register_queries(
+                                                queries::register_explorer(
+                                                    queries::register_restore(
+                                                        queries::register_all(
+                                                            QueryBus::builder(),
+                                                            &ctx,
+                                                        ),
+                                                        &ctx,
+                                                        &restore_ctx,
+                                                    ),
+                                                    &ctx,
+                                                    &restore_ctx,
+                                                    &explorer.ctx,
+                                                ),
+                                                &containers.ctx,
                                             ),
                                             &ctx,
-                                            &restore_ctx,
-                                            &explorer.ctx,
+                                            &ops.ctx,
                                         ),
-                                        &containers.ctx,
+                                        &terminal,
                                     ),
-                                    &ctx,
-                                    &ops.ctx,
+                                    &git.ctx,
                                 ),
-                                &terminal,
+                                &files.ctx,
                             ),
-                            &git.ctx,
+                            &space.ctx,
                         ),
-                        &files.ctx,
+                        &ctx,
+                        &background,
                     ),
-                    &space.ctx,
+                    &storage_parts.ctx,
                 ),
                 &ctx,
-                &background,
+                &storage_parts.ctx,
             )
             .build(),
         );
@@ -599,7 +655,7 @@ impl Backend {
             registry: restore_ctx.registry.clone(),
             archives: restore_ctx.archives.clone(),
             archiver: archiver.clone(),
-            destination: destination.clone(),
+            destination: read_store.clone(),
             staging: staging.clone(),
             clock: clock.clone(),
             sleeper: Arc::new(TokioSleeper),
@@ -622,10 +678,11 @@ impl Backend {
             sleeper: Arc::new(TokioSleeper),
             calendar: calendar.clone(),
             progress: progress.clone(),
-            power,
+            power: power.clone(),
             backoff: BackoffPolicy::default(),
         })
-        .with_index(Arc::new(SqliteIndexWriter::new()), index_host(&*ctx.system));
+        .with_index(Arc::new(SqliteIndexWriter::new()), index_host(&*ctx.system))
+        .with_storage(storage_parts.ctx.clone());
         executor.bind(Arc::new(pipeline))?;
         executor.set_adopter(Arc::new(ZipVersionAdopter::new(
             destination.clone(),
@@ -639,7 +696,6 @@ impl Backend {
         }
 
         // 7. Events: the bridge subscribes before the relay publishes anything.
-        let cancel = CancellationToken::new();
         let relay_cancel = CancellationToken::new();
         let events = EventBus::default();
         let bridge_rx = events.subscribe();
@@ -764,6 +820,14 @@ impl Backend {
             ),
         ];
         tasks.extend(ops.start(command_bus.clone(), ops_rx, &cancel));
+        // The copy synchronizer and the monitor of the destinations (SDD §10.6).
+        tasks.extend(storage_parts.start(
+            &p,
+            command_bus.clone(),
+            power,
+            Some(ops.notifier.clone()),
+            &cancel,
+        ));
 
         // 12. System entries.
         let version = env!("CARGO_PKG_VERSION");

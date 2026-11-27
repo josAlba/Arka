@@ -184,6 +184,7 @@ fn source_json(source: &Source) -> String {
             exclude,
             follow_symlinks,
             preserve_metadata,
+            ..
         } => {
             o.push_str("\"kind\": \"files\", \"access\": ");
             string(&mut o, access.as_str());

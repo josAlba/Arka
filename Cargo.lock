@@ -321,6 +321,7 @@ dependencies = [
  "keyring",
  "mysql_async",
  "nix 0.31.4",
+ "plist",
  "pretty_assertions",
  "quick-xml",
  "rusqlite",

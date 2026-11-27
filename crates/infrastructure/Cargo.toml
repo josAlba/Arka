@@ -62,6 +62,8 @@ rusqlite = { version = "0.32", features = ["bundled", "hooks", "column_decltype"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", features = ["apple-native"] }
+# 2B-dest: `diskutil info -plist` of the mounted volumes (VolumeWatcher).
+plist = { version = "1.10", default-features = false }
 nix = { version = "0.31", default-features = false, features = ["hostname"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

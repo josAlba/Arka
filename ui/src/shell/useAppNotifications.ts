@@ -17,13 +17,31 @@ const SILENT: ReadonlySet<AppNotificationPayload['kind']> = new Set(['runFailed'
 
 export function useAppNotifications(): void {
   const { t } = useTranslation();
+  const { t: td } = useTranslation('destinations');
   const push = useToasts((s) => s.push);
   useEffect(() => {
     const backend = getBackend();
     const offs = [
       backend.onAppNotification((n) => {
-        if (SILENT.has(n.kind)) return;
         const target = n.target;
+        // «Ya puedes expulsarlo»: always toasted, with «Expulsar» (SDD §6.3.1).
+        if (target?.kind === 'ejectSource') {
+          push({
+            tone: 'ok',
+            text: n.title,
+            action: {
+              label: td('actions.eject'),
+              run: () => {
+                void getBackend()
+                  .ejectVolume({ planId: target.planId })
+                  .then((r) => push({ tone: r.ejected ? 'ok' : 'warn', text: r.ejected ? td('toast.ejected') : (r.message ?? td('toast.notEjected')) }))
+                  .catch(() => push({ tone: 'err', text: td('toast.notEjected') }));
+              },
+            },
+          });
+          return;
+        }
+        if (SILENT.has(n.kind)) return;
         push({
           tone: TONE[n.level],
           text: n.body ? `${n.title}: ${n.body}` : n.title,
@@ -33,5 +51,5 @@ export function useAppNotifications(): void {
       backend.onAppNavigate((e) => openNotificationTarget(e.target)),
     ];
     return () => offs.forEach((off) => off());
-  }, [push, t]);
+  }, [push, t, td]);
 }

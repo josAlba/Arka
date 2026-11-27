@@ -1,0 +1,44 @@
+//! Everything the Storage handlers, the `Storing` phase and the copy synchronizer need.
+
+use std::sync::Arc;
+
+use super::ports::{
+    CopyEncryptor, DeliveryObserver, DestinationReader, DestinationRepository, DestinationStores,
+    SyncTrigger, VolumeWatcher,
+};
+use crate::context::FireCalendar;
+use crate::ports::{
+    Clock, DestinationStore, OutboxWriter, PlanRepository, SecretStore, ServerRepository,
+    StagingArea, VersionRepository,
+};
+use crate::space::ports::SpaceReader;
+
+/// The ports of the Storage context (SDD §6.11, §10.6).
+#[derive(Clone)]
+pub struct StorageContext {
+    pub destinations: Arc<dyn DestinationRepository>,
+    pub stores: Arc<dyn DestinationStores>,
+    pub volumes: Arc<dyn VolumeWatcher>,
+    pub reader: Arc<dyn DestinationReader>,
+    /// The last measure of each destination (`rm_space`).
+    pub space: Arc<dyn SpaceReader>,
+    pub plans: Arc<dyn PlanRepository>,
+    pub servers: Arc<dyn ServerRepository>,
+    pub versions: Arc<dyn VersionRepository>,
+    pub outbox: Arc<dyn OutboxWriter>,
+    pub secrets: Arc<dyn SecretStore>,
+    /// Where the synchronizer downloads a copy of a remote primary before delivering it.
+    pub staging: Arc<dyn StagingArea>,
+    /// The repository of *Este Mac* (its status and its files).
+    pub this_mac: Arc<dyn DestinationStore>,
+    /// Wave 2B-crypt: `age` per destination ([`super::ports::ClearCopies`] until then).
+    pub encryptor: Arc<dyn CopyEncryptor>,
+    pub sync: Arc<dyn SyncTrigger>,
+    pub observer: Arc<dyn DeliveryObserver>,
+    pub clock: Arc<dyn Clock>,
+    /// Testers of the accesses: the SSH host key or TLS certificate a remote destination
+    /// presents (TOFU, like the servers).
+    pub connectors: Arc<crate::ports::ConnectorRegistry>,
+    /// GFS buckets of the retention of each destination.
+    pub calendar: Arc<dyn FireCalendar>,
+}

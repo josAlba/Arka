@@ -34,7 +34,9 @@ export type NotificationTargetDto =
   | { kind: 'server'; serverId: string }
   | { kind: 'settings' }
   /** The notification centre ("Ver todas" in the quick panel). */
-  | { kind: 'alerts' };
+  | { kind: 'alerts' }
+  /** «Ya puedes expulsarlo» (SDD §6.3.1): the plan whose removable source can be ejected. */
+  | { kind: 'ejectSource'; planId: string };
 
 /** `app://notification`: a system notification was shown (the UI also toasts it). */
 export interface AppNotificationPayload {

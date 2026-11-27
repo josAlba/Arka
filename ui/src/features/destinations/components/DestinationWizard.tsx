@@ -1,0 +1,457 @@
+/**
+ * The wizard of a new destination (SDD §14.4 Destinos): Tipo (the mounted volumes already
+ * detected, with their file system and space; or a server) → Ubicación y acceso (a folder of
+ * the volume, or the SFTP/FTP access, and "Probar" with the handshake) → Cifrado (a disabled
+ * placeholder until wave 2B-crypt) → Resumen.
+ */
+import { ArrowLeft, ArrowRight, Check, FolderOpen, Lock, PlugZap } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { cx } from '@/design-system/cx';
+import { reduced as reducedPreset, smooth } from '@/design-system/motion';
+import { Badge, Button, Dialog, NumberField, Segmented, Switch, TextInput } from '@/design-system/primitives';
+import { FormField } from './FormField';
+import { useMotionPreference } from '@/design-system/useMotionPreference';
+import type { VolumeDto } from '@/lib/contracts-destinations';
+import { errorText } from '@/lib/errors';
+import { formatBytes } from '@/lib/format';
+import { useLocale } from '@/lib/hooks';
+import { useAddDestination, useBrowseDestination, useTestDestination, useVolumes } from '@/lib/ipc-destinations';
+import { HandshakeStrip, type HandshakeState } from '@/features/servers/components/HandshakeStrip';
+import { TofuDialog } from '@/features/servers/components/TofuDialog';
+import type { HostKeyDto } from '@/lib/contracts';
+import { presentedHostKey } from '../model/destinations';
+import { useToasts } from '@/shell/toasts';
+import { useDestinationsUi } from '../store';
+import { DestinationIcon } from './DestinationIcon';
+import { EMPTY, formIssues, formToDraft, type Form } from '../model/wizardForm';
+
+const STEPS = ['type', 'location', 'encryption', 'summary'] as const;
+type Step = (typeof STEPS)[number];
+export function DestinationWizard() {
+  const { t } = useTranslation('destinations');
+  const { t: tr } = useTranslation();
+  const locale = useLocale();
+  const { reduced } = useMotionPreference();
+  const open = useDestinationsUi((s) => s.wizardOpen);
+  const preset = useDestinationsUi((s) => s.wizardVolume);
+  const close = useDestinationsUi((s) => s.closeWizard);
+  const openDetail = useDestinationsUi((s) => s.openDetail);
+  const volumes = useVolumes(open ? 4_000 : 0);
+  const add = useAddDestination();
+  const test = useTestDestination();
+  const toast = useToasts((s) => s.push);
+  const [step, setStep] = useState<Step>('type');
+  const [form, setForm] = useState<Form>(EMPTY);
+  const [handshake, setHandshake] = useState<HandshakeState>('idle');
+  const [testText, setTestText] = useState<string | null>(null);
+  const [browsing, setBrowsing] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  /** The key the last test presented and the user has not confirmed yet (TOFU). */
+  const [presented, setPresented] = useState<HostKeyDto | null>(null);
+  const [tofuOpen, setTofuOpen] = useState(false);
+
+  const pick = (v: VolumeDto) =>
+    setForm((f) => ({ ...f, choice: { kind: 'volume', uuid: v.uuid }, kind: v.suggestedKind, name: f.name || v.name }));
+
+  // Reset on open; the ghost node of the schematic opens it with its volume chosen
+  // (state adjusted while rendering, not in an effect).
+  const [session, setSession] = useState<{ open: boolean; preset: string | null }>({ open: false, preset: null });
+  if (session.open !== open) {
+    setSession({ open, preset: null });
+    if (open) {
+      setStep('type');
+      setHandshake('idle');
+      setTestText(null);
+      setAttempted(false);
+      setPresented(null);
+      setForm(EMPTY);
+    }
+  } else if (open && preset && session.preset !== preset) {
+    const v = volumes.data?.find((x) => x.uuid === preset);
+    if (v) {
+      setSession({ open, preset });
+      pick(v);
+      setStep('location');
+    }
+  }
+
+  const draft = formToDraft(form);
+  const hostKeyPending = presented !== null && form.hostKey !== presented.fingerprint;
+  const issues = [...formIssues(form), ...(hostKeyPending ? (['hostKeyUnconfirmed'] as const) : [])];
+  const volume = form.choice?.kind === 'volume' ? volumes.data?.find((v) => v.uuid === (form.choice as { uuid: string }).uuid) : undefined;
+  const browse = useBrowseDestination(browsing && draft ? { draft: { kind: draft.kind, location: draft.location.type === 'volume' ? { ...draft.location, root: '' } : draft.location } } : null, '');
+  const index = STEPS.indexOf(step);
+  const candidates = useMemo(() => (volumes.data ?? []).filter((v) => !v.isSystem), [volumes.data]);
+
+  const go = (to: Step) => setStep(to);
+  const next = () => {
+    if (step === 'type' && !form.choice) {
+      setAttempted(true);
+      return;
+    }
+    if (step === 'location' && issues.length > 0) {
+      setAttempted(true);
+      return;
+    }
+    setAttempted(false);
+    const n = STEPS[index + 1];
+    if (n) go(n);
+  };
+
+  const runTest = (target = draft) => {
+    if (!target) return;
+    setHandshake('testing');
+    setTestText(null);
+    test.mutate(
+      { draft: target },
+      {
+        onSuccess: (r) => {
+          const key = presentedHostKey(r, form.choice?.kind === 'ftp' ? 'ftp' : 'sftp');
+          setPresented(key);
+          if (key) {
+            // TOFU: show the fingerprint and ask to confirm it, like a server.
+            setHandshake('idle');
+            setTestText(t('test.hostKeyUnknown'));
+            setTofuOpen(true);
+            return;
+          }
+          setHandshake(r.ok ? 'ok' : 'error');
+          setTestText(
+            r.ok
+              ? r.latencyMs !== undefined
+                ? t('test.okLatency', { ms: r.latencyMs, free: formatBytes(r.freeBytes ?? 0, locale) })
+                : t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) })
+              : t('test.fail', { message: r.message ?? r.code ?? '' }),
+          );
+        },
+        onError: (e) => {
+          setHandshake('error');
+          setTestText(t('test.fail', { message: errorText(tr, e) }));
+        },
+      },
+    );
+  };
+
+  const submit = () => {
+    if (!draft || issues.length > 0) return;
+    add.mutate(
+      { name: form.name.trim(), draft },
+      {
+        onSuccess: (id) => {
+          toast({ tone: 'ok', text: t('toast.added', { name: form.name.trim() }) });
+          close();
+          openDetail(id);
+        },
+        onError: (e) => toast({ tone: 'err', text: tr('toast.commandFailed', { message: errorText(tr, e) }) }),
+      },
+    );
+  };
+
+  // A different server (or port) needs its key confirmed again.
+  const set = (patch: Partial<Form>) =>
+    setForm((f) => ({ ...f, ...patch, ...('host' in patch || 'port' in patch || 'choice' in patch ? { hostKey: null } : {}) }));
+
+  const trustKey = () => {
+    if (!presented || !draft || draft.location.type !== 'remote') return;
+    const fingerprint = presented.fingerprint;
+    setForm((f) => ({ ...f, hostKey: fingerprint }));
+    setTofuOpen(false);
+    runTest({ ...draft, location: { ...draft.location, hostKey: fingerprint } });
+  };
+  const remote = form.choice?.kind === 'sftp' || form.choice?.kind === 'ftp';
+
+  return (
+    <>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => !o && close()}
+      title={t('wizard.title')}
+      description={t('wizard.stepOf', { n: index + 1, total: STEPS.length })}
+      size="xl"
+      modalLock
+      footer={
+        <div className="flex w-full items-center gap-2" data-testid="destination-wizard-footer">
+          {attempted && (step === 'type' ? !form.choice : issues.length > 0) && (
+            <p role="alert" className="text-sm text-err">
+              {t(`wizard.issues.${step === 'type' ? 'volumeRequired' : (issues[0] ?? 'nameRequired')}`)}
+            </p>
+          )}
+          <div className="ml-auto flex gap-2">
+            {index > 0 && (
+              <Button variant="ghost" icon={<ArrowLeft size={14} aria-hidden />} onClick={() => go(STEPS[index - 1] ?? 'type')}>
+                {t('wizard.back')}
+              </Button>
+            )}
+            {step !== 'summary' ? (
+              <Button variant="primary" onClick={next}>
+                {t('wizard.next')}
+                <ArrowRight size={14} aria-hidden />
+              </Button>
+            ) : (
+              <Button variant="primary" icon={<Check size={14} aria-hidden />} disabled={add.isPending} onClick={submit}>
+                {t('wizard.create')}
+              </Button>
+            )}
+          </div>
+        </div>
+      }
+    >
+      <div data-testid="destination-wizard">
+        <ol className="mb-5 flex gap-2" aria-label={t('wizard.title')}>
+          {STEPS.map((s, i) => (
+            <li
+              key={s}
+              aria-current={s === step ? 'step' : undefined}
+              className={cx(
+                'flex items-center gap-2 rounded-full border px-3 py-1 text-xs',
+                s === step ? 'border-info text-fg-1' : i < index ? 'border-border-2 text-fg-2' : 'border-border-1 text-fg-3',
+              )}
+            >
+              <span className="num">{i + 1}</span>
+              {t(`wizard.steps.${s}`)}
+            </li>
+          ))}
+        </ol>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={step}
+            initial={{ opacity: 0, x: reduced ? 0 : 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: reduced ? 0 : -24 }}
+            transition={reduced ? reducedPreset : smooth}
+            className="min-h-[340px]"
+          >
+            {step === 'type' && (
+              <div className="flex flex-col gap-5">
+                <h3 className="text-lg font-semibold">{t('wizard.type.title')}</h3>
+                <section>
+                  <p className="mb-2 text-xs font-semibold tracking-wide text-fg-3 uppercase">{t('wizard.type.detected')}</p>
+                  {candidates.length === 0 ? (
+                    <p className="text-sm text-fg-3">{t('wizard.type.detectedEmpty')}</p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('wizard.type.detected')}>
+                      {candidates.map((v) => {
+                        const selected = form.choice?.kind === 'volume' && form.choice.uuid === v.uuid;
+                        const used = v.destinationId !== undefined;
+                        return (
+                          <button
+                            key={v.uuid}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            disabled={used || v.readOnly}
+                            onClick={() => pick(v)}
+                            className={cx(
+                              'flex items-start gap-3 rounded-md border p-3 text-left disabled:opacity-50',
+                              selected ? 'border-info bg-[var(--tint-info)]' : 'border-border-1 hover:border-border-2',
+                            )}
+                          >
+                            <DestinationIcon kind={v.suggestedKind} size={18} className="mt-0.5" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium text-fg-1">{v.name}</span>
+                              <span className="num block text-xs text-fg-3">
+                                {v.fileSystem.toUpperCase()} · {t('card.space', { free: formatBytes(v.freeBytes, locale), total: formatBytes(v.totalBytes, locale) })}
+                              </span>
+                              {used && <span className="block text-xs text-fg-3">{t('wizard.type.used')}</span>}
+                              {v.readOnly && <span className="block text-xs text-fg-3">{t('wizard.type.readOnly')}</span>}
+                              {v.maxFileBytes !== undefined && !used && (
+                                <span className="mt-1 block text-xs text-warn" data-testid="fat32-warning">
+                                  {t('wizard.type.fat32')}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+                <section>
+                  <p className="mb-2 text-xs font-semibold tracking-wide text-fg-3 uppercase">{t('wizard.type.remote')}</p>
+                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('wizard.type.remote')}>
+                    {(['sftp', 'ftp'] as const).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        role="radio"
+                        aria-checked={form.choice?.kind === k}
+                        onClick={() => set({ choice: { kind: k }, kind: k, port: k === 'sftp' ? 22 : 21 })}
+                        className={cx(
+                          'flex items-start gap-3 rounded-md border p-3 text-left',
+                          form.choice?.kind === k ? 'border-info bg-[var(--tint-info)]' : 'border-border-1 hover:border-border-2',
+                        )}
+                      >
+                        <DestinationIcon kind={k} size={18} className="mt-0.5" />
+                        <span>
+                          <span className="block font-medium text-fg-1">{t(`wizard.type.${k}`)}</span>
+                          <span className="block text-xs text-fg-3">{t(`wizard.type.${k}Hint`)}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {step === 'location' && (
+              <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+                <h3 className="col-span-2 text-lg font-semibold">{t('wizard.location.title')}</h3>
+                <FormField label={t('wizard.location.name')} error={attempted && !form.name.trim() ? t('wizard.issues.nameRequired') : null}>
+                  <TextInput value={form.name} onChange={(e) => set({ name: e.target.value })} />
+                </FormField>
+                {form.choice?.kind === 'volume' && (
+                  <>
+                    <FormField label={t('wizard.location.volumeKind')}>
+                      <Segmented
+                        label={t('wizard.location.volumeKind')}
+                        value={form.kind}
+                        onChange={(kind) => set({ kind })}
+                        options={(['externalDisk', 'usbStick', 'networkShare'] as const).map((k) => ({ value: k, label: t(`kind.${k}`) }))}
+                      />
+                    </FormField>
+                    <FormField label={t('wizard.location.folder')} hint={t('wizard.location.folderHint')} className="col-span-2">
+                      <div className="flex gap-2">
+                        <TextInput mono value={form.root} onChange={(e) => set({ root: e.target.value })} leading={<span className="text-fg-3">{volume?.mountPoint ?? ''}/</span>} />
+                        <Button icon={<FolderOpen size={14} aria-hidden />} onClick={() => setBrowsing((b) => !b)}>
+                          {t('wizard.location.browse')}
+                        </Button>
+                      </div>
+                    </FormField>
+                    {browsing && (
+                      <ul className="col-span-2 flex flex-wrap gap-2" aria-label={t('wizard.location.browse')}>
+                        {(browse.data?.entries ?? []).filter((e) => e.isDir).map((e) => (
+                          <li key={e.path}>
+                            <button
+                              type="button"
+                              className="flex items-center gap-1.5 rounded-md border border-border-1 px-2.5 py-1 text-sm hover:border-border-2"
+                              onClick={() => {
+                                set({ root: e.path });
+                                setBrowsing(false);
+                              }}
+                            >
+                              <FolderOpen size={13} aria-hidden />
+                              {e.name}
+                              {e.isRepository && <Badge tone="info">{t('wizard.location.repository')}</Badge>}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+                {remote && (
+                  <>
+                    <FormField label={t('wizard.location.host')} error={attempted && !form.host.trim() ? t('wizard.issues.hostRequired') : null}>
+                      <TextInput value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="nas.lan" />
+                    </FormField>
+                    <FormField label={t('wizard.location.port')}>
+                      <NumberField label={t('wizard.location.port')} value={form.port} min={1} max={65535} onChange={(port) => set({ port })} />
+                    </FormField>
+                    <FormField label={t('wizard.location.user')} error={attempted && !form.user.trim() ? t('wizard.issues.userRequired') : null}>
+                      <TextInput value={form.user} onChange={(e) => set({ user: e.target.value })} autoComplete="off" />
+                    </FormField>
+                    <FormField label={t('wizard.location.password')}>
+                      <TextInput type="password" value={form.password} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" />
+                    </FormField>
+                    <FormField
+                      label={t('wizard.location.remoteRoot')}
+                      hint={t('wizard.location.browseAfterSave')}
+                      error={attempted && !form.remoteRoot.trim().startsWith('/') ? t('wizard.issues.rootAbsolute') : null}
+                    >
+                      <TextInput mono value={form.remoteRoot} onChange={(e) => set({ remoteRoot: e.target.value })} />
+                    </FormField>
+                    {form.choice?.kind === 'ftp' && (
+                      <FormField label={t('wizard.location.security')} hint={form.security === 'plain' ? t('wizard.location.plainWarning') : undefined}>
+                        <Segmented
+                          label={t('wizard.location.security')}
+                          value={form.security}
+                          onChange={(security) => set({ security })}
+                          options={(['explicitTls', 'implicitTls', 'plain'] as const).map((s) => ({ value: s, label: t(`wizard.location.securities.${s}`) }))}
+                        />
+                      </FormField>
+                    )}
+                  </>
+                )}
+                <div className="col-span-2 flex flex-col gap-2">
+                  <div className="flex items-center gap-3">
+                    <Button icon={<PlugZap size={14} aria-hidden />} disabled={!draft || test.isPending} onClick={() => runTest()}>
+                      {t('wizard.location.test')}
+                    </Button>
+                    {testText && (
+                      <p role="status" className={cx('text-sm', handshake === 'ok' ? 'text-ok' : hostKeyPending ? 'text-warn' : 'text-err')} data-testid="destination-test-result">
+                        {testText}
+                      </p>
+                    )}
+                    {hostKeyPending && (
+                      <Button size="sm" onClick={() => setTofuOpen(true)} data-testid="destination-hostkey-review">
+                        {t('test.reviewHostKey')}
+                      </Button>
+                    )}
+                    {form.hostKey && !hostKeyPending && remote && (
+                      <span data-testid="destination-hostkey-trusted">
+                        <Badge tone="ok">{t('test.hostKeyTrusted')}</Badge>
+                      </span>
+                    )}
+                  </div>
+                  {handshake !== 'idle' && <HandshakeStrip state={handshake} serverName={form.name || form.host || t('wizard.title')} />}
+                </div>
+              </div>
+            )}
+
+            {step === 'encryption' && (
+              <div className="flex max-w-[60ch] flex-col gap-4">
+                <h3 className="flex items-center gap-2 text-lg font-semibold">
+                  <Lock size={18} aria-hidden />
+                  {t('wizard.encryption.title')}
+                  <Badge tone="neutral">{t('wizard.encryption.soon')}</Badge>
+                </h3>
+                <p className="text-sm text-fg-2">{t('wizard.encryption.body')}</p>
+                <div className="flex items-center gap-3 opacity-60" aria-disabled>
+                  <Switch checked={false} onCheckedChange={() => undefined} label={t('wizard.encryption.toggle')} disabled />
+                  <span className="text-sm">{t('wizard.encryption.toggle')}</span>
+                </div>
+              </div>
+            )}
+
+            {step === 'summary' && draft && (
+              <div className="flex flex-col gap-4">
+                <h3 className="text-lg font-semibold">{t('wizard.summary.title')}</h3>
+                <dl className="grid grid-cols-[160px_1fr] gap-x-4 gap-y-2 text-sm">
+                  <dt className="text-fg-3">{t('wizard.summary.name')}</dt>
+                  <dd className="font-medium">{form.name}</dd>
+                  <dt className="text-fg-3">{t('wizard.summary.kind')}</dt>
+                  <dd className="flex items-center gap-2">
+                    <DestinationIcon kind={draft.kind} size={15} />
+                    {t(`kind.${draft.kind}`)}
+                  </dd>
+                  <dt className="text-fg-3">{t('wizard.summary.where')}</dt>
+                  <dd className="font-mono text-xs">
+                    {draft.location.type === 'volume'
+                      ? `${volume?.mountPoint ?? ''}/${draft.location.root}`
+                      : draft.location.type === 'remote'
+                        ? `${draft.location.access.kind}://${draft.location.access.user}@${draft.location.host}:${draft.location.access.port ?? ''}${draft.location.root}`
+                        : ''}
+                  </dd>
+                  <dt className="text-fg-3">{t('wizard.summary.encryption')}</dt>
+                  <dd>{t('wizard.summary.none')}</dd>
+                </dl>
+                <p className="text-sm text-fg-3">{t('wizard.summary.hint')}</p>
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </Dialog>
+    <TofuDialog
+      open={tofuOpen}
+      onOpenChange={setTofuOpen}
+      host={form.host.trim()}
+      hostKey={presented}
+      pending={test.isPending}
+      onTrust={trustKey}
+    />
+    </>
+  );
+}

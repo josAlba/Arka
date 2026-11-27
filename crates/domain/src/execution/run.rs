@@ -13,6 +13,9 @@ use crate::shared::{ByteSize, DomainError, DomainEvent, RunId, VersionId};
 pub enum SkipReason {
     /// Another run of the same plan is already in progress.
     AlreadyRunning,
+    /// The removable volume of the source is not connected (SDD §6.3.1): not a failure, no
+    /// retry, no alert, no retention.
+    SourceVolumeAbsent,
 }
 
 impl SkipReason {
@@ -20,6 +23,7 @@ impl SkipReason {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AlreadyRunning => "already_running",
+            Self::SourceVolumeAbsent => "source_volume_absent",
         }
     }
 }

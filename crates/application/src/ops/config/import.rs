@@ -447,6 +447,7 @@ fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
                 .unwrap_or(false),
             preserve_metadata: boolean("preserve-metadata", node.preserve_metadata.as_ref())?
                 .unwrap_or(true),
+            volume: None,
         },
         other => return Err(invalid("source", format!("unknown kind '{other}'"))),
     };

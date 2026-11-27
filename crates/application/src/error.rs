@@ -200,6 +200,14 @@ const fn domain_message_key(error: &DomainError) -> &'static str {
         DomainError::OverlappingRestoreTargets => "errors.validation.overlappingRestoreTargets",
         DomainError::GitOperationNotConfirmed(_) => "errors.validation.gitNotConfirmed",
         DomainError::GitReadOnly => "errors.validation.gitReadOnly",
+        DomainError::InvalidTargets(_) => "errors.validation.invalidTargets",
+        DomainError::DestinationInUse { .. } => "errors.validation.destinationInUse",
+        DomainError::DefaultDestination => "errors.validation.defaultDestination",
+        DomainError::DestinationKindMismatch { .. } => "errors.validation.destinationKindMismatch",
+        DomainError::PrimaryHasPendingCopies => "errors.validation.primaryHasPendingCopies",
+        DomainError::CopyNotFound => "errors.validation.copyNotFound",
+        DomainError::WhenConnectedNeedsVolume => "errors.validation.whenConnectedNeedsVolume",
+        DomainError::SourceVolumeIsDestination => "errors.validation.sourceVolumeIsDestination",
     }
 }
 

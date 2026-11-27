@@ -22,9 +22,9 @@
 //! - `0700` only exists on Unix; on Windows the folders inherit the ACL of their parent.
 //! - All the file-system work runs in `spawn_blocking`.
 
-mod fs_ops;
+pub(crate) mod fs_ops;
 mod staging;
-mod volume;
+pub(crate) mod volume;
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -148,7 +148,7 @@ pub struct LocalStorage {
     config: RwLock<Arc<StoreConfig>>,
 }
 
-async fn blocking<T, F>(f: F) -> Result<T, StoreError>
+pub(crate) async fn blocking<T, F>(f: F) -> Result<T, StoreError>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, StoreError> + Send + 'static,

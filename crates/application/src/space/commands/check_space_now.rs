@@ -103,10 +103,12 @@ impl CommandHandler<CheckSpaceNow> for CheckSpaceNowHandler {
                 drop(slot);
                 (Some(server.name().as_str().to_owned()), watch)
             }
-            SpaceSubject::Destination(_) => {
-                return Err(AppError::Unavailable(
-                    "the destinations arrive with wave 2B".into(),
-                ));
+            SpaceSubject::Destination(id) => {
+                if !enabled {
+                    return Err(disabled().into());
+                }
+                let (name, observations) = self.measurer.observe_destination(id).await?;
+                (Some(name), record(&self.ctx, subject, observations).await?)
             }
         };
         Ok(subject_dto(

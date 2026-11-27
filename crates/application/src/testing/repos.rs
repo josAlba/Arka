@@ -233,6 +233,11 @@ impl MemoryPlanRepository {
     pub fn get_sync(&self, id: PlanId) -> Option<BackupPlan> {
         lock(&self.items).iter().find(|p| p.id() == id).cloned()
     }
+
+    #[must_use]
+    pub fn all(&self) -> Vec<BackupPlan> {
+        lock(&self.items).clone()
+    }
 }
 
 #[async_trait]

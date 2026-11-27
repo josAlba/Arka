@@ -56,6 +56,8 @@ export function stepSim(
   active: boolean,
   live: LiveSample | undefined,
   random: () => number,
+  /** Particle density factor (1 = "Normal"). */
+  density = 1,
 ): void {
   const moving = live && live.throughputBps > 0;
   const compressing = active && live?.phase === 'compressing';
@@ -64,7 +66,7 @@ export function stepSim(
   const dt = (pace * dtS) / Math.max(1, lengthPx);
 
   if (active && moving) {
-    sim.spawnAcc += spawnPerS(sizeBytes) * dtS;
+    sim.spawnAcc += spawnPerS(sizeBytes) * density * dtS;
     while (sim.spawnAcc >= 1) {
       sim.spawnAcc -= 1;
       sim.particles.push({ t: 0, speedMul: 0.85 + random() * 0.3, lane: (random() - 0.5) * 3 });

@@ -31,6 +31,9 @@ import {
   browseResultFromBackend,
   bytesToBase64,
   createPlanToBackend,
+  sameTargets,
+  targetsFromBackend,
+  targetsToBackend,
   diagnosticsFromBackend,
   fileSelectionFromBackend,
   fileSelectionRequestToBackend,
@@ -90,6 +93,7 @@ import { createTauriContainers } from './containers';
 import { createTauriFiles } from './files';
 import { createTauriGit } from './git';
 import { createTauriAlerts } from './alerts';
+import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
 import { createTauriOps } from './ops';
 import { createTauriTerminal } from './terminal';
@@ -186,6 +190,8 @@ export function createTauriBackend(): Backend {
     // Space watch and notification centre (SDD §10.9, §10.10).
     ...createTauriAlerts(),
     ...createTauriTray(),
+    // Destinations (2B-dest).
+    ...createTauriDestinations(),
 
     getSchematic: async () => schematicFromBackend(await call(commands.getSchematic())),
     getPlanDetail: async (planId) => planDetailFromBackend(await call(commands.getPlanDetail(planId))),
@@ -218,10 +224,19 @@ export function createTauriBackend(): Backend {
         return planFromBackend(s, definition, resources.get(s.id));
       });
     },
-    createPlan: (input) => call(commands.createPlan(createPlanToBackend(input))),
+    createPlan: async (input) => {
+      const id = await call(commands.createPlan(createPlanToBackend(input)));
+      // The destinations go right after (a new task starts with Este Mac only).
+      if (input.targets && input.targets.length > 0) await call(commands.changePlanTargets(id, targetsToBackend(input.targets)));
+      return id;
+    },
     updatePlan: async (planId, input) => {
-      const edit = planEditToBackend(await call(commands.getPlan(planId)), input);
+      const current = await call(commands.getPlan(planId));
+      const edit = planEditToBackend(current, input);
       if (edit.update) await call(commands.updatePlan(edit.update));
+      if (input.targets && input.targets.length > 0 && !sameTargets(input.targets, targetsFromBackend(current.targets))) {
+        await call(commands.changePlanTargets(planId, targetsToBackend(input.targets)));
+      }
       if (edit.retention) await call(commands.changeRetention(planId, edit.retention));
       if (edit.enabled !== null) await call(edit.enabled ? commands.enablePlan(planId) : commands.disablePlan(planId));
     },

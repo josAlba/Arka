@@ -126,7 +126,7 @@ pub(crate) fn run_error_kind(raw: &str) -> Result<RunErrorKind, RepoError> {
 
 pub(crate) fn skip_reason(raw: &str) -> Result<SkipReason, RepoError> {
     find(
-        &[SkipReason::AlreadyRunning],
+        &[SkipReason::AlreadyRunning, SkipReason::SourceVolumeAbsent],
         SkipReason::as_str,
         raw,
         "skip reason",

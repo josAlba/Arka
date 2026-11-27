@@ -1,7 +1,9 @@
 //! `VersionRepository` over the `versions` table (rows are never deleted).
 
 use arka_application::ports::{RepoError, VersionRepository};
-use arka_domain::catalog::{BackupVersion, RepositoryPath, VersionParts, VersionStatus};
+use arka_domain::catalog::{
+    BackupVersion, RepositoryPath, VersionCopy, VersionParts, VersionStatus,
+};
 use arka_domain::shared::{ByteSize, PlanId, Sha256, VersionId};
 use async_trait::async_trait;
 
@@ -14,6 +16,7 @@ use crate::persistence::codec::{
 use crate::persistence::model::enums;
 use crate::persistence::model::execution::ContentsJson;
 use crate::persistence::tx::{read, write};
+use crate::storage::model::CopyRecord;
 
 const COLUMNS: &str = "id, plan_id, server_id, run_id, kind, created_at, file, original_size,
                        stored_size, sha256, contents_json, warnings, pinned, status,
@@ -80,7 +83,76 @@ impl VersionRow {
             pinned: self.pinned,
             status,
             last_verified_at: parse_opt_ts(self.last_verified_at.as_deref())?,
+            copies: Vec::new(),
         }))
+    }
+}
+
+const COPY_COLUMNS: &str = "version_id, destination_id, role, state, key_id, stored_size,
+                            sha256, stored_at, pending_since, last_verified_at, deleted_reason,
+                            deleted_at, error_code, error_message";
+
+/// Loads the copies of `versions` (`version_copies`) into them.
+async fn with_copies(
+    db: &Database,
+    versions: Vec<BackupVersion>,
+) -> Result<Vec<BackupVersion>, RepoError> {
+    if versions.is_empty() {
+        return Ok(versions);
+    }
+    let ids: Vec<String> = versions.iter().map(|v| v.id().to_string()).collect();
+    let ids = to_json(&ids)?;
+    let sql = format!(
+        "SELECT {COPY_COLUMNS} FROM version_copies
+         WHERE version_id IN (SELECT value FROM json_each(?))
+         ORDER BY (role = 'primary') DESC, destination_id"
+    );
+    let records = read(db, move |c| {
+        Box::pin(async move {
+            sqlx::query_as::<_, CopyRecord>(&sql)
+                .bind(ids)
+                .fetch_all(&mut *c)
+                .await
+                .map_err(db_err)
+        })
+    })
+    .await?;
+    let mut by_version: std::collections::HashMap<String, Vec<VersionCopy>> =
+        std::collections::HashMap::new();
+    for r in records {
+        let version = r.version_id.clone();
+        by_version
+            .entry(version)
+            .or_default()
+            .push(r.into_domain()?);
+    }
+    Ok(versions
+        .into_iter()
+        .map(|v| {
+            let copies = by_version.remove(&v.id().to_string()).unwrap_or_default();
+            BackupVersion::restore(parts_with(&v, copies))
+        })
+        .collect())
+}
+
+fn parts_with(v: &BackupVersion, copies: Vec<VersionCopy>) -> VersionParts {
+    VersionParts {
+        id: v.id(),
+        plan: v.plan_id(),
+        server: v.server_id(),
+        run: v.run_id(),
+        kind: v.kind(),
+        created_at: v.created_at(),
+        file: v.file().clone(),
+        original_size: v.original_size(),
+        stored_size: v.stored_size(),
+        sha256: v.sha256().clone(),
+        contents: v.contents().clone(),
+        warnings: v.warnings(),
+        pinned: v.is_pinned(),
+        status: v.status(),
+        last_verified_at: v.last_verified_at(),
+        copies,
     }
 }
 
@@ -155,7 +227,11 @@ impl SqliteVersionRepository {
             })
         })
         .await?;
-        rows.into_iter().map(VersionRow::into_domain).collect()
+        let versions = rows
+            .into_iter()
+            .map(VersionRow::into_domain)
+            .collect::<Result<Vec<_>, _>>()?;
+        with_copies(&self.db, versions).await
     }
 }
 
@@ -175,6 +251,11 @@ impl VersionRepository for SqliteVersionRepository {
     async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
         let events = encode_all(&version.pull_events())?;
         let rec = VersionRecord::of(version)?;
+        let copies = version
+            .copies()
+            .iter()
+            .map(|c| CopyRecord::of(&rec.id, c))
+            .collect::<Result<Vec<_>, _>>()?;
         write(&self.db, move |c| {
             Box::pin(async move {
                 sqlx::query(
@@ -215,6 +296,37 @@ impl VersionRepository for SqliteVersionRepository {
                 .execute(&mut *c)
                 .await
                 .map_err(db_err)?;
+                sqlx::query("DELETE FROM version_copies WHERE version_id = ?")
+                    .bind(&rec.id)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(db_err)?;
+                for cp in &copies {
+                    sqlx::query(
+                        "INSERT INTO version_copies (version_id, destination_id, role, state,
+                            key_id, stored_size, sha256, stored_at, pending_since,
+                            last_verified_at, deleted_reason, deleted_at, error_code,
+                            error_message)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(&cp.version_id)
+                    .bind(&cp.destination_id)
+                    .bind(&cp.role)
+                    .bind(&cp.state)
+                    .bind(&cp.key_id)
+                    .bind(cp.stored_size)
+                    .bind(&cp.sha256)
+                    .bind(&cp.stored_at)
+                    .bind(&cp.pending_since)
+                    .bind(&cp.last_verified_at)
+                    .bind(&cp.deleted_reason)
+                    .bind(&cp.deleted_at)
+                    .bind(&cp.error_code)
+                    .bind(&cp.error_message)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(db_err)?;
+                }
                 insert_events(c, &events).await
             })
         })
@@ -235,6 +347,10 @@ impl arka_application::ops::ports::VersionCatalog for SqliteVersionRepository {
             })
         })
         .await?;
-        rows.into_iter().map(VersionRow::into_domain).collect()
+        let versions = rows
+            .into_iter()
+            .map(VersionRow::into_domain)
+            .collect::<Result<Vec<_>, _>>()?;
+        with_copies(&self.db, versions).await
     }
 }

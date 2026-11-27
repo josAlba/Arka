@@ -6,6 +6,7 @@ import type { terminalEs } from '@/features/terminal/i18n';
 import type { gitEs } from '@/features/git/i18n';
 import type { alertsEs } from '@/features/alerts/i18n';
 import type { trayEs } from '@/features/tray/i18n';
+import type { destinationsEs } from '@/features/destinations/i18n';
 
 /** "a.b.c" paths of the leaves of a dictionary. */
 type Leaves<T, P extends string = ''> = {
@@ -32,6 +33,7 @@ declare module 'i18next' {
       git: { [K in Leaves<typeof gitEs>]: string };
       alerts: { [K in Leaves<typeof alertsEs>]: string };
       tray: { [K in Leaves<typeof trayEs>]: string };
+      destinations: { [K in Leaves<typeof destinationsEs>]: string };
     };
   }
 }

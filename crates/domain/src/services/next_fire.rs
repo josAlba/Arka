@@ -75,7 +75,8 @@ impl<Tz: TimeZone> NextFireCalculator<Tz> {
     #[must_use]
     pub fn next_after(&self, schedule: &Schedule, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match schedule {
-            Schedule::Manual => None,
+            // «Al conectarlo» fires on the mount of its volume, never by time.
+            Schedule::Manual | Schedule::WhenConnected { .. } => None,
             Schedule::Interval(every) => {
                 let every = TimeDelta::from_std(every.get()).ok()?;
                 after.checked_add_signed(every)
@@ -192,7 +193,7 @@ impl<Tz: TimeZone> NextFireCalculator<Tz> {
                     .map_or(cursor, |t| t.max(cursor));
                 (latest, count)
             }
-            Schedule::Manual => (first_due, 0),
+            Schedule::Manual | Schedule::WhenConnected { .. } => (first_due, 0),
         }
     }
 }

@@ -44,8 +44,9 @@ pub use restore::{
     RestoreReader, RestoreRegistry, RestoreRepository, ServerSlot, ServerSlots, VersionManifest,
 };
 pub use storage::{
-    ArchiveOptions, ArchiveSummary, ArchiveWriter, Archiver, Delivery, DestinationStore, EntryMeta,
-    EntryStats, RepositoryStatus, StagingArea, StoredFile, VerifiedArchive,
+    ArchiveOptions, ArchiveSummary, ArchiveWriter, Archiver, BrowseEntry, Delivery,
+    DestinationStore, EntryMeta, EntryStats, RepositoryStatus, StagingArea, StoredFile,
+    VerifiedArchive,
 };
 pub use system::{
     Clock, PowerAssertion, PowerGuard, ProgressRegistry, ProgressSink, ProgressUpdate, RunExecutor,

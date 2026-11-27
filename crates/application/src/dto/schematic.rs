@@ -160,6 +160,44 @@ pub struct ResourceNodeDto {
     /// Versions the verification found corrupt or missing (RF-22): the line warns.
     #[cfg_attr(feature = "ipc", serde(default))]
     pub damaged_versions: u32,
+    /// Its destinations (SDD §14.3: hovering a resource highlights them). Empty: only Este
+    /// Mac.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub targets: Vec<ResourceTargetDto>,
+    /// The removable volume of the source (SDD §6.3.1).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub source_volume: Option<SourceVolumeDto>,
+}
+
+/// A destination of a resource.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ResourceTargetDto {
+    pub destination_id: String,
+    /// `primary` | `copy`.
+    pub role: String,
+}
+
+/// The removable volume a source lives on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct SourceVolumeDto {
+    pub label: String,
+    pub mounted: bool,
+    /// «Al conectarlo»: "Se copiará al conectarlo".
+    pub when_connected: bool,
 }
 
 /// The channel of a server → Mac line.
@@ -223,6 +261,10 @@ pub struct SchematicDto {
     /// Server groups by position (empty: the schematic has no containers).
     #[cfg_attr(feature = "ipc", serde(default))]
     pub groups: Vec<ServerGroupDto>,
+    /// The destinations (fourth column, SDD §14.3). Only *Este Mac* → it lives in the Mac
+    /// node and the schematic does not change.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub destinations: Vec<crate::storage::dto::DestinationDto>,
 }
 
 /// Output of `GetPlanDetail`: the side panel of a resource.

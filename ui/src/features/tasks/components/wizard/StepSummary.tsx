@@ -3,6 +3,8 @@
  * pieces as the main schematic: health dot, access chips, Mac silhouette) whose
  * lines draw in and carry a few particles, then every choice with a jump back.
  */
+import type { DestinationDto } from '@/lib/contracts-destinations';
+import { targetsSummary } from '@/features/destinations/model/destinations';
 import { CalendarClock, Database, Folder, PencilLine } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
@@ -29,6 +31,7 @@ export function StepSummary({
   sourceBytes,
   fileCount,
   onEdit,
+  destinations = [],
 }: {
   draft: WizardDraft;
   server: ServerDto | undefined;
@@ -37,8 +40,12 @@ export function StepSummary({
   sourceBytes: number | undefined;
   fileCount: number | undefined;
   onEdit: (step: StepId) => void;
+  /** Names of the destinations (the "Destinos" row). */
+  destinations?: readonly DestinationDto[];
 }) {
   const { t, i18n } = useTranslation();
+  const { t: td } = useTranslation('destinations');
+  const where = targetsSummary(draft.targets, destinations);
   const locale = useLocale();
   const schedule = draftToSchedule(draft.schedule);
   const next = useSchedulePreview(draft.enabled ? schedule : null);
@@ -58,6 +65,11 @@ export function StepSummary({
     { step: 'resource', label: t('tasks.wizard.summary.resource'), value: resourceValue, locked: editing },
     { step: 'schedule', label: t('tasks.wizard.summary.schedule'), value: describeSchedule(schedule, t, i18n.language) },
     { step: 'retention', label: t('tasks.wizard.summary.retention'), value: describeRetention(draft.retention, t, locale) },
+    {
+      step: 'destinations',
+      label: td('task.summary'),
+      value: where.copies > 0 ? td('task.summaryValue', { primary: where.primary, count: where.copies }) : td('task.summaryOnly', { primary: where.primary }),
+    },
     {
       step: 'options',
       label: t('tasks.wizard.summary.options'),

@@ -217,6 +217,7 @@ async fn explore_a_dump_while_backups_run() {
                 exclude: vec![],
                 follow_symlinks: false,
                 preserve_metadata: false,
+                volume: None,
             },
         ))
         .await

@@ -7,6 +7,9 @@ pub mod persistence;
 // 3B · infra-runtime
 pub mod compression;
 pub mod connectors;
+/// Destinations of the versions (ADR-011): volumes, SFTP, FTP, the registry and the volumes
+/// of this computer.
+pub mod destinations;
 pub mod execution;
 pub mod images;
 pub mod repository;
@@ -38,3 +41,5 @@ pub mod source_control;
 // G-alerts · the space watch (SDD §10.9) and the notification centre (SDD §10.10).
 pub mod alerts;
 pub mod space;
+/// Persistence of the destinations and the copies (wave 2B).
+pub mod storage;

@@ -398,6 +398,7 @@ mod tests {
             exclude: vec![],
             follow_symlinks: false,
             preserve_metadata: true,
+            volume: None,
         };
         assert!(db(a, "shop", DbRestoreMode::CreateNew).writes_into(a, &shop));
         assert!(!db(a, "shop", DbRestoreMode::CreateNew).writes_into(b, &shop));

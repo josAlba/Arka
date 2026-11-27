@@ -24,6 +24,7 @@ import {
   useUpdatePlan,
 } from '@/lib/ipc';
 import { useNow } from '@/lib/hooks';
+import { useDestinations, useLocateVolume } from '@/lib/ipc-destinations';
 import { draftToSchedule } from '@/lib/schedule';
 import { useToasts } from '@/shell/toasts';
 import { useWizardDraft } from '../../hooks/useWizardDraft';
@@ -31,6 +32,7 @@ import { accessFor, draftToInput, draftToUpdate, STEPS, suggestName, uniqueName,
 import { estimateStoredBytes } from '../../model/estimate';
 import { firstInvalidStep, stepIssues, type ValidationContext } from '../../model/validation';
 import { selectedTables } from '../../model/selection';
+import { StepDestinations } from './StepDestinations';
 import { StepOptions } from './StepOptions';
 import { StepResource } from './StepResource';
 import { StepRetention } from './StepRetention';
@@ -91,6 +93,22 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
       ? { serverId: server.id, access, root, include: draft.include, exclude: draft.exclude }
       : null;
   const filePreview = useFileSelectionPreview(filesReq);
+  // A local root on a removable volume keeps its UUID (SDD §6.3.1).
+  const located = useLocateVolume(draft.kind === 'files' && access === 'local' && root.startsWith('/') && !editing ? root : null);
+  useEffect(() => {
+    if (editing || draft.kind !== 'files' || access !== 'local') return;
+    const v = located.data;
+    if (!v) return;
+    dispatch({
+      type: 'volume',
+      volume: v.removable && v.volume ? { uuid: v.volume.uuid, relativeRoot: v.relativeRoot, label: v.volume.name } : null,
+    });
+  }, [located.data, editing, draft.kind, access, dispatch]);
+  const destinations = useDestinations();
+  const destinationVolumes = useMemo(
+    () => Object.fromEntries((destinations.data ?? []).map((d) => [d.id, d.location.volumeUuid])),
+    [destinations.data],
+  );
   const tables = useBrowseSource(draft.kind === 'database' && server && access && draft.database && !editing ? { serverId: server.id, access, path: draft.database } : null);
   const sourceBytes = useMemo(() => {
     if (editing) return plan.sizeBytes;
@@ -108,6 +126,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
     plans,
     ...(plan ? { planId: plan.id } : {}),
     ...(filesReq && filePreview.data && !filePreview.isPlaceholderData ? { selectedFiles: filePreview.data.files } : {}),
+    destinationVolumes,
     now,
   };
   const issues = stepIssues(step, draft, ctx);
@@ -270,7 +289,12 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                         />
                       )}
                       {step === 'schedule' && (
-                        <StepSchedule schedule={draft.schedule} onChange={(schedule) => dispatch({ type: 'schedule', schedule })} issues={issues} />
+                        <StepSchedule
+                          schedule={draft.schedule}
+                          onChange={(schedule) => dispatch({ type: 'schedule', schedule })}
+                          issues={issues}
+                          removable={draft.volume?.label ?? null}
+                        />
                       )}
                       {step === 'retention' && (
                         <StepRetention
@@ -283,6 +307,14 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                           versionBytes={versionBytes}
                         />
                       )}
+                      {step === 'destinations' && (
+                        <StepDestinations
+                          targets={draft.targets}
+                          destinations={destinations.data ?? []}
+                          onChange={(targets) => dispatch({ type: 'targets', targets })}
+                          issues={issues}
+                        />
+                      )}
                       {step === 'options' && (
                         <StepOptions draft={draft} dispatch={dispatch} issues={attempted.has('options') ? issues : issues.filter((i) => i === 'nameTaken')} sourceBytes={sourceBytes} />
                       )}
@@ -293,6 +325,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                           local={schematic.data?.localNode}
                           editing={editing}
                           sourceBytes={sourceBytes}
+                          destinations={destinations.data ?? []}
                           fileCount={editing ? plan.itemCount : filePreview.data?.files}
                           onEdit={goto}
                         />

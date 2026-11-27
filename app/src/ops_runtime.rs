@@ -145,6 +145,8 @@ const NOTIFICATION_TICK: Duration = Duration::from_secs(10);
 /// The operations context of a running backend.
 pub struct OpsRuntime {
     pub ctx: OpsContext,
+    /// Shows a notification (the system one and `app://notification`).
+    pub notifier: Arc<dyn Notifier>,
     pub verification: Arc<VerificationService>,
     pub center: Arc<NotificationCenter>,
     /// The notification centre: alerts from the domain events (SDD §10.10).
@@ -159,6 +161,8 @@ pub struct OpsRuntime {
 /// What [`prepare`] needs besides the persistence.
 pub struct OpsInputs {
     pub destination: Arc<VolumeDestination>,
+    /// The stores of the destinations: `RebuildCatalog` scans every connected one.
+    pub stores: Arc<dyn arka_application::storage::ports::DestinationStores>,
     pub secrets: Arc<dyn SecretStore>,
     pub system: Arc<dyn SystemInfo>,
     pub clock: Arc<dyn Clock>,
@@ -191,16 +195,17 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
     );
     let webhook = Arc::new(HttpWebhookClient::default());
     let targets = Arc::new(NotificationTargets::default());
+    let notifier: Arc<dyn Notifier> = Arc::new(AppNotifier {
+        emitter: inputs.emitter.clone(),
+        system: inputs.notifications.clone(),
+        targets: targets.clone(),
+    });
     let center = Arc::new(NotificationCenter::new(NotificationDeps {
         settings: p.settings.clone(),
         servers: p.servers.clone(),
         plans: p.plans.clone(),
         secrets: inputs.secrets.clone(),
-        notifier: Arc::new(AppNotifier {
-            emitter: inputs.emitter.clone(),
-            system: inputs.notifications.clone(),
-            targets: targets.clone(),
-        }),
+        notifier: notifier.clone(),
         webhook: webhook.clone(),
         system: inputs.system.clone(),
         clock: inputs.clock.clone(),
@@ -209,7 +214,11 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
     let ctx = OpsContext {
         verifier: Arc::new(VolumeVerifier::new(inputs.destination.clone())),
         verification: verification.clone(),
-        scanner: Arc::new(VolumeScanner::new(inputs.destination)),
+        scanner: Arc::new(arka_infrastructure::storage::DestinationsScanner::new(
+            Arc::new(VolumeScanner::new(inputs.destination)),
+            p.destinations.clone(),
+            inputs.stores.clone(),
+        )),
         catalog: p.versions.clone(),
         codec: Arc::new(XmlConfigCodec),
         cipher: Arc::new(AgeConfigCipher::new()),
@@ -226,8 +235,13 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
         alerts,
         sink: alert_sink.clone(),
         clock: inputs.clock.clone(),
+        storage: Some(arka_application::ops::alerts::engine::AlertStorage {
+            destinations: p.destinations.clone(),
+            versions: p.versions.clone(),
+        }),
     }));
     OpsRuntime {
+        notifier: notifier.clone(),
         ctx,
         verification,
         center,

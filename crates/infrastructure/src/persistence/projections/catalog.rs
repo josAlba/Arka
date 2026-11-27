@@ -252,5 +252,6 @@ async fn refresh_version(c: &mut SqliteConnection, id: &str) -> Result<(), RepoE
     .execute(&mut *c)
     .await
     .map_err(db_err)?;
-    Ok(())
+    // The copies of the version (2B-dest) travel with the row.
+    crate::storage::projector::refresh_copies(c, id).await
 }

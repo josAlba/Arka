@@ -24,6 +24,7 @@ fn facts() -> EventFacts {
         server_name: Some("web-01".into()),
         plan_name: Some("shop".into()),
         containers_always: true,
+        ..EventFacts::default()
     }
 }
 
@@ -476,4 +477,134 @@ fn every_kind_has_a_stable_name() {
     for s in Severity::ALL {
         assert_eq!(s.as_str().parse::<Severity>().unwrap(), s);
     }
+}
+
+fn storage(event: crate::storage::StorageEvent) -> DomainEvent {
+    DomainEvent::Storage(event)
+}
+
+fn destination_facts(strict: bool) -> EventFacts {
+    EventFacts {
+        destination_name: Some("Pendrive azul".into()),
+        destination_strict: strict,
+        ..EventFacts::default()
+    }
+}
+
+#[test]
+fn remote_or_primary_destinations_alert_after_five_minutes() {
+    use crate::storage::{DestinationKind, DestinationName, StorageEvent as S};
+    let mut p = AlertPolicy::new();
+    let id = DestinationId::new();
+    let t = Utc::now();
+    let name = DestinationName::new("NAS").unwrap();
+    let down = storage(S::DestinationDisconnected {
+        destination_id: id,
+        name: name.clone(),
+        kind: DestinationKind::Sftp,
+        occurred_at: t,
+    });
+    assert!(p.on_event(&down, &destination_facts(true)).is_empty());
+    assert!(p.tick(t + TimeDelta::minutes(4)).is_empty());
+    let out = p.tick(t + TimeDelta::minutes(5));
+    assert_eq!(
+        summary(&out),
+        vec![(AlertKind::DestinationDisconnected, Some(Severity::Warning))]
+    );
+    let AlertSignal::Open { params, .. } = &out[0] else {
+        panic!("expected an open signal");
+    };
+    assert_eq!(
+        params.get("destinationName").map(String::as_str),
+        Some("Pendrive azul")
+    );
+    assert!(p.tick(t + TimeDelta::minutes(6)).is_empty(), "opened once");
+    let up = storage(S::DestinationConnected {
+        destination_id: id,
+        name,
+        kind: DestinationKind::Sftp,
+        occurred_at: t + TimeDelta::minutes(7),
+    });
+    assert_eq!(
+        summary(&p.on_event(&up, &destination_facts(true))),
+        vec![
+            (AlertKind::DestinationDisconnected, None),
+            (AlertKind::DestinationError, None)
+        ]
+    );
+}
+
+#[test]
+fn an_unplugged_pen_drive_only_alerts_with_old_pending_copies() {
+    use crate::storage::{DestinationKind, DestinationName, StorageEvent as S};
+    let mut p = AlertPolicy::new();
+    let (id, version, plan) = (DestinationId::new(), VersionId::new(), PlanId::new());
+    let t = Utc::now();
+    let down = storage(S::DestinationDisconnected {
+        destination_id: id,
+        name: DestinationName::new("Pendrive azul").unwrap(),
+        kind: DestinationKind::UsbStick,
+        occurred_at: t,
+    });
+    p.on_event(&down, &destination_facts(false));
+    assert!(p.tick(t + TimeDelta::days(1)).is_empty());
+    let pending = storage(S::VersionCopyPending {
+        version_id: version,
+        plan_id: plan,
+        destination_id: id,
+        occurred_at: t + TimeDelta::days(1),
+    });
+    assert!(p.on_event(&pending, &destination_facts(false)).is_empty());
+    assert!(p.tick(t + TimeDelta::days(2)).is_empty());
+    let kinds = summary(&p.tick(t + TimeDelta::days(4)));
+    assert!(kinds.contains(&(AlertKind::CopiesPending, Some(Severity::Warning))));
+    assert!(kinds.contains(&(AlertKind::DestinationDisconnected, Some(Severity::Warning))));
+    // Delivered when it is plugged in: the pending alert resolves.
+    let stored = storage(S::VersionCopyStored {
+        version_id: version,
+        plan_id: plan,
+        destination_id: id,
+        stored_size: ByteSize::new(1),
+        occurred_at: t + TimeDelta::days(5),
+    });
+    let kinds = summary(&p.on_event(&stored, &destination_facts(false)));
+    assert!(kinds.contains(&(AlertKind::CopiesPending, None)));
+    assert!(kinds.contains(&(AlertKind::CopyFailed, None)));
+}
+
+#[test]
+fn destination_errors_and_failed_copies() {
+    use crate::storage::{DestinationKind, DestinationName, StorageEvent as S};
+    let mut p = AlertPolicy::new();
+    let (id, version, plan) = (DestinationId::new(), VersionId::new(), PlanId::new());
+    let error = storage(S::DestinationError {
+        destination_id: id,
+        name: DestinationName::new("SFTP").unwrap(),
+        kind: DestinationKind::Sftp,
+        code: "AuthFailed".into(),
+        message: "Credenciales rechazadas".into(),
+        occurred_at: Utc::now(),
+    });
+    assert_eq!(
+        summary(&p.on_event(&error, &destination_facts(true))),
+        vec![(AlertKind::DestinationError, Some(Severity::Critical))]
+    );
+    let failed = storage(S::VersionCopyFailed {
+        version_id: version,
+        plan_id: plan,
+        destination_id: id,
+        code: "FileTooLarge".into(),
+        message: "FAT32".into(),
+        occurred_at: Utc::now(),
+    });
+    assert_eq!(
+        summary(&p.on_event(&failed, &destination_facts(false))),
+        vec![(AlertKind::CopyFailed, Some(Severity::Warning))]
+    );
+    let removed = storage(S::DestinationRemoved {
+        destination_id: id,
+        name: DestinationName::new("SFTP").unwrap(),
+        occurred_at: Utc::now(),
+    });
+    assert_eq!(p.on_event(&removed, &destination_facts(false)).len(), 4);
 }

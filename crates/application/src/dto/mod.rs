@@ -59,8 +59,8 @@ pub use runs::{
     RunLogLineDto, RunProgressDto, RunStateEvent,
 };
 pub use schematic::{
-    LastRunDto, LocalNodeDto, PlanDetailDto, ResourceNodeDto, SchematicDto, ServerNodeDto,
-    TransitChannelDto, TransitDto,
+    LastRunDto, LocalNodeDto, PlanDetailDto, ResourceNodeDto, ResourceTargetDto, SchematicDto,
+    ServerNodeDto, SourceVolumeDto, TransitChannelDto, TransitDto,
 };
 pub use screens::{
     AccessDetailDto, AccessTestDto, BrowseDto, DatabaseEntryDto, DirEntryDto,

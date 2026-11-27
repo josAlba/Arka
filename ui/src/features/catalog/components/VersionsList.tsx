@@ -48,6 +48,8 @@ import { useToasts } from '@/shell/toasts';
 import { useClipboard } from '../hooks/useClipboard';
 import { useVersionFilter } from '../hooks/useCatalogFilters';
 import { STATUS_TONE, statusOf } from '../model/labels';
+import { CopiesList, CopiesStrip } from '@/features/destinations/components/VersionCopies';
+import { showsCopies } from '@/features/destinations/model/copies';
 import { groupByDay, savings, shortHash } from '../model/rows';
 import { useSticky } from '../hooks/useSticky';
 import { useCatalogUi } from '../store';
@@ -259,6 +261,7 @@ function VersionRow({
               {v.deletedReason}
             </span>
           )}
+          {!ghost && showsCopies(v.copies) && <CopiesStrip copies={v.copies} />}
         </span>
 
         <span className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
@@ -431,6 +434,7 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
             />
           </div>
         </div>
+        {showsCopies(v.copies) && <CopiesList copies={v.copies} />}
         <div className="min-w-0">
           <p className="text-[11px] text-fg-3">{t('catalog.columns.sha')}</p>
           <div className="mt-1 flex min-w-0 items-center gap-2">

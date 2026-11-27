@@ -28,6 +28,7 @@ pub mod projections;
 pub mod queries;
 pub mod source_control;
 pub mod space;
+pub mod storage;
 mod support;
 pub mod terminal;
 

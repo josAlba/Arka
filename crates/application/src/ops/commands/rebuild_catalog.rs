@@ -85,23 +85,28 @@ impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
                         Some(id) if versions.get(id).await?.is_none() => id,
                         _ => VersionId::new(),
                     };
-                    let mut version = BackupVersion::record(
-                        NewVersion {
-                            id,
-                            plan: addition.plan,
-                            server: addition.server,
-                            run: s.run_id.unwrap_or_else(RunId::new),
-                            kind: s.kind,
-                            created_at: s.created_at.unwrap_or(now),
-                            file: s.file,
-                            original_size: s.original_size,
-                            stored_size: s.stored_size,
-                            sha256: s.sha256,
-                            contents: s.contents,
-                            warnings: s.warnings,
-                        },
-                        now,
-                    );
+                    let found_in = s.destination;
+                    let stored = (s.stored_size, s.sha256.clone());
+                    let new = NewVersion {
+                        id,
+                        plan: addition.plan,
+                        server: addition.server,
+                        run: s.run_id.unwrap_or_else(RunId::new),
+                        kind: s.kind,
+                        created_at: s.created_at.unwrap_or(now),
+                        file: s.file,
+                        original_size: s.original_size,
+                        stored_size: s.stored_size,
+                        sha256: s.sha256,
+                        contents: s.contents,
+                        warnings: s.warnings,
+                    };
+                    let mut version = match found_in {
+                        Some(destination) => {
+                            BackupVersion::record_delivered(new, destination, stored, now)
+                        }
+                        None => BackupVersion::record(new, now),
+                    };
                     versions.save(&mut version).await?;
                 }
                 for mut version in plan.mark_missing {
@@ -244,5 +249,26 @@ mod tests {
         let back = block_on(bus.dispatch(RebuildCatalog)).unwrap();
         assert_eq!(back.recovered, 1);
         assert_eq!(env.version(gone.id()).status(), VersionStatus::Available);
+    }
+
+    #[test]
+    fn a_version_found_only_in_another_destination_keeps_its_copy_there() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        let usb = arka_domain::shared::DestinationId::new();
+        let mut found = scanned(
+            &format!("{}/2026-11-03_031500.zip", plan.repo_subdir().as_str()),
+            Some(plan.id()),
+            &crate::testing::fake_sha256(b"x"),
+        );
+        found.destination = Some(usb);
+        ops.scanner.push(found);
+        block_on(ops.commands(&env).dispatch(RebuildCatalog {})).unwrap();
+        let v = env.versions.all().pop().unwrap();
+        assert_eq!(v.copies().len(), 1);
+        assert_eq!(v.copies()[0].destination(), usb);
+        assert!(v.copies()[0].state().is_available());
     }
 }

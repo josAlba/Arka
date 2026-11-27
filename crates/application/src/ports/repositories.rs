@@ -97,6 +97,7 @@ impl Versioned for BackupPlan {
             enabled: self.is_enabled(),
             deleted: self.is_deleted(),
             version,
+            targets: self.targets().clone(),
         })
     }
 }
@@ -136,6 +137,7 @@ impl Versioned for BackupVersion {
             pinned: self.is_pinned(),
             status: self.status(),
             last_verified_at: self.last_verified_at(),
+            copies: self.copies().to_vec(),
         })
     }
 }

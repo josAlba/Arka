@@ -39,6 +39,9 @@ pub struct VersionDto {
     pub deleted_reason: Option<String>,
     pub trigger: TriggerDto,
     pub warnings: u32,
+    /// Its copies, one per destination (SDD §8.1: "Este Mac ✓ · Pendrive azul ⏳").
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub copies: Vec<crate::storage::dto::VersionCopyDto>,
 }
 
 /// One entry of the activity log.

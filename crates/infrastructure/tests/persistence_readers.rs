@@ -137,6 +137,7 @@ async fn fixture() -> Fixture {
             exclude: vec![],
             follow_symlinks: false,
             preserve_metadata: true,
+            volume: None,
         },
     );
     let mut crm_db = plan(&crm, "crm", db_source("crm"));

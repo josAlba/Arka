@@ -37,6 +37,7 @@ pub struct GetSchematicHandler {
     calendar: Arc<dyn FireCalendar>,
     restores: Arc<dyn RestoreRepository>,
     servers: Arc<dyn crate::ports::ServerRepository>,
+    storage: Option<crate::storage::StorageContext>,
 }
 
 impl GetSchematicHandler {
@@ -51,7 +52,58 @@ impl GetSchematicHandler {
             calendar: ctx.calendar.clone(),
             restores: ctx.restores.clone(),
             servers: ctx.servers.clone(),
+            storage: None,
         }
+    }
+
+    /// With the destinations (fourth column) and the targets of each resource.
+    #[must_use]
+    pub fn with_storage(mut self, storage: crate::storage::StorageContext) -> Self {
+        self.storage = Some(storage);
+        self
+    }
+
+    async fn add_storage(
+        &self,
+        storage: &crate::storage::StorageContext,
+        resources: &mut [crate::dto::ResourceNodeDto],
+    ) -> Result<Vec<crate::storage::dto::DestinationDto>, AppError> {
+        use crate::storage::ports::mounted_volume;
+        let plans = storage.plans.list().await?;
+        for node in resources.iter_mut() {
+            let Some(plan) = plans.iter().find(|p| p.id().to_string() == node.id) else {
+                continue;
+            };
+            if !plan.targets().is_default() {
+                node.targets = plan
+                    .targets()
+                    .iter()
+                    .map(|t| crate::dto::ResourceTargetDto {
+                        destination_id: t.destination().to_string(),
+                        role: t.role().as_str().to_owned(),
+                    })
+                    .collect();
+            }
+            if let Some(volume) = plan.source().volume() {
+                let mounted = mounted_volume(&*storage.volumes, volume.uuid()).is_some();
+                node.source_volume = Some(crate::dto::SourceVolumeDto {
+                    label: volume.label().to_owned(),
+                    mounted,
+                    when_connected: plan.schedule().is_when_connected(),
+                });
+                // An unplugged source: "Pendrive no conectado" (SDD §6.3.1).
+                if !mounted
+                    && plan.is_enabled()
+                    && !matches!(
+                        node.line_state,
+                        crate::dto::LineState::Copying | crate::dto::LineState::Restoring
+                    )
+                {
+                    node.line_state = crate::dto::LineState::Offline;
+                }
+            }
+        }
+        crate::storage::queries::list(storage).await
     }
 }
 
@@ -96,11 +148,16 @@ impl QueryHandler<GetSchematic> for GetSchematicHandler {
         for node in resources.iter_mut().filter(|n| restoring.contains(&n.id)) {
             node.line_state = crate::dto::LineState::Restoring;
         }
+        let destinations = match &self.storage {
+            Some(storage) => self.add_storage(storage, &mut resources).await?,
+            None => Vec::new(),
+        };
         Ok(SchematicDto {
             local_node,
             servers: servers.iter().map(server_node).collect(),
             groups: group_summaries(&groups, &servers, &resources),
             resources,
+            destinations,
         })
     }
 }

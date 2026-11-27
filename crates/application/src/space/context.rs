@@ -9,6 +9,13 @@ use crate::ports::{
 };
 use crate::source_control::ports::ExecCapabilityStore;
 
+/// The destinations to measure (wave 2B): their aggregates and stores.
+#[derive(Clone)]
+pub struct SpaceDestinations {
+    pub destinations: Arc<dyn crate::storage::ports::DestinationRepository>,
+    pub stores: Arc<dyn crate::storage::ports::DestinationStores>,
+}
+
 /// The ports of the space watch (SDD §10.9).
 #[derive(Clone)]
 pub struct SpaceContext {
@@ -34,4 +41,6 @@ pub struct SpaceContext {
     pub slots: Arc<dyn ServerSlots>,
     pub sleeper: Arc<dyn Sleeper>,
     pub clock: Arc<dyn Clock>,
+    /// `None`: only *Este Mac* (before wave 2B, tests).
+    pub storage: Option<SpaceDestinations>,
 }

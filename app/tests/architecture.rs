@@ -357,6 +357,29 @@ fn space_query_handlers_never_write() {
     );
 }
 
+/// The queries of the Storage context (SDD §9.3) read `rm_destinations`, the copies of
+/// `rm_versions` and the volumes live: they never save, deliver, eject nor mark anything.
+#[test]
+fn storage_query_handlers_never_write() {
+    assert_sources_avoid(
+        "crates/application/src/storage/queries",
+        &[
+            ".save(",
+            ".delete(",
+            "store_secrets",
+            ".store_index(",
+            ".remove_orphans(",
+            ".eject(",
+            "CommandBus",
+            ".dispatch(",
+            "pull_events",
+            ".mark_",
+            ".deliver_now(",
+        ],
+        "CQRS: a query never changes state (no saves, deliveries, ejects or status changes)",
+    );
+}
+
 /// The queries of the notification centre (SDD §10.10) only read `rm_alerts`.
 #[test]
 fn alert_query_handlers_never_write() {

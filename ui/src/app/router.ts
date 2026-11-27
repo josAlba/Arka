@@ -1,11 +1,11 @@
 /** Minimal hash router (#/tasks): top-level routes, no nesting yet. */
 import { create } from 'zustand';
 
-export const ROUTES = ['schematic', 'containers', 'tasks', 'catalog', 'servers', 'restore', 'settings', 'notifications'] as const;
+export const ROUTES = ['schematic', 'containers', 'tasks', 'catalog', 'servers', 'destinations', 'restore', 'settings', 'notifications'] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** Sections in the top navigation (settings lives behind the gear). */
-export const NAV_ROUTES: readonly Route[] = ['schematic', 'containers', 'tasks', 'catalog', 'servers', 'restore'];
+export const NAV_ROUTES: readonly Route[] = ['schematic', 'containers', 'tasks', 'catalog', 'servers', 'destinations', 'restore'];
 
 function fromHash(): Route {
   if (typeof window === 'undefined') return 'schematic';

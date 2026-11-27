@@ -167,7 +167,7 @@ impl MemoryStorage {
 
     /// A file of the staging area: written by the archiver at a path, or streamed with
     /// [`StagingArea::writer`] (the same file in a real staging area).
-    pub(crate) fn read_staged(&self, path: &Path) -> Option<Vec<u8>> {
+    pub fn read_staged(&self, path: &Path) -> Option<Vec<u8>> {
         let state = lock(&self.state);
         if let Some(bytes) = state.staged.get(path).filter(|b| !b.is_empty()) {
             return Some(bytes.clone());

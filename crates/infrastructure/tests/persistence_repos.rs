@@ -206,6 +206,7 @@ fn files_plan(server: &Server, name: &str, root: &str) -> BackupPlan {
                 exclude: vec![Glob::new("cache/**").unwrap()],
                 follow_symlinks: true,
                 preserve_metadata: false,
+                volume: None,
             },
             schedule: Schedule::Interval(
                 ScheduleInterval::new(Duration::from_secs(6 * 3600)).unwrap(),
@@ -565,6 +566,8 @@ async fn version_round_trip_and_history() {
             "VersionRecorded",
             "VersionPinned",
             "VersionRecorded",
+            // Deleting a version deletes its copy in Este Mac first (2B-dest).
+            "VersionCopyDeleted",
             "VersionDeleted"
         ]
     );

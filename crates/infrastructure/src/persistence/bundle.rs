@@ -47,6 +47,8 @@ pub struct Persistence {
     pub activity_log: Arc<SqliteActivityLog>,
     /// `TransactionScope` for `CommandBus::builder`.
     pub scope: Arc<SqliteTransactionScope>,
+    /// The destinations (wave 2B): aggregate, `rm_destinations` and the copies.
+    pub destinations: Arc<crate::storage::SqliteDestinationRepository>,
     /// The schematic projector (also inside `projections`), to record probe latencies.
     pub schematic_projector: Arc<SchematicProjector>,
     /// Schematic + catalog + activity + restore projectors, for the `OutboxRelay`.
@@ -75,7 +77,9 @@ impl Persistence {
             )))
             // G-alerts · `rm_space` and `rm_alerts`.
             .with(Arc::new(crate::space::SpaceProjector::new(db.clone())))
-            .with(Arc::new(crate::alerts::AlertsProjector::new(db.clone())));
+            .with(Arc::new(crate::alerts::AlertsProjector::new(db.clone())))
+            // 2B-dest · `rm_destinations` and the copies of `rm_versions` (after the catalog).
+            .with(Arc::new(crate::storage::StorageProjector::new(db.clone())));
         Self {
             servers: Arc::new(SqliteServerRepository::new(db.clone())),
             server_groups: Arc::new(SqliteServerGroupRepository::new(db.clone())),
@@ -94,6 +98,7 @@ impl Persistence {
             activity: Arc::new(SqliteActivityReader::new(db.clone())),
             activity_log: Arc::new(SqliteActivityLog::new(db.clone())),
             scope: Arc::new(SqliteTransactionScope::new(db.clone())),
+            destinations: Arc::new(crate::storage::SqliteDestinationRepository::new(db.clone())),
             schematic_projector,
             projections,
             db,

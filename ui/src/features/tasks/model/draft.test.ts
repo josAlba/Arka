@@ -80,6 +80,8 @@ describe('plan → draft → update (edit round trip)', () => {
       retention: plan.retention,
       options: plan.options,
       enabled: false,
+      // Without targets a task keeps copies only on Este Mac (2B-dest).
+      targets: [{ destinationId: '00000000-0000-7000-8000-000000000001', role: 'primary' }],
     });
   });
 });

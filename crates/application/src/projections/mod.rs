@@ -104,6 +104,13 @@ pub fn invalidated_keys(event: &DomainEvent) -> Vec<Vec<String>> {
                 activity(),
             ]
         }
+        E::TargetsChanged { plan_id, .. } => vec![
+            schematic(),
+            plan(plan_id),
+            plans(),
+            vec!["destinations".to_owned()],
+            activity(),
+        ],
         // Phase changes travel through `run://state`; only the end of a run changes read
         // models.
         E::RunQueued { .. } | E::RunPhaseStarted { .. } | E::RunPhaseCompleted { .. } => {
@@ -159,6 +166,7 @@ pub fn invalidated_keys(event: &DomainEvent) -> Vec<Vec<String>> {
         E::Containers(c) => crate::containers::invalidated_keys(c),
         E::SourceControl(e) => crate::source_control::invalidated_keys(e),
         E::Space(e) => crate::space::invalidated_keys(e),
+        E::Storage(e) => crate::storage::invalidated_keys(e),
         E::Alert(e) => crate::ops::alerts::invalidated_keys(e),
     }
 }

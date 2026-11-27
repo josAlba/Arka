@@ -1,0 +1,234 @@
+//! The copies of a version in its destinations (SDD §6.5, ADR-011 §3).
+
+use chrono::{DateTime, Utc};
+
+use super::DeletionReason;
+use crate::shared::{ByteSize, DestinationId, Sha256};
+use crate::storage::KeyId;
+use crate::tasks::TargetRole;
+
+/// State of a copy of a version in one destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyState {
+    /// Not delivered yet: the destination was not available. The synchronizer delivers it
+    /// from the copy of the primary.
+    Pending,
+    Available,
+    /// The file is not in the destination.
+    Missing,
+    /// The file does not match its SHA-256.
+    Corrupt,
+    /// Cannot be delivered (FAT32 with more than 4 GB, credentials, quota…).
+    Failed {
+        code: String,
+        message: String,
+    },
+    /// Final: the file was deleted (the entry stays as history).
+    Deleted {
+        reason: DeletionReason,
+        at: DateTime<Utc>,
+    },
+}
+
+impl CopyState {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Available => "available",
+            Self::Missing => "missing",
+            Self::Corrupt => "corrupt",
+            Self::Failed { .. } => "failed",
+            Self::Deleted { .. } => "deleted",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_pending(&self) -> bool {
+        matches!(self, Self::Pending)
+    }
+
+    #[must_use]
+    pub const fn is_available(&self) -> bool {
+        matches!(self, Self::Available)
+    }
+
+    #[must_use]
+    pub const fn is_deleted(&self) -> bool {
+        matches!(self, Self::Deleted { .. })
+    }
+
+    /// A file of the version is (or should be) in the destination.
+    #[must_use]
+    pub const fn holds_file(&self) -> bool {
+        matches!(self, Self::Available | Self::Missing | Self::Corrupt)
+    }
+}
+
+/// The presence of a version in a destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionCopy {
+    destination: DestinationId,
+    role: TargetRole,
+    state: CopyState,
+    key: Option<KeyId>,
+    stored_size: Option<ByteSize>,
+    sha256: Option<Sha256>,
+    stored_at: Option<DateTime<Utc>>,
+    pending_since: Option<DateTime<Utc>>,
+    last_verified_at: Option<DateTime<Utc>>,
+}
+
+/// Raw state of a [`VersionCopy`], used only by repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyParts {
+    pub destination: DestinationId,
+    pub role: TargetRole,
+    pub state: CopyState,
+    pub key: Option<KeyId>,
+    pub stored_size: Option<ByteSize>,
+    pub sha256: Option<Sha256>,
+    pub stored_at: Option<DateTime<Utc>>,
+    pub pending_since: Option<DateTime<Utc>>,
+    pub last_verified_at: Option<DateTime<Utc>>,
+}
+
+impl VersionCopy {
+    /// A copy written and checked now.
+    #[must_use]
+    pub const fn stored(
+        destination: DestinationId,
+        role: TargetRole,
+        size: ByteSize,
+        sha256: Sha256,
+        now: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            destination,
+            role,
+            state: CopyState::Available,
+            key: None,
+            stored_size: Some(size),
+            sha256: Some(sha256),
+            stored_at: Some(now),
+            pending_since: None,
+            last_verified_at: Some(now),
+        }
+    }
+
+    #[must_use]
+    pub fn restore(parts: CopyParts) -> Self {
+        let CopyParts {
+            destination,
+            role,
+            state,
+            key,
+            stored_size,
+            sha256,
+            stored_at,
+            pending_since,
+            last_verified_at,
+        } = parts;
+        Self {
+            destination,
+            role,
+            state,
+            key,
+            stored_size,
+            sha256,
+            stored_at,
+            pending_since,
+            last_verified_at,
+        }
+    }
+
+    pub(crate) fn empty(destination: DestinationId, role: TargetRole) -> Self {
+        Self {
+            destination,
+            role,
+            state: CopyState::Pending,
+            key: None,
+            stored_size: None,
+            sha256: None,
+            stored_at: None,
+            pending_since: None,
+            last_verified_at: None,
+        }
+    }
+
+    pub(crate) fn set_stored(&mut self, size: ByteSize, sha256: Sha256, now: DateTime<Utc>) {
+        self.state = CopyState::Available;
+        self.stored_size = Some(size);
+        self.sha256 = Some(sha256);
+        self.stored_at = Some(now);
+        self.pending_since = None;
+        self.last_verified_at = Some(now);
+    }
+
+    pub(crate) fn set_pending(&mut self, now: DateTime<Utc>) {
+        self.state = CopyState::Pending;
+        self.pending_since.get_or_insert(now);
+    }
+
+    pub(crate) fn set_state(&mut self, state: CopyState) {
+        if !state.is_pending() {
+            self.pending_since = None;
+        }
+        self.state = state;
+    }
+
+    pub(crate) fn set_verified_at(&mut self, now: DateTime<Utc>) {
+        self.last_verified_at = Some(now);
+    }
+
+    #[must_use]
+    pub const fn destination(&self) -> DestinationId {
+        self.destination
+    }
+
+    #[must_use]
+    pub const fn role(&self) -> TargetRole {
+        self.role
+    }
+
+    #[must_use]
+    pub const fn is_primary(&self) -> bool {
+        matches!(self.role, TargetRole::Primary)
+    }
+
+    #[must_use]
+    pub const fn state(&self) -> &CopyState {
+        &self.state
+    }
+
+    #[must_use]
+    pub const fn key(&self) -> Option<&KeyId> {
+        self.key.as_ref()
+    }
+
+    #[must_use]
+    pub const fn stored_size(&self) -> Option<ByteSize> {
+        self.stored_size
+    }
+
+    #[must_use]
+    pub const fn sha256(&self) -> Option<&Sha256> {
+        self.sha256.as_ref()
+    }
+
+    #[must_use]
+    pub const fn stored_at(&self) -> Option<DateTime<Utc>> {
+        self.stored_at
+    }
+
+    /// Since when it waits for its destination (the 3-day alert, SDD §10.10).
+    #[must_use]
+    pub const fn pending_since(&self) -> Option<DateTime<Utc>> {
+        self.pending_since
+    }
+
+    #[must_use]
+    pub const fn last_verified_at(&self) -> Option<DateTime<Utc>> {
+        self.last_verified_at
+    }
+}

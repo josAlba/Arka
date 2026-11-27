@@ -2,7 +2,7 @@
  * Files source: remote directory explorer (breadcrumb, "use this folder"),
  * include/exclude glob editors and a live preview of what the globs select.
  */
-import { ArrowUp, Check, CornerDownLeft, File, Folder, FolderCheck, X } from 'lucide-react';
+import { ArrowUp, Check, CornerDownLeft, File, Folder, FolderCheck, Usb, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -49,6 +49,7 @@ export function FilesSource({
             />
           )}
         </Field>
+        {draft.volume && <RemovableNote label={draft.volume.label} />}
         <GlobEditor
           label={t('tasks.wizard.resource.include')}
           hint={t('tasks.wizard.resource.includeHint')}
@@ -74,6 +75,20 @@ export function FilesSource({
         <Preview root={draft.root} preview={preview} />
       </div>
     </div>
+  );
+}
+
+/** The root is on a removable volume (SDD §6.3.1): Arka keeps its UUID. */
+function RemovableNote({ label }: { label: string }) {
+  const { t } = useTranslation('destinations');
+  return (
+    <p role="note" className="-mt-2 flex items-start gap-2 rounded-md border border-border-1 bg-bg-1 px-3 py-2 text-xs text-fg-2" data-testid="removable-source">
+      <Usb size={14} aria-hidden className="mt-px shrink-0 text-fg-1" />
+      <span>
+        <span className="font-medium text-fg-1">{t('source.removable', { label })}</span>
+        <span className="block text-fg-3">{t('source.removableHint')}</span>
+      </span>
+    </p>
   );
 }
 

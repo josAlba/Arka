@@ -22,6 +22,12 @@ export interface FlowTrack {
   color: TrackColor;
   /** Restoring: the particles travel from the Mac back to the server. */
   reverse: boolean;
+  /** A line Mac → destination: paced by `destination://progress`. */
+  destinationId?: string;
+  /** Servers whose tasks use that destination (hover dimming). */
+  serverIds?: string[];
+  /** Particle density factor (1 = "Normal"). */
+  density?: number;
   sim: TrackSim;
 }
 
@@ -41,6 +47,9 @@ export interface TrackInput {
   active: boolean;
   color: TrackColor;
   reverse: boolean;
+  destinationId?: string;
+  serverIds?: string[];
+  density?: number;
 }
 
 export function upsertTrack(id: string, input: TrackInput): void {

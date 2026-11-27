@@ -9,6 +9,7 @@ import { useReactFlowStoreApi } from '@xyflow/react';
 import { useEffect, useRef } from 'react';
 import { subscribeFrame } from '@/design-system/frameLoop';
 import { flow } from '@/design-system/motion';
+import { useDeliveryLive } from '@/lib/ipc-destinations';
 import { useLiveStore } from '@/lib/live-store';
 import { restoreProgressOfPlans, useRestoreLive } from '@/lib/restore-live';
 import { DIM_OPACITY, onRoute } from '../../model/highlight';
@@ -49,6 +50,7 @@ export function ParticleLayer() {
       const dtS = dtMs / 1000;
       const progress = useLiveStore.getState().progressByPlan;
       const restoring = useRestoreLive.getState().progressByItem;
+      const delivering = useDeliveryLive.getState().byDestination;
       const hover = useSchematicUi.getState().hover;
       const [tx, ty, zoom] = storeApi.viewportStore.getState().transform;
       const dpr = window.devicePixelRatio || 1;
@@ -60,7 +62,10 @@ export function ParticleLayer() {
           continue;
         }
         let live: LiveSample | undefined;
-        for (const planId of track.planIds) {
+        // Mac → destination: the pace of the delivery (sync) or of the run storing there.
+        const delivery = track.destinationId !== undefined ? delivering[track.destinationId] : undefined;
+        if (delivery) live = { throughputBps: delivery.throughputBps, phase: 'storing' };
+        for (const planId of track.destinationId !== undefined ? [] : track.planIds) {
           const p = progress[planId];
           if (p) live = { throughputBps: (live?.throughputBps ?? 0) + p.throughputBps, phase: live?.phase ?? p.phase };
         }
@@ -70,7 +75,7 @@ export function ParticleLayer() {
           live = { throughputBps: r && r.throughputBps > 0 ? r.throughputBps : 30e6, phase: 'extracting' };
         }
         refreshLut(track);
-        stepSim(track.sim, dtS, track.length, track.sizeBytes, track.active, live, Math.random);
+        stepSim(track.sim, dtS, track.length, track.sizeBytes, track.active, live, Math.random, track.density ?? 1);
         if (!track.active && simIdle(track.sim)) {
           removeTrack(track.id);
           continue;
@@ -88,7 +93,11 @@ export function ParticleLayer() {
       const r = flow.radiusPx;
       for (const track of allTracks()) {
         if (track.length === 0) continue;
-        const dim = onRoute(hover, { serverId: track.serverId, planIds: track.planIds }) ? 1 : DIM_OPACITY;
+        const element =
+          track.destinationId !== undefined
+            ? { destinationId: track.destinationId, planIds: track.planIds, serverIds: track.serverIds ?? [] }
+            : { serverId: track.serverId, planIds: track.planIds };
+        const dim = onRoute(hover, element) ? 1 : DIM_OPACITY;
         // Each line carries its identity colour (SDD §14.3).
         const colors = track.color;
 

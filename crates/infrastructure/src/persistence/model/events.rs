@@ -268,6 +268,17 @@ enum EventJson {
     Space { event: SpaceEventJson },
     /// Every alert event (`event.kind` = its name).
     Alert { event: AlertEventJson },
+    /// Every storage event (`event.kind` = its name).
+    Storage {
+        event: crate::storage::model::StorageEventJson,
+    },
+    TargetsChanged {
+        plan_id: String,
+        server_id: String,
+        primary: String,
+        copies: Vec<String>,
+        occurred_at: String,
+    },
 }
 
 #[allow(clippy::too_many_lines)]
@@ -694,6 +705,22 @@ fn to_json(event: &DomainEvent) -> EventJson {
         },
         E::SourceControl(event) => EventJson::SourceControl {
             event: event.into(),
+        },
+        E::Storage(event) => EventJson::Storage {
+            event: event.into(),
+        },
+        E::TargetsChanged {
+            plan_id,
+            server_id,
+            primary,
+            copies,
+            occurred_at,
+        } => EventJson::TargetsChanged {
+            plan_id: plan_id.to_string(),
+            server_id: server_id.to_string(),
+            primary: primary.to_string(),
+            copies: copies.iter().map(ToString::to_string).collect(),
+            occurred_at: ts(*occurred_at),
         },
         E::Space(event) => EventJson::Space {
             event: event.into(),
@@ -1140,6 +1167,20 @@ fn from_json(json: EventJson) -> Result<DomainEvent, RepoError> {
         J::Containers { event } => E::Containers(event.into_domain()?),
         J::SourceControl { event } => E::SourceControl(event.into_domain()?),
         J::Space { event } => E::Space(event.into_domain()?),
+        J::Storage { event } => E::Storage(event.into_domain()?),
+        J::TargetsChanged {
+            plan_id,
+            server_id,
+            primary,
+            copies,
+            occurred_at,
+        } => E::TargetsChanged {
+            plan_id: parse(&plan_id)?,
+            server_id: parse(&server_id)?,
+            primary: parse(&primary)?,
+            copies: copies.iter().map(|c| parse(c)).collect::<Result<_, _>>()?,
+            occurred_at: at(&occurred_at)?,
+        },
         J::Alert { event } => E::Alert(event.into_domain()?),
     })
 }

@@ -7,16 +7,19 @@ import type {
   BackupOptionsDto,
   PlanDto,
   PlanInputDto,
+  PlanTargetDto,
   PlanUpdateDto,
   ResourceKind,
   RetentionPolicyDto,
   ServerDto,
   SourceDto,
+  VolumeRefDto,
 } from '@/lib/contracts';
+import { THIS_MAC_DESTINATION } from '@/lib/contracts-destinations';
 import { RETENTION_PRESETS } from '@/lib/retention-format';
 import { draftToSchedule, scheduleToDraft, type ScheduleDraft } from '@/lib/schedule';
 
-export const STEPS = ['server', 'resource', 'schedule', 'retention', 'options', 'summary'] as const;
+export const STEPS = ['server', 'resource', 'schedule', 'retention', 'destinations', 'options', 'summary'] as const;
 export type StepId = (typeof STEPS)[number];
 
 export interface WizardDraft {
@@ -33,10 +36,14 @@ export interface WizardDraft {
   exclude: string[];
   followSymlinks: boolean;
   preserveMetadata: boolean;
+  /** The removable volume of a local root (SDD §6.3.1), from `LocateVolume`. */
+  volume: VolumeRefDto | null;
   // Rest of the plan
   schedule: ScheduleDraft;
   retention: RetentionPolicyDto;
   options: BackupOptionsDto;
+  /** Primary first, then the copies (SDD §6.3). */
+  targets: PlanTargetDto[];
   name: string;
   /** The user typed a name: stop suggesting one. */
   nameTouched: boolean;
@@ -58,9 +65,11 @@ export function initialDraft(serverId: string | null = null): WizardDraft {
     exclude: ['node_modules/', '*.log'],
     followSymlinks: false,
     preserveMetadata: true,
+    volume: null,
     schedule: { mode: 'weekly', days: [1, 2, 3, 4, 5, 6, 7], hour: 3, minute: 15 },
     retention: { ...RETENTION_PRESETS.recommended },
     options: { ...DEFAULT_OPTIONS },
+    targets: [{ destinationId: THIS_MAC_DESTINATION, role: 'primary' }],
     name: '',
     nameTouched: false,
     enabled: true,
@@ -116,6 +125,7 @@ export function draftToSource(draft: WizardDraft, accesses: readonly AccessKind[
     exclude: draft.exclude.filter((g) => g.trim() !== ''),
     followSymlinks: draft.followSymlinks,
     preserveMetadata: draft.preserveMetadata,
+    ...(access === 'local' && draft.volume ? { volume: { ...draft.volume } } : {}),
   };
 }
 
@@ -130,6 +140,7 @@ export function draftToInput(draft: WizardDraft, server: Pick<ServerDto, 'id' | 
     retention: draft.retention,
     options: draft.options,
     enabled: draft.enabled,
+    targets: draft.targets.map((t) => ({ ...t })),
   };
 }
 
@@ -140,6 +151,7 @@ export function draftToUpdate(draft: WizardDraft): PlanUpdateDto {
     retention: draft.retention,
     options: draft.options,
     enabled: draft.enabled,
+    targets: draft.targets.map((t) => ({ ...t })),
   };
 }
 
@@ -158,10 +170,12 @@ export function draftFromPlan(plan: PlanDto): WizardDraft {
           exclude: [...src.exclude],
           followSymlinks: src.followSymlinks,
           preserveMetadata: src.preserveMetadata,
+          volume: src.volume ? { ...src.volume } : null,
         }),
     schedule: scheduleToDraft(plan.schedule),
     retention: structuredClone(plan.retention),
     options: { ...plan.options },
+    targets: plan.targets && plan.targets.length > 0 ? structuredClone(plan.targets) : base.targets,
     name: plan.name,
     nameTouched: true,
     enabled: plan.enabled,

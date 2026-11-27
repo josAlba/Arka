@@ -3,7 +3,7 @@
 use crate::inventory::{Access, Host, Server, ServerName};
 use crate::shared::{DomainError, PlanId, ServerId};
 use crate::tasks::{
-    BackupOptions, BackupPlan, PlanName, RepoSubdir, RetentionPolicy, Source,
+    BackupOptions, BackupPlan, PlanName, PlanTargets, RepoSubdir, RetentionPolicy, Source,
     check_source_on_server,
 };
 
@@ -21,6 +21,8 @@ pub struct PlanSnapshot {
     options: BackupOptions,
     retention: RetentionPolicy,
     repo_subdir: RepoSubdir,
+    /// Where the version is delivered (SDD §6.3).
+    targets: PlanTargets,
 }
 
 /// Raw state of a [`PlanSnapshot`], used only by repositories.
@@ -36,6 +38,7 @@ pub struct PlanSnapshotParts {
     pub options: BackupOptions,
     pub retention: RetentionPolicy,
     pub repo_subdir: RepoSubdir,
+    pub targets: PlanTargets,
 }
 
 impl PlanSnapshot {
@@ -65,6 +68,7 @@ impl PlanSnapshot {
             options: *plan.options(),
             retention: *plan.retention(),
             repo_subdir: plan.repo_subdir().clone(),
+            targets: plan.targets().clone(),
         })
     }
 
@@ -82,6 +86,7 @@ impl PlanSnapshot {
             options,
             retention,
             repo_subdir,
+            targets,
         } = parts;
         Self {
             plan_id,
@@ -94,6 +99,7 @@ impl PlanSnapshot {
             options,
             retention,
             repo_subdir,
+            targets,
         }
     }
 
@@ -146,5 +152,10 @@ impl PlanSnapshot {
     #[must_use]
     pub const fn repo_subdir(&self) -> &RepoSubdir {
         &self.repo_subdir
+    }
+
+    #[must_use]
+    pub const fn targets(&self) -> &PlanTargets {
+        &self.targets
     }
 }
