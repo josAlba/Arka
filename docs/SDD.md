@@ -162,6 +162,7 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | RF-18 | Reintentos con *backoff* configurables por tarea. | 2 |
 | RF-19 | Menú de la barra superior y arranque al iniciar sesión: la app programa copias con la ventana cerrada. | 1 |
 | RF-48 | **Arka en segundo plano** (§14.15), en macOS y Windows: icono de la barra de menús o del área de notificación con la silueta del barco, que cambia según el estado (copiando, error, alertas); **panel rápido** al hacer clic (estado, copias en curso, alertas y próximas copias, con acciones); menú nativo con las acciones habituales; pausar todas las copias un tiempo; y en macOS, opción de ocultar el icono del Dock con la ventana cerrada. | 2 |
+| RF-49 | **Orígenes en volúmenes extraíbles** (§6.3.1): una tarea de ficheros puede copiar una carpeta de un pendrive o disco externo, que se reconoce por el UUID del volumen (no por su nombre). Si no está conectado, la ejecución se **salta sin contar como fallo**; y con la programación **«Al conectarlo»**, Arka copia sola al enchufarlo (con un intervalo mínimo) y avisa cuando ya se puede expulsar. | 2 |
 | RF-20 | Impedir que el Mac entre en reposo mientras haya copias en curso. | 1 |
 | RF-21 | Notificaciones de macOS (fallo siempre; éxito opcional) y webhook opcional. | 2 |
 | RF-22b | **Exportar e importar la configuración en XML** (§9.5): servidores con sus accesos, grupos, apariencia, tareas y ajustes, todo o solo una selección; secretos excluidos por defecto o incluidos cifrados con una contraseña; importación con vista previa y resolución de conflictos. | 2 |
@@ -497,6 +498,28 @@ pub struct PlanTarget {
 
 **Invariantes**: el `access` del recurso debe existir en el servidor (se valida en el handler con el puerto de Inventory); una BD requiere un acceso de BD y unos ficheros requieren SFTP, FTP o Local; una `CronExpr` no puede dispararse con menos de 5 minutos de separación; el nombre de la tarea es único por servidor; la carpeta destino dentro del repositorio se deriva de forma determinista (`<server-slug>/<db|files>-<recurso-slug>/`) y no cambia aunque se renombre la tarea; la tarea tiene **exactamente un destino `Primary`**, sin destinos repetidos, y todos deben existir (se valida en el handler con el puerto de Storage).
 **Eventos**: `PlanCreated`, `PlanUpdated`, `PlanEnabled`, `PlanDisabled`, `PlanDeleted`, `RetentionChanged`, `TargetsChanged`.
+
+#### 6.3.1 Orígenes en volúmenes extraíbles
+
+Un recurso de ficheros con acceso `Local` puede estar en un **volumen extraíble** (pendrive, disco externo, tarjeta SD) o en un recurso de red montado:
+
+```rust
+pub enum Source {
+    Files { access: AccessKind, root: RemotePath, volume: Option<VolumeRef>, /* … */ },
+    // …
+}
+pub struct VolumeRef { uuid: VolumeUuid, relative_root: RelativePath, label: String } // label: solo para mostrarlo
+pub enum Schedule { Manual, Cron(CronExpr), Interval(Duration), WhenConnected { min_interval: Duration } }
+```
+
+- **Identificación**: al elegir una carpeta en el asistente, si está dentro de un volumen que no es el del sistema, Arka guarda su UUID (DiskArbitration en macOS; en Windows el GUID del volumen, `\\?\Volume{…}\`; en Linux el UUID de `/dev/disk/by-uuid`) y la ruta **relativa** a su raíz. En cada ejecución resuelve el punto de montaje actual, así que da igual que el pendrive aparezca como `/Volumes/FOTOS`, `/Volumes/FOTOS 1` o `E:\`. Lo hace el mismo `VolumeWatcher` de los destinos (§11.1).
+- **Volumen ausente**: si al empezar (`Preparing`) el volumen no está montado, la ejecución termina **`Skipped { reason: SourceVolumeAbsent }`**: no es un fallo, no se reintenta, no abre una alerta (§10.10), no ejecuta la retención y no cambia la última copia correcta. Si se desconecta **a mitad**, la ejecución falla de forma limpia (como hoy cualquier error de lectura que no es de un fichero concreto) y se reintenta al volver a conectarlo.
+- **«Al conectarlo»** (`Schedule::WhenConnected`): el planificador escucha `VolumeEvent::Mounted` y lanza la tarea si su volumen es el que se ha montado y ha pasado `min_interval` desde su última copia correcta (por defecto **12 h**: enchufarlo y desenchufarlo varias veces en un rato no copia cada vez). Una espera de 10 s después de montarse deja que el sistema termine de montarlo. También acepta "Copiar ahora". Las tareas con cron o intervalo y origen extraíble simplemente se saltan si no está.
+- **Al terminar**: la notificación "Copia de *Pendrive fotos* terminada · ya puedes expulsarlo" (con el botón **Expulsar**, `VolumeWatcher::eject`) solo para las tareas «Al conectarlo». Arka **nunca escribe** en un volumen de origen; solo lo lee.
+- **En el esquema**: el recurso muestra el icono `usb` o `hard-drive` y su línea pasa a *Sin conexión* con "Pendrive no conectado · última copia hace 3 días"; con «Al conectarlo», la insignia dice "Se copiará al conectarlo". Al enchufarlo, la línea vuelve a su estado con `stateCrossfade` y, si toca copia, empiezan las partículas.
+- **Invariantes**: `WhenConnected` exige un origen con `volume`; un volumen de origen no puede ser a la vez la raíz de un destino de la misma tarea (copiaría el destino dentro de sí mismo).
+- **Origen y destino en volúmenes distintos** (USB → USB, disco → pendrive) es simplemente un origen extraíble con un destino de volumen (§6.11): cada uno con su estado y sus avisos.
+
 
 ### 6.4 Agregado `BackupRun` (contexto *Execution*)
 
