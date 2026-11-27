@@ -177,6 +177,7 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | RF-61 | **Velocidad y fiabilidad de los destinos** (§6.11.1): cada destino se clasifica por su velocidad **medida** (tortuga, lento, normal, rápido o rayo) y por su fiabilidad, con un símbolo en el esquema y en Destinos, la estimación de cuánto tardará cada copia y la recomendación de qué destino usar como principal. | 2 |
 | RF-62 | **Disposición personal del esquema** (§14.3): se guardan las posiciones arrastradas (también dentro de los grupos), los plegados y el encuadre, y un botón **Restablecer** (solo visible si se ha tocado, con deshacer) vuelve a la disposición por defecto. | 2 |
 | RF-63 | **Mover o copiar un destino a otro** (§6.11.2): pasar las versiones de un destino a otro (todas o las de algunas tareas), moviéndolas o copiándolas, con verificación antes de borrar nada del origen, cambio de las tareas al destino nuevo, progreso, cancelación y reanudación; y cambiar la carpeta de un destino dentro del mismo sitio. | 2 |
+| RF-64 | **Espacio máximo por destino** (§6.11.3): fijar cuánto puede ocupar Arka en cada destino; al acercarse avisa y, según se elija, libera las copias más antiguas (respetando las protegidas y el mínimo de cada tarea) o deja de guardar y avisa. | 2 |
 | RF-20 | Impedir que el Mac entre en reposo mientras haya copias en curso. | 1 |
 | RF-21 | Notificaciones de macOS (fallo siempre; éxito opcional) y webhook opcional. | 2 |
 | RF-22b | **Exportar e importar la configuración en XML** (§9.5): servidores con sus accesos, grupos, apariencia, tareas y ajustes, todo o solo una selección; secretos excluidos por defecto o incluidos cifrados con una contraseña; importación con vista previa y resolución de conflictos. | 2 |
@@ -769,6 +770,7 @@ pub struct Destination {
     kind: DestinationKind,
     location: DestinationLocation,
     encryption: Option<DestinationEncryption>,
+    quota: Option<DestinationQuota>,  // espacio máximo que puede ocupar Arka aquí (§6.11.3)
     status: DestinationStatus,        // Connected | Disconnected{since} | Unavailable{reason}
     enabled: bool,
     version: u64,
@@ -876,6 +878,33 @@ pub enum MigrationMode { Move, Copy }
 - **Eventos**: `DestinationMigrationStarted`, `DestinationMigrationCompleted { copied, skipped, failed, bytes }`, `DestinationMigrationFailed { resumable, reason }`, `DestinationMigrationCancelled`, y por cada copia los ya existentes `VersionCopyStored` / `VersionCopyDeleted`; quedan en la actividad (categoría `system`, un resumen por migración, no una línea por versión) y un fallo abre la alerta "Destino con error" del destino que lo causó.
 - **En la UI**: en el panel y la tarjeta de un destino, **"Mover a otro destino…"**, y en ⌘K. Asistente: *Destino nuevo* (elegir uno o crearlo, con sus iconos de tipo y velocidad) → *Qué* (Mover o Copiar; todas las tareas o algunas; "Usar el destino nuevo en las tareas", activado por defecto al mover; "Quitar el destino antiguo al terminar") → *Resumen* (versiones, tamaño, tiempo estimado, espacio, avisos de FAT32 o de cifrado, y lo que cambiará en cada tarea). Durante la migración, en el esquema, las partículas salen del destino origen hacia el Mac y del Mac al destino nuevo (los dos en *Copiando*), y el dock muestra el trabajo con su barra, velocidad y ETA. Con movimiento reducido, sin partículas.
 - **Pruebas**: copiar, mover y reanudar tras un corte a mitad (ninguna copia se pierde y ninguna se borra sin verificar: propiedad con fallos inyectados en cada paso); el cambio de las tareas (principal, copia, destino ya presente); la pasada final; FAT32; cancelar; las dos ramas de `MoveDestinationRoot`; y un e2e de volumen a volumen y de volumen a SFTP.
+
+### 6.11.3 Espacio máximo por destino
+
+> Responde a: *este disco lo comparto con otras cosas: Arka no puede ocupar más de 500 GB.*
+
+```rust
+pub struct DestinationQuota {
+    max: ByteSize,                 // ≥ 1 GB
+    when_full: QuotaPolicy,
+    warn_at_percent: u8,           // aviso al llegar a este % de la cuota (por defecto 90)
+}
+pub enum QuotaPolicy {
+    FreeOldest,                    // por defecto: libera las copias más antiguas de este destino que la retención permita
+    StopAndWarn,                   // no borra nada fuera de la retención: deja de guardar aquí y avisa
+}
+```
+
+- **Qué cuenta**: lo que ocupan las copias de Arka en ese destino (`stored_size` de sus copias `Available` y `Corrupt`, más sus `.sha256` e índices de al lado), **no** el resto del disco. Lo que no es de Arka nunca se toca. Vale para cualquier tipo de destino (volúmenes, SFTP, FTP y, en S3, sustituye a la "cuota que fije el usuario" de §10.9). Es **opcional**: sin cuota, el límite es el espacio libre real.
+- **Es una forma de retención** (§7.4), no un borrado aparte: se aplica en la fase `Retention` (y en el sincronizador tras entregar copias pendientes), **después** de que la nueva copia esté guardada y verificada. Por eso, durante una entrega, lo ocupado puede superar la cuota como mucho en el tamaño de esa versión: Arka **nunca borra una copia para hacer sitio antes de tener la nueva verificada**. Si el disco físico no tiene sitio ni para eso, se aplica lo de siempre (`InsufficientSpace`, §10.9).
+- **`FreeOldest`** (servicio de dominio puro `DestinationQuotaEvaluator`): tras la retención normal de cada tarea en ese destino, si lo ocupado sigue por encima de la cuota, borra las copias **más antiguas de ese destino**, sean de la tarea que sean, hasta quedar por debajo, sin tocar nunca: las protegidas (`pinned`), la más reciente correcta de cada tarea, las que dejarían a una tarea por debajo de su `min_keep` en ese destino, ni la copia del principal con copias pendientes en otro destino (§7.4). Las borradas quedan `Deleted { reason: Retention { rule: "espacio máximo del destino" } }` y en la actividad, como cualquier retención. Si con todo eso no se puede volver a la cuota, se emite `DestinationQuotaExceeded` (alerta de aviso, §10.10) y se sigue funcionando.
+- **`StopAndWarn`**: la retención normal sigue igual, pero no borra nada más. Antes de guardar (en `Preparing` para el principal, y en `Storing` o el sincronizador para una copia) se comprueba si la nueva versión cabe en lo que queda de cuota: si es el **principal** y no cabe, la ejecución falla en `Preparing` con un mensaje accionable ("*Backup SSD* ha llegado a su espacio máximo (500 GB): sube el límite o revisa la retención"); si es una **copia**, queda `Failed { QuotaReached }` y abre la alerta. Nada se borra por la cuota.
+- **Comprobación previa con `FreeOldest`**: en `Preparing`, si ni liberando todo lo que se puede liberar cabría la nueva versión (las protegidas y mínimas ya llenan la cuota), el principal falla igual que con `StopAndWarn` en vez de guardar y quedarse por encima.
+- **Avisos y espacio** (§10.9): el nivel del destino se calcula con el **menor** de los dos: el espacio libre real y lo que queda de cuota. Al pasar `warn_at_percent` el destino está en `Low` ("Usando 462 de 500 GB"), al llenarla en `Critical`, y "la próxima copia no cabe" tiene en cuenta la cuota (con `FreeOldest`, solo si no cabría ni liberando).
+- **Bajar el límite** por debajo de lo que ya ocupa: el editor muestra la vista previa (`PreviewDestinationQuota`) de qué copias se liberarían (con `FreeOldest`) o qué tareas dejarían de poder guardar (con `StopAndWarn`) y pide confirmación; con `FreeOldest` lo aplica en ese momento a través del sincronizador (si el destino está conectado; si no, al volver).
+- **Comandos y eventos**: `SetDestinationQuota(destination, quota?)` (`None` la quita) → `DestinationQuotaChanged { from, to }` (auditoría de configuración); `DestinationQuotaExceeded { used, max }` y `DestinationQuotaRestored`.
+- **En la UI**: en el asistente de alta y en la edición de un destino, "**Limitar el espacio que usa Arka aquí**", con un deslizador sobre una barra del disco (lo que ocupa Arka, lo que ocupa el resto, el libre y la marca del límite), un campo en GB, la política ("Liberar las copias más antiguas" o "Dejar de guardar y avisarme") y la estimación "caben ~38 versiones de *shop*". En el nodo del esquema y en la tarjeta, el anillo pasa a mostrar **lo ocupado frente a la cuota** (con la marca del aviso) y el texto "462 / 500 GB"; el *tooltip* añade el espacio real del disco. En el paso *Destinos* del asistente de tareas, un destino con cuota muestra "quedan 38 GB de 500 GB".
+- **Pruebas** (`proptest` sobre el evaluador): nunca borra protegidas, la más reciente correcta de una tarea ni la copia de un principal con pendientes; nunca deja una tarea por debajo de `min_keep`; si devuelve borrados, tras ellos lo ocupado ≤ cuota o informa del exceso; con `StopAndWarn` nunca borra. Además: la cuota no se aplica tras una ejecución fallida, la entrega que la supera temporalmente, bajar el límite con vista previa, y un e2e con un volumen y un destino SFTP.
 
 ### 6.12 Agregado `RestoreJob` (contexto *Restore*)
 
@@ -1018,6 +1047,7 @@ El asistente muestra una **previsualización**: una línea temporal simulada de 
 - El `RetentionEvaluator` no cambia: se aplica a cada par (tarea, destino) con las copias de ese destino, y las reglas de §7.2 se cumplen en cada uno, incluida la de no ejecutarse tras un fallo.
 - La copia del **principal** no se borra mientras esa versión tenga copias **pendientes** en otro destino, porque es su origen.
 - En un destino **desconectado**, la retención queda pendiente y la aplica el sincronizador al volver (§10.6).
+- Un destino puede tener además un **espacio máximo** (§6.11.3): con `FreeOldest`, tras la retención de cada tarea se liberan las copias más antiguas del destino, de cualquier tarea, hasta volver a la cuota, con las mismas salvaguardas.
 - Proteger una versión (`pinned`) la protege en **todos** los destinos.
 - Propiedades adicionales con `proptest`: ninguna copia pendiente se queda sin origen y la retención nunca deja un destino por debajo de `min_keep` copias disponibles.
 
@@ -1092,7 +1122,7 @@ pub trait QueryHandler<Q: Query>: Send + Sync {
 | Catalog | `PinVersion`, `UnpinVersion`, `DeleteVersion`, `VerifyVersion` (devuelve el resultado: `VersionIntegrityDto`), `StartVerification` ("Verificar todo ahora", en segundo plano), `RebuildCatalog` (§10.8), `ExportCatalog` |
 | Restore | `StartRestore(items, safety_backup)` (un trabajo con uno o varios elementos; pide la contraseña si alguna versión elegida está cifrada), `CancelRestore` |
 | Explorador de datos (§14.13) | `OpenDataExplorer(version, tables?, sampleRows?, createIndexes)` → id (valida la versión y el espacio libre, y encola la conversión), `CloseDataExplorer(explorer)` (cancela, detiene sus sentencias y borra la base temporal), `StopExplorerQuery(explorer, queryId)` ("Detener") |
-| Storage | `AddDestination`, `UpdateDestination`, `RemoveDestination`, `TestDestination`, `ConnectOAuthDestination`, `MoveDestinationRoot` (cambiar la carpeta de un destino, §6.11.2), `MigrateDestination(from, to, mode, scope, retargetPlans, removeSource)` → id, `ResumeDestinationMigration`, `CancelDestinationMigration` (§6.11.2), `EnableDestinationEncryption`, `ChangeDestinationPassword`, `RotateDestinationKey`, `DisableDestinationEncryption`, `EjectDestination`, `DeliverPendingCopies(destination?)`, `EjectVolume(volume? \| plan?)` («Ya puedes expulsarlo»), `ObserveDestination` (interno: el `VolumeWatcher` y las comprobaciones de los remotos, sin IPC). `ChangePlanTargets` está en *Tasks* |
+| Storage | `AddDestination`, `UpdateDestination`, `RemoveDestination`, `TestDestination`, `ConnectOAuthDestination`, `MoveDestinationRoot` (cambiar la carpeta de un destino, §6.11.2), `MigrateDestination(from, to, mode, scope, retargetPlans, removeSource)` → id, `ResumeDestinationMigration`, `CancelDestinationMigration` (§6.11.2), `SetDestinationQuota(destination, quota?)` (§6.11.3), `EnableDestinationEncryption`, `ChangeDestinationPassword`, `RotateDestinationKey`, `DisableDestinationEncryption`, `EjectDestination`, `DeliverPendingCopies(destination?)`, `EjectVolume(volume? \| plan?)` («Ya puedes expulsarlo»), `ObserveDestination` (interno: el `VolumeWatcher` y las comprobaciones de los remotos, sin IPC). `ChangePlanTargets` está en *Tasks* |
 | Settings | `UpdateSettings` (también los límites por servidor, los días de los logs, las notificaciones y la programación de la verificación, y los de segundo plano: `dockIcon` y `openWindowAtLogin`, §14.15), `SetWebhook(url?)` (la URL al llavero), `TestWebhook(url?)`; los umbrales de espacio por defecto (`Settings.space`, §10.9) |
 | Segundo plano (§14.15) | `PauseSchedule(until?)` y `ResumeSchedule` (contexto `application::background`; la pausa se guarda en `settings.schedule_pause` y queda en la actividad: `schedule.paused`, `schedule.resumed`) |
 | Avisos (§10.9, §10.10) | `SetSpaceWatch(subject, enabled, policy?)` (vigilar o no el espacio de un servidor o un destino, con su umbral propio o el general), `CheckSpaceNow(subject)` (mide ahora: "Comprobar ahora", el monitor y tras probar un acceso), `ObserveSpace(subject, measures)` (interno: una observación medida por otro componente, sin IPC), `MarkAlertsRead(ids \| all)`, `ResolveAlert(id)` (resolver a mano), `ClearResolvedAlerts(olderThanDays?)` ("Limpiar resueltas"; el motor purga a diario las de más de 90 días), `ApplyAlertSignals(signals)` (interno: solo lo despacha el `AlertEngine`, sin IPC) |
@@ -1132,6 +1162,7 @@ El filtro de grupo (`groupId`) de `ListPlans`, `ListServers`, `ListVersions` y `
 | `GetSpaceOverview(subject?)` | `rm_space` | Espacio de cada servidor y destino: rutas medidas, total, libre, nivel, si la próxima copia cabe, fecha de la medida, o "no disponible" con el motivo |
 | `ListAlerts(filter, page)` | `rm_alerts` | Centro de notificaciones: abiertas y resueltas, por tipo, gravedad, servidor, destino y tarea; con su recuento de repeticiones |
 | `GetAlertSummary` | `rm_alerts` | Insignia de la campana: no leídas y abiertas por gravedad |
+| `PreviewDestinationQuota(destination, quota)` | `version_copies` + `DestinationQuotaEvaluator` | Editor del espacio máximo (§6.11.3): lo ocupado ahora, qué copias se liberarían o qué tareas dejarían de poder guardar, y cuántas versiones de cada tarea caben |
 | `PreviewDestinationMigration(from, to, mode, scope)` · `GetDestinationMigration(id)` | registro + `rm_destinations` + espacio y velocidad medidos | Asistente "Mover a otro destino" (§6.11.2): versiones y bytes a copiar, ya presentes, que no caben (FAT32), espacio libre, tiempo estimado y cambios en cada tarea; y el progreso de una migración |
 | `PreviewRebuildCatalog` | escaneo del repositorio + `versions` | Vista previa de `RebuildCatalog` (§10.8): qué se añadiría, qué se marcaría como desaparecido o recuperado, qué no tiene tarea y qué no se puede leer |
 | `ExportConfig(selection, secrets)` | agregados + llavero | El XML de la configuración (§9.5) y un nombre de fichero; la app abre el diálogo de guardado. Es una consulta: no cambia nada |
@@ -1414,7 +1445,7 @@ Responde a: *¿se va a quedar sin disco algún servidor?* y *¿cabe la próxima 
 | *Este Mac* y destinos de volumen (disco, pendrive, NAS montado) | `statvfs` del volumen | volumen desconectado: se conserva la última medida con su fecha |
 | Destino SFTP / FTP | como en los servidores | igual |
 | Destino WebDAV | `PROPFIND` de `quota-available-bytes` y `quota-used-bytes` (RFC 4331) | "El servidor WebDAV no informa de la cuota" |
-| Destino S3-compatible | no hay espacio libre: se compara lo que ocupa Arka (suma de sus copias) con la **cuota** que fije el usuario (opcional) | sin cuota: solo se muestra lo que ocupa |
+| Destino S3-compatible | no hay espacio libre: se compara lo que ocupa Arka (suma de sus copias) con el **espacio máximo** del destino (§6.11.3, opcional) | sin cuota: solo se muestra lo que ocupa |
 | Google Drive, Dropbox, OneDrive | la cuota de la cuenta (`about.storageQuota`, `users/get_space_usage`, `drive.quota`) | — |
 
 **Cuándo**: al probar un acceso o un destino, antes de cada copia (en `Preparing`, que ya comprueba el staging y el principal) y de cada restauración en un servidor, después de cada entrega a un destino, y periódicamente: cada **30 min** los servidores en línea y los destinos remotos, y cada **60 s** los volúmenes (sale gratis). La medida periódica de un servidor **reutiliza** la conexión si hay una abierta y respeta su plaza (`ServerSlots`), así que nunca compite con una copia. Un servidor `Offline` no se mide. Se puede **desactivar** por servidor o destino (`SetSpaceWatch`): entonces no se abre ninguna conexión para esto.
