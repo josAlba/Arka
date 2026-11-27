@@ -86,7 +86,7 @@ test('side panel · metrics, ports, mounts, labels and history; never the enviro
   await expect(panel).toContainText('/var/lib/mysql');
   await expect(panel).toContainText('com.docker.compose.project');
   await expect(panel).toContainText('Las variables de entorno no se leen');
-  await expect(panel).toContainText('Próximamente');
+  await expect(panel).toContainText('Acciones');
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${OUT}/9x-containers-panel.png` });
   await page.getByRole('button', { name: 'Cerrar' }).click();

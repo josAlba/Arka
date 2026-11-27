@@ -334,6 +334,7 @@ async fn databases_through_an_ssh_tunnel() {
         access,
         database: DbName::new("shop").unwrap(),
         selection: TableSelection::all(),
+        container: None,
     };
     let my_version = h
         .backup(

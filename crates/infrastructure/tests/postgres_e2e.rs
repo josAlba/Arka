@@ -85,6 +85,7 @@ async fn postgres_backup_and_restores() {
         access: AccessKind::Postgres,
         database: DbName::new(db).unwrap(),
         selection: TableSelection::all(),
+        container: None,
     };
     let plan = h.env.seed_source_plan(&server, "shop", source("shop"));
     let version = h.backup(&plan).await;

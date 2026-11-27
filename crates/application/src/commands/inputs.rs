@@ -685,6 +685,14 @@ pub enum SourceInput {
         /// Tables dumped without data.
         #[cfg_attr(feature = "ipc", serde(default))]
         exclude_data: Vec<String>,
+        /// A database inside a Docker container (`access: docker`, RF-33). Its password is
+        /// set first with `SetContainerDbCredentials`.
+        #[cfg_attr(
+            feature = "ipc",
+            serde(default, skip_serializing_if = "Option::is_none"),
+            specta(optional)
+        )]
+        container: Option<DbContainerInput>,
     },
     Files {
         access: AccessKindDto,
@@ -700,6 +708,19 @@ pub enum SourceInput {
     },
 }
 
+/// The container of a database source (RF-33).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct DbContainerInput {
+    pub name: String,
+    pub engine: crate::containers::dto::ContainerDbEngineDto,
+    pub user: String,
+}
+
 fn tables(names: &[String]) -> Result<Vec<TableName>, DomainError> {
     names.iter().map(TableName::new).collect()
 }
@@ -709,14 +730,34 @@ fn globs(patterns: &[String]) -> Result<Vec<Glob>, DomainError> {
 }
 
 impl SourceInput {
+    /// Validates the source alone (a container's keychain entry needs its server: see
+    /// [`Self::parse_on`]).
     pub fn parse(&self) -> Result<Source, AppError> {
+        self.parse_on(arka_domain::shared::ServerId::new())
+    }
+
+    /// The source of a plan of `server`.
+    pub fn parse_on(&self, server: arka_domain::shared::ServerId) -> Result<Source, AppError> {
         let source = match self {
             Self::Database {
                 access,
                 database,
                 tables: only,
                 exclude_data,
+                container,
             } => Source::Database {
+                container: container
+                    .as_ref()
+                    .map(|c| {
+                        let name = arka_domain::containers::ContainerName::new(&c.name)?;
+                        Ok::<_, AppError>(arka_domain::tasks::DbContainer::new(
+                            name.clone(),
+                            c.engine.into(),
+                            arka_domain::inventory::Username::new(&c.user)?,
+                            crate::containers::support::container_db_secret(server, &name)?,
+                        ))
+                    })
+                    .transpose()?,
                 access: (*access).into(),
                 database: DbName::new(database)?,
                 selection: TableSelection::new(
@@ -941,7 +982,13 @@ impl From<&Source> for SourceInput {
                 access,
                 database,
                 selection,
+                container,
             } => Self::Database {
+                container: container.as_ref().map(|c| DbContainerInput {
+                    name: c.name().to_string(),
+                    engine: c.engine().into(),
+                    user: c.user().as_str().to_owned(),
+                }),
                 access: (*access).into(),
                 database: database.as_str().to_owned(),
                 tables: match selection.tables() {
@@ -1294,8 +1341,37 @@ mod tests {
             database: "shop".into(),
             tables: Some(vec!["orders".into()]),
             exclude_data: vec!["orders".into()],
+            container: None,
         };
         assert_eq!(SourceInput::from(&source.parse().unwrap()), source);
+        let in_container = SourceInput::Database {
+            access: AccessKindDto::Docker,
+            database: "shop".into(),
+            tables: None,
+            exclude_data: vec![],
+            container: Some(DbContainerInput {
+                name: "shop-db".into(),
+                engine: crate::containers::dto::ContainerDbEngineDto::Mysql,
+                user: "root".into(),
+            }),
+        };
+        let parsed = in_container
+            .parse_on(arka_domain::shared::ServerId::new())
+            .unwrap();
+        assert!(
+            parsed
+                .container()
+                .unwrap()
+                .secret()
+                .as_str()
+                .contains("/container-db/shop-db")
+        );
+        assert_eq!(SourceInput::from(&parsed), in_container);
+        let mut without = in_container.clone();
+        if let SourceInput::Database { container, .. } = &mut without {
+            *container = None;
+        }
+        assert!(without.parse().is_err(), "docker needs its container");
         let files = SourceInput::Files {
             access: AccessKindDto::Sftp,
             root: "/var/www".into(),
@@ -1341,6 +1417,7 @@ mod tests {
             database: "shop".into(),
             tables: None,
             exclude_data: vec![],
+            container: None,
         };
         assert!(s.parse().is_err());
         let s = SourceInput::Files {

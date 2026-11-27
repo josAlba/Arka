@@ -5,10 +5,13 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use arka_application::ports::RepoError;
+use arka_domain::containers::ContainerName;
+use arka_domain::inventory::{SecretRef, Username};
 use arka_domain::shared::ByteSize;
 use arka_domain::tasks::{
-    BackupOptions, CompressionLevel, CronExpr, DbName, Gfs, Glob, RemotePath, RetentionPolicy,
-    Schedule, ScheduleInterval, Source, TableFilter, TableName, TableSelection,
+    BackupOptions, CompressionLevel, ContainerDbEngine, CronExpr, DbContainer, DbName, Gfs, Glob,
+    RemotePath, RetentionPolicy, Schedule, ScheduleInterval, Source, TableFilter, TableName,
+    TableSelection,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +27,9 @@ pub(crate) enum SourceJson {
         /// `None`: every table.
         tables: Option<Vec<String>>,
         exclude_data: Vec<String>,
+        /// A database inside a container (RF-33). Absent in older rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        container: Option<DbContainerJson>,
     },
     Files {
         access: String,
@@ -33,6 +39,37 @@ pub(crate) enum SourceJson {
         follow_symlinks: bool,
         preserve_metadata: bool,
     },
+}
+
+/// The container of a database source (the password is in the keychain: only its reference).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct DbContainerJson {
+    pub name: String,
+    pub engine: String,
+    pub user: String,
+    pub secret: String,
+}
+
+impl From<&DbContainer> for DbContainerJson {
+    fn from(c: &DbContainer) -> Self {
+        Self {
+            name: c.name().to_string(),
+            engine: c.engine().as_str().to_owned(),
+            user: c.user().as_str().to_owned(),
+            secret: c.secret().as_str().to_owned(),
+        }
+    }
+}
+
+impl DbContainerJson {
+    fn into_domain(self) -> Result<DbContainer, RepoError> {
+        Ok(DbContainer::new(
+            valid(ContainerName::new(self.name))?,
+            valid(ContainerDbEngine::parse(&self.engine))?,
+            valid(Username::new(self.user))?,
+            valid(SecretRef::new(self.secret))?,
+        ))
+    }
 }
 
 fn names(list: &[TableName]) -> Vec<String> {
@@ -50,7 +87,9 @@ impl From<&Source> for SourceJson {
                 access,
                 database,
                 selection,
+                container,
             } => Self::Database {
+                container: container.as_ref().map(DbContainerJson::from),
                 access: access.as_str().to_owned(),
                 database: database.as_str().to_owned(),
                 tables: match selection.tables() {
@@ -104,7 +143,9 @@ impl SourceJson {
                 database,
                 tables: only,
                 exclude_data,
+                container,
             } => Source::Database {
+                container: container.map(DbContainerJson::into_domain).transpose()?,
                 access: enums::access_kind(&access)?,
                 database: valid(DbName::new(database))?,
                 selection: valid(TableSelection::new(

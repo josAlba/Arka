@@ -429,6 +429,7 @@ fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
                 },
                 names("exclude-data", &node.exclude_data)?,
             )?,
+            container: None,
         },
         "files" => Source::Files {
             access,

@@ -9,7 +9,7 @@ export function filterPlans(plans: readonly PlanDto[], search: string, serverId:
     if (serverId && p.serverId !== serverId) return false;
     if (!q) return true;
     const title = p.source.kind === 'database' ? p.source.database : p.source.root;
-    return norm(`${p.name} ${p.serverName} ${title}`).includes(q);
+    return norm(`${p.name} ${p.serverName} ${title} ${planContainer(p) ?? ''}`).includes(q);
   });
 }
 
@@ -20,6 +20,11 @@ export function countByState(plans: readonly Pick<PlanDto, 'lineState'>[]): { st
   const counts = new Map<LineState, number>();
   for (const p of plans) counts.set(p.lineState, (counts.get(p.lineState) ?? 0) + 1);
   return STATE_ORDER.filter((s) => (counts.get(s) ?? 0) > 0).map((state) => ({ state, count: counts.get(state) ?? 0 }));
+}
+
+/** The container of a database dumped with `docker exec` (RF-33), if any. */
+export function planContainer(plan: Pick<PlanDto, 'source'>): string | null {
+  return plan.source.kind === 'database' && plan.source.access === 'docker' ? (plan.source.container?.name ?? null) : null;
 }
 
 /** What the task copies: the database name or the root folder. */

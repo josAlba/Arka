@@ -1,6 +1,6 @@
-//! Container metrics: telemetry, never domain nor stored (SDD §10.5). The rates come from
-//! two consecutive samples of our own; the last 10 minutes of each container stay in memory
-//! for the sparklines.
+//! Container metrics: telemetry, never domain (SDD §10.5). The rates come from two
+//! consecutive samples of our own; the last 10 minutes of each container stay in memory for
+//! the sparklines. Only their aggregates are stored ([`super::history`], phase 3).
 
 use std::collections::{HashMap, VecDeque};
 

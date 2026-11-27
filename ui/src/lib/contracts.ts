@@ -83,7 +83,7 @@ export interface VersionDto {
   runId?: string;
 }
 export interface ActivityDto {
-  id: number; ts: string; category: 'run' | 'retention' | 'health' | 'config' | 'system' | 'restore' | 'terminal' | 'files' | 'git';
+  id: number; ts: string; category: 'run' | 'retention' | 'health' | 'config' | 'system' | 'restore' | 'terminal' | 'files' | 'git' | 'containers';
   level: 'info' | 'warn' | 'error'; serverId?: string; planId?: string; runId?: string;
   versionId?: string; message: string;
 }
@@ -241,11 +241,18 @@ export type DeletionCause = 'rules' | 'quota';
 export interface TableSelectionDto { all: boolean; tables: string[]; structureOnly: string[] }
 
 export type SourceDto =
-  | { kind: 'database'; access: 'mysql' | 'postgres'; database: string; selection: TableSelectionDto }
+  | {
+      kind: 'database'; access: 'mysql' | 'postgres' | 'docker'; database: string; selection: TableSelectionDto;
+      /** A database inside a Docker container, dumped with `docker exec` (RF-33; `access: 'docker'`). */
+      container?: DbContainerDto;
+    }
   | {
       kind: 'files'; access: 'sftp' | 'ftp' | 'local'; root: string;
       include: string[]; exclude: string[]; followSymlinks: boolean; preserveMetadata: boolean;
     };
+
+/** The container of a database source: its name, engine and login (the password is in the keychain). */
+export interface DbContainerDto { name: string; engine: 'mysql' | 'postgres'; user: string }
 
 /** `BackupOptions`: compression and robustness (encryption is phase 2). */
 export interface BackupOptionsDto {

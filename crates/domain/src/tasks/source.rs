@@ -3,8 +3,107 @@
 use std::fmt;
 
 use super::{DbName, Glob, RemotePath, TableSelection};
-use crate::inventory::AccessKind;
+use crate::containers::ContainerName;
+use crate::inventory::{AccessKind, SecretRef, Username};
 use crate::shared::DomainError;
+
+/// Engine of a database that lives in a Docker container (RF-33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContainerDbEngine {
+    /// MySQL or MariaDB (`mysqldump` / `mariadb-dump`).
+    MySql,
+    /// PostgreSQL (`pg_dump`).
+    Postgres,
+}
+
+impl ContainerDbEngine {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MySql => "mysql",
+            Self::Postgres => "postgres",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, DomainError> {
+        match raw {
+            "mysql" | "mariadb" => Ok(Self::MySql),
+            "postgres" | "postgresql" => Ok(Self::Postgres),
+            other => Err(DomainError::ContainerNotDatabase(other.to_owned())),
+        }
+    }
+
+    /// The engine an image suggests (`mysql:8.4`, `bitnami/mariadb`, `postgres:16-alpine`).
+    #[must_use]
+    pub fn of_image(image: &str) -> Option<Self> {
+        let name = image
+            .rsplit('/')
+            .next()
+            .unwrap_or(image)
+            .split([':', '@'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if name.contains("mysql") || name.contains("mariadb") || name.contains("percona") {
+            Some(Self::MySql)
+        } else if name.contains("postgres")
+            || name.contains("postgis")
+            || name.contains("timescale")
+        {
+            Some(Self::Postgres)
+        } else {
+            None
+        }
+    }
+}
+
+/// A database inside a Docker container of the server, dumped and restored with
+/// `docker exec` over SSH. Its login comes from the user (the password is in the keychain):
+/// Arka never reads the environment of the container.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DbContainer {
+    name: ContainerName,
+    engine: ContainerDbEngine,
+    user: Username,
+    secret: SecretRef,
+}
+
+impl DbContainer {
+    #[must_use]
+    pub const fn new(
+        name: ContainerName,
+        engine: ContainerDbEngine,
+        user: Username,
+        secret: SecretRef,
+    ) -> Self {
+        Self {
+            name,
+            engine,
+            user,
+            secret,
+        }
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &ContainerName {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn engine(&self) -> ContainerDbEngine {
+        self.engine
+    }
+
+    #[must_use]
+    pub const fn user(&self) -> &Username {
+        &self.user
+    }
+
+    #[must_use]
+    pub const fn secret(&self) -> &SecretRef {
+        &self.secret
+    }
+}
 
 /// What is copied from a server: one database or one file tree. One source per plan.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -13,6 +112,8 @@ pub enum Source {
         access: AccessKind,
         database: DbName,
         selection: TableSelection,
+        /// A database inside a container (`access` is then [`AccessKind::Docker`]).
+        container: Option<DbContainer>,
     },
     Files {
         access: AccessKind,
@@ -40,12 +141,25 @@ impl Source {
         }
     }
 
-    /// A database needs a database access; files need SFTP, FTP or Local.
+    /// The container of a database source (RF-33).
+    #[must_use]
+    pub const fn container(&self) -> Option<&DbContainer> {
+        match self {
+            Self::Database { container, .. } => container.as_ref(),
+            Self::Files { .. } => None,
+        }
+    }
+
+    /// A database needs a database access (or the Docker access with its container); files
+    /// need SFTP, FTP or Local.
     pub fn check_access_compatibility(&self) -> Result<(), DomainError> {
         let access = self.access();
-        let ok = match self.kind() {
-            SourceKind::Database => access.supports_databases(),
-            SourceKind::Files => access.supports_files(),
+        let ok = match self {
+            Self::Database {
+                container: Some(_), ..
+            } => access == AccessKind::Docker,
+            Self::Database { .. } => access.supports_databases(),
+            Self::Files { .. } => access.supports_files(),
         };
         if ok {
             Ok(())
@@ -118,6 +232,7 @@ mod tests {
             access,
             database: DbName::new("shop").unwrap(),
             selection: TableSelection::all(),
+            container: None,
         };
         let files = |access| Source::Files {
             access,
@@ -149,5 +264,58 @@ mod tests {
             })
         ));
         assert_eq!(files(AccessKind::Sftp).title(), "/var/www");
+    }
+
+    #[test]
+    fn a_database_in_a_container_goes_through_the_docker_access() {
+        let container = DbContainer::new(
+            ContainerName::new("shop-db").unwrap(),
+            ContainerDbEngine::MySql,
+            Username::new("root").unwrap(),
+            SecretRef::new("arka/x/container-db/shop-db").unwrap(),
+        );
+        let db = |access, container| Source::Database {
+            access,
+            database: DbName::new("shop").unwrap(),
+            selection: TableSelection::all(),
+            container,
+        };
+        assert!(
+            db(AccessKind::Docker, Some(container.clone()))
+                .check_access_compatibility()
+                .is_ok()
+        );
+        assert!(
+            db(AccessKind::MySql, Some(container.clone()))
+                .check_access_compatibility()
+                .is_err()
+        );
+        assert!(
+            db(AccessKind::Docker, None)
+                .check_access_compatibility()
+                .is_err()
+        );
+        assert_eq!(
+            db(AccessKind::Docker, Some(container))
+                .container()
+                .unwrap()
+                .name()
+                .as_str(),
+            "shop-db"
+        );
+        assert_eq!(
+            ContainerDbEngine::of_image("mysql:8.4"),
+            Some(ContainerDbEngine::MySql)
+        );
+        assert_eq!(
+            ContainerDbEngine::of_image("docker.io/bitnami/mariadb:11"),
+            Some(ContainerDbEngine::MySql)
+        );
+        assert_eq!(
+            ContainerDbEngine::of_image("postgres:16-alpine"),
+            Some(ContainerDbEngine::Postgres)
+        );
+        assert_eq!(ContainerDbEngine::of_image("nginx:1.27"), None);
+        assert!(ContainerDbEngine::parse("redis").is_err());
     }
 }

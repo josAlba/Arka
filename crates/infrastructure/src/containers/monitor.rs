@@ -9,12 +9,13 @@
 //! |---|---|---|
 //! | `Off` / paused | none | none |
 //! | `OnDemand` | none (closed 30 s after the last look) | samples every 2 s |
-//! | `Always` | inventory every 60 s (no stats) | samples every 2 s |
+//! | `Always` | inventory and stats every 60 s (history) | samples every 2 s |
 //!
 //! One task per connected server (they run in parallel on the multi-thread runtime). A
 //! sample lists the containers (→ `ObserveContainers`: the aggregate decides the events)
-//! and, only while someone looks, takes the stats of the running ones (≤ 8 at once) and
-//! emits `containers://metrics`. A failure marks Docker unreachable (with its reason) and
+//! and takes the stats of the running ones (≤ 8 at once): while someone looks it emits
+//! `containers://metrics`; always it feeds the aggregated history ([`MetricsRecorder`],
+//! phase 3), so `OnDemand` servers only have history while someone looks. A failure marks Docker unreachable (with its reason) and
 //! retries with backoff (2 s → 60 s; once a minute while the server is offline).
 
 use std::collections::{HashMap, HashSet};
@@ -45,6 +46,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::history::MetricsRecorder;
 use super::metrics::MetricsWindow;
 use super::probe::unreachable_reason;
 
@@ -149,6 +151,10 @@ pub struct MonitorDeps {
     pub telemetry: Arc<dyn ContainerTelemetry>,
     /// The global pause (`SqliteMonitoringSwitch::subscribe`).
     pub paused: watch::Receiver<bool>,
+    /// The aggregated history (phase 3); `None` keeps nothing.
+    pub history: Option<Arc<dyn MetricsRecorder>>,
+    /// The time of the history points.
+    pub clock: Arc<dyn arka_application::ports::Clock>,
 }
 
 /// See the module docs.
@@ -428,7 +434,7 @@ impl ContainerMonitor {
         &self,
         server: ServerId,
         session: &Arc<dyn ContainerSession>,
-        with_stats: bool,
+        cadence: Cadence,
         engine_version: &str,
     ) -> Result<(), ConnectorError> {
         let containers = session.list().await?;
@@ -437,6 +443,13 @@ impl ContainerMonitor {
             .filter(|c| c.state.is_running())
             .map(|c| c.id.clone())
             .collect();
+        let names: HashMap<ContainerId, String> = containers
+            .iter()
+            .map(|c| (c.id.clone(), c.name.to_string()))
+            .collect();
+        // In the background (`Always`) the stats only feed the history.
+        let with_stats = cadence == Cadence::Live
+            || (cadence == Cadence::Background && self.deps.history.is_some());
         if let Err(e) = self
             .deps
             .observer
@@ -481,11 +494,23 @@ impl ContainerMonitor {
             }
         }
         metrics.sort_by(|a, b| a.id.cmp(&b.id));
-        self.deps.telemetry.metrics(ContainerMetricsEvent {
-            server_id: server.to_string(),
-            sampled_at: timestamp(now),
-            containers: metrics,
-        });
+        if let Some(history) = &self.deps.history {
+            let samples = metrics
+                .iter()
+                .filter_map(|m| {
+                    let id = ContainerId::new(&m.id).ok()?;
+                    Some((names.get(&id)?.clone(), m.clone()))
+                })
+                .collect();
+            history.record(server, samples, self.deps.clock.now()).await;
+        }
+        if cadence == Cadence::Live {
+            self.deps.telemetry.metrics(ContainerMetricsEvent {
+                server_id: server.to_string(),
+                sampled_at: timestamp(now),
+                containers: metrics,
+            });
+        }
         Ok(())
     }
 
@@ -602,9 +627,7 @@ impl ContainerMonitor {
                     .as_ref()
                     .map(|e| e.version.clone())
                     .unwrap_or_default();
-                let sampled = self
-                    .sample(server_id, &session, cadence == Cadence::Live, &version)
-                    .await;
+                let sampled = self.sample(server_id, &session, cadence, &version).await;
                 if let Err(e) = sampled {
                     let reason = unreachable_reason(&e);
                     tracing::info!(server_id = %server_id, error = %e, "docker sample failed");
@@ -633,6 +656,9 @@ impl ContainerMonitor {
         }
         self.close_session(server_id).await;
         lock(&self.state).metrics.remove(&server_id);
+        if let Some(history) = &self.deps.history {
+            history.flush(server_id, self.deps.clock.now()).await;
+        }
         let off = self.paused()
             || match self.deps.servers.get(server_id).await {
                 Ok(Some(s)) => s

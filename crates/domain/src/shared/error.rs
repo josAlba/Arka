@@ -130,6 +130,15 @@ pub enum DomainError {
     /// operation.
     #[error("the repository is read-only")]
     GitReadOnly,
+
+    /// Restarting, stopping or starting a container needs its name confirmed by the user
+    /// (RF-32).
+    #[error("type '{0}' to confirm the action on the container")]
+    ContainerActionNotConfirmed(String),
+
+    /// A database source in a container needs a database engine image (RF-33).
+    #[error("'{0}' is not a database container")]
+    ContainerNotDatabase(String),
 }
 
 impl DomainError {

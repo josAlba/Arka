@@ -1,9 +1,12 @@
 //! Containers context (SDD §6.8, §6.9, ADR-010): what Arka knows of the Docker containers of
 //! each server ([`ContainerInventory`]) and how the user groups them ([`ContainerGroup`]).
 //!
-//! Arka only **observes**: nothing here acts on a container. The metrics (CPU, memory,
-//! network, I/O) are ephemeral telemetry and never enter the domain.
+//! The monitor only **observes**. Acting on a container (restart, stop, start, logs) is an
+//! explicit, confirmed user command ([`ContainerAction`], phase 3). The metrics (CPU, memory,
+//! network, I/O) are telemetry and never enter the domain (only their aggregated history is
+//! stored, outside it).
 
+mod action;
 mod events;
 mod group;
 mod inventory;
@@ -11,6 +14,7 @@ mod resolver;
 mod state;
 mod values;
 
+pub use action::{ActionOutcome, ContainerAction};
 pub use events::ContainerEvent;
 pub use group::{
     ContainerFacts, ContainerGroup, ContainerGroupParts, MembershipSelector,

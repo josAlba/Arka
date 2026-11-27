@@ -537,6 +537,7 @@ impl TestEnv {
             access: AccessKind::MySql,
             database: DbName::new(database).unwrap(),
             selection: TableSelection::all(),
+            container: None,
         };
         let mut plan = self.seed_plan(server, database, source, retention);
         if options != BackupOptions::default() {

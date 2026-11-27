@@ -5,18 +5,24 @@
  * feeds a small zustand store of ephemeral live state.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import type { IconRef, IdentityColor } from './contracts';
 import type {
+  ContainerAction,
   ContainerConnectionEvent,
+  ContainerDbEngine,
+  ContainerLogsHandle,
+  ContainerLogsOptions,
   ContainerMapDto,
   ContainerMetricsDto,
   ContainerTargetDto,
+  MetricsHistoryRange,
   MonitoringMode,
   SelectorDto,
 } from './contracts-containers';
 import { getBackend } from './ipc';
+import { LOG_RING_CAPACITY, LogRing, type LogLine } from './log-ring';
 
 export const containerKeys = {
   all: ['containers'] as const,
@@ -24,6 +30,7 @@ export const containerKeys = {
   detail: (serverId: string, containerId: string) => ['containers', 'detail', serverId, containerId] as const,
   preview: (groupId: string | null, selectors: SelectorDto[]) => ['containers', 'preview', groupId, selectors] as const,
   metrics: (serverId: string) => ['containers', 'metrics', serverId] as const,
+  metricsHistory: (serverId: string, name: string, range: MetricsHistoryRange) => ['containers', 'metricsHistory', serverId, name, range] as const,
 };
 
 /** Samples kept per container in the browser: 10 minutes at 2 s. */
@@ -272,4 +279,133 @@ export function useSetContainerMonitoringPaused() {
     mutationFn: (paused: boolean) => getBackend().setContainerMonitoringPaused(paused),
     onSettled: () => queryClient.invalidateQueries({ queryKey: containerKeys.all }),
   });
+}
+
+// --- Phase 3: actions, logs, metrics history and database containers (RF-32, RF-33) ---------
+
+/** `RunContainerAction` (restart, stop, start) confirmed with the container name. */
+export function useContainerActionMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ serverId, containerId, action, confirmation }: { serverId: string; containerId: string; action: ContainerAction; confirmation: string }) =>
+      getBackend().runContainerAction(serverId, containerId, action, confirmation),
+    onSettled: async () => {
+      await Promise.all([queryClient.invalidateQueries({ queryKey: containerKeys.all }), queryClient.invalidateQueries({ queryKey: ['activity'] })]);
+    },
+  });
+}
+
+/** The aggregated history of a container (by name: it survives recreations). */
+export function useContainerMetricsHistoryQuery(serverId: string | null, name: string | null, range: MetricsHistoryRange) {
+  return useQuery({
+    queryKey: containerKeys.metricsHistory(serverId ?? '', name ?? '', range),
+    queryFn: () => getBackend().getContainerMetricsHistory(serverId ?? '', name ?? '', range),
+    enabled: serverId !== null && name !== null,
+    staleTime: 60_000,
+    refetchInterval: range === '24h' ? 60_000 : false,
+    placeholderData: (previous) => (previous?.range === range ? previous : undefined),
+    retry: false,
+  });
+}
+
+/**
+ * `ListContainerDatabases`: a mutation (a button), so the password never lands in a query
+ * key nor in the cache.
+ */
+export function useListContainerDatabases() {
+  return useMutation({
+    mutationFn: ({ serverId, name, engine, user, password }: { serverId: string; name: string; engine: ContainerDbEngine; user: string; password: string }) =>
+      getBackend().listContainerDatabases(serverId, name, engine, user, password),
+  });
+}
+
+/** `SetContainerDbCredentials`: the password goes to the keychain. */
+export function useSetContainerDbCredentials() {
+  return useMutation({
+    mutationFn: ({ serverId, name, user, password }: { serverId: string; name: string; user: string; password: string }) =>
+      getBackend().setContainerDbCredentials(serverId, name, user, password),
+  });
+}
+
+export type LogsStatus = 'opening' | 'streaming' | 'finished' | 'closed' | 'error';
+
+export interface ContainerLogsState {
+  /** Oldest first, at most `LOG_RING_CAPACITY` (the oldest fall off). */
+  lines: LogLine[];
+  status: LogsStatus;
+  /** Why it failed to open (`error` thrown) or why the stream ended (`message`). */
+  error?: unknown;
+  message?: string;
+}
+
+const LOGS_OPENING: ContainerLogsState = { lines: [], status: 'opening' };
+
+/**
+ * Opens a log stream while mounted and `enabled`, and closes it on unmount or when the
+ * options change (which reopen it, clearing the lines). The lines live only in memory, in a
+ * ring of `LOG_RING_CAPACITY`, and are published at most once per frame.
+ */
+export function useContainerLogs(serverId: string, containerId: string, options: ContainerLogsOptions, enabled = true): ContainerLogsState {
+  const { tail, follow, timestamps } = options;
+  // The state belongs to one opening: other options (a reopen) read as "opening" until it answers.
+  const key = `${serverId}|${containerId}|${tail}|${follow}|${timestamps}|${enabled}`;
+  const [state, setState] = useState<ContainerLogsState & { key: string }>({ ...LOGS_OPENING, key: '' });
+  useEffect(() => {
+    if (!enabled) return;
+    const ring = new LogRing(LOG_RING_CAPACITY, timestamps);
+    let disposed = false;
+    let frame = 0;
+    let handle: ContainerLogsHandle | null = null;
+    let status: LogsStatus = 'opening';
+    const publish = () => {
+      frame = 0;
+      if (!disposed) setState({ key, lines: ring.snapshot(), status });
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(publish);
+    };
+    getBackend()
+      .openContainerLogs(
+        serverId,
+        containerId,
+        { tail, follow, timestamps },
+        (chunk) => {
+          if (!disposed && ring.push(chunk)) schedule();
+        },
+        (end) => {
+          if (disposed) return;
+          ring.flush();
+          if (frame) cancelAnimationFrame(frame);
+          frame = 0;
+          status = end.reason;
+          setState({ key, lines: ring.snapshot(), status, ...(end.message ? { message: end.message } : {}) });
+        },
+      )
+      .then(
+        (h) => {
+          if (disposed) {
+            void h.close().catch(() => undefined);
+            return;
+          }
+          handle = h;
+          if (status === 'opening') {
+            status = 'streaming';
+            setState({ key, lines: ring.snapshot(), status });
+          }
+        },
+        (error: unknown) => {
+          status = 'error';
+          if (!disposed) setState({ key, lines: [], status, error });
+        },
+      );
+    return () => {
+      disposed = true;
+      if (frame) cancelAnimationFrame(frame);
+      void handle?.close().catch(() => undefined);
+    };
+  }, [key, serverId, containerId, tail, follow, timestamps, enabled]);
+  if (state.key !== key) return LOGS_OPENING;
+  const { key: _key, ...current } = state;
+  void _key;
+  return current;
 }

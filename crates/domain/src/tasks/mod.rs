@@ -25,5 +25,5 @@ pub use remote_path::RemotePath;
 pub use repo_subdir::RepoSubdir;
 pub use retention::{Gfs, RetentionPolicy};
 pub use schedule::{Schedule, ScheduleInterval};
-pub use source::{Source, SourceKind};
+pub use source::{ContainerDbEngine, DbContainer, Source, SourceKind};
 pub use table_selection::{TableFilter, TableSelection};

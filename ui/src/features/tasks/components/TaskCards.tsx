@@ -12,7 +12,7 @@ import { useLocale } from '@/lib/hooks';
 import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule } from '@/lib/schedule';
 import type { useTaskActions } from '../hooks/useTaskActions';
-import { planTitle } from '../model/list';
+import { planContainer, planTitle } from '../model/list';
 import { KindIcon, LastRunCell, NextRunCell, StateCell, StateStripe, TaskActions } from './TaskParts';
 
 export function TaskCards({
@@ -65,7 +65,10 @@ function TaskCard({ plan, index, actions, onDelete }: { plan: PlanDto; index: nu
             <h3 className={cx('truncate font-semibold text-fg-1', plan.source.kind === 'files' ? 'num text-[13.5px]' : 'text-[15px]')} title={plan.name}>
               {planTitle(plan)}
             </h3>
-            <span className="shrink-0 text-xs text-fg-3">{t(`access.${plan.source.access}`)}</span>
+            <span className="min-w-0 shrink truncate text-xs text-fg-3" data-testid="task-access">
+              {t(`access.${plan.source.access}`)}
+              {planContainer(plan) && <span className="font-mono"> · {planContainer(plan)}</span>}
+            </span>
           </div>
           <p className="num mt-0.5 truncate text-xs text-fg-3">
             <ServerName name={plan.serverName} identity={plan.serverIdentity} size={14} className="inline-flex max-w-[60%] items-center gap-1 align-[-3px] font-sans text-fg-2" />

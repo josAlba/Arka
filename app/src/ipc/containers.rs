@@ -1,6 +1,8 @@
 //! Containers (SDD §9.2, §9.3, §15, ADR-010): the tab, the user groups, the monitoring
 //! mode of each server, the global pause and the telemetry (`set_container_watch`).
-//! Everything is read-only on the servers.
+//! The monitor is read-only; phase 3 adds the confirmed actions of the user (restart, stop,
+//! start), the logs (streamed over a channel, never stored), the aggregated metrics history
+//! and the database containers (RF-32, RF-33).
 
 use arka_application::containers::commands::{
     ChangeContainerGroupAppearance, CreateContainerGroup, DeleteContainerGroup,
@@ -254,4 +256,184 @@ pub struct ContainerConnectionPayload(pub ContainerConnectionEvent);
 
 impl tauri_specta::Event for ContainerConnectionPayload {
     const NAME: &'static str = CONTAINERS_CONNECTION;
+}
+
+// --- Phase 3 (RF-32, RF-33) -----------------------------------------------------------------
+
+/// `RunContainerAction`: restart, stop or start (confirmed with the container name). Waits
+/// for a running backup or restore of the server.
+#[tauri::command]
+#[specta::specta]
+pub async fn run_container_action(
+    state: State<'_, AppState>,
+    server_id: String,
+    container_id: String,
+    action: arka_application::containers::dto::ContainerActionDto,
+    confirmation: Option<String>,
+) -> Result<arka_application::containers::dto::ContainerActionResultDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(arka_application::containers::commands::RunContainerAction {
+            server_id,
+            container_id,
+            action,
+            confirmation,
+        })
+        .await?)
+}
+
+/// Sends the logs to the two channels of the viewer (never stored nor logged).
+struct LogChannels {
+    chunks: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogChunkDto>,
+    end: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogsEndDto>,
+}
+
+impl arka_application::containers::ports::LogSink for LogChannels {
+    fn chunk(&self, stderr: bool, data: Vec<u8>) {
+        use arka_application::containers::dto::{ContainerLogChunkDto, LogStreamDto};
+        let chunk = ContainerLogChunkDto {
+            stream: if stderr {
+                LogStreamDto::Stderr
+            } else {
+                LogStreamDto::Stdout
+            },
+            text: String::from_utf8_lossy(&data).into_owned(),
+        };
+        if self.chunks.send(chunk).is_err() {
+            tracing::debug!("container logs not delivered");
+        }
+    }
+
+    fn ended(&self, end: arka_application::containers::ports::LogsEnd) {
+        use arka_application::containers::dto::{ContainerLogsEndDto, LogsEndReasonDto};
+        use arka_application::containers::ports::LogsEnd;
+        let dto = match end {
+            LogsEnd::Finished => ContainerLogsEndDto {
+                reason: LogsEndReasonDto::Finished,
+                message: None,
+            },
+            LogsEnd::Closed => ContainerLogsEndDto {
+                reason: LogsEndReasonDto::Closed,
+                message: None,
+            },
+            LogsEnd::Failed(message) => ContainerLogsEndDto {
+                reason: LogsEndReasonDto::Error,
+                message: Some(message),
+            },
+        };
+        if self.end.send(dto).is_err() {
+            tracing::debug!("container logs end not delivered");
+        }
+    }
+}
+
+/// `OpenContainerLogs`: the chunks arrive on `chunks` and the end, once, on `ended`.
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub async fn open_container_logs(
+    state: State<'_, AppState>,
+    server_id: String,
+    container_id: String,
+    tail: u32,
+    follow: bool,
+    timestamps: bool,
+    chunks: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogChunkDto>,
+    ended: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogsEndDto>,
+) -> Result<arka_application::containers::dto::ContainerLogsOpenedDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(arka_application::containers::commands::OpenContainerLogs {
+            server_id,
+            container_id,
+            request: arka_application::containers::ports::LogsRequest {
+                tail,
+                follow,
+                timestamps,
+            },
+            sink: std::sync::Arc::new(LogChannels { chunks, end: ended }),
+        })
+        .await?)
+}
+
+/// `CloseContainerLogs`: the viewer closed.
+#[tauri::command]
+#[specta::specta]
+pub async fn close_container_logs(
+    state: State<'_, AppState>,
+    logs_id: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(arka_application::containers::commands::CloseContainerLogs { logs_id })
+        .await?)
+}
+
+/// `GetContainerMetricsHistory`: 24 h of minutes, 7 or 30 days of hours.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_container_metrics_history(
+    state: State<'_, AppState>,
+    server_id: String,
+    container_name: String,
+    range: arka_application::containers::dto::MetricsHistoryRangeDto,
+) -> Result<arka_application::containers::dto::MetricsHistoryDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(
+            arka_application::containers::queries::GetContainerMetricsHistory {
+                server_id,
+                container_name,
+                range,
+            },
+        )
+        .await?)
+}
+
+/// `ListContainerDatabases`: tests the login through `docker exec` (nothing is stored).
+#[tauri::command]
+#[specta::specta]
+pub async fn list_container_databases(
+    state: State<'_, AppState>,
+    server_id: String,
+    container_name: String,
+    engine: arka_application::containers::dto::ContainerDbEngineDto,
+    user: String,
+    password: String,
+) -> Result<Vec<arka_application::containers::dto::ContainerDatabaseDto>, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(
+            arka_application::containers::queries::ListContainerDatabases {
+                server_id,
+                container_name,
+                engine,
+                user,
+                password: secrecy::SecretString::from(password),
+            },
+        )
+        .await?)
+}
+
+/// `SetContainerDbCredentials`: the password to the keychain.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_container_db_credentials(
+    state: State<'_, AppState>,
+    server_id: String,
+    container_name: String,
+    user: String,
+    password: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(
+            arka_application::containers::commands::SetContainerDbCredentials {
+                server_id,
+                container_name,
+                user,
+                password: secrecy::SecretString::from(password),
+            },
+        )
+        .await?)
 }

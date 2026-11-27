@@ -18,6 +18,7 @@ use std::sync::Arc;
 use arka_application::ports::ConnectorRegistry;
 
 pub mod compat;
+mod docker_exec;
 mod errors;
 mod files;
 mod ftp;
@@ -32,6 +33,7 @@ mod restore_files;
 mod sftp;
 mod tunnel;
 
+pub use docker_exec::DockerExecConnector;
 pub use errors::{map_engine_error, map_io_error, to_transfer};
 pub use ftp::{FtpConnector, FtpHealthTester};
 pub use health::{AccessHealthProbe, CompositeHealthProbe, PROBE_TIMEOUT};
@@ -68,8 +70,10 @@ pub fn default_registry() -> ConnectorRegistry {
         .with_tester(ftp)
         .with_file_source(local.clone())
         .with_tester(local)
-        // Docker (ADR-010): only the access test; the monitor uses the probe directly.
+        // Docker (ADR-010): the access test (the monitor uses the probe directly) and the
+        // databases inside containers (RF-33, `docker exec`).
         .with_tester(Arc::new(crate::containers::DockerProbe::new()))
+        .with_dumper(Arc::new(DockerExecConnector::new()))
 }
 
 /// The file explorer (SDD §11.6 `RemoteFs`): SFTP, FTP/FTPS and this computer. Its own
@@ -89,6 +93,7 @@ pub fn default_restore_registry() -> arka_application::ports::RestoreRegistry {
     arka_application::ports::RestoreRegistry::new()
         .with_restorer(Arc::new(MySqlConnector::new()))
         .with_restorer(Arc::new(PostgresConnector::new()))
+        .with_restorer(Arc::new(DockerExecConnector::new()))
         .with_writer(Arc::new(SftpConnector::new()))
         .with_writer(Arc::new(FtpConnector::new()))
         .with_writer(Arc::new(LocalConnector::new()))

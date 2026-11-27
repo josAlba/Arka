@@ -50,9 +50,9 @@ impl PlanSnapshot {
         }
         check_source_on_server(plan.source(), server)?;
         let kind = plan.source().access();
+        // The effective access: a Docker access over the SFTP login is resolved here (RF-33).
         let access = server
-            .access(kind)
-            .cloned()
+            .effective_access(kind)
             .ok_or(DomainError::AccessNotFound(kind.as_str()))?;
         Ok(Self {
             plan_id: plan.id(),

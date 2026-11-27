@@ -210,3 +210,132 @@ pub trait ContainerObserver: Send + Sync {
         reason: UnreachableReason,
     ) -> Result<(), AppError>;
 }
+
+// --- Phase 3 (RF-32): actions of the user ----------------------------------------------------
+
+/// What an action did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionDone {
+    Done,
+    /// The engine had nothing to do (already started or stopped).
+    AlreadyInState,
+}
+
+/// What a log stream asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogsRequest {
+    /// Last lines (1..=5000).
+    pub tail: u32,
+    pub follow: bool,
+    pub timestamps: bool,
+}
+
+/// How a log stream ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogsEnd {
+    /// The engine sent everything (`follow: false`) or the container stopped.
+    Finished,
+    /// Closed by the user.
+    Closed,
+    Failed(String),
+}
+
+/// Where the logs go (the channel of the UI). Nothing is stored or logged.
+pub trait LogSink: Send + Sync {
+    fn chunk(&self, stderr: bool, data: Vec<u8>);
+    /// Called once.
+    fn ended(&self, end: LogsEnd);
+}
+
+/// The actions of the user on a container (restart, stop, start, logs). A port of its own,
+/// apart from [`ContainerProbe`] / [`ContainerSession`] (the read-only port of the monitor):
+/// the monitor cannot reach it, and its adapter uses the separate actions allowlist.
+#[async_trait]
+pub trait ContainerActuator: Send + Sync {
+    async fn act(
+        &self,
+        conn: &ResolvedAccess,
+        id: &ContainerId,
+        action: arka_domain::containers::ContainerAction,
+    ) -> Result<ActionDone, ConnectorError>;
+
+    /// Opens the logs of a container: returns once the stream is open; the chunks and the
+    /// end then go to `sink` (in the background) until `cancel` fires.
+    async fn open_logs(
+        &self,
+        conn: &ResolvedAccess,
+        id: &ContainerId,
+        request: LogsRequest,
+        sink: Arc<dyn LogSink>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<(), ConnectorError>;
+}
+
+// --- Phase 3: metrics history -------------------------------------------------------------
+
+/// Resolution of the stored history (SDD §10.5): 1-minute points for 24 h, 1-hour points
+/// for 30 days.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HistoryResolution {
+    Minute,
+    Hour,
+}
+
+impl HistoryResolution {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Minute => "m",
+            Self::Hour => "h",
+        }
+    }
+
+    /// Length of one point.
+    #[must_use]
+    pub const fn step(self) -> chrono::TimeDelta {
+        match self {
+            Self::Minute => chrono::TimeDelta::minutes(1),
+            Self::Hour => chrono::TimeDelta::hours(1),
+        }
+    }
+
+    /// How long its points are kept.
+    #[must_use]
+    pub const fn keep(self) -> chrono::TimeDelta {
+        match self {
+            Self::Minute => chrono::TimeDelta::hours(24),
+            Self::Hour => chrono::TimeDelta::days(30),
+        }
+    }
+}
+
+/// One aggregated point (averages and maxima of the samples of its minute or hour; rates
+/// in bytes/s).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MetricsPoint {
+    pub at: DateTime<Utc>,
+    pub samples: u32,
+    pub cpu_avg: f64,
+    pub cpu_max: f64,
+    pub memory_avg: f64,
+    pub memory_max: f64,
+    pub memory_limit: Option<u64>,
+    pub net_rx: f64,
+    pub net_tx: f64,
+    pub block_read: f64,
+    pub block_write: f64,
+}
+
+/// The stored history (`container_metrics`), by container **name** (it survives
+/// recreations).
+#[async_trait]
+pub trait MetricsHistoryReader: Send + Sync {
+    /// The points of `resolution` since `from`, oldest first.
+    async fn points(
+        &self,
+        server: ServerId,
+        container: &str,
+        resolution: HistoryResolution,
+        from: DateTime<Utc>,
+    ) -> Result<Vec<MetricsPoint>, RepoError>;
+}

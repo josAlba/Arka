@@ -12,10 +12,10 @@ use std::sync::{Arc, Mutex};
 
 use arka_domain::DomainEvent;
 use arka_domain::containers::{
-    ComposeProject, ComposeService, ContainerGroup, ContainerGroupId, ContainerGroupName,
-    ContainerGroupParts, ContainerHealth, ContainerId, ContainerInventory, ContainerInventoryParts,
-    ContainerName, ContainerObservation, ContainerState, ImageRef, InventorySnapshot,
-    ObservedContainer,
+    ComposeProject, ComposeService, ContainerAction, ContainerGroup, ContainerGroupId,
+    ContainerGroupName, ContainerGroupParts, ContainerHealth, ContainerId, ContainerInventory,
+    ContainerInventoryParts, ContainerName, ContainerObservation, ContainerState, ImageRef,
+    InventorySnapshot, ObservedContainer,
 };
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, Host, MonitoringMode, Server, ServerHealth, ServerName,
@@ -28,13 +28,17 @@ use futures::executor::block_on;
 
 use super::ContainersContext;
 use super::dto::DockerViaDto;
+use super::logs::ContainerLogSessions;
 use super::ports::{
-    ContainerDetail, ContainerGroupRepository, ContainerHistoryRow, ContainerInspector,
-    ContainerInventoryRepository, ContainerMapReader, ContainerMonitoringSwitch,
-    ContainerServerRow,
+    ActionDone, ContainerActuator, ContainerDetail, ContainerGroupRepository, ContainerHistoryRow,
+    ContainerInspector, ContainerInventoryRepository, ContainerMapReader,
+    ContainerMonitoringSwitch, ContainerServerRow, HistoryResolution, LogSink, LogsEnd,
+    LogsRequest, MetricsHistoryReader, MetricsPoint,
 };
 use crate::bus::{CommandBus, QueryBus};
-use crate::ports::{ConnectorError, ConnectorErrorKind, RepoError, ServerRepository, ServerRow};
+use crate::ports::{
+    ConnectorError, ConnectorErrorKind, RepoError, ResolvedAccess, ServerRepository, ServerRow,
+};
 use crate::testing::{
     FixedClock, MemoryOutbox, MemoryServerRepository, StaticSchematicReader, lock, sftp_access,
 };
@@ -341,6 +345,107 @@ impl ContainerInspector for FakeInspector {
     }
 }
 
+/// Records the actions and answers with a fixed result. A held gate makes `act` wait (to
+/// observe the slot of the server).
+#[derive(Default)]
+pub struct FakeActuator {
+    pub calls: Mutex<Vec<(ServerId, ContainerId, ContainerAction)>>,
+    pub fail: AtomicBool,
+    pub already: AtomicBool,
+    pub logs_opened: AtomicUsize,
+}
+
+#[async_trait]
+impl ContainerActuator for FakeActuator {
+    async fn act(
+        &self,
+        conn: &ResolvedAccess,
+        id: &ContainerId,
+        action: ContainerAction,
+    ) -> Result<ActionDone, ConnectorError> {
+        lock(&self.calls).push((conn.server_id, id.clone(), action));
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(ConnectorError::new(
+                ConnectorErrorKind::Protocol,
+                "docker: cannot stop container",
+            ));
+        }
+        Ok(if self.already.load(Ordering::SeqCst) {
+            ActionDone::AlreadyInState
+        } else {
+            ActionDone::Done
+        })
+    }
+
+    async fn open_logs(
+        &self,
+        _conn: &ResolvedAccess,
+        _id: &ContainerId,
+        request: LogsRequest,
+        sink: Arc<dyn LogSink>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<(), ConnectorError> {
+        self.logs_opened.fetch_add(1, Ordering::SeqCst);
+        for i in 0..request.tail.min(3) {
+            sink.chunk(i == 2, format!("line {i}\n").into_bytes());
+        }
+        if request.follow {
+            // Ends when the stream is closed (like the adapter).
+            std::thread::spawn(move || {
+                while !cancel.is_cancelled() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                sink.ended(LogsEnd::Closed);
+            });
+        } else {
+            sink.ended(LogsEnd::Finished);
+        }
+        Ok(())
+    }
+}
+
+/// The history in memory (points by server and name).
+#[derive(Default)]
+pub struct MemoryHistory {
+    pub points: Mutex<Vec<(ServerId, String, HistoryResolution, MetricsPoint)>>,
+}
+
+#[async_trait]
+impl MetricsHistoryReader for MemoryHistory {
+    async fn points(
+        &self,
+        server: ServerId,
+        container: &str,
+        resolution: HistoryResolution,
+        from: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<MetricsPoint>, RepoError> {
+        Ok(lock(&self.points)
+            .iter()
+            .filter(|(s, n, r, p)| {
+                *s == server && n == container && *r == resolution && p.at >= from
+            })
+            .map(|(_, _, _, p)| p.clone())
+            .collect())
+    }
+}
+
+/// Collects what a log stream sends.
+#[derive(Default)]
+pub struct CollectingLogSink {
+    pub chunks: Mutex<Vec<(bool, String)>>,
+    pub end: Mutex<Option<LogsEnd>>,
+}
+
+impl LogSink for CollectingLogSink {
+    fn chunk(&self, stderr: bool, data: Vec<u8>) {
+        lock(&self.chunks).push((stderr, String::from_utf8_lossy(&data).into_owned()));
+    }
+
+    fn ended(&self, end: LogsEnd) {
+        *lock(&self.end) = Some(end);
+    }
+}
+
 /// A wired Containers context over in-memory fakes.
 pub struct ContainersEnv {
     pub outbox: Arc<MemoryOutbox>,
@@ -352,6 +457,12 @@ pub struct ContainersEnv {
     pub switch: Arc<MemorySwitch>,
     pub inspector: Arc<FakeInspector>,
     pub clock: Arc<FixedClock>,
+    pub actuator: Arc<FakeActuator>,
+    pub slots: Arc<crate::testing::FakeServerSlots>,
+    pub secrets: Arc<crate::testing::MemorySecretStore>,
+    pub plans: Arc<crate::testing::MemoryPlanRepository>,
+    pub history: Arc<MemoryHistory>,
+    pub logs: Arc<ContainerLogSessions>,
     commands: CommandBus,
     queries: QueryBus,
 }
@@ -378,6 +489,14 @@ impl ContainersEnv {
         let switch = Arc::new(MemorySwitch::default());
         let inspector = Arc::new(FakeInspector::default());
         let clock = Arc::new(FixedClock::default());
+        let actuator = Arc::new(FakeActuator::default());
+        let slots = Arc::new(crate::testing::FakeServerSlots::default());
+        let secrets = Arc::new(crate::testing::MemorySecretStore::default());
+        // The SFTP login the Docker access of the seeded servers reuses.
+        secrets.insert("arka/web-01/sftp", "pw");
+        let plans = Arc::new(crate::testing::MemoryPlanRepository::new(outbox.clone()));
+        let history = Arc::new(MemoryHistory::default());
+        let logs = Arc::new(ContainerLogSessions::new());
         let ctx = ContainersContext {
             servers: servers.clone(),
             inventories: inventories.clone(),
@@ -388,6 +507,13 @@ impl ContainersEnv {
             inspector: inspector.clone(),
             outbox: outbox.clone(),
             clock: clock.clone(),
+            actuator: actuator.clone(),
+            slots: slots.clone(),
+            secrets: secrets.clone(),
+            plans: plans.clone(),
+            history: history.clone(),
+            connectors: Arc::new(crate::ports::ConnectorRegistry::new()),
+            logs: logs.clone(),
         };
         let commands =
             super::register_commands(CommandBus::builder_without_transactions(), &ctx).build();
@@ -402,6 +528,12 @@ impl ContainersEnv {
             switch,
             inspector,
             clock,
+            actuator,
+            slots,
+            secrets,
+            plans,
+            history,
+            logs,
             commands,
             queries,
         }

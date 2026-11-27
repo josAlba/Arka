@@ -34,7 +34,7 @@ use std::time::Duration;
 use arka_domain::DomainError;
 use arka_domain::catalog::BackupVersion;
 use arka_domain::execution::{RunError, RunState};
-use arka_domain::inventory::{Access, Host};
+use arka_domain::inventory::{Access, AccessKind, Host};
 use arka_domain::restore::{
     ConflictPolicy, ItemOutcome, ItemState, RestoreJob, RestorePhase, RestoreState, RestoreTarget,
     keep_both_name,
@@ -455,7 +455,11 @@ impl RestorePipeline {
         })
     }
 
-    async fn connect(&self, target: &RestoreTarget) -> Result<ResolvedAccess, Failure> {
+    async fn connect(
+        &self,
+        target: &RestoreTarget,
+        version: Option<&BackupVersion>,
+    ) -> Result<ResolvedAccess, Failure> {
         let Some(server_id) = target.server() else {
             let host = Host::parse("localhost")?;
             return Ok(ResolvedAccess::new(
@@ -471,24 +475,43 @@ impl RestorePipeline {
                 permanent("ServerNotFound", "El servidor de destino ya no existe")
             })?;
         let kind = target.access();
-        let access = server
-            .accesses()
-            .iter()
-            .find(|a| a.kind() == kind)
-            .ok_or_else(|| {
-                permanent(
-                    "AccessNotFound",
-                    format!("El servidor {} ya no tiene acceso {kind}", server.name()),
-                )
-            })?;
-        Ok(resolve_access(
+        // The effective access: Docker over the SFTP login is resolved (RF-33).
+        let access = server.effective_access(kind).ok_or_else(|| {
+            permanent(
+                "AccessNotFound",
+                format!("El servidor {} ya no tiene acceso {kind}", server.name()),
+            )
+        })?;
+        let conn = resolve_access(
             &*self.d.secrets,
             server_id,
             server.host(),
-            access,
+            &access,
             RESTORE_CONNECT_TIMEOUT,
         )
-        .await?)
+        .await?;
+        if kind != AccessKind::Docker {
+            return Ok(conn);
+        }
+        // A database in a container goes back into the container of its version: the
+        // snapshot of the run that produced it names it.
+        let run = match version {
+            Some(v) => self.d.runs.get(v.run_id()).await?,
+            None => None,
+        };
+        let Some(source) = run.map(|r| r.plan().source().clone()) else {
+            return Err(permanent(
+                "ContainerUnknown",
+                "No se sabe de qué contenedor es esta versión",
+            ));
+        };
+        if source.container().is_none() {
+            return Err(permanent(
+                "ContainerUnknown",
+                "La versión no es de una base de datos en un contenedor",
+            ));
+        }
+        Ok(crate::support::with_source_container(&*self.d.secrets, conn, &source).await?)
     }
 
     async fn prepare(&self, shared: &Shared<'_>, work: &mut Work) -> Result<(), Failure> {
@@ -517,7 +540,7 @@ impl RestorePipeline {
         let stored = version.stored_size().bytes();
         work.version = Some(version);
         shared.check()?;
-        let conn = self.connect(&work.target).await?;
+        let conn = self.connect(&work.target, work.version.as_ref()).await?;
         match &work.target {
             RestoreTarget::Database {
                 access,

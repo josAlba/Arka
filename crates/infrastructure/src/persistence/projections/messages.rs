@@ -16,6 +16,7 @@ pub(crate) const fn category_str(category: ActivityCategory) -> &'static str {
         ActivityCategory::Terminal => "terminal",
         ActivityCategory::Files => "files",
         ActivityCategory::Git => "git",
+        ActivityCategory::Containers => "containers",
     }
 }
 
@@ -30,6 +31,7 @@ pub(crate) fn category_of(raw: &str) -> Option<ActivityCategory> {
         "terminal" => ActivityCategory::Terminal,
         "files" => ActivityCategory::Files,
         "git" => ActivityCategory::Git,
+        "containers" => ActivityCategory::Containers,
         _ => return None,
     })
 }

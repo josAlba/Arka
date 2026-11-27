@@ -388,6 +388,8 @@ impl BackupPipeline {
             snapshot.options().connect_timeout(),
         )
         .await?;
+        let conn = crate::support::with_source_container(&*self.d.secrets, conn, snapshot.source())
+            .await?;
         let work = self.prepare(exec, &conn, snapshot.source()).await?;
         let (needed, items) = match &work {
             Work::Database { estimate, .. } => (*estimate, 0),
@@ -616,6 +618,7 @@ impl BackupPipeline {
                 access,
                 database,
                 selection,
+                ..
             } => {
                 let dumper = self.d.connectors.dumper(*access)?;
                 let estimate = dumper.estimate(conn, database, selection).await?;

@@ -30,7 +30,7 @@ use arka_domain::inventory::{
 };
 use arka_domain::shared::ServerId;
 use arka_infrastructure::containers::{
-    ContainerMonitor, ContainerTelemetry, MonitorConfig, MonitorDeps,
+    ContainerMonitor, ContainerTelemetry, MetricsRecorder, MonitorConfig, MonitorDeps,
 };
 use async_trait::async_trait;
 use tokio::sync::watch;
@@ -228,8 +228,41 @@ fn config() -> MonitorConfig {
     }
 }
 
+/// Records what the monitor hands to the history (phase 3).
+#[derive(Default)]
+struct RecordingHistory {
+    samples: Mutex<Vec<(ServerId, Vec<String>)>>,
+    flushes: AtomicUsize,
+}
+
+#[async_trait]
+impl MetricsRecorder for RecordingHistory {
+    async fn record(
+        &self,
+        server: ServerId,
+        samples: Vec<(
+            String,
+            arka_application::containers::dto::ContainerMetricsDto,
+        )>,
+        _at: chrono::DateTime<chrono::Utc>,
+    ) {
+        self.samples
+            .lock()
+            .unwrap()
+            .push((server, samples.into_iter().map(|(n, _)| n).collect()));
+    }
+
+    async fn flush(&self, _server: ServerId, _now: chrono::DateTime<chrono::Utc>) {
+        self.flushes.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 impl Lab {
     fn start() -> Self {
+        Self::start_with(None)
+    }
+
+    fn start_with(history: Option<Arc<RecordingHistory>>) -> Self {
         let servers = Arc::new(MemoryServerRepository::new(Arc::new(
             MemoryOutbox::default(),
         )));
@@ -247,6 +280,8 @@ impl Lab {
                 observer: observer.clone(),
                 telemetry: telemetry.clone(),
                 paused: rx,
+                history: history.clone().map(|h| h as Arc<dyn MetricsRecorder>),
+                clock: Arc::new(arka_application::testing::FixedClock::default()),
             },
             config(),
         );
@@ -580,5 +615,100 @@ async fn many_servers_are_watched_in_parallel_without_blocking_other_work() {
     let opened: std::collections::HashSet<_> =
         lab.engine.servers.lock().unwrap().iter().cloned().collect();
     assert_eq!(opened.len(), 8);
+    lab.cancel.cancel();
+}
+
+// --- Phase 3: the aggregated history and the actions ---------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn always_feeds_the_history_in_the_background_and_on_demand_only_while_watched() {
+    let history = Arc::new(RecordingHistory::default());
+    let lab = Lab::start_with(Some(history.clone()));
+    let always = lab.server("always-01", MonitoringMode::Always).await;
+    let demand = lab.server("demand-01", MonitoringMode::OnDemand).await;
+    let of = |id: ServerId| {
+        history
+            .samples
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, names)| *s == id && !names.is_empty())
+            .count()
+    };
+    // `Always` samples stats in the background (the second sample has rates).
+    eventually("background history", Duration::from_secs(4), || {
+        of(always) >= 1
+    })
+    .await;
+    assert_eq!(of(demand), 0, "nobody looks at an OnDemand server");
+    assert!(
+        lab.telemetry
+            .metrics
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|m| m.server_id != always.to_string()),
+        "no live telemetry without someone looking"
+    );
+    lab.monitor.set_watch(&[demand]);
+    eventually("history while watched", Duration::from_secs(3), || {
+        of(demand) >= 1
+    })
+    .await;
+    let names = history.samples.lock().unwrap().last().unwrap().1.clone();
+    assert!(names.contains(&"shop-db".to_owned()), "by container name");
+    lab.monitor.set_watch(&[]);
+    lab.set_mode(always, MonitoringMode::Off).await;
+    eventually(
+        "flushed when the connection closes",
+        Duration::from_secs(3),
+        || history.flushes.load(Ordering::SeqCst) >= 1,
+    )
+    .await;
+    lab.cancel.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sampling_goes_on_while_actions_run_on_the_same_runtime() {
+    use arka_application::containers::commands::RunContainerAction;
+    use arka_application::containers::dto::ContainerActionDto;
+    use arka_application::containers::testing::{ContainersEnv, container_id};
+
+    let history = Arc::new(RecordingHistory::default());
+    let lab = Lab::start_with(Some(history.clone()));
+    let id = lab.server("web-01", MonitoringMode::OnDemand).await;
+    lab.monitor.set_watch(&[id]);
+    let env = Arc::new(ContainersEnv::new());
+    let target = env.seed_inventory("web-02", &[("shop-db", None)]);
+    let before = lab.observations(id);
+    // 16 confirmed actions at once while the monitor samples.
+    let actions: Vec<_> = (0..16)
+        .map(|i| {
+            let env = env.clone();
+            tokio::spawn(async move {
+                env.commands()
+                    .dispatch(RunContainerAction {
+                        server_id: target.to_string(),
+                        container_id: container_id(1).to_string(),
+                        action: if i % 2 == 0 {
+                            ContainerActionDto::Restart
+                        } else {
+                            ContainerActionDto::Start
+                        },
+                        confirmation: Some("shop-db".into()),
+                    })
+                    .await
+            })
+        })
+        .collect();
+    for a in actions {
+        a.await.unwrap().unwrap();
+    }
+    assert_eq!(env.actuator.calls.lock().unwrap().len(), 16);
+    assert_eq!(env.slots.acquired().len(), 16, "each action took the slot");
+    eventually("the monitor kept sampling", Duration::from_secs(3), || {
+        lab.observations(id) >= before + 2 && !history.samples.lock().unwrap().is_empty()
+    })
+    .await;
     lab.cancel.cancel();
 }

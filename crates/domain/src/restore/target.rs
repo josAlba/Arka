@@ -390,6 +390,7 @@ mod tests {
             access: AccessKind::MySql,
             database: DbName::new("shop").unwrap(),
             selection: TableSelection::all(),
+            container: None,
         };
         let www = Source::Files {
             access: AccessKind::Sftp,

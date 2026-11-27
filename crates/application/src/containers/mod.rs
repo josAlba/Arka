@@ -1,15 +1,19 @@
 //! Containers context (SDD §6.8, §6.9, §9.2, §9.3, §10.5, ADR-010): the commands and queries
 //! of the Containers tab, its ports and its contract.
 //!
-//! Read-only by design: no command acts on a container. `ObserveContainers` and
+//! The monitor is read-only. Phase 3 adds the confirmed actions of the user (restart, stop,
+//! start and logs: `RunContainerAction`, `OpenContainerLogs`), the aggregated metrics
+//! history (`GetContainerMetricsHistory`) and the database containers (RF-33:
+//! `ListContainerDatabases`, `SetContainerDbCredentials`). `ObserveContainers` and
 //! `MarkDockerUnreachable` are internal (only the monitor dispatches them, no IPC).
 
 pub mod commands;
 mod context;
 pub mod dto;
+pub mod logs;
 pub mod ports;
 pub mod queries;
-mod support;
+pub mod support;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -23,18 +27,21 @@ use async_trait::async_trait;
 pub use context::ContainersContext;
 
 use self::commands::{
-    ChangeContainerGroupAppearance, ChangeContainerGroupAppearanceHandler, CreateContainerGroup,
-    CreateContainerGroupHandler, DeleteContainerGroup, DeleteContainerGroupHandler,
-    MarkDockerUnreachable, MarkDockerUnreachableHandler, MoveContainerToGroup,
-    MoveContainerToGroupHandler, ObserveContainers, ObserveContainersHandler,
+    ChangeContainerGroupAppearance, ChangeContainerGroupAppearanceHandler, CloseContainerLogs,
+    CloseContainerLogsHandler, CreateContainerGroup, CreateContainerGroupHandler,
+    DeleteContainerGroup, DeleteContainerGroupHandler, MarkDockerUnreachable,
+    MarkDockerUnreachableHandler, MoveContainerToGroup, MoveContainerToGroupHandler,
+    ObserveContainers, ObserveContainersHandler, OpenContainerLogs, OpenContainerLogsHandler,
     PauseContainerMonitoring, PauseContainerMonitoringHandler, RenameContainerGroup,
     RenameContainerGroupHandler, ReorderContainerGroups, ReorderContainerGroupsHandler,
-    ResumeContainerMonitoring, SetContainerGroupSelectors, SetContainerGroupSelectorsHandler,
-    SetContainerMonitoring, SetContainerMonitoringHandler,
+    ResumeContainerMonitoring, RunContainerAction, RunContainerActionHandler,
+    SetContainerDbCredentials, SetContainerDbCredentialsHandler, SetContainerGroupSelectors,
+    SetContainerGroupSelectorsHandler, SetContainerMonitoring, SetContainerMonitoringHandler,
 };
 use self::queries::{
     GetContainerDetail, GetContainerDetailHandler, GetContainerMap, GetContainerMapHandler,
-    PreviewGroupMembership, PreviewGroupMembershipHandler,
+    GetContainerMetricsHistory, GetContainerMetricsHistoryHandler, ListContainerDatabases,
+    ListContainerDatabasesHandler, PreviewGroupMembership, PreviewGroupMembershipHandler,
 };
 use crate::bus::{CommandBus, CommandBusBuilder, QueryBusBuilder};
 use crate::error::AppError;
@@ -60,6 +67,10 @@ pub fn register_commands(builder: CommandBusBuilder, ctx: &ContainersContext) ->
         .handler::<ResumeContainerMonitoring>(pause)
         .handler::<ObserveContainers>(Arc::new(ObserveContainersHandler::new(ctx)))
         .handler::<MarkDockerUnreachable>(Arc::new(MarkDockerUnreachableHandler::new(ctx)))
+        .handler::<RunContainerAction>(Arc::new(RunContainerActionHandler::new(ctx)))
+        .handler::<OpenContainerLogs>(Arc::new(OpenContainerLogsHandler::new(ctx)))
+        .handler::<CloseContainerLogs>(Arc::new(CloseContainerLogsHandler::new(ctx)))
+        .handler::<SetContainerDbCredentials>(Arc::new(SetContainerDbCredentialsHandler::new(ctx)))
 }
 
 /// Registers the queries of the Containers context.
@@ -69,6 +80,10 @@ pub fn register_queries(builder: QueryBusBuilder, ctx: &ContainersContext) -> Qu
         .handler::<GetContainerMap>(Arc::new(GetContainerMapHandler::new(ctx)))
         .handler::<PreviewGroupMembership>(Arc::new(PreviewGroupMembershipHandler::new(ctx)))
         .handler::<GetContainerDetail>(Arc::new(GetContainerDetailHandler::new(ctx)))
+        .handler::<GetContainerMetricsHistory>(Arc::new(GetContainerMetricsHistoryHandler::new(
+            ctx,
+        )))
+        .handler::<ListContainerDatabases>(Arc::new(ListContainerDatabasesHandler::new(ctx)))
 }
 
 /// React-query keys to refetch after a container event (`['containers', …]` is the tab,

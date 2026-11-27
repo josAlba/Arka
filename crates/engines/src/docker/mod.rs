@@ -12,9 +12,11 @@
 //!   for it.
 //! - One SSH connection per client, at most [`MAX_CHANNELS`] channels at once.
 
+mod actions;
 pub mod allowlist;
 mod api;
 mod cli;
+pub mod db_exec;
 mod model;
 
 use std::collections::BTreeMap;
@@ -25,7 +27,11 @@ use std::time::Duration;
 use russh::client::Handle;
 use tokio::sync::Semaphore;
 
-pub use allowlist::{CliCommand, Endpoint, check_request};
+pub use actions::{ActionDone, DockerActionClient};
+pub use allowlist::{
+    ActionCli, ActionEndpoint, CliCommand, ContainerOp, Endpoint, LogsOptions,
+    check_action_request, check_request,
+};
 
 use crate::common::{EngineError, Result};
 use crate::ssh_tunnel::{Checker, SshTunnelInfo};
@@ -240,6 +246,13 @@ pub struct ContainerStats {
     pub net_tx: u64,
     pub block_read: u64,
     pub block_write: u64,
+}
+
+/// A piece of the logs of a container (never stored nor logged by Arka).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogChunk {
+    pub stderr: bool,
+    pub data: Vec<u8>,
 }
 
 pub(crate) enum Link {

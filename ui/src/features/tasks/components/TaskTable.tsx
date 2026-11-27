@@ -1,5 +1,6 @@
 /** Table view of the tasks: one row per task, state stripe on the left, actions on the right. */
 import { ServerName } from '@/shell/IdentityMark';
+import { Container as ContainerIcon } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
@@ -12,7 +13,7 @@ import { useLocale } from '@/lib/hooks';
 import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule } from '@/lib/schedule';
 import type { useTaskActions } from '../hooks/useTaskActions';
-import { planTitle } from '../model/list';
+import { planContainer, planTitle } from '../model/list';
 import { KindIcon, LastRunCell, NextRunCell, StateCell, StateStripe, TaskActions } from './TaskParts';
 
 const GRID = 'grid grid-cols-[124px_minmax(250px,1.5fr)_minmax(140px,0.9fr)_minmax(190px,1.2fr)_minmax(140px,160px)_108px_124px] items-center gap-x-4';
@@ -80,6 +81,13 @@ function TaskRow({ plan, index, actions, onDelete }: { plan: PlanDto; index: num
         </div>
         <p className="mt-1 pl-[23px] text-xs leading-snug text-fg-3">
           <ServerName name={plan.serverName} identity={plan.serverIdentity} size={14} className="inline-flex items-center gap-1 align-[-3px] whitespace-nowrap text-fg-2" />
+          {planContainer(plan) && (
+            <span className="whitespace-nowrap" data-testid="task-container">
+              {' · '}
+              <ContainerIcon size={11} aria-hidden className="inline align-[-1px]" /> <span className="sr-only">{t('access.docker')}</span>
+              <span className="font-mono">{planContainer(plan)}</span>
+            </span>
+          )}
           {items && <span className="num whitespace-nowrap"> · {items}</span>}
           {plan.sizeBytes !== undefined && <span className="num whitespace-nowrap"> · {formatBytes(plan.sizeBytes, locale)}</span>}
         </p>

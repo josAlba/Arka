@@ -4,10 +4,10 @@
 
 use arka_application::ports::RepoError;
 use arka_domain::containers::{
-    ComposeProject, ComposeService, ContainerEvent, ContainerGroupName, ContainerHealth,
-    ContainerId, ContainerName, ContainerState, DockerReachability, ImageRef, MembershipSelector,
-    NamePattern, ObservedContainer, PortProtocol, PublishedPort, RestartHistory, UnreachableKind,
-    UnreachableReason,
+    ActionOutcome, ComposeProject, ComposeService, ContainerAction, ContainerEvent,
+    ContainerGroupName, ContainerHealth, ContainerId, ContainerName, ContainerState,
+    DockerReachability, ImageRef, MembershipSelector, NamePattern, ObservedContainer, PortProtocol,
+    PublishedPort, RestartHistory, UnreachableKind, UnreachableReason,
 };
 use arka_domain::inventory::MonitoringMode;
 use serde::{Deserialize, Serialize};
@@ -416,6 +416,16 @@ pub(crate) enum ContainerEventJson {
         selectors: u32,
         occurred_at: String,
     },
+    ContainerActionPerformed {
+        server_id: String,
+        container_id: String,
+        name: String,
+        action: String,
+        outcome: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        occurred_at: String,
+    },
     ContainerGroupDeleted {
         group_id: String,
         name: String,
@@ -606,6 +616,25 @@ impl From<&ContainerEvent> for ContainerEventJson {
                 group_id: group_id.to_string(),
                 name: name.to_string(),
                 selectors: *selectors,
+                occurred_at: ts(*occurred_at),
+            },
+            E::ContainerActionPerformed {
+                server_id,
+                container_id,
+                name,
+                action,
+                outcome,
+                occurred_at,
+            } => Self::ContainerActionPerformed {
+                server_id: server_id.to_string(),
+                container_id: container_id.to_string(),
+                name: name.to_string(),
+                action: action.as_str().into(),
+                outcome: outcome.as_str().into(),
+                message: match outcome {
+                    ActionOutcome::Failed { message } => Some(message.clone()),
+                    _ => None,
+                },
                 occurred_at: ts(*occurred_at),
             },
             E::ContainerGroupDeleted {
@@ -822,6 +851,29 @@ impl ContainerEventJson {
                 group_id: parse(&group_id)?,
                 name: group_name(n)?,
                 selectors,
+                occurred_at: at(&occurred_at)?,
+            },
+            Self::ContainerActionPerformed {
+                server_id,
+                container_id,
+                name: n,
+                action,
+                outcome,
+                message,
+                occurred_at,
+            } => E::ContainerActionPerformed {
+                server_id: parse(&server_id)?,
+                container_id: id(&container_id)?,
+                name: name(n)?,
+                action: valid(ContainerAction::parse(&action))?,
+                outcome: match outcome.as_str() {
+                    "done" => ActionOutcome::Done,
+                    "already_in_state" => ActionOutcome::AlreadyInState,
+                    "failed" => ActionOutcome::Failed {
+                        message: message.unwrap_or_default(),
+                    },
+                    other => return Err(corrupt(format!("unknown action outcome '{other}'"))),
+                },
                 occurred_at: at(&occurred_at)?,
             },
             Self::ContainerGroupDeleted {

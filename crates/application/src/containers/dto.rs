@@ -702,6 +702,17 @@ pub struct ContainerDetailDto {
     )]
     pub live_error: Option<String>,
     pub history: Vec<ContainerTransitionDto>,
+    /// Backup tasks of databases of this container (stopping it warns).
+    pub backup_plans: Vec<ContainerBackupPlanRefDto>,
+    /// Engine guessed from the image ("Crear tarea de copia").
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub db_engine: Option<ContainerDbEngineDto>,
+    /// Monitoring on and not paused: the actions are possible.
+    pub actions_available: bool,
 }
 
 // --- Telemetry (not domain: SDD §10.5) ----------------------------------------------------
@@ -860,4 +871,211 @@ mod tests {
             assert_eq!(MonitoringMode::from(MonitoringModeDto::from(mode)), mode);
         }
     }
+}
+
+// --- Phase 3: actions, logs, metrics history and database containers (RF-32, RF-33) ------
+
+ipc_enum!(
+    /// `'start' | 'stop' | 'restart'`.
+    ContainerActionDto {
+        Start,
+        Stop,
+        Restart
+    }
+);
+
+impl From<ContainerActionDto> for arka_domain::containers::ContainerAction {
+    fn from(a: ContainerActionDto) -> Self {
+        match a {
+            ContainerActionDto::Start => Self::Start,
+            ContainerActionDto::Stop => Self::Stop,
+            ContainerActionDto::Restart => Self::Restart,
+        }
+    }
+}
+
+ipc_enum!(
+    /// `'done' | 'alreadyInState'`.
+    ActionOutcomeDto {
+        Done,
+        AlreadyInState
+    }
+);
+
+/// `RunContainerAction`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ContainerActionResultDto {
+    pub outcome: ActionOutcomeDto,
+}
+
+/// A backup task of a database of the container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ContainerBackupPlanRefDto {
+    pub plan_id: String,
+    pub name: String,
+    pub database: String,
+}
+
+ipc_enum!(
+    /// `'mysql' | 'postgres'` (MariaDB is `mysql`).
+    ContainerDbEngineDto { Mysql, Postgres }
+);
+
+impl From<arka_domain::tasks::ContainerDbEngine> for ContainerDbEngineDto {
+    fn from(e: arka_domain::tasks::ContainerDbEngine) -> Self {
+        match e {
+            arka_domain::tasks::ContainerDbEngine::MySql => Self::Mysql,
+            arka_domain::tasks::ContainerDbEngine::Postgres => Self::Postgres,
+        }
+    }
+}
+
+impl From<ContainerDbEngineDto> for arka_domain::tasks::ContainerDbEngine {
+    fn from(e: ContainerDbEngineDto) -> Self {
+        match e {
+            ContainerDbEngineDto::Mysql => Self::MySql,
+            ContainerDbEngineDto::Postgres => Self::Postgres,
+        }
+    }
+}
+
+/// `'24h' | '7d' | '30d'`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type)
+)]
+pub enum MetricsHistoryRangeDto {
+    #[cfg_attr(feature = "ipc", serde(rename = "24h"))]
+    Day,
+    #[cfg_attr(feature = "ipc", serde(rename = "7d"))]
+    Week,
+    #[cfg_attr(feature = "ipc", serde(rename = "30d"))]
+    Month,
+}
+
+ipc_enum!(
+    /// `'minute' | 'hour'`.
+    HistoryResolutionDto { Minute, Hour }
+);
+
+/// One aggregated point of the metrics history.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct MetricsPointDto {
+    pub at: String,
+    pub samples: u32,
+    pub cpu_avg: f64,
+    pub cpu_max: f64,
+    pub memory_avg: f64,
+    pub memory_max: f64,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub memory_limit: Option<u64>,
+    pub net_rx_bps: f64,
+    pub net_tx_bps: f64,
+    pub block_read_bps: f64,
+    pub block_write_bps: f64,
+}
+
+/// `GetContainerMetricsHistory`.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct MetricsHistoryDto {
+    pub range: MetricsHistoryRangeDto,
+    pub resolution: HistoryResolutionDto,
+    /// Oldest first.
+    pub points: Vec<MetricsPointDto>,
+}
+
+/// A database seen through `docker exec`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ContainerDatabaseDto {
+    pub name: String,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub size_bytes: Option<u64>,
+}
+
+ipc_enum!(
+    /// `'stdout' | 'stderr'`.
+    LogStreamDto { Stdout, Stderr }
+);
+
+/// One chunk of logs (lossy UTF-8). Never stored nor logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ContainerLogChunkDto {
+    pub stream: LogStreamDto,
+    pub text: String,
+}
+
+ipc_enum!(
+    /// `'finished' | 'closed' | 'error'`.
+    LogsEndReasonDto {
+        Finished,
+        Closed,
+        Error
+    }
+);
+
+/// Sent once when a log stream ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ContainerLogsEndDto {
+    pub reason: LogsEndReasonDto,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub message: Option<String>,
+}
+
+/// `OpenContainerLogs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ContainerLogsOpenedDto {
+    pub logs_id: String,
 }

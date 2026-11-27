@@ -26,7 +26,7 @@ interface Option<T extends string> {
 
 const KINDS: ResourceKind[] = ['database', 'files'];
 const STATUSES: VersionStatusFilter[] = ['available', 'pinned', 'deleted', 'corrupt'];
-const CATEGORIES: ActivityCategory[] = ['run', 'retention', 'health', 'config', 'system', 'restore', 'terminal', 'files'];
+const CATEGORIES: ActivityCategory[] = ['run', 'retention', 'health', 'config', 'system', 'restore', 'terminal', 'files', 'containers'];
 const LEVELS: ActivityLevel[] = ['info', 'warn', 'error'];
 const RANGES: Exclude<RangeKind, 'day'>[] = ['today', '7d', '30d'];
 

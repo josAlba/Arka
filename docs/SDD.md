@@ -103,7 +103,9 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | Contenedor | `Container` | Un contenedor Docker observado en un servidor. Arka no lo controla: solo lo observa. |
 | Proyecto compose | `ComposeProject` | Agrupación de contenedores por la etiqueta `com.docker.compose.project`. |
 | Inventario de contenedores | `ContainerInventory` | Lo último que se sabe de los contenedores de un servidor y de su estado. |
-| Métricas | `ContainerMetrics` | CPU, memoria, red y E/S de un contenedor en un instante. Telemetría efímera: no se guarda. |
+| Métricas | `ContainerMetrics` | CPU, memoria, red y E/S de un contenedor en un instante. Telemetría: las muestras no se guardan; solo su **histórico agregado** (puntos de 1 min durante 24 h y de 1 h durante 30 días, §10.5). |
+| Acción sobre un contenedor | `ContainerAction` | Reiniciar, parar o arrancar un contenedor (o abrir sus logs), siempre confirmado por el usuario y auditado (RF-32). |
+| Contenedor de BD | `DbContainer` | Una base de datos dentro de un contenedor Docker, copiada con `docker exec` (RF-33). |
 | Grupo | `ContainerGroup` | Agrupación creada por el usuario para ordenar contenedores (p. ej. "Tienda online", "Monitorización"). Puede reunir contenedores de varios servidores. |
 | Regla de pertenencia | `MembershipSelector` | Criterio **estable** que dice qué contenedores entran en un grupo: por nombre, por servicio o proyecto compose, o por patrón. Nunca por el id de Docker, que cambia al recrear el contenedor. |
 
@@ -190,8 +192,8 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | RF-29 | **Activar o desactivar** la monitorización de contenedores por servidor (`Off`, `OnDemand`, `Always`) y pausarla globalmente. Con `Off` no se abre ninguna conexión. | 2 |
 | RF-30 | Pestaña **Contenedores** con esquema servidor → proyecto compose → contenedor, estado y métricas en vivo (CPU, memoria, red, E/S, reinicios y uptime). | 2 |
 | RF-31 | Registrar en la actividad las transiciones de los contenedores (detenido, *unhealthy*, bucle de reinicios, desaparecido, Docker inaccesible) y notificarlas con `Always`. | 2 |
-| RF-32 | Acciones sobre contenedores con confirmación (reiniciar, parar, ver logs) e histórico reducido de métricas. | 3 |
-| RF-33 | Crear una tarea de backup desde un contenedor de BD (`mysql`, `mariadb`, `postgres`) volcando con `docker exec`. | 3 |
+| RF-32 | Acciones sobre contenedores con confirmación (reiniciar, parar, arrancar, ver logs) e histórico reducido de métricas (24 h por minuto, 30 días por hora). Requieren la monitorización activa, esperan la plaza del servidor y quedan en la actividad (§10.5, ADR-010 fase 3). | 3 ✔ |
+| RF-33 | Crear una tarea de backup desde un contenedor de BD (`mysql`, `mariadb`, `postgres`) volcando con `docker exec` (credenciales del usuario, nunca del entorno del contenedor) y restaurar en el mismo contenedor (§6.3, §11.2). | 3 ✔ |
 | RF-34 | **Grupos de contenedores**: crear, renombrar, colorear, reordenar y borrar grupos; asignar contenedores arrastrándolos o con reglas (nombre, compose o patrón), con vista previa; ver la pestaña agrupada por servidor o por grupo. | 2 |
 | RF-35 | **Destinos de guardado**: alta, prueba, edición y baja de destinos de volumen (este Mac, disco externo, pendrive, NAS por SMB/NFS) y remotos (SFTP, FTP/FTPS). El tipo de volumen se detecta solo y se puede corregir; cada tipo tiene su icono en el esquema. | 2 |
 | RF-36 | Destinos S3-compatibles (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO) y WebDAV. | 3 |
@@ -495,7 +497,8 @@ pub struct BackupPlan {
 }
 
 pub enum Source {
-    Database { access: AccessKind, database: DbName, selection: TableSelection },
+    Database { access: AccessKind, database: DbName, selection: TableSelection,
+               container: Option<DbContainer> },   // RF-33: una BD dentro de un contenedor (access = Docker)
     Files    { access: AccessKind, root: RemotePath, include: Vec<Glob>, exclude: Vec<Glob>,
                follow_symlinks: bool, preserve_metadata: bool },
 }
@@ -506,6 +509,8 @@ pub struct PlanTarget {
     retention: Option<RetentionPolicy>,  // None = la de la tarea (§7.4)
 }
 ```
+
+**BD en un contenedor** (RF-33, fase 3): `DbContainer { name: ContainerName, engine: MySql | Postgres, user: Username, secret: SecretRef }`. El acceso del recurso es el **Docker** del servidor (con su login SSH o el de SFTP) y el volcado corre dentro del contenedor con `docker exec` (§11.2). La contraseña la da el usuario (`SetContainerDbCredentials`, al llavero en `arka/<servidor>/container-db/<contenedor>`); Arka **nunca lee el entorno** del contenedor. El motor se propone a partir de la imagen (`mysql`, `mariadb`, `percona` → MySQL; `postgres` → PostgreSQL). Se restaura en el **mismo contenedor** (la ejecución que produjo la versión lo nombra), completa (no por tablas).
 
 **Invariantes**: el `access` del recurso debe existir en el servidor (se valida en el handler con el puerto de Inventory); una BD requiere un acceso de BD y unos ficheros requieren SFTP, FTP o Local; una `CronExpr` no puede dispararse con menos de 5 minutos de separación; el nombre de la tarea es único por servidor; la carpeta destino dentro del repositorio se deriva de forma determinista (`<server-slug>/<db|files>-<recurso-slug>/`) y no cambia aunque se renombre la tarea; la tarea tiene **exactamente un destino `Primary`**, sin destinos repetidos, y todos deben existir (se valida en el handler con el puerto de Storage).
 **Eventos**: `PlanCreated`, `PlanUpdated`, `PlanEnabled`, `PlanDisabled`, `PlanDeleted`, `RetentionChanged`, `TargetsChanged`.
@@ -650,7 +655,8 @@ pub struct ObservedContainer {
 - **Bucle de reinicios**: 3 o más reinicios en 10 minutos.
 - **Invariantes**: un contenedor aparece una sola vez por `ContainerId`; `Exited{code}` solo con `code ≥ 0`; no se observa nada con `observed_at` anterior al último.
 - **Eventos**: `ContainerDiscovered`, `ContainerStateChanged{from, to}`, `ContainerHealthChanged{from, to}`, `ContainerRestartLoopDetected`, `ContainerVanished`, `DockerUnreachable`, `DockerReachable`.
-- Las **métricas** (CPU, memoria, red y E/S) **no** forman parte del agregado: son telemetría efímera (§10.5).
+- Las **métricas** (CPU, memoria, red y E/S) **no** forman parte del agregado: son telemetría (§10.5); solo su histórico agregado se guarda, fuera del dominio.
+- **Acciones** (fase 3, RF-32): `ContainerAction::{Start, Stop, Restart, ViewLogs}`. `action.authorize(name, confirmation)` exige que el usuario confirme con el nombre del contenedor (lo escribe para parar y reiniciar). `inventory.record_action(id, action, outcome, now)` emite `ContainerActionPerformed { action, outcome: Done | AlreadyInState | Failed{message} }` también si falla: es la auditoría. El estado nuevo llega con la observación siguiente, nunca desde la acción.
 
 **Detalle de lo implementado** (`domain::containers`):
 
@@ -977,7 +983,7 @@ Es el diario cronológico de todo lo que ocurre:
 - **Ejecuciones**: inicio, fases con su duración, resultado y errores con un mensaje accionable.
 - **Retención**: "Eliminada `2026-11-19_031500.zip` (212 MB) · regla: últimas 7".
 - **Salud**: "web-01 sin conexión (timeout 10 s)" y "web-01 vuelve a estar en línea".
-- **Contenedores**: "`shop-db` (web-01) se ha detenido: código 137, sin memoria (OOM)", "`api` lleva 4 reinicios en 10 min" y "Docker de web-01 no responde". Las métricas no se registran.
+- **Contenedores**: "`shop-db` (web-01) se ha detenido: código 137, sin memoria (OOM)", "`api` lleva 4 reinicios en 10 min" y "Docker de web-01 no responde". Las métricas no se registran. **Acciones** (categoría `containers`): "`shop-db` (web-01) reiniciado desde Arka", "No se pudo dejar `api` (web-01) parado: …" y "Logs de `shop-db` (web-01) abiertos desde Arka" (nunca su contenido).
 - **Destinos**: "Pendrive azul conectado: entregando 3 copias pendientes", "R2 offsite: credenciales rechazadas", "El pendrive usa FAT32: la versión de 6,2 GB no cabe en un fichero" y "Contraseña de cifrado cambiada en *Disco externo*".
 - **Ficheros** (explorador, §14.12): "Subido a web-01: /var/www/img (1,2 MB, 3 ficheros)", "Eliminado en web-01: /var/www/cache (240 ficheros y 12 carpetas, 1,2 GB)", "Renombrado…" y "Editado…": ruta y tamaño, nunca el contenido.
 - **Auditoría de configuración**: tarea creada, editada, activada o desactivada; servidor añadido; cambio de retención (con el valor anterior y el nuevo).
@@ -1022,7 +1028,7 @@ pub trait QueryHandler<Q: Query>: Send + Sync {
 | Avisos (§10.9, §10.10) | `SetSpaceWatch(subject, enabled, policy?)` (vigilar o no el espacio de un servidor o un destino, con su umbral propio o el general), `CheckSpaceNow(subject)` (mide ahora: "Comprobar ahora", el monitor y tras probar un acceso), `ObserveSpace(subject, measures)` (interno: una observación medida por otro componente, sin IPC), `MarkAlertsRead(ids \| all)`, `ResolveAlert(id)` (resolver a mano), `ClearResolvedAlerts(olderThanDays?)` ("Limpiar resueltas"; el motor purga a diario las de más de 90 días), `ApplyAlertSignals(signals)` (interno: solo lo despacha el `AlertEngine`, sin IPC) |
 | Configuración | `ImportConfig(xml, password?, decisions, defaultAction)` (§9.5) |
 | SourceControl | `DetectGitRepositories(server)`, `AddGitRepository(server, path, access?)`, `RemoveGitRepository(repo)`, `ProbeExecCapability(server, access)` (también tras `TestAccess`), `RunGitOperation(repo, operation, confirmation?, safety_backup)` (§6.14) |
-| Containers | `CreateContainerGroup`, `RenameContainerGroup`, `ChangeContainerGroupAppearance`, `ReorderContainerGroups`, `SetContainerGroupSelectors`, `MoveContainerToGroup(container_ref, group?)` (sin grupo = `None`), `DeleteContainerGroup`, `SetContainerMonitoring(server, mode)`, `PauseContainerMonitoring` / `ResumeContainerMonitoring` (interruptor global: un ajuste en `container_settings`, no un evento de dominio; IPC `set_container_monitoring_paused`), `ObserveContainers(server, snapshot)` y `MarkDockerUnreachable(server, reason)` (internos: solo los despacha el monitor, sin IPC) |
+| Containers | `CreateContainerGroup`, `RenameContainerGroup`, `ChangeContainerGroupAppearance`, `ReorderContainerGroups`, `SetContainerGroupSelectors`, `MoveContainerToGroup(container_ref, group?)` (sin grupo = `None`), `DeleteContainerGroup`, `SetContainerMonitoring(server, mode)`, `PauseContainerMonitoring` / `ResumeContainerMonitoring` (interruptor global: un ajuste en `container_settings`, no un evento de dominio; IPC `set_container_monitoring_paused`), `ObserveContainers(server, snapshot)` y `MarkDockerUnreachable(server, reason)` (internos: solo los despacha el monitor, sin IPC). Fase 3: `RunContainerAction(server, container, action, confirmation)` → `{ outcome: done | alreadyInState }`, `OpenContainerLogs(server, container, tail, follow, timestamps, sink)` / `CloseContainerLogs(logs_id)` y `SetContainerDbCredentials(server, container_name, user, password)` |
 
 ### 9.3 Consultas (read models)
 
@@ -1068,7 +1074,9 @@ El filtro de grupo (`groupId`) de `ListPlans`, `ListServers`, `ListVersions` y `
 | `PreviewGitOperation(repo, operation)` | en vivo | Impacto, si es destructiva, palabra de confirmación y copia previa que se haría |
 | `GetContainerMap` | `rm_container_map` | **Pestaña Contenedores**: servidores (con su modo de monitorización), proyectos compose y contenedores con su último estado conocido |
 | `PreviewGroupMembership(selectors, group?)` | `rm_container_map` + `GroupMembershipResolver` | Editor de reglas: qué contenedores entrarían en el grupo y cuáles se quitarían a otro |
-| `GetContainerDetail(server, container)` | `rm_container_map` + en vivo (conector) | Panel lateral: puertos, montajes, redes, etiquetas e historial de estado. Solo consulta el conector si la monitorización no está en `Off` |
+| `GetContainerDetail(server, container)` | `rm_container_map` + en vivo (conector) | Panel lateral: puertos, montajes, redes, etiquetas e historial de estado. Solo consulta el conector si la monitorización no está en `Off`. Fase 3: `backupPlans` (tareas de BD de ese contenedor), `dbEngine` (por la imagen) y `actionsAvailable` |
+| `GetContainerMetricsHistory(server, container_name, range)` | `container_metrics` | Gráficas 24 h (minutos), 7 d y 30 d (horas) del panel lateral |
+| `ListContainerDatabases(server, container_name, engine, user, password)` | en vivo (`docker exec`) | Asistente "Crear tarea de copia": prueba el login y lista las BD; no guarda nada |
 | `ListDestinations` | `rm_destinations` | Pantalla Destinos y cuarta columna del esquema: tipo, estado, espacio, cifrado, versiones y copias pendientes. `GetSchematic` los incluye |
 | `GetDestinationDetail(destination)` | `rm_destinations` + `version_copies` | Panel lateral del destino: espacio por tarea, copias pendientes y cifrado |
 | `DetectVolumes` | en vivo (`VolumeWatcher`) | Asistente: volúmenes montados con su tipo detectado, sistema de ficheros y espacio |
@@ -1241,7 +1249,7 @@ El `ContainerMonitor` (infraestructura) es un componente aparte del motor de cop
 |---|---|---|
 | `Off` | Sin conexión | **Sin conexión**: se ve el último inventario, marcado como "Monitorización desactivada", con un botón para activarla |
 | `OnDemand` (por defecto) | Sin conexión (se cierra tras **30 s** sin nadie mirando) | Conectado, muestras cada **2 s** |
-| `Always` | Conectado, comprobación cada **60 s** (solo inventario y estado, sin `stats`) | Conectado, muestras cada **2 s** |
+| `Always` | Conectado, comprobación cada **60 s** (inventario, estado y `stats` para el histórico) | Conectado, muestras cada **2 s** |
 
 - **Pausa global** (Ajustes o menú de la barra superior): cierra todas las conexiones de Docker y se comporta como `Off` en todos los servidores, sin cambiar su configuración. Se ve como un aviso en la pestaña.
 - La UI comunica qué está mirando con `set_container_watch(server_ids)` (§15). No es un comando de dominio: solo cambia la cadencia del monitor. Al ocultar la ventana o salir de la pestaña, la lista se vacía.
@@ -1250,7 +1258,9 @@ El `ContainerMonitor` (infraestructura) es un componente aparte del motor de cop
   1. `GET /containers/json?all=true` → inventario. Si ha cambiado algo, se despacha `ObserveContainers` y el agregado decide qué eventos emitir (§6.8).
   2. Solo si alguien está mirando: `GET /containers/{id}/stats?stream=false&one-shot=true` de cada contenedor en marcha, como mucho 8 en paralelo.
   3. Se calculan las tasas con la muestra anterior (CPU % = Δ`cpu_usage.total_usage` / Δ`system_cpu_usage` × `online_cpus` × 100; memoria = `usage − inactive_file`; red y E/S en bytes/s) y se guardan en una ventana circular de 10 minutos por contenedor.
-  4. Se emite `containers://metrics` (≤ 1 cada 2 s por servidor).
+  4. Se emite `containers://metrics` (≤ 1 cada 2 s por servidor), solo si alguien mira.
+  5. Las tasas alimentan el **histórico agregado** (fase 3, `SqliteMetricsHistory`): cada muestra se acumula en su minuto; al cerrarse un minuto se guarda su punto (media y máximo de CPU y memoria, límite de memoria y medias de red y E/S) y se **funde en su hora** (media ponderada por muestras y máximos). Tabla `container_metrics` (migración `0011`), por nombre de contenedor; los minutos se borran a las **24 h** y las horas a los **30 días** (purga como mucho una vez por hora). Con `OnDemand` solo hay histórico mientras alguien mira.
+- **Acciones** (fase 3, RF-32): `RunContainerAction` comprueba que la monitorización está activa y sin pausa (`container_monitoring_off`) y la confirmación, espera la **plaza del servidor** (`ServerSlots`: nunca a la vez que una copia o una restauración de ese servidor), actúa por su propio puerto (`ContainerActuator`, otra conexión y la lista blanca de acciones; el monitor no puede llegar a él) y lo audita. `OpenContainerLogs` no toma la plaza; los logs van por un canal de Tauri (como la terminal) y nunca se guardan ni se registran. Como mucho 8 flujos de logs a la vez; se cierran al salir de la app.
 - **Errores**: un fallo de conexión o de la API con la monitorización activa marca el inventario como `Unreachable` (con el motivo: credenciales, socket sin permisos, Docker parado o reenvío de sockets prohibido). Se reintenta con backoff (2 s → 60 s).
 - **Implementación** (`infrastructure::containers::ContainerMonitor`): un supervisor y una tarea por servidor con Docker; un canal `watch` de "generación" despierta a las tareas cuando cambian el modo, la pausa o la lista de mirados. Una **sesión** (`ContainerSession`) por servidor mantiene la conexión SSH y una caché de `inspect`; el panel lateral la reutiliza (`ContainerInspector`) y, si no hay sesión, solo abre una cuando el modo no es `Off` ni hay pausa. El `stats` de cada contenedor va en paralelo (máx. 8 canales) y la ventana de 10 min vive en memoria (`MetricsWindow`); `get_container_metrics(server)` la devuelve al abrir la pestaña. OpenSSH contesta igual ("connect failed") al reenvío prohibido, al socket inexistente y al socket sin permisos: tras el fallo, una sonda (`test -S/-r/-w` del socket) distingue el motivo. Sin reenvío permitido, se usa la CLI por `exec`.
 
@@ -1486,6 +1496,19 @@ pub trait Archiver: Send + Sync {          // síncrono, se llama dentro de spaw
 pub trait ContainerProbe: Send + Sync {
     async fn open(&self, conn: &ResolvedAccess) -> Result<Arc<dyn ContainerSession>, ConnectorError>;
 }
+/// Fase 3 (RF-32): las acciones del usuario. Un puerto aparte: el monitor no lo ve.
+#[async_trait]
+pub trait ContainerActuator: Send + Sync {
+    async fn act(&self, conn: &ResolvedAccess, id: &ContainerId, action: ContainerAction) -> Result<ActionDone, ConnectorError>;
+    async fn open_logs(&self, conn: &ResolvedAccess, id: &ContainerId, request: LogsRequest,
+                       sink: Arc<dyn LogSink>, cancel: CancellationToken) -> Result<(), ConnectorError>;
+}
+/// Fase 3: el histórico agregado (`container_metrics`).
+#[async_trait]
+pub trait MetricsHistoryReader: Send + Sync {
+    async fn points(&self, server: ServerId, container: &str, resolution: HistoryResolution, from: DateTime<Utc>)
+        -> Result<Vec<MetricsPoint>, RepoError>;
+}
 #[async_trait]
 pub trait ContainerSession: Send + Sync {
     fn host_key(&self) -> Option<HostKeyFingerprint>;
@@ -1536,13 +1559,16 @@ pub trait VolumeWatcher: Send + Sync {
 | Túnel SSH para BD | transporte (MySQL y PostgreSQL) | | `russh` (*direct-tcpip*) | 2 ✔ |
 | PostgreSQL | ✅ (`pg_dump`, + restaurar con `psql`) | | `tokio::process` + `sqlx` | 2 ✔ |
 | SQLite (remota vía SFTP o local) | ✅ | | `rusqlite` | 3 |
-| Docker por SSH / local | (contenedores: solo lectura) | | `russh` (*direct-streamlocal*) + `hyper`; alternativa `exec` + CLI `docker` | 2 |
+| Docker por SSH / local | (contenedores: monitor de solo lectura; acciones con su propia lista, fase 3) | | `russh` (*direct-streamlocal*) + `hyper`; alternativa `exec` + CLI `docker` | 2 |
+| BD en un contenedor (`docker exec`) | ✅ (MySQL/MariaDB y PostgreSQL, + restaurar) | | `russh` (`exec`) o `tokio::process` + CLI `docker` del servidor | 3 ✔ |
 
 Notas de la fase 2 (conectores):
 
 - **FTP / FTPS** (`engines::ftp`): FTP plano (con aviso y candado abierto), FTPS explícito (`AUTH TLS`) e implícito (con `PBSZ 0`/`PROT P`); transferencias binarias en modo pasivo con *NAT workaround*. Listado con `MLSD` si el servidor anuncia `MLST` y, si no, `LIST -a` (formatos Unix y DOS; la fecha de un fichero antiguo solo tiene día). Una conexión hace una transferencia a la vez: el conector guarda las conexiones libres por acceso y cada lector devuelve la suya al terminar. Restaurar: `MKD` carpeta a carpeta y escritura atómica (`STOR` a un temporal, `MFMT` o `MDTM <fecha>`, `SITE CHMOD` y `RNFR`/`RNTO`; si el servidor no sustituye, se borra el anterior). **Certificados**: vale uno de una autoridad pública para ese host; uno autofirmado o de una CA privada se fija por su huella SHA-256 en la primera prueba (TOFU, como SSH, en `Access::Ftp.certificate`).
 - **PostgreSQL** (`engines::postgres`): inspección con `sqlx`; volcado con `pg_dump --format=plain --no-owner --no-privileges --clean --if-exists` (`-t "esquema"."tabla"` para una selección; `pg_dump -t` no incluye los tipos ni las funciones que usa la tabla); restauración con `psql --single-transaction -v ON_ERROR_STOP=1` (un fallo o una cancelación no dejan nada a medias). `Only(tablas)` filtra el volcado por sus cabeceras (`-- Name: …; Type: …`): las secciones de esas tablas (índices, secuencias, restricciones y claves foráneas cuyo destino existe) y, al reemplazar, `DROP TABLE … CASCADE` antes y las claves foráneas y vistas dependientes después. Los `SET` que el servidor destino no conoce (p. ej. `transaction_timeout` de un `pg_dump` 17+ ante PostgreSQL 16) se omiten con aviso. La contraseña va en `PGPASSWORD` y el TLS en `PGSSLMODE`; nunca en la línea de comandos. `pg_dump` y `psql` se buscan en `ARKA_PG_BIN_DIR`, `PATH`, Homebrew (`libpq`, `postgresql@N`), Postgres.app, `/usr/lib/postgresql/*` y el instalador de Windows; `pg_dump` debe ser igual o más nuevo que el servidor y, si falta, el error dice cómo instalarlo (`brew install libpq`). La prueba de acceso indica qué `pg_dump` se usará.
 - **Túnel SSH** (`engines::ssh_tunnel`): cada operación (volcado, restauración, prueba, explorador y salud) abre su propio túnel en un puerto efímero de `127.0.0.1` y lo cierra al acabar, fallar o cancelarse. La huella del bastión sigue el TOFU de SFTP (`TrustHostKey` con `kind: mysql | postgres`); la salud de un túnel sin confirmar solo abre TCP al bastión. A través del túnel, `VerifyIdentity` comprueba la CA pero no el nombre (es `127.0.0.1`). El host del servidor es el de la BD visto desde el bastión.
+
+Notas de la fase 3 (BD en contenedores, `engines::docker::db_exec`, `DockerExecConnector`): `docker [-H unix://<socket>] exec -i <contenedor> sh -c <guion>` sobre la conexión SSH del acceso Docker (o en este Mac). El guion es fijo y lee la contraseña de la **primera línea de la entrada estándar** (`MYSQL_PWD` / `PGPASSWORD` solo dentro del contenedor; nunca en una línea de comandos ni en `docker inspect`). Volcado: `mariadb-dump` o, si no existe, `mysqldump --set-gtid-purged=OFF` con `--single-transaction --routines --triggers --events --hex-blob --no-tablespaces` (las tablas sin datos van en una segunda pasada `--no-data`), o `pg_dump --format=plain --no-owner --no-privileges --clean --if-exists`. Restauración: `mariadb`/`mysql` o `psql --single-transaction -v ON_ERROR_STOP=1` (con `CREATE DATABASE` antes en una BD nueva), siempre la BD completa. Las tablas y filas del volcado se cuentan al vuelo (marcadores de `mysqldump` y tuplas de sus `INSERT`; `COPY` de `pg_dump`). Requiere la CLI `docker` en el servidor y su usuario en el grupo `docker`.
 
 Otros crates: `zip` (Deflate/Zstd), `age` (cifrado), `opendal` (destinos remotos), `sha2`, `croner` (cron), `keyring` (llavero), `secrecy`, `keepawake`, `tauri-plugin-autostart`, `tauri-plugin-notification`.
 
@@ -1870,6 +1896,9 @@ activity(id PK AUTOINCREMENT, ts, category, level, server_id, plan_id, run_id, v
          message_key, params_json)                    -- registro de actividad (append-only)
 container_inventories(server_id PK, reachability_json, containers_json, observed_at, version)   -- migración 0007
 container_groups(id PK, name, name_key UNIQUE, color, icon, position, selectors_json, created_at, updated_at, version)
+container_metrics(server_id, container_name, resolution 'm'|'h', bucket, samples, cpu_avg, cpu_max, mem_avg, mem_max,
+                  mem_limit, net_rx, net_tx, block_read, block_write, PRIMARY KEY(server_id, container_name, resolution, bucket))
+                  -- fase 3: histórico agregado (minutos 24 h, horas 30 días); migración 0011
 git_repositories(id PK, server_id → servers ON DELETE CASCADE, access, path, mode, detected_at, pinned, version,
                  UNIQUE(server_id, path))                         -- migración 0008 (§6.14)
 git_capabilities(server_id, access, can_exec, git_version, checked_at, PRIMARY KEY(server_id, access))
@@ -2210,7 +2239,11 @@ Prioridad para la línea agregada de un servidor o proyecto plegado: detenido co
 
 **Tráfico (opcional)**: el conmutador "Mostrar tráfico", desactivado por defecto (calma por defecto, §14.1), dibuja en la capa de canvas partículas (`flow`) cuya velocidad depende de la red del contenedor, solo si supera 100 KB/s.
 
-**Panel lateral** (clic en un contenedor): métricas de 10 min (CPU, memoria, red y E/S), puertos, montajes, redes, etiquetas, salud con el último resultado del *healthcheck* e historial de transiciones desde el registro de actividad. **No se muestran variables de entorno**. En la fase 3: reiniciar, parar y ver logs, con confirmación; y "Crear tarea de backup" en contenedores de BD.
+**Panel lateral** (clic en un contenedor): métricas de 10 min (CPU, memoria, red y E/S), puertos, montajes, redes, etiquetas, salud con el último resultado del *healthcheck* e historial de transiciones desde el registro de actividad. **No se muestran variables de entorno**. **Fase 3** (RF-32, RF-33):
+- **Acciones**: Reiniciar, Parar, Arrancar y Ver logs, solo con la monitorización activa (si no, desactivadas con el motivo). Un diálogo nombra el contenedor y su servidor; para **parar o reiniciar hay que escribir su nombre**. Si el contenedor tiene tareas de copia de BD, parar avisa en ámbar ("sus copias fallarán"). Si hay una copia o una restauración de ese servidor en curso, el diálogo dice que espera a que termine.
+- **Logs**: un visor con fuente monoespaciada, *stderr* marcado con icono y etiqueta, últimas 100/500/1000/5000 líneas, seguir en vivo, marcas de tiempo, filtro y copiar. "Los logs no se guardan".
+- **Consumo en el tiempo**: gráficas 24 h / 7 d / 30 d (CPU media y máximo, memoria y su límite, red y E/S) dibujadas en canvas, sin animación con movimiento reducido; los huecos (nadie mirando con `OnDemand`) no se interpolan.
+- **Copias de BD**: en contenedores `mysql`/`mariadb`/`postgres`, "Crear tarea de copia": motor, usuario, contraseña (al llavero), "Probar y listar bases de datos", BD, nombre, programación y retención; y la lista de tareas que ya copian ese contenedor.
 
 **Servidor en el panel**: versión de Docker, CPU y memoria totales del host, suma de consumo de sus contenedores, modo de monitorización y motivo del último error.
 
@@ -2471,7 +2504,7 @@ async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<Run
 
 - **Terminal** (§14.11): la salida de cada sesión viaja por un `Channel<ArrayBuffer>` binario de Tauri (no es un evento JSON) y su final por un segundo canal; la entrada y el tamaño suben con `write_terminal` y `resize_terminal`.
 - **Telemetría de contenedores**: `set_container_watch(server_ids)` indica al monitor qué servidores está mirando la UI (§10.5). No es un comando CQRS ni deja rastro en el registro. `get_container_metrics(server_id)` devuelve la ventana de 10 min en memoria (para pintar los *sparklines* al entrar). Las transiciones de estado de los contenedores llegan como `readmodel://invalidated` (clave `containers`) igual que el resto del dominio.
-- **Contenedores** (comandos y consultas): `get_container_map`, `preview_group_membership`, `get_container_detail`, `create_container_group`, `rename_container_group`, `change_container_group_appearance`, `reorder_container_groups`, `set_container_group_selectors`, `move_container_to_group`, `delete_container_group`, `set_container_monitoring`, `set_container_monitoring_paused`. `containers://connection` lleva además `engine` (versión, CPU y memoria del host, y si va por la CLI).
+- **Contenedores** (comandos y consultas): `get_container_map`, `preview_group_membership`, `get_container_detail`, `create_container_group`, `rename_container_group`, `change_container_group_appearance`, `reorder_container_groups`, `set_container_group_selectors`, `move_container_to_group`, `delete_container_group`, `set_container_monitoring`, `set_container_monitoring_paused` y, en la fase 3, `run_container_action`, `open_container_logs` (dos canales de Tauri: los trozos `{ stream, text }` y el final `{ reason: finished | closed | error }`, como la terminal), `close_container_logs`, `get_container_metrics_history`, `list_container_databases` y `set_container_db_credentials`. `containers://connection` lleva además `engine` (versión, CPU y memoria del host, y si va por la CLI).
 - **Segundo plano** (§14.15): `get_tray_status`, `pause_schedule(until?)`, `resume_schedule`, `run_all_plans_now`, `open_main_window(target?)`, `resize_tray_panel(height)`, `hide_tray_panel` y `set_tray_reduced_motion(reduced)`. La clave invalidada es `tray` (con `activity` al pausar o reanudar).
 - **Espacio y centro de notificaciones** (§10.9, §10.10): `get_space_overview(subject?)`, `set_space_watch(subject, enabled, policy?)`, `check_space_now(subject)`, `list_alerts(filter, page)`, `get_alert_summary`, `mark_alerts_read(alertIds?)`, `resolve_alert(alertId)` y `clear_resolved_alerts`. Las claves invalidadas son `space` y `alerts`; `app://notification` y `app://navigate` pueden llevar `target = { kind: 'alert', alertId }`, y el error `server_busy` dice que una copia o una restauración tiene la plaza del servidor.
 
@@ -2486,7 +2519,7 @@ async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<Run
 - **FTP sin TLS**: se permite con aviso; la línea muestra un candado abierto con un punto ámbar y el editor lo advierte.
 - **FTPS**: un certificado de una autoridad pública vale; uno autofirmado o de una CA privada se confirma por su huella SHA-256 (TOFU, el mismo diálogo que SSH) y un cambio bloquea las copias (`HostKeyMismatch`). La salud nunca envía credenciales a un certificado sin confirmar.
 - **Túnel SSH para BD**: la misma verificación TOFU de la huella que SFTP, autenticación por contraseña o clave, un puerto efímero en `127.0.0.1` por operación y cierre al terminar.
-- **Docker**: acceder al socket equivale a `root` en el servidor, y el asistente lo advierte. El adaptador solo permite una lista blanca de endpoints `GET` (ADR-010); no lee variables de entorno ni logs en esta fase. El acceso SSH de Docker usa la misma verificación TOFU de la huella que SFTP. Con la monitorización en `Off` o en pausa, **no se abre ninguna conexión**.
+- **Docker**: acceder al socket equivale a `root` en el servidor, y el asistente lo advierte. El monitor solo usa una lista blanca de endpoints `GET` (ADR-010) y nunca lee variables de entorno. Las **acciones** de la fase 3 (reiniciar, parar, arrancar, logs) usan **otra lista blanca** y otro cliente, siempre confirmadas por el usuario, con la monitorización activa y auditadas; los logs nunca se guardan. Las copias de **BD en contenedores** usan guiones fijos de `docker exec` con las credenciales que da el usuario (llavero) y nunca el entorno del contenedor. El acceso SSH de Docker usa la misma verificación TOFU de la huella que SFTP. Con la monitorización en `Off` o en pausa, **no se abre ninguna conexión**.
 - **TLS en BD**: `Disabled | Preferred | Required | VerifyCa | VerifyFull` (por defecto `Preferred`).
 - **Cifrado por destino** (fase 2): con contraseña y `age`; ver §16.1.
 - **Credenciales de destinos**: contraseñas de SFTP, FTP, WebDAV y SMB y claves de S3/R2 en el llavero (`SecretRef`). Drive, Dropbox y OneDrive usan OAuth 2 con PKCE y redirección a `127.0.0.1`; el *refresh token* va al llavero y se pide el alcance mínimo (en Drive, `drive.file`: Arka solo ve lo que crea). Los destinos SFTP usan la misma verificación TOFU de la huella.
@@ -2562,7 +2595,7 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 | Repositorio | Escritura atómica (`.partial` huérfanos tras un *kill* -9) y `RebuildCatalog` | `tempfile` |
 | Destinos | La misma batería de contrato para cada `DestinationStore` (volumen, SFTP, FTP, WebDAV y S3): nada visible con el nombre definitivo hasta `commit`, huérfanos limpiados, `scan` coherente. Volumen desmontado a mitad de escritura, FAT32 con más de 4 GB, sincronizador al volver un destino | `tempfile`, `testcontainers` (`atmoz/sftp`, FTP, WebDAV y MinIO), *fakes* HTTP para Drive, Dropbox y OneDrive |
 | Cifrado | Ida y vuelta (cifrar → descifrar con Arka y con la CLI `age` → mismos hashes), cambio de contraseña sin tocar versiones, contraseña errónea rechazada y ningún secreto en `arka.db` ni en los logs | `age`, `insta` |
-| Contenedores | `GroupMembershipResolver` (propiedades: cada contenedor en un solo grupo, prioridad por orden, regla exacta antes que patrón, un contenedor recreado conserva su grupo) y `MoveContainerToGroup` entre agregados. `ContainerInventory`: transiciones, bucle de reinicios y observaciones idénticas sin eventos. Monitor: con `Off` o en pausa **no se conecta**, `OnDemand` cierra a los 30 s y `Always` cambia de cadencia. Contrato de `ContainerProbe` (API y CLI) e integración con `docker:dind` + `sshd`; endpoints fuera de la lista blanca rechazados | `proptest`, *fakes* con `Clock`, `testcontainers` |
+| Contenedores | `GroupMembershipResolver` (propiedades: cada contenedor en un solo grupo, prioridad por orden, regla exacta antes que patrón, un contenedor recreado conserva su grupo) y `MoveContainerToGroup` entre agregados. `ContainerInventory`: transiciones, bucle de reinicios y observaciones idénticas sin eventos. Monitor: con `Off` o en pausa **no se conecta**, `OnDemand` cierra a los 30 s y `Always` cambia de cadencia. Contrato de `ContainerProbe` (API y CLI) e integración con `docker:dind` + `sshd`; endpoints fuera de la lista blanca rechazados. Fase 3: las dos listas blancas no se solapan; acciones con confirmación, auditoría, espera de la plaza y monitorización activa (*fakes*); histórico (agregación por minuto, fusión en horas y purga con reloj fijo; muestras en paralelo con acciones en el runtime multihilo); integración con `docker:dind` + `sshd`: reiniciar/parar/arrancar, logs (cola y `follow` cancelado) e ida y vuelta de una BD MySQL y PostgreSQL en contenedor | `proptest`, *fakes* con `Clock`, `testcontainers` |
 | Frontend | Componentes y hooks con IPC simulado; lógica de estados de las líneas | `vitest`, `@testing-library/react` |
 | E2E / visual | Esquema con cada estado de línea y la expansión de nodos (*snapshots* en *frames* clave); flujo del asistente | `playwright` |
 

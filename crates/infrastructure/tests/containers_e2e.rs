@@ -107,6 +107,15 @@ async fn lab(inspector: Arc<dyn ContainerInspector>) -> Lab {
         inspector,
         outbox: p.outbox.clone(),
         clock: clock.clone(),
+        actuator: Arc::new(arka_infrastructure::containers::DockerActuator::new()),
+        slots: Arc::new(arka_application::testing::FakeServerSlots::default()),
+        secrets: Arc::new(MemorySecretStore::default()),
+        plans: p.plans.clone(),
+        history: Arc::new(arka_infrastructure::containers::SqliteMetricsHistory::new(
+            db.clone(),
+        )),
+        connectors: Arc::new(arka_infrastructure::connectors::default_registry()),
+        logs: Arc::new(arka_application::containers::logs::ContainerLogSessions::new()),
     };
     let commands = Arc::new(register_commands(CommandBus::builder(p.scope.clone()), &ctx).build());
     let queries = register_queries(QueryBus::builder(), &ctx).build();
@@ -542,6 +551,8 @@ async fn the_monitor_watches_a_real_engine_end_to_end() {
             observer: lab.commands.clone(),
             telemetry: telemetry.clone(),
             paused: lab.switch.subscribe(),
+            history: None,
+            clock: Arc::new(arka_application::testing::FixedClock::default()),
         },
         MonitorConfig {
             live: Duration::from_millis(700),

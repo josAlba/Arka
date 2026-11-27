@@ -147,6 +147,8 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   // Before the first read: it adds the Docker accesses of the story to the world.
   const containers = new MockContainers(world, (s) => engine.identityOf(s), engine.invalidated, now, options.seed ?? 7);
   if (!options.empty && !options.stress) containers.warmUp(now);
+  // An action on a container waits for a running backup of its server (RF-32).
+  containers.serverBusy = (serverId) => engine.listPlans(Date.now()).some((p) => p.serverId === serverId && p.activeRunId !== undefined);
   const terminal = new MockTerminal(world);
   const files = new MockFiles(world, (keys) => engine.invalidated.emit({ keys }));
   const git = new MockGit(world, (keys) => engine.invalidated.emit({ keys }));
@@ -341,6 +343,12 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     getContainerMetrics: (serverId) => delay(latency, () => containers.history10(serverId)),
     onContainerMetrics: (listener) => containers.metrics.on(listener),
     onContainerConnection: (listener) => containers.connection.on(listener),
+    runContainerAction: (serverId, containerId, action, confirmation) => containers.runAction(serverId, containerId, action, confirmation),
+    openContainerLogs: (serverId, containerId, options, onChunk, onEnd) => containers.openLogs(serverId, containerId, options, onChunk, onEnd),
+    getContainerMetricsHistory: (serverId, name, range) => delay(latency * 2, () => containers.metricsHistory(serverId, name, range)),
+    listContainerDatabases: (serverId, name, engine, user, password) =>
+      delay(latency * 4, () => containers.listDatabases(serverId, name, engine, user, password)),
+    setContainerDbCredentials: (serverId, name, user, password) => delay(latency, () => containers.setDbCredentials(serverId, name, user, password)),
 
     // Terminal (SDD §14.11).
     listTerminalTargets: () => delay(latency, () => terminal.targets()),
