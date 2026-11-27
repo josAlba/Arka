@@ -1,7 +1,7 @@
 /** Tasks screen (SDD §14.4): every task with state, schedule, retention, last/next copy and actions. */
-import { FolderTree, LayoutGrid, ListPlus, Rows3, Search, Server, Trash2, X } from 'lucide-react';
+import { CalendarDays, FolderTree, LayoutGrid, ListPlus, Rows3, Search, Server, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { quick, reduced as reducedPreset } from '@/design-system/motion';
 import { Button, ConfirmDialog, Segmented, Skeleton, TextInput } from '@/design-system/primitives';
@@ -19,13 +19,15 @@ import { TaskTable } from './components/TaskTable';
 import { useTaskActions } from './hooks/useTaskActions';
 import { countByState, filterPlans, groupPlans } from './model/list';
 import { useTasksUi } from './store';
+import { CalendarView } from './calendar/CalendarView';
 
-type View = 'table' | 'cards';
+type View = 'table' | 'cards' | 'calendar';
 const VIEW_KEY = 'arka.tasks.view';
 
 function readView(): View {
   try {
-    return globalThis.localStorage?.getItem(VIEW_KEY) === 'cards' ? 'cards' : 'table';
+    const stored = globalThis.localStorage?.getItem(VIEW_KEY);
+    return stored === 'cards' || stored === 'calendar' ? stored : 'table';
   } catch {
     return 'table';
   }
@@ -33,6 +35,7 @@ function readView(): View {
 
 export default function TasksScreen() {
   const { t } = useTranslation();
+  const { t: tDaily } = useTranslation('daily');
   const { reduced } = useMotionPreference();
   const plans = usePlans();
   const servers = useServers();
@@ -47,6 +50,17 @@ export default function TasksScreen() {
   const openCreate = useTasksUi((s) => s.openCreate);
   const actions = useTaskActions();
   const [view, setView] = useState<View>(readView);
+  // ⌘K "Abrir el calendario de copias" while this screen is open (on mount, `readView`).
+  useEffect(
+    () =>
+      useTasksUi.subscribe((state) => {
+        if (state.requestedView) {
+          setView(state.requestedView);
+          useTasksUi.setState({ requestedView: null });
+        }
+      }),
+    [],
+  );
   const [search, setSearch] = useState('');
   const [toDelete, setToDelete] = useState<PlanDto | null>(null);
 
@@ -146,12 +160,15 @@ export default function TasksScreen() {
             options={[
               { value: 'table', label: t('tasks.view.table'), icon: <Rows3 size={14} aria-hidden /> },
               { value: 'cards', label: t('tasks.view.cards'), icon: <LayoutGrid size={14} aria-hidden /> },
+              { value: 'calendar', label: tDaily('calendar.tab'), icon: <CalendarDays size={14} aria-hidden /> },
             ]}
           />
         </div>
       }
     >
-      {plans.isError && !plans.data ? (
+      {view === 'calendar' && plans.data && all.length > 0 ? (
+        <CalendarView />
+      ) : plans.isError && !plans.data ? (
         <LoadError error={plans.error} onRetry={() => void plans.refetch()} />
       ) : !plans.data ? (
         <div className="flex flex-col gap-2">

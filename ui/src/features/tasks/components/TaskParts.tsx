@@ -1,4 +1,5 @@
 /** Pieces shared by the table rows and the cards of the Tasks screen. */
+import { DeferredBadge } from '@/features/daily/components/DeferredBadge';
 import { Check, CirclePause, Database, Folder, MoreHorizontal, Pencil, Play, ScrollText, Copy, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
@@ -87,7 +88,12 @@ export function NextRunCell({ plan }: { plan: PlanDto }) {
     );
   }
   if (!plan.nextRunAt) return <span className="text-xs text-fg-3">{t('tasks.row.manual')}</span>;
-  return <span className="num text-xs whitespace-nowrap text-fg-2">{formatNextRun(plan.nextRunAt, now, locale)}</span>;
+  return (
+    <span className="flex flex-col gap-0.5">
+      <span className="num text-xs whitespace-nowrap text-fg-2">{formatNextRun(plan.nextRunAt, now, locale)}</span>
+      <DeferredBadge planId={plan.id} />
+    </span>
+  );
 }
 
 /** Copy now / cancel, enable switch and the ⋯ menu. */

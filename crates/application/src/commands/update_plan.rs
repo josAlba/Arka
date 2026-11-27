@@ -98,7 +98,13 @@ impl CommandHandler<UpdatePlan> for UpdatePlanHandler {
             plan.reschedule(schedule, misfire, now)?;
         }
         if let Some(options) = &cmd.options {
-            plan.change_options(options.parse()?, now)?;
+            let options = options.parse()?;
+            // Scripts need a server that can run commands (SDD §10.12).
+            if !options.hooks().is_empty() {
+                let server = load_server(&*self.servers, plan.server_id()).await?;
+                arka_domain::tasks::check_hooks_on_server(options.hooks(), &server)?;
+            }
+            plan.change_options(options, now)?;
         }
         self.plans.save(&mut plan).await?;
         Ok(())

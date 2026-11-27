@@ -54,6 +54,9 @@ export function uiErrorCode(error: IpcError): string {
       if (/retention|keep|min_keep|gfs/i.test(error.details)) return 'invalid_retention';
       if (/schedule|cron|interval/i.test(error.details)) return 'invalid_schedule';
       if (/^invalid image/i.test(error.details)) return 'image_unsupported';
+      if (/hook_secret/.test(error.details)) return 'hook_secret';
+      if (/hook_access/.test(error.details)) return 'hook_access';
+      if (/hook_/.test(error.details)) return 'invalid_hook';
       return 'invalid_input';
     }
     case 'not_found': {
@@ -62,6 +65,8 @@ export function uiErrorCode(error: IpcError): string {
     }
     case 'no_handler':
       return 'internal';
+    case 'connector':
+      return /email_/.test(error.details) || /^errors\.connector\.email/.test(error.messageKey) ? 'email_failed' : 'connector';
     default:
       // already_running, plan_disabled, server_offline, name_taken, runs_active,
       // stale_version, connector, unavailable, repository, internal.

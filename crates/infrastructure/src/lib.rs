@@ -43,3 +43,6 @@ pub mod alerts;
 pub mod space;
 /// Persistence of the destinations and the copies (wave 2B).
 pub mod storage;
+
+// 4-ops · scripts, run conditions, report and e-mail, calendar, ~/.ssh/config and VSS.
+pub mod daily;

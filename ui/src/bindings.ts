@@ -401,6 +401,34 @@ export const commands = {
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("hide_tray_panel", undefined, options),
 	/**  Arka's own "Movimiento reducido" reaches the tray icon (the wave stops after one loop). */
 	setTrayReducedMotion: (reduced: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_tray_reduced_motion", { reduced }, options),
+	/**  `GetDailySettings`: Ajustes → Condiciones, Informe y Email. */
+	getDailySettings: (options?: InvokeOptions) => __TAURI_INVOKE<DailySettingsDto>("get_daily_settings", undefined, options),
+	/**  `UpdateDailySettings`. */
+	updateDailySettings: (input: UpdateDailySettings, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_daily_settings", { input }, options),
+	/**  `SetEmailPassword`: to the keychain (absent or empty: forget it). */
+	setEmailPassword: (password: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_email_password", { password }, options),
+	/**  `TestEmail`: "Enviar email de prueba". Answers the recipients. */
+	testEmail: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("test_email", undefined, options),
+	/**  `TestHook`: "Probar" a script on its server. */
+	testHook: (input: TestHook, options?: InvokeOptions) => __TAURI_INVOKE<HookTestDto>("test_hook", { input }, options),
+	/**  `CheckRunConditions`: "Copiar ahora" asks when a condition is not met. */
+	checkRunConditions: (planId: string, options?: InvokeOptions) => __TAURI_INVOKE<RunConditionsCheckDto>("check_run_conditions", { planId }, options),
+	/**  `ListDeferredRuns`: scheduled copies waiting for their conditions. */
+	listDeferredRuns: (options?: InvokeOptions) => __TAURI_INVOKE<DeferredRunDto[]>("list_deferred_runs", undefined, options),
+	/**  `GetWeeklyReport`: the report of a period (the last one by default). */
+	getWeeklyReport: (input: GetWeeklyReport, options?: InvokeOptions) => __TAURI_INVOKE<WeeklyReportDto>("get_weekly_report", { input }, options),
+	/**  `SendReportNow`: answers the channels that failed. */
+	sendReportNow: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("send_report_now", undefined, options),
+	/**  `ExportReportHtml`, then the save dialog. Answers the path (`null`: cancelled). */
+	exportReportHtml: (input: ExportReportHtml, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_report_html", { input }, options),
+	/**  `GetCalendar`: the "Calendario" tab of Tareas. */
+	getCalendar: (input: GetCalendar, options?: InvokeOptions) => __TAURI_INVOKE<CalendarDto>("get_calendar", { input }, options),
+	/**  `PreviewRetime`: what dragging a block would do. */
+	previewRetime: (input: PreviewRetime, options?: InvokeOptions) => __TAURI_INVOKE<RetimePreviewDto>("preview_retime", { input }, options),
+	/**  `PreviewSshImport`: the hosts of `~/.ssh/config`. */
+	previewSshImport: (options?: InvokeOptions) => __TAURI_INVOKE<SshImportPreviewDto>("preview_ssh_import", undefined, options),
+	/**  `ImportSshHosts`. */
+	importSshHosts: (input: ImportSshHosts, options?: InvokeOptions) => __TAURI_INVOKE<SshImportResultDto>("import_ssh_hosts", { input }, options),
 };
 
 /** Events */
@@ -654,6 +682,74 @@ export type BrowseSource = {
 	path?: string | null,
 };
 
+export type CalendarBandDto = {
+	/**  `pause` or `verification`. */
+	kind: string,
+	start: string,
+	end: string,
+};
+
+export type CalendarBlockDto = {
+	planId: string,
+	start: string,
+	end: string,
+	kind: CalendarBlockKindDto,
+	runId: string | null,
+};
+
+/**  How a block of the calendar is drawn. */
+export type CalendarBlockKindDto = 
+/**  A future scheduled copy (its width is the average duration). */
+"scheduled" | "running" | "succeeded" | "warning" | "failed" | "cancelled";
+
+/**  `GetCalendar`. */
+export type CalendarDto = {
+	from: string,
+	to: string,
+	now: string,
+	plans: CalendarPlanDto[],
+	blocks: CalendarBlockDto[],
+	overlaps: CalendarOverlapDto[],
+	bands: CalendarBandDto[],
+	maxConcurrentRuns: number,
+};
+
+/**  Which lane a task goes to. */
+export type CalendarLaneDto = "scheduled" | 
+/**  "Al conectarlo": copies that start when a source is plugged in. */
+"onConnect" | "manual";
+
+export type CalendarOverlapDto = {
+	/**  `server`, `concurrency`, `destination`. */
+	kind: string,
+	start: string,
+	end: string,
+	planIds: string[],
+	serverId: string | null,
+	destination: string | null,
+	limit: number,
+};
+
+/**  A task of the calendar. */
+export type CalendarPlanDto = {
+	planId: string,
+	planName: string,
+	serverId: string,
+	serverName: string,
+	groupId: string | null,
+	groupName: string | null,
+	identity: IdentityDto,
+	enabled: boolean,
+	lane: CalendarLaneDto,
+	/**  "Cada día a las 03:15". */
+	scheduleLabel: string,
+	cron: string | null,
+	retime: RetimeSupportDto,
+	averageSecs: number,
+	/**  No correct copy yet: the duration is an estimate. */
+	estimated: boolean,
+};
+
 /**  What a column holds (the sheet aligns, formats and filters by it). */
 export type ColumnKindDto = "integer" | "real" | "decimal" | "boolean" | "text" | "date" | "dateTime" | "time" | "json" | "enum" | "binary" | "bit" | "uuid" | "array" | "other";
 
@@ -887,6 +983,20 @@ export type CreateRemoteFolder = {
 	name: string,
 };
 
+/**  `GetDailySettings`: Ajustes → Condiciones, Informe y Email. */
+export type DailySettingsDto = {
+	conditions: RunConditionsInput,
+	wakeForCopies: boolean,
+	report: ReportScheduleDto,
+	email: EmailServerDto | null,
+	emailAlerts: EmailAlertPrefsDto,
+	capabilities: PowerCapabilitiesDto,
+	power: PowerStateDto,
+	/**  When the next report goes out. */
+	nextReportAt: string | null,
+	lastReportAt: string | null,
+};
+
 /**  A database of a database access. */
 export type DatabaseEntryDto = {
 	name: string,
@@ -899,6 +1009,17 @@ export type DbEngine = "mysql" | "postgres" | "sqlite";
 
 /**  `'createNew' | 'replaceExisting'`. */
 export type DbRestoreModeDto = "createNew" | "replaceExisting";
+
+/**  A scheduled copy waiting for its conditions. */
+export type DeferredRunDto = {
+	planId: string,
+	fireTime: string,
+	reason: UnmetConditionDto,
+	since: string,
+	nextCheckAt: string,
+	/**  The next fire: the wait ends then. */
+	until: string | null,
+};
 
 export type DeleteRemotePaths = {
 	serverId: string,
@@ -1139,6 +1260,40 @@ export type EjectReportDto = {
 	/**  Deliveries it waited for. */
 	waitedWrites: boolean,
 	message: string | null,
+};
+
+/**  Which alerts go by e-mail. */
+export type EmailAlertPrefsDto = {
+	runFailed: boolean,
+	restoreFailed: boolean,
+	lowSpace: boolean,
+	hostKeyChanged: boolean,
+	verificationFailed: boolean,
+	runSucceeded: boolean,
+};
+
+export type EmailSecurityDto = "starttls" | "tls" | "none";
+
+/**  The SMTP server as stored. */
+export type EmailServerDto = {
+	host: string,
+	port: number,
+	security: EmailSecurityDto,
+	user: string | null,
+	from: string,
+	to: string[],
+	/**  A password is in the keychain. */
+	passwordSet: boolean,
+};
+
+/**  The SMTP server (without its password, which goes to the keychain apart). */
+export type EmailServerInput = {
+	host: string,
+	port: number,
+	security: EmailSecurityDto,
+	user: string | null,
+	from: string,
+	to: string[],
 };
 
 /**  Docker version, CPUs and memory of the host, and the transport in use. */
@@ -1445,6 +1600,11 @@ export type ExportExplorerResult = {
 /**  `'csv' | 'json'`. */
 export type ExportFormatDto = "csv" | "json";
 
+export type ExportReportHtml = {
+	from?: string | null,
+	to?: string | null,
+};
+
 export type ExportVersionReport = {
 	versionId: string,
 };
@@ -1683,6 +1843,12 @@ export type FtpSecurityInput =
 /**  Without TLS: allowed, with a warning (open lock). */
 "plain" | "explicitTls" | "implicitTls";
 
+export type GetCalendar = {
+	/**  RFC 3339; at most 31 days. */
+	from: string,
+	to: string,
+};
+
 export type GetExplorerCell = {
 	explorerId: string,
 	table: string,
@@ -1714,6 +1880,12 @@ export type GetVersionContents = {
 
 export type GetVersionReport = {
 	versionId: string,
+};
+
+export type GetWeeklyReport = {
+	/**  RFC 3339; absent: the last period of the schedule, ending now. */
+	from?: string | null,
+	to?: string | null,
 };
 
 /**  Grandfather-father-son quotas. */
@@ -1892,6 +2064,41 @@ export type HealthcheckDto = {
 	lastCheckAt?: string | null,
 };
 
+/**  What happens when a script fails. */
+export type HookFailureDto = "abortRun" | "warnAndContinue";
+
+/**  A script: a program and its arguments, apart (never a command line). */
+export type HookInput = {
+	program: string,
+	args?: string[],
+	/**  1..=600 (60 by default). */
+	timeoutSecs?: number | null,
+	onFailure: HookFailureDto,
+};
+
+/**  Which script `TestHook` runs. */
+export type HookStageDto = "before" | "after";
+
+/**  What "Probar" did. */
+export type HookTestDto = {
+	/**  Exit code 0, in time. */
+	ok: boolean,
+	exitCode: number | null,
+	/**  stdout and stderr, at most 64 KB. */
+	output: string,
+	truncated: boolean,
+	timedOut: boolean,
+	durationMs: number,
+	/**  Why it could not run. */
+	error: string | null,
+};
+
+/**  The scripts before and after the copy of a task. */
+export type HooksInput = {
+	before?: HookInput | null,
+	after?: HookInput | null,
+};
+
 /**  An icon: `{ kind: 'library', key }` (one of the closed list) or `{ kind: 'image', id }`. */
 export type IconRefDto = { kind: "library"; key: string } | 
 /**  An uploaded image (`arka-image://localhost/<id>`). */
@@ -1991,6 +2198,10 @@ export type ImportResultDto = {
 	/**  Imported tasks start paused. */
 	pausedTasks: number,
 	missingSecrets: MissingSecretDto[],
+};
+
+export type ImportSshHosts = {
+	hosts: SshImportItem[],
 };
 
 /**  `'new' | 'conflict' | 'invalid'`. */
@@ -2211,8 +2422,10 @@ export type MoveRootReportDto = {
 	movedBytes: number,
 };
 
+export type NetworkCostDto = "unknown" | "unmetered" | "metered";
+
 /**  The kinds of notification. */
-export type NotificationKindDto = "runFailed" | "restoreFailed" | "lowSpace" | "hostKeyChanged" | "verificationFailed" | "runSucceeded";
+export type NotificationKindDto = "runFailed" | "restoreFailed" | "lowSpace" | "hostKeyChanged" | "verificationFailed" | "runSucceeded" | "report";
 
 /**  `'info' | 'warn' | 'error'`. */
 export type NotificationLevelDto = "info" | "warn" | "error";
@@ -2261,13 +2474,20 @@ export type OpenTextFile = {
 	path: string,
 };
 
-/**  Options of a plan; `None` fields take the defaults (deflate 6, 10 s, no limit, 2 retries). */
+/**
+ *  Options of a plan; `None` fields take the defaults (deflate 6, 10 s, no limit, 2 retries,
+ *  no scripts, the general run conditions).
+ */
 export type OptionsInput = {
 	compression?: CompressionInput | null,
 	level?: number | null,
 	connectTimeoutSecs?: number | null,
 	runTimeoutSecs?: number | null,
 	maxRetries?: number | null,
+	/**  Scripts before and after the copy (SDD §10.12); absent: none. */
+	hooks?: HooksInput | null,
+	/**  Run conditions of this task (SDD §10.13); absent: the general ones. */
+	conditions?: RunConditionsInput | null,
 };
 
 /**  A page of results. */
@@ -2372,6 +2592,23 @@ export type PlanSummaryDto = {
 	definition?: PlanDefinitionDto | null,
 };
 
+/**  What this system lets Arka read and do (Ajustes says what it cannot). */
+export type PowerCapabilitiesDto = {
+	battery: boolean,
+	networkCost: boolean,
+	ssid: boolean,
+	wake: WakeSupportDto,
+	wakeMessage: string | null,
+};
+
+/**  The power and network of this computer now. */
+export type PowerStateDto = {
+	/**  Absent: no battery or unknown. */
+	onBattery: boolean | null,
+	network: NetworkCostDto,
+	ssid: string | null,
+};
+
 export type PreviewDataExplorer = {
 	versionId: string,
 };
@@ -2400,6 +2637,14 @@ export type PreviewImport = {
 export type PreviewRestore = {
 	items: RestoreItemInput[],
 	safetyBackup: boolean,
+};
+
+export type PreviewRetime = {
+	planId: string,
+	/**  The occurrence that was dragged (RFC 3339). */
+	from: string,
+	/**  Where it was dropped (RFC 3339). */
+	to: string,
 };
 
 export type PreviewUpload = {
@@ -2484,6 +2729,23 @@ export type RenameRemotePath = {
 	newName: string,
 };
 
+export type ReportAlertDto = {
+	title: string,
+	/**  `info`, `warning`, `critical`. */
+	severity: string,
+	count: number,
+};
+
+export type ReportFailureDto = {
+	planId: string,
+	planName: string,
+	serverName: string,
+	failures: number,
+	lastAt: string,
+};
+
+export type ReportFrequencyDto = "daily" | "weekly" | "monthly";
+
 /**  The computer that made the copy. */
 export type ReportHostDto = {
 	name: string,
@@ -2527,6 +2789,29 @@ export type ReportPlanDto = {
 	optionsJson: string,
 };
 
+export type ReportRunsDto = {
+	succeeded: number,
+	warnings: number,
+	failed: number,
+	cancelled: number,
+	storedBytes: number,
+};
+
+/**  When the report goes out and where. */
+export type ReportScheduleDto = {
+	enabled: boolean,
+	frequency: ReportFrequencyDto,
+	/**  1 = Monday … 7 = Sunday. */
+	weekday: number,
+	/**  1..=28. */
+	dayOfMonth: number,
+	hour: number,
+	minute: number,
+	notify: boolean,
+	email: boolean,
+	webhook: boolean,
+};
+
 /**  The server at the time of the copy. */
 export type ReportServerDto = {
 	name: string,
@@ -2537,10 +2822,35 @@ export type ReportServerDto = {
 	latencyMs?: number | null,
 };
 
+export type ReportSpaceDto = {
+	subject: string,
+	path: string,
+	freeBytes: number | null,
+	totalBytes: number | null,
+	level: string,
+};
+
+export type ReportStaleDto = {
+	planId: string,
+	planName: string,
+	serverName: string,
+	lastSuccessAt: string | null,
+	everySecs: number,
+};
+
 /**  Entries of the index by status. */
 export type ReportStatusCountDto = {
 	status: IndexFileStatusDto,
 	count: number,
+};
+
+export type ReportStorageDto = {
+	name: string,
+	usedBytes: number,
+	growthBytes: number,
+	freeBytes: number | null,
+	totalBytes: number | null,
+	level: string,
 };
 
 /**  Summary of the report (registry data completed with the index). */
@@ -2598,6 +2908,12 @@ export type ReportTreeDto = {
 	/**  The source gave the change time (`ctime`) / creation time (`btime`). */
 	hasCtime: boolean,
 	hasBtime: boolean,
+};
+
+export type ReportVerificationDto = {
+	passes: number,
+	damaged: number,
+	damagedNow: number,
 };
 
 export type ReportWarningDto = {
@@ -2929,6 +3245,45 @@ export type RetentionPreviewItemDto = {
 	keep: boolean,
 	/**  Why it would be deleted (`retention:keep_rules`, `retention:max_total_size`). */
 	reason?: string | null,
+};
+
+/**  `PreviewRetime`: what dragging a block to `start` would do. */
+export type RetimePreviewDto = {
+	supported: boolean,
+	/**  The new cron expression. */
+	cron: string | null,
+	scheduleLabel: string | null,
+	/**  The next 5 fires with it. */
+	next: string[],
+	/**  Why not (`interval`, `cron`, `manual`). */
+	reason: string | null,
+};
+
+/**  What dragging a block does. */
+export type RetimeSupportDto = 
+/**  The time (and day) of a simple cron changes. */
+"drag" | 
+/**  The editor opens. */
+"editor" | 
+/**  Manual tasks have no time. */
+"none";
+
+/**  `CheckRunConditions`: may a task copy now? ("Copiar ahora" asks when not.) */
+export type RunConditionsCheckDto = {
+	met: boolean,
+	unmet: UnmetConditionDto | null,
+	/**  The conditions that apply. */
+	conditions: RunConditionsInput,
+	/**  The task has its own (not the general ones). */
+	own: boolean,
+	power: PowerStateDto,
+};
+
+/**  Run conditions (also the per-task override). */
+export type RunConditionsInput = {
+	acPowerOnly: boolean,
+	avoidMetered: boolean,
+	ssids?: string[],
 };
 
 /**  Output of `GetRunDetail`. */
@@ -3384,6 +3739,68 @@ export type SpaceUnavailableDto = {
 /**  SSH authentication. A `None` secret keeps the stored one (when editing). */
 export type SshAuthInput = { method: "password"; password?: string | null } | { method: "privateKey"; keyPath: string; passphrase?: string | null };
 
+/**  A `Host` of `~/.ssh/config` and what Arka would create. */
+export type SshHostPreviewDto = {
+	alias: string,
+	/**  The host Arka connects to (`HostName`, or the alias). */
+	host: string,
+	user: string | null,
+	port: number,
+	identityFile: string | null,
+	proxyJump: string | null,
+	status: SshHostStatusDto,
+	existingServerId: string | null,
+	/**  A free server name. */
+	suggestedName: string,
+	/**  `noUser`, `proxyJump`, `keyMissing`, `invalid`. */
+	warnings: string[],
+	/**  Can be imported (has a user and a valid host). */
+	importable: boolean,
+	file: string,
+	line: number,
+};
+
+export type SshHostStatusDto = "new" | 
+/**  A server with this name already exists. */
+"existsByName" | 
+/**  A server with this host already exists. */
+"existsByHost";
+
+export type SshImportCreatedDto = {
+	alias: string,
+	serverId: string,
+	name: string,
+};
+
+/**  One host to import. */
+export type SshImportItem = {
+	alias: string,
+	/**  The name of the new server. */
+	name: string,
+	groupId?: string | null,
+};
+
+/**  `PreviewSshImport`. */
+export type SshImportPreviewDto = {
+	path: string,
+	found: boolean,
+	hosts: SshHostPreviewDto[],
+	skipped: SshSkippedDto[],
+	/**  An SSH agent is reachable: keys with a passphrase need nothing else. */
+	agentAvailable: boolean,
+};
+
+/**  `ImportSshHosts`. */
+export type SshImportResultDto = {
+	created: SshImportCreatedDto[],
+	skipped: SshSkippedDto[],
+};
+
+export type SshSkippedDto = {
+	pattern: string,
+	reason: string,
+};
+
 /**
  *  The SSH tunnel of a database access (bastion). Its host key is trusted with
  *  `TrustHostKey` after a `TestAccess`, like an SFTP one.
@@ -3484,6 +3901,14 @@ export type TerminalUnavailableDto =
 /**  No access that gives a shell. */
 "noShell";
 
+export type TestHook = {
+	serverId: string,
+	stage: HookStageDto,
+	hook: HookInput,
+	/**  `{plan}` (the name typed in the wizard). */
+	planName?: string | null,
+};
+
 /**  TLS of a database access. */
 export type TlsModeInput = "disabled" | "preferred" | "required" | "verifyIdentity";
 
@@ -3576,6 +4001,9 @@ export type TunnelDetailDto = {
 	hostKey?: string | null,
 };
 
+/**  A condition that is not met ("Esperando corriente", "Esperando otra red"). */
+export type UnmetConditionDto = "onBattery" | "meteredNetwork" | "otherNetwork";
+
 /**  Why Docker does not answer. */
 export type UnreachableKindDto = "credentials" | "hostKey" | "socketPermission" | "dockerStopped" | "forwardingForbidden" | "network" | "api";
 
@@ -3583,6 +4011,17 @@ export type UnreachableKindDto = "credentials" | "hostKey" | "socketPermission" 
 export type UnreadableFileDto = {
 	file: string,
 	reason: string,
+};
+
+export type UpdateDailySettings = {
+	conditions?: RunConditionsInput | null,
+	wakeForCopies?: boolean | null,
+	report?: ReportScheduleDto | null,
+	/**  The SMTP server (its password apart, `SetEmailPassword`). */
+	email?: EmailServerInput | null,
+	/**  Forget the SMTP server (and its password). */
+	clearEmail?: boolean,
+	emailAlerts?: EmailAlertPrefsDto | null,
 };
 
 export type UpdatePlan = {
@@ -3862,11 +4301,29 @@ export type VolumeRefInput = {
 	label: string,
 };
 
+export type WakeSupportDto = "unknown" | "supported" | "needsPermission" | "unsupported";
+
 /**  Result of "Probar" (`TestWebhook`). */
 export type WebhookTestDto = {
 	ok: boolean,
 	status: number | null,
 	error: string | null,
+};
+
+/**  `GetWeeklyReport`. */
+export type WeeklyReportDto = {
+	from: string,
+	to: string,
+	host: string,
+	plans: number,
+	allGood: boolean,
+	runs: ReportRunsDto,
+	failures: ReportFailureDto[],
+	stale: ReportStaleDto[],
+	storage: ReportStorageDto[],
+	lowSpace: ReportSpaceDto[],
+	alerts: ReportAlertDto[],
+	verification: ReportVerificationDto,
 };
 
 /* Tauri Specta runtime */

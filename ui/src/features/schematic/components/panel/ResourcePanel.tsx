@@ -1,4 +1,5 @@
 /** Panel of a resource: status, live progress, facts, contents, versions and actions. */
+import { guardRunNow } from '@/features/daily/copyGuard';
 import { Database, FolderOpen, FolderSearch, Folder, PencilLine, Pause, Play, ScrollText, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
@@ -180,9 +181,11 @@ function Actions({ resource: r, detail }: { resource: ResourceNodeDto; detail: P
           icon={<Play size={14} aria-hidden />}
           disabled={!r.enabled || run.isPending}
           onClick={() =>
-            run.mutate(r.id, {
-              onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }),
-            })
+            void guardRunNow(r.id, r.title, () =>
+              run.mutate(r.id, {
+                onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }),
+              }),
+            )
           }
         >
           {t('panel.copyNow')}

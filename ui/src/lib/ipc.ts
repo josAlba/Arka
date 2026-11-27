@@ -89,6 +89,8 @@ import type { AlertsBackend } from './contracts-alerts';
 import type { TrayBackend } from './contracts-tray';
 /** Destinations (2B-dest, SDD §6.11): `contracts-destinations.ts`, hooks in `ipc-destinations.ts`. */
 import type { DestinationsBackend } from './contracts-destinations';
+/** Daily operations (4-ops): `contracts-daily.ts`, hooks in `ipc-daily.ts`. */
+import type { DailyBackend } from './contracts-daily';
 import type {
   AppNavigatePayload,
   AppNotificationPayload,
@@ -132,7 +134,7 @@ export interface BackendCapabilities {
 
 /** The data explorer of a dump (SDD §14.13): `contracts-explorer.ts`, hooks in `ipc-explorer.ts`. */
 export interface Backend
-  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend {
+  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend, DailyBackend {
   /** What this backend supports. */
   readonly capabilities: BackendCapabilities;
   /** `GetSchematic` — the read model behind the main screen. */
@@ -349,6 +351,7 @@ function mockOptionsFromUrl() {
     calm: params.get('calm') === '1',
     paused: params.get('paused') === '1',
     localServer: params.get('localServer') === '1',
+    battery: params.get('battery') === '1',
     seed: params.has('seed') ? Number(params.get('seed')) : undefined,
   };
 }

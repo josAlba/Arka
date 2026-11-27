@@ -3,7 +3,7 @@
  * Copias (every version, ghosts included) and Actividad (the journal) — with
  * shared chip filters and search. A run opens its detail (Gantt + log).
  */
-import { Download, History, ListTree } from 'lucide-react';
+import { Download, FileBarChart, History, ListTree } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +18,7 @@ import { ActivityList } from './components/ActivityList';
 import { FilterBar } from './components/FilterBar';
 import { Heatmap } from './components/Heatmap';
 import { VersionsList } from './components/VersionsList';
+import { ReportView } from '@/features/daily/components/ReportView';
 import { VersionIndexHost } from './components/index/VersionIndexHost';
 import { addDays, startOfDay } from './model/days';
 import { rangeOf, toOutcomeFilter } from './model/filters';
@@ -29,6 +30,7 @@ const TAB_ID = 'registro';
 
 export default function CatalogScreen() {
   const { t } = useTranslation();
+  const { t: tDaily } = useTranslation('daily');
   const locale = useLocale();
   const { reduced } = useMotionPreference();
   const now = useNow(60_000);
@@ -80,6 +82,7 @@ export default function CatalogScreen() {
                 items={[
                   { value: 'versions', label: t('catalog.tabs.versions'), icon: <History size={15} aria-hidden /> },
                   { value: 'activity', label: t('catalog.tabs.activity'), icon: <ListTree size={15} aria-hidden /> },
+                  { value: 'report', label: tDaily('report.tab'), icon: <FileBarChart size={15} aria-hidden /> },
                 ]}
               />
               <Tooltip content={t('common.phase2')}>
@@ -100,7 +103,7 @@ export default function CatalogScreen() {
             />
           </div>
         </div>
-        <FilterBar />
+        {tab !== 'report' && <FilterBar />}
       </div>
       <div className="mx-auto flex min-h-0 w-full max-w-[1320px] flex-1 flex-col px-4">
         <AnimatePresence mode="wait" initial={false}>
@@ -115,7 +118,7 @@ export default function CatalogScreen() {
             exit={{ opacity: 0 }}
             transition={reduced ? reducedPreset : smooth}
           >
-            {tab === 'versions' ? <VersionsList /> : <ActivityList />}
+            {tab === 'versions' ? <VersionsList /> : tab === 'activity' ? <ActivityList /> : <ReportView />}
           </motion.div>
         </AnimatePresence>
       </div>

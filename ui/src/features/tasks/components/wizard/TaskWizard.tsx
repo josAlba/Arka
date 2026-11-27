@@ -316,7 +316,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                         />
                       )}
                       {step === 'options' && (
-                        <StepOptions draft={draft} dispatch={dispatch} issues={attempted.has('options') ? issues : issues.filter((i) => i === 'nameTaken')} sourceBytes={sourceBytes} />
+                        <StepOptions draft={draft} dispatch={dispatch} issues={attempted.has('options') ? issues : issues.filter((i) => i === 'nameTaken')} sourceBytes={sourceBytes} accesses={accesses} />
                       )}
                       {step === 'summary' && (
                         <StepSummary

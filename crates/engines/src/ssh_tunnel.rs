@@ -17,8 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use russh::client::{self, Handle};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
-use secrecy::{ExposeSecret, SecretString};
+use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
@@ -138,41 +137,8 @@ pub(crate) async fn connect_ssh(info: &SshTunnelInfo) -> Result<(Handle<Checker>
     };
     let fingerprint = fingerprint
         .ok_or_else(|| EngineError::Protocol("server host key not received".to_owned()))?;
-    let auth = match &info.auth {
-        SftpAuth::Password(pw) => handle
-            .authenticate_password(info.user.clone(), pw.expose_secret())
-            .await
-            .map_err(map_ssh_err)?,
-        SftpAuth::PrivateKey { path, passphrase } => {
-            let path = path.clone();
-            let pass = passphrase
-                .as_ref()
-                .map(|p| SecretString::from(p.expose_secret().to_owned()));
-            let key = tokio::task::spawn_blocking(move || {
-                russh::keys::load_secret_key(&path, pass.as_ref().map(|p| p.expose_secret()))
-                    .map_err(|e| match e {
-                        russh::keys::Error::IO(io) => {
-                            EngineError::from_io(&io, &path.display().to_string())
-                        }
-                        other => EngineError::Auth(format!("cannot load private key: {other}")),
-                    })
-            })
-            .await??;
-            let hash = handle
-                .best_supported_rsa_hash()
-                .await
-                .map_err(map_ssh_err)?
-                .flatten();
-            handle
-                .authenticate_publickey(
-                    info.user.clone(),
-                    PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-                )
-                .await
-                .map_err(map_ssh_err)?
-        }
-    };
-    if !auth.success() {
+    let authenticated = crate::ssh_auth::authenticate(&mut handle, &info.user, &info.auth).await?;
+    if !authenticated {
         return Err(EngineError::Auth(format!(
             "ssh tunnel: authentication rejected for user {}",
             info.user
@@ -343,6 +309,8 @@ impl Drop for SshTunnel {
 
 #[cfg(test)]
 mod tests {
+    use secrecy::SecretString;
+
     use super::*;
 
     #[test]

@@ -45,7 +45,7 @@ impl Command for CreatePlan {
         self.source.parse()?;
         self.schedule.parse()?;
         self.retention.parse(std::num::NonZeroU32::MIN)?;
-        self.options.unwrap_or_default().parse().map(drop)
+        self.options.clone().unwrap_or_default().parse().map(drop)
     }
 }
 

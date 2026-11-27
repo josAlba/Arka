@@ -1264,7 +1264,7 @@ impl Apply<'_> {
                 plan.rename(draft.name.clone(), self.now)?;
                 plan.update_source(draft.source.clone(), &server, self.now)?;
                 plan.reschedule(draft.schedule.clone(), draft.misfire, self.now)?;
-                plan.change_options(draft.options, self.now)?;
+                plan.change_options(draft.options.clone(), self.now)?;
                 plan.change_retention(draft.retention, self.now)?;
                 self.w.plans.save(&mut plan).await?;
                 self.result.tasks.replaced += 1;
@@ -1285,7 +1285,7 @@ impl Apply<'_> {
                         schedule: draft.schedule.clone(),
                         misfire: draft.misfire,
                         retention: draft.retention,
-                        options: draft.options,
+                        options: draft.options.clone(),
                     },
                     &server,
                     draft.folder.clone(),

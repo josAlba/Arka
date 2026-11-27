@@ -95,6 +95,7 @@ import { createTauriGit } from './git';
 import { createTauriAlerts } from './alerts';
 import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
+import { createTauriDaily } from './daily';
 import { createTauriOps } from './ops';
 import { createTauriTerminal } from './terminal';
 
@@ -192,6 +193,7 @@ export function createTauriBackend(): Backend {
     ...createTauriTray(),
     // Destinations (2B-dest).
     ...createTauriDestinations(),
+    ...createTauriDaily(),
 
     getSchematic: async () => schematicFromBackend(await call(commands.getSchematic())),
     getPlanDetail: async (planId) => planDetailFromBackend(await call(commands.getPlanDetail(planId))),

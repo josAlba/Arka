@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use super::conditions::RunConditions;
+use super::hooks::PlanHooks;
 use crate::shared::DomainError;
 
 /// Zip compression method.
@@ -57,13 +59,17 @@ impl TryFrom<u8> for CompressionLevel {
 }
 
 /// How a plan produces its versions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BackupOptions {
     compression: CompressionMethod,
     level: CompressionLevel,
     connect_timeout: Duration,
     run_timeout: Option<Duration>,
     max_retries: u8,
+    /// Scripts before and after the copy (SDD §10.12).
+    hooks: PlanHooks,
+    /// Run conditions of this task (SDD §10.13); `None`: the general ones of Ajustes.
+    conditions: Option<RunConditions>,
 }
 
 impl BackupOptions {
@@ -102,7 +108,35 @@ impl BackupOptions {
             connect_timeout,
             run_timeout,
             max_retries,
+            hooks: PlanHooks::NONE,
+            conditions: None,
         })
+    }
+
+    /// The same options with these scripts before and after the copy.
+    #[must_use]
+    pub fn with_hooks(mut self, hooks: PlanHooks) -> Self {
+        self.hooks = hooks;
+        self
+    }
+
+    /// The same options with these run conditions (`None`: the general ones).
+    #[must_use]
+    pub fn with_conditions(mut self, conditions: Option<RunConditions>) -> Self {
+        self.conditions = conditions;
+        self
+    }
+
+    /// Scripts before and after the copy.
+    #[must_use]
+    pub const fn hooks(&self) -> &PlanHooks {
+        &self.hooks
+    }
+
+    /// The run conditions of this task (`None`: the general ones of Ajustes).
+    #[must_use]
+    pub const fn conditions(&self) -> Option<&RunConditions> {
+        self.conditions.as_ref()
     }
 
     #[must_use]
@@ -142,6 +176,8 @@ impl Default for BackupOptions {
             connect_timeout: Duration::from_secs(10),
             run_timeout: None,
             max_retries: 2,
+            hooks: PlanHooks::NONE,
+            conditions: None,
         }
     }
 }

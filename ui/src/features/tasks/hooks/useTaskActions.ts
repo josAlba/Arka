@@ -1,4 +1,5 @@
 /** Commands of a task row/card (copy now, cancel, pause, duplicate, delete, log), with toasts. */
+import { guardRunNow } from '@/features/daily/copyGuard';
 import { useTranslation } from 'react-i18next';
 import { navigate } from '@/app/router';
 import { useCatalogUi } from '@/features/catalog/store';
@@ -23,7 +24,7 @@ export function useTaskActions() {
   // One hook serves every row: `mutate` callbacks would only fire for the LAST call,
   // so each command reports its own outcome through its promise.
   return {
-    runNow: (plan: PlanDto) => void run.mutateAsync(plan.id).catch(fail),
+    runNow: (plan: PlanDto) => void guardRunNow(plan.id, plan.name, () => void run.mutateAsync(plan.id).catch(fail)),
     cancel: (plan: PlanDto) => plan.activeRunId && void cancel.mutateAsync(plan.activeRunId).catch(fail),
     toggle: (plan: PlanDto, enabled: boolean) =>
       void setEnabled.mutateAsync({ planId: plan.id, enabled }).then(

@@ -489,6 +489,8 @@ impl Backend {
             index: Arc::new(SqliteIndexReader::new(read_store.clone())),
         };
         let scope: Arc<dyn TransactionScope> = p.scope.clone();
+        // The daily operations (4-ops): their store and e-mail first (an alert channel).
+        let daily_early = crate::daily_runtime::early(&p, secrets.clone(), ctx.system.clone());
         // The operations context (2A-ops): notifications, verification, rebuild, config XML.
         let ops = crate::ops_runtime::prepare(
             &p,
@@ -501,6 +503,7 @@ impl Backend {
                 emitter: config.emitter.clone(),
                 notifications: config.notifications.clone(),
                 scope: scope.clone(),
+                email: Some(daily_early.channel.clone()),
             },
         );
         // The data explorer of a dump (SDD §14.13): sandbox, workspace and conversions.
@@ -546,44 +549,59 @@ impl Backend {
             alerts: ops.ctx.alert_reader.clone(),
             activity: p.activity_log.clone(),
         };
+        // The daily operations (4-ops): scripts, conditions, report, calendar, SSH import.
+        let daily = crate::daily_runtime::context(
+            &p,
+            &daily_early,
+            secrets.clone(),
+            crate::daily_runtime::DailyInputs {
+                notifier: ops.notifier.clone(),
+                webhook: ops.ctx.webhook.clone(),
+                pause: background_store.clone(),
+            },
+        );
         let command_bus = Arc::new(
             arka_application::storage::register_catalog_overrides(
                 arka_application::storage::register_commands(
-                    arka_application::background::register_commands(
-                        arka_application::space::register_commands(
-                            arka_application::files::register_commands(
-                                arka_application::source_control::register_commands(
-                                    arka_application::terminal::register_commands(
-                                        arka_application::ops::register_commands(
-                                            arka_application::containers::register_commands(
-                                                commands::register_explorer(
-                                                    commands::register_restore(
-                                                        commands::register_all(
-                                                            CommandBus::builder(scope),
+                    arka_application::daily::register_commands(
+                        arka_application::background::register_commands(
+                            arka_application::space::register_commands(
+                                arka_application::files::register_commands(
+                                    arka_application::source_control::register_commands(
+                                        arka_application::terminal::register_commands(
+                                            arka_application::ops::register_commands(
+                                                arka_application::containers::register_commands(
+                                                    commands::register_explorer(
+                                                        commands::register_restore(
+                                                            commands::register_all(
+                                                                CommandBus::builder(scope),
+                                                                &ctx,
+                                                            ),
                                                             &ctx,
+                                                            &restore_ctx,
                                                         ),
                                                         &ctx,
                                                         &restore_ctx,
+                                                        &explorer.ctx,
                                                     ),
-                                                    &ctx,
-                                                    &restore_ctx,
-                                                    &explorer.ctx,
+                                                    &containers.ctx,
                                                 ),
-                                                &containers.ctx,
+                                                &ctx,
+                                                &ops.ctx,
                                             ),
-                                            &ctx,
-                                            &ops.ctx,
+                                            &terminal,
                                         ),
-                                        &terminal,
+                                        &git.ctx,
                                     ),
-                                    &git.ctx,
+                                    &files.ctx,
                                 ),
-                                &files.ctx,
+                                &space.ctx,
                             ),
-                            &space.ctx,
+                            &ctx,
+                            &background,
                         ),
                         &ctx,
-                        &background,
+                        &daily,
                     ),
                     &storage_parts.ctx,
                     p.settings.clone(),
@@ -597,41 +615,45 @@ impl Backend {
         let query_bus = Arc::new(
             arka_application::storage::register_query_overrides(
                 arka_application::storage::register_queries(
-                    arka_application::background::register_queries(
-                        arka_application::space::register_queries(
-                            arka_application::files::register_queries(
-                                arka_application::source_control::register_queries(
-                                    arka_application::terminal::register_queries(
-                                        arka_application::ops::register_queries(
-                                            arka_application::containers::register_queries(
-                                                queries::register_explorer(
-                                                    queries::register_restore(
-                                                        queries::register_all(
-                                                            QueryBus::builder(),
+                    arka_application::daily::register_queries(
+                        arka_application::background::register_queries(
+                            arka_application::space::register_queries(
+                                arka_application::files::register_queries(
+                                    arka_application::source_control::register_queries(
+                                        arka_application::terminal::register_queries(
+                                            arka_application::ops::register_queries(
+                                                arka_application::containers::register_queries(
+                                                    queries::register_explorer(
+                                                        queries::register_restore(
+                                                            queries::register_all(
+                                                                QueryBus::builder(),
+                                                                &ctx,
+                                                            ),
                                                             &ctx,
+                                                            &restore_ctx,
                                                         ),
                                                         &ctx,
                                                         &restore_ctx,
+                                                        &explorer.ctx,
                                                     ),
-                                                    &ctx,
-                                                    &restore_ctx,
-                                                    &explorer.ctx,
+                                                    &containers.ctx,
                                                 ),
-                                                &containers.ctx,
+                                                &ctx,
+                                                &ops.ctx,
                                             ),
-                                            &ctx,
-                                            &ops.ctx,
+                                            &terminal,
                                         ),
-                                        &terminal,
+                                        &git.ctx,
                                     ),
-                                    &git.ctx,
+                                    &files.ctx,
                                 ),
-                                &files.ctx,
+                                &space.ctx,
                             ),
-                            &space.ctx,
+                            &ctx,
+                            &background,
                         ),
                         &ctx,
-                        &background,
+                        &daily,
                     ),
                     &storage_parts.ctx,
                 ),
@@ -682,7 +704,10 @@ impl Backend {
             backoff: BackoffPolicy::default(),
         })
         .with_index(Arc::new(SqliteIndexWriter::new()), index_host(&*ctx.system))
-        .with_storage(storage_parts.ctx.clone());
+        .with_storage(storage_parts.ctx.clone())
+        // Scripts before and after the copy (SDD §10.12) and VSS on Windows (SDD §11.7).
+        .with_hooks(daily.hooks.clone())
+        .with_snapshots(daily_early.snapshots.clone());
         executor.bind(Arc::new(pipeline))?;
         executor.set_adopter(Arc::new(ZipVersionAdopter::new(
             destination.clone(),
@@ -700,6 +725,7 @@ impl Backend {
         let events = EventBus::default();
         let bridge_rx = events.subscribe();
         let ops_rx = events.subscribe();
+        let daily_rx = events.subscribe();
         let relay =
             OutboxRelay::new(db.clone(), events.clone()).with_projections(p.projections.clone());
         let relay_task = relay.clone().spawn(relay_cancel.clone());
@@ -723,6 +749,19 @@ impl Backend {
                     Arc::new(move || {
                         emitter.emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
                             keys: arka_application::background::pause_invalidated_keys(),
+                        }));
+                    })
+                }),
+            )
+            // Run conditions (SDD §10.13): unmet ones defer the scheduled copy.
+            .with_conditions(
+                crate::daily_runtime::gate(&p, &daily),
+                daily.deferred.clone(),
+                Some({
+                    let emitter = config.emitter.clone();
+                    Arc::new(move || {
+                        emitter.emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                            keys: arka_application::daily::deferred_invalidated_keys(),
                         }));
                     })
                 }),
@@ -826,6 +865,16 @@ impl Backend {
             command_bus.clone(),
             power,
             Some(ops.notifier.clone()),
+            &cancel,
+        ));
+        // The periodic report, the wake-up before the next copy and manual copies.
+        tasks.extend(crate::daily_runtime::start(
+            &ctx,
+            &daily,
+            scheduler.clone(),
+            calendar.clone(),
+            clock.clone(),
+            daily_rx,
             &cancel,
         ));
 
@@ -1133,6 +1182,15 @@ impl Backend {
         self.emitter
             .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
                 keys: vec![vec!["containers".to_owned()]],
+            }));
+    }
+
+    /// The settings of the daily operations are not domain events: tells the UI to refetch
+    /// them (and the activity, where their audit goes).
+    pub fn daily_changed(&self) {
+        self.emitter
+            .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                keys: arka_application::daily::settings_invalidated_keys(),
             }));
     }
 

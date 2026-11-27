@@ -233,6 +233,8 @@ test('task wizard · removable source with «Al conectarlo»', async ({ page }) 
 
 test('Registro · the copies of a version and "Entregar ahora"', async ({ page }) => {
   await open(page, '/#/catalog');
+  // Only shop and /var/www copy elsewhere; right after midnight the newest rows are other tasks.
+  await page.getByPlaceholder('Buscar tarea, fichero o SHA-256…').fill('shop');
   const row = page.locator('[data-version]').filter({ has: page.getByTestId('copies-strip') }).first();
   await expect(row).toBeVisible();
   await row.click();

@@ -279,6 +279,14 @@ enum EventJson {
         copies: Vec<String>,
         occurred_at: String,
     },
+    /// The scripts of a task changed (4-ops, audit).
+    PlanHooksChanged {
+        plan_id: String,
+        server_id: String,
+        before: Option<String>,
+        after: Option<String>,
+        occurred_at: String,
+    },
 }
 
 #[allow(clippy::too_many_lines)]
@@ -727,6 +735,19 @@ fn to_json(event: &DomainEvent) -> EventJson {
         },
         E::Alert(event) => EventJson::Alert {
             event: event.into(),
+        },
+        E::PlanHooksChanged {
+            plan_id,
+            server_id,
+            before,
+            after,
+            occurred_at,
+        } => EventJson::PlanHooksChanged {
+            plan_id: plan_id.to_string(),
+            server_id: server_id.to_string(),
+            before: before.clone(),
+            after: after.clone(),
+            occurred_at: ts(*occurred_at),
         },
     }
 }
@@ -1182,6 +1203,19 @@ fn from_json(json: EventJson) -> Result<DomainEvent, RepoError> {
             occurred_at: at(&occurred_at)?,
         },
         J::Alert { event } => E::Alert(event.into_domain()?),
+        J::PlanHooksChanged {
+            plan_id,
+            server_id,
+            before,
+            after,
+            occurred_at,
+        } => E::PlanHooksChanged {
+            plan_id: parse(&plan_id)?,
+            server_id: parse(&server_id)?,
+            before,
+            after,
+            occurred_at: at(&occurred_at)?,
+        },
     })
 }
 

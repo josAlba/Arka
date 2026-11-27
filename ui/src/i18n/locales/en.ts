@@ -349,6 +349,10 @@ export const en: Translation = {
       copy_not_found: 'the version has no copy in that destination',
       when_connected_needs_volume: '"When connected" needs a folder on a removable drive',
       source_volume_is_destination: 'the source drive cannot also be a destination of the task',
+      hook_secret: 'an argument looks like a password or a token: read it on the server',
+      hook_access: 'the server needs an SSH (SFTP) or local access to run scripts',
+      invalid_hook: 'the script is not valid (program, arguments or variables)',
+      email_failed: 'the e-mail could not be sent',
     },
   },
   errors: {

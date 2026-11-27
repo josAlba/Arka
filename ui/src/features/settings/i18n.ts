@@ -17,6 +17,9 @@ export const settingsEs = {
     containers: 'Contenedores',
     config: 'Configuración',
     diagnostics: 'Diagnóstico',
+    conditions: 'Condiciones',
+    report: 'Informe',
+    email: 'Email',
   },
   containers: {
     title: 'Monitorización de contenedores',
@@ -129,6 +132,9 @@ export const settingsEn: DeepString<typeof settingsEs> = {
     containers: 'Containers',
     config: 'Configuration',
     diagnostics: 'Diagnostics',
+    conditions: 'Conditions',
+    report: 'Report',
+    email: 'E-mail',
   },
   containers: {
     title: 'Container monitoring',

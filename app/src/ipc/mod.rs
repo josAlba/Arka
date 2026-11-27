@@ -9,6 +9,7 @@ mod background;
 mod catalog;
 mod containers;
 pub(crate) mod containers_runtime;
+mod daily;
 mod error;
 mod events;
 mod execution;
@@ -306,6 +307,21 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             background::resize_tray_panel,
             background::hide_tray_panel,
             background::set_tray_reduced_motion,
+            // Daily operations (4-ops): scripts, conditions, report, e-mail, calendar, SSH.
+            daily::get_daily_settings,
+            daily::update_daily_settings,
+            daily::set_email_password,
+            daily::test_email,
+            daily::test_hook,
+            daily::check_run_conditions,
+            daily::list_deferred_runs,
+            daily::get_weekly_report,
+            daily::send_report_now,
+            daily::export_report_html,
+            daily::get_calendar,
+            daily::preview_retime,
+            daily::preview_ssh_import,
+            daily::import_ssh_hosts,
         ])
         .events(tauri_specta::collect_events![
             RunProgressPayload,

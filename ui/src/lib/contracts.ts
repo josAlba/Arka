@@ -6,6 +6,7 @@
  * The second block contains the additions this package needs (event payloads
  * and the side-panel detail). They are proposed for the contract in the 1C report.
  */
+import type { HooksInput, RunConditionsInput } from './contracts-daily';
 
 import type { NotificationSettingsDto, VerificationStatusDto } from './contracts-ops';
 import type { DockerAccessConfigDto, DockerAccessInputDto } from './contracts-containers';
@@ -272,6 +273,10 @@ export interface BackupOptionsDto {
   timeoutMinutes: number;
   /** Extra attempts after a transient failure (0–5). */
   retries: number;
+  /** Scripts before and after the copy (SDD §10.12); absent: none. */
+  hooks?: HooksInput;
+  /** Run conditions of this task (SDD §10.13); absent: the general ones of Ajustes. */
+  conditions?: RunConditionsInput;
 }
 
 // --- Plans (`ListPlans`, `CreatePlan`, `UpdatePlan`, …) ---

@@ -437,6 +437,7 @@ ipc_enum!(
         HostKeyChanged,
         VerificationFailed,
         RunSucceeded,
+        Report,
     }
 );
 
@@ -449,6 +450,7 @@ impl From<NotificationKind> for NotificationKindDto {
             NotificationKind::HostKeyChanged => Self::HostKeyChanged,
             NotificationKind::VerificationFailed => Self::VerificationFailed,
             NotificationKind::RunSucceeded => Self::RunSucceeded,
+            NotificationKind::Report => Self::Report,
         }
     }
 }

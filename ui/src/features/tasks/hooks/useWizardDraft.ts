@@ -4,6 +4,7 @@
  */
 import { useCallback, useReducer } from 'react';
 import type { BackupOptionsDto, PlanTargetDto, ResourceKind, RetentionPolicyDto, VolumeRefDto } from '@/lib/contracts';
+import type { HooksInput, RunConditionsInput } from '@/lib/contracts-daily';
 import type { ScheduleDraft } from '@/lib/schedule';
 import { STEPS, type StepId, type WizardDraft } from '../model/draft';
 
@@ -21,6 +22,10 @@ export type DraftAction =
   | { type: 'options'; options: Partial<BackupOptionsDto> }
   | { type: 'targets'; targets: PlanTargetDto[] }
   | { type: 'volume'; volume: VolumeRefDto | null }
+  /** Scripts before and after (empty: none). */
+  | { type: 'hooks'; hooks: HooksInput }
+  /** Own run conditions (`null`: the general ones). */
+  | { type: 'conditions'; conditions: RunConditionsInput | null }
   | { type: 'name'; name: string; touched?: boolean }
   | { type: 'enabled'; enabled: boolean };
 
@@ -74,6 +79,17 @@ export function draftReducer(draft: WizardDraft, action: DraftAction): WizardDra
       // Off a removable volume, «Al conectarlo» no longer applies.
       const schedule = !action.volume && draft.schedule.mode === 'whenConnected' ? { mode: 'manual' as const } : draft.schedule;
       return { ...draft, volume: action.volume, schedule };
+    }
+    case 'hooks': {
+      const rest = { ...draft.options };
+      delete rest.hooks;
+      const empty = !action.hooks.before && !action.hooks.after;
+      return { ...draft, options: empty ? rest : { ...rest, hooks: action.hooks } };
+    }
+    case 'conditions': {
+      const rest = { ...draft.options };
+      delete rest.conditions;
+      return { ...draft, options: action.conditions ? { ...rest, conditions: action.conditions } : rest };
     }
     case 'name':
       return { ...draft, name: action.name, nameTouched: action.touched ?? true };

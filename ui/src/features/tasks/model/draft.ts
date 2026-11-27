@@ -2,6 +2,7 @@
  * The wizard's working copy of a task and its conversions to/from the
  * contract (`PlanInputDto`, `PlanUpdateDto`, `PlanDto`). Pure functions.
  */
+import { cleanHooks } from '@/features/daily/model/hooks';
 import type {
   AccessKind,
   BackupOptionsDto,
@@ -138,7 +139,7 @@ export function draftToInput(draft: WizardDraft, server: Pick<ServerDto, 'id' | 
     source,
     schedule: draftToSchedule(draft.schedule),
     retention: draft.retention,
-    options: draft.options,
+    options: cleanOptions(draft.options),
     enabled: draft.enabled,
     targets: draft.targets.map((t) => ({ ...t })),
   };
@@ -149,7 +150,7 @@ export function draftToUpdate(draft: WizardDraft): PlanUpdateDto {
     name: draft.name.trim(),
     schedule: draftToSchedule(draft.schedule),
     retention: draft.retention,
-    options: draft.options,
+    options: cleanOptions(draft.options),
     enabled: draft.enabled,
     targets: draft.targets.map((t) => ({ ...t })),
   };
@@ -191,4 +192,12 @@ export function uniqueName(base: string, taken: readonly string[]): string {
     const candidate = `${base} ${i}`;
     if (!used.has(candidate.toLowerCase())) return candidate;
   }
+}
+
+/** The options to save: scripts without empty programs or arguments (SDD §10.12). */
+function cleanOptions(options: BackupOptionsDto): BackupOptionsDto {
+  const rest = { ...options };
+  delete rest.hooks;
+  const hooks = cleanHooks(options.hooks);
+  return hooks ? { ...rest, hooks } : rest;
 }

@@ -169,6 +169,8 @@ pub struct OpsInputs {
     pub emitter: Arc<dyn UiEmitter>,
     pub notifications: Option<Arc<dyn SystemNotifications>>,
     pub scope: Arc<dyn TransactionScope>,
+    /// E-mail as one more channel of the alerts (SDD §10.14).
+    pub email: Option<Arc<dyn arka_application::daily::email::EmailChannel>>,
 }
 
 /// Builds the ports of the operations context (before the buses).
@@ -200,7 +202,7 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
         system: inputs.notifications.clone(),
         targets: targets.clone(),
     });
-    let center = Arc::new(NotificationCenter::new(NotificationDeps {
+    let center = NotificationCenter::new(NotificationDeps {
         settings: p.settings.clone(),
         servers: p.servers.clone(),
         plans: p.plans.clone(),
@@ -209,7 +211,11 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
         webhook: webhook.clone(),
         system: inputs.system.clone(),
         clock: inputs.clock.clone(),
-    }));
+    });
+    let center = Arc::new(match inputs.email {
+        Some(email) => center.with_email(email),
+        None => center,
+    });
     let alerts = Arc::new(SqliteAlertRepository::new(p.db.clone()));
     let ctx = OpsContext {
         verifier: Arc::new(VolumeVerifier::new(inputs.destination.clone())),

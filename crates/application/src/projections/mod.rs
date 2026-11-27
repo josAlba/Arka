@@ -90,6 +90,7 @@ pub fn invalidated_keys(event: &DomainEvent) -> Vec<Vec<String>> {
         }
         E::PlanCreated { plan_id, .. }
         | E::PlanUpdated { plan_id, .. }
+        | E::PlanHooksChanged { plan_id, .. }
         | E::PlanEnabled { plan_id, .. }
         | E::PlanDisabled { plan_id, .. }
         | E::PlanDeleted { plan_id, .. }

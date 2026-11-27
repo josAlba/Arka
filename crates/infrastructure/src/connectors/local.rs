@@ -60,6 +60,18 @@ pub fn native_path(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// Like [`native_path`], for reads of a copy: on Windows a file of a volume with a live VSS
+/// snapshot (SDD §11.7) is read from the snapshot. Writes never use it.
+#[must_use]
+pub fn native_read_path(path: &str) -> PathBuf {
+    if cfg!(windows)
+        && let Some(native) = drive_native(path)
+    {
+        return PathBuf::from(crate::daily::snapshots::read_path(&native).unwrap_or(native));
+    }
+    PathBuf::from(path)
+}
+
 /// Windows: the drives that exist, as the folders of the root `/` (`/C:`, `/D:`…).
 #[cfg(windows)]
 fn drives() -> Vec<RemoteEntry> {
@@ -114,12 +126,26 @@ impl FileSource for LocalConnector {
         cancel: &CancellationToken,
     ) -> Result<EntryStream, ConnectorError> {
         let (include, exclude, options) = engine_filter(filter);
-        let listing = cancellable(cancel, async {
-            local_fs::list_detailed(&native_path(root.as_str()), &include, &exclude, options)
+        let read_root = native_read_path(root.as_str());
+        let mut listing = cancellable(cancel, async {
+            local_fs::list_detailed(&read_root, &include, &exclude, options)
                 .await
                 .map_err(map_engine_error)
         })
         .await?;
+        // Read from a snapshot: the entries keep the paths of the source.
+        let original = native_path(root.as_str());
+        if read_root != original {
+            let (from, to) = (
+                read_root.to_string_lossy().into_owned(),
+                original.to_string_lossy().into_owned(),
+            );
+            for entry in &mut listing.entries {
+                if let Some(rest) = entry.path.strip_prefix(&from) {
+                    entry.path = format!("{to}{rest}");
+                }
+            }
+        }
         Ok(into_stream(listing, root.as_str()))
     }
 
@@ -178,7 +204,7 @@ impl FileSource for LocalConnector {
         _conn: &ResolvedAccess,
         path: &str,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError> {
-        let file = local_fs::open(&native_path(path))
+        let file = local_fs::open(&native_read_path(path))
             .await
             .map_err(map_engine_error)?;
         Ok(Box::new(TokioRead(file)))

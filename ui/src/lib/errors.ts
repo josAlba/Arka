@@ -48,6 +48,11 @@ const KNOWN = [
   'copy_not_found',
   'when_connected_needs_volume',
   'source_volume_is_destination',
+  // 4-ops: scripts before and after a copy, e-mail.
+  'hook_secret',
+  'hook_access',
+  'invalid_hook',
+  'email_failed',
 ] as const;
 
 type Known = (typeof KNOWN)[number];

@@ -127,6 +127,9 @@ fn work(event: &DomainEvent) -> Work {
         | E::PlanUpdated {
             plan_id, server_id, ..
         }
+        | E::PlanHooksChanged {
+            plan_id, server_id, ..
+        }
         | E::PlanEnabled {
             plan_id, server_id, ..
         }

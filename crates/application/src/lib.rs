@@ -16,6 +16,7 @@ pub mod bus;
 pub mod commands;
 pub mod containers;
 pub mod context;
+pub mod daily;
 pub mod dto;
 pub mod error;
 pub mod execution;

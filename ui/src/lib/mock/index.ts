@@ -16,6 +16,7 @@ import { MockFiles } from './files';
 import { MockTray } from './tray';
 import { BackendError } from '../errors';
 import { MockDestinations } from './destinations';
+import { MockDaily } from './daily';
 import { MockTerminal } from './terminal';
 import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
@@ -27,6 +28,8 @@ export interface MockBackendOptions {
   showcase?: boolean;
   /** `?loginItem=blocked`: the login item cannot be read (a managed system). */
   loginItemBlocked?: boolean;
+  /** A laptop on battery: scheduled copies wait and "Copiar ahora" asks (4-ops). */
+  battery?: boolean;
   /** `?calm=1`: the base story with everything up to date (no copy running, no alerts). */
   calm?: boolean;
   /** `?paused=1`: the scheduled copies start paused for two hours. */
@@ -65,6 +68,7 @@ export interface MockBackend extends Backend {
   readonly tray: MockTray;
   /** The destinations (2B-dest): volumes, copies and the synchronizer. */
   readonly destinations: MockDestinations;
+  readonly daily: MockDaily;
   stop(): void;
 }
 
@@ -186,6 +190,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   if (options.loginItemBlocked) engine.loginItemError = 'El sistema no permite cambiar los elementos de inicio (perfil gestionado).';
   restores.spaceAt = (serverId, path) => alerts.freeAt(serverId, path);
   const destinations = new MockDestinations((keys) => engine.invalidated.emit({ keys }), now, !options.empty && !options.stress);
+  const daily = new MockDaily(engine, (keys) => engine.invalidated.emit({ keys }), options.battery === true, (plans) => destinations.decoratePlans(plans));
   const allVersions = () => [...world.plans, ...world.deletedPlans].flatMap((p) => p.versions);
   // The e2e plug and unplug volumes like a person with a pen drive (mock only).
   if (typeof window !== 'undefined') {
@@ -224,6 +229,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     alerts,
     tray,
     destinations,
+    daily,
     capabilities: MOCK_CAPABILITIES,
     stop: () => {
       if (timer) clearInterval(timer);
@@ -459,6 +465,21 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     ejectVolume: (target) => delay(latency * 3, () => destinations.ejectVolume(target)),
     deliverPendingCopies: (id) => delay(latency, () => destinations.deliver(id, allVersions(), engine.listPlans(Date.now()))),
     onDestinationProgress: (listener) => destinations.progress.on(listener),
+    // Daily operations (4-ops): scripts, conditions, report, e-mail, calendar, SSH import.
+    getDailySettings: () => delay(latency, () => daily.getSettings(Date.now())),
+    updateDailySettings: (input) => delay(latency, () => daily.update(input)),
+    setEmailPassword: (password) => delay(latency, () => daily.setPassword(password)),
+    testEmail: () => delay(latency * 4, () => daily.testEmail()),
+    testHook: (req) => delay(latency * 3, () => daily.testHook(req)),
+    checkRunConditions: (planId) => delay(latency / 2, () => daily.check(planId)),
+    listDeferredRuns: () => delay(latency / 2, () => daily.deferred(Date.now())),
+    getWeeklyReport: (period) => delay(latency * 2, () => daily.report(period, Date.now())),
+    sendReportNow: () => delay(latency * 3, () => daily.sendReport(Date.now())),
+    exportReportHtml: () => delay(latency, () => '~/Downloads/arka-informe.html'),
+    getCalendar: (from, to) => delay(latency, () => daily.calendar(from, to, Date.now())),
+    previewRetime: (req) => delay(latency / 2, () => daily.retime(req, Date.now())),
+    previewSshImport: () => delay(latency * 2, () => daily.sshPreview()),
+    importSshHosts: (hosts) => delay(latency * 3, () => daily.sshImport(hosts)),
     onAppNotification: (listener) => engine.appNotification.on(listener),
     onAppNavigate: (listener) => engine.appNavigate.on(listener),
   };

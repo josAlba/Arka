@@ -122,6 +122,22 @@ fn application_depends_on_ports_not_implementations() {
 }
 
 #[test]
+fn platform_knows_nothing_about_arka() {
+    // ADR-012: the FFI crate exposes plain functions; it never sees the layers above.
+    assert_none_of(
+        "arka-platform",
+        &[
+            "arka-domain",
+            "arka-application",
+            "arka-infrastructure",
+            "arka-engines",
+            "arka-app",
+            "tauri",
+        ],
+    );
+}
+
+#[test]
 fn engines_know_nothing_about_the_domain() {
     assert_none_of(
         "arka-engines",
@@ -422,5 +438,30 @@ fn background_query_handlers_never_write() {
             ".submit(",
         ],
         "CQRS: a query never changes state (no pause, resume, runs or activity entries)",
+    );
+}
+
+/// The queries of the daily operations (4-ops) never change anything: no settings, no
+/// e-mail, no scripts, no servers.
+#[test]
+fn daily_query_handlers_never_write() {
+    assert_sources_avoid(
+        "crates/application/src/daily/queries",
+        &[
+            ".save(",
+            ".save_settings(",
+            ".set_report_sent_at(",
+            ".delete(",
+            ".put(",
+            ".send(",
+            ".schedule_wake(",
+            ".cancel_wake(",
+            "CommandBus",
+            ".dispatch(",
+            "pull_events",
+            ".record(",
+            ".run(",
+        ],
+        "CQRS: a query never changes state (no settings, e-mails, wake-ups, scripts or activity)",
     );
 }

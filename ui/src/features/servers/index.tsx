@@ -1,5 +1,5 @@
 /** Servidores (SDD §14.4): cards with health, latency, accesses and tasks; register, test, edit, delete. */
-import { CircleDashed, CircleX, FolderTree, Plus, ServerCog, TriangleAlert, Wifi } from 'lucide-react';
+import { CircleDashed, CircleX, FileInput, FolderTree, Plus, ServerCog, TriangleAlert, Wifi } from 'lucide-react';
 import { AnimatePresence, LayoutGroup } from 'motion/react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -16,6 +16,7 @@ import { useGroupDialogs } from './groupDialogs';
 import { TestAccessDialog } from './components/TestAccessDialog';
 import { countHealth } from './model/health';
 import { useServerEditor } from './store';
+import { SshImportDialog } from '@/features/daily/components/SshImportDialog';
 
 export default function ServersScreen() {
   const { t } = useTranslation();
@@ -28,6 +29,8 @@ export default function ServersScreen() {
   const openGroups = useGroupDialogs((s) => s.open);
   const groupActions = useGroupActions();
   const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const [importing, setImporting] = useState(false);
+  const { t: tDaily } = useTranslation('daily');
   const list = servers.data ?? [];
   const counts = countHealth(list);
   const groupList = [...(groups.data ?? [])].sort((a, b) => a.position - b.position);
@@ -83,9 +86,13 @@ export default function ServersScreen() {
           <Button icon={<FolderTree size={14} aria-hidden />} onClick={() => openGroups({ kind: 'manage' })}>
             {t('groups.actions.manage')}
           </Button>
+          <Button icon={<FileInput size={14} aria-hidden />} onClick={() => setImporting(true)}>
+            {tDaily('ssh.button')}
+          </Button>
           <Button variant="primary" icon={<Plus size={15} aria-hidden />} onClick={() => openCreate()}>
             {t('servers.new')}
           </Button>
+          <SshImportDialog open={importing} onOpenChange={setImporting} />
         </>
       }
     >
