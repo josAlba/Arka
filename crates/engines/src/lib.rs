@@ -20,6 +20,7 @@ pub mod postgres;
 pub mod sftp;
 pub mod sftp_fs;
 pub mod sftp_write;
+pub mod ssh_auth;
 pub mod ssh_exec;
 pub mod ssh_pty;
 pub mod ssh_tunnel;

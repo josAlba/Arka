@@ -21,6 +21,8 @@ interface TasksUiState {
   openEdit: (planId: string) => void;
   closeWizard: () => void;
   setServerFilter: (serverId: string | null) => void;
+  /** A view asked from outside (⌘K "Abrir el calendario"), taken by the Tasks screen. */
+  requestedView: 'table' | 'cards' | 'calendar' | null;
 }
 
 const GROUP_BY_KEY = 'arka.tasks.groupBy';
@@ -51,4 +53,5 @@ export const useTasksUi = create<TasksUiState>()((set) => ({
   openEdit: (planId) => set({ wizard: { mode: 'edit', planId } }),
   closeWizard: () => set({ wizard: null }),
   setServerFilter: (serverFilter) => set({ serverFilter }),
+  requestedView: null,
 }));

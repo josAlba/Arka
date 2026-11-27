@@ -83,6 +83,7 @@ impl BackupPlan {
         now: DateTime<Utc>,
     ) -> Result<Self, DomainError> {
         check_source_on_server(&new.source, server)?;
+        super::check_hooks_on_server(new.options.hooks(), server)?;
         let repo_subdir =
             RepoSubdir::derive_unique(server.name().as_str(), &new.source, taken_subdirs.iter())?;
         let NewPlan {
@@ -116,6 +117,9 @@ impl BackupPlan {
             kind: plan.source.kind(),
             occurred_at: now,
         });
+        if !plan.options.hooks().is_empty() {
+            plan.push_hooks_changed(now);
+        }
         Ok(plan)
     }
 
@@ -231,10 +235,27 @@ impl BackupPlan {
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.options != options {
+            let hooks_changed = self.options.hooks() != options.hooks();
             self.options = options;
             self.push_updated(now);
+            if hooks_changed {
+                self.push_hooks_changed(now);
+            }
         }
         Ok(())
+    }
+
+    /// `PlanHooksChanged` with the current scripts (SDD §10.12, audit).
+    fn push_hooks_changed(&mut self, now: DateTime<Utc>) {
+        let hooks = self.options.hooks();
+        let event = DomainEvent::PlanHooksChanged {
+            plan_id: self.id,
+            server_id: self.server,
+            before: hooks.before.as_ref().map(super::HookCommand::display),
+            after: hooks.after.as_ref().map(super::HookCommand::display),
+            occurred_at: now,
+        };
+        self.events.push(event);
     }
 
     /// Changes the retention policy. Emits `RetentionChanged` with the previous and new
@@ -643,7 +664,7 @@ mod tests {
             schedule: plan.schedule().clone(),
             misfire: plan.misfire_policy(),
             retention: *plan.retention(),
-            options: *plan.options(),
+            options: plan.options().clone(),
             repo_subdir: plan.repo_subdir().clone(),
             enabled: false,
             deleted: false,

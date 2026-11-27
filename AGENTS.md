@@ -22,6 +22,7 @@ crates/domain/          Entidades, agregados, VOs, eventos y servicios de domini
 crates/application/     Commands, Queries, Handlers, Buses, Puertos (traits) y Proyectores.
 crates/infrastructure/  Adaptadores: SQLite, conectores, destinos, cifrado, zip, scheduler, executor, keychain y outbox.
 app/                    Binario Tauri: composition root (wiring.rs), comandos IPC, eventos y bandeja.
+crates/platform/        FFI con el sistema (energía, red, despertar, VSS): el único crate con `unsafe` (ADR-012).
 ui/                     Frontend React. ui/src/bindings.ts está GENERADO: no se edita a mano.
 docs/                   SDD.md, adr/ y ui/ (tokens y catálogo de animaciones).
 ```
@@ -63,6 +64,7 @@ cargo run -p arka-app --bin export-bindings
 
 ```
 app ──► infrastructure ──► application ──► domain
+            └──► platform (FFI)
   └──────────────────────► application
 ```
 

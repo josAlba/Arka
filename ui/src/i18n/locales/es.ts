@@ -336,6 +336,10 @@ export const es = {
       git_read_only: 'el repositorio es de solo lectura en este servidor',
       git_busy: 'ya hay otra operación de Git en curso en este repositorio',
       server_busy: 'hay una copia o una restauración en curso en este servidor',
+      hook_secret: 'un argumento parece una contraseña o un token: léelo en el servidor',
+      hook_access: 'el servidor necesita un acceso SSH (SFTP) o local para ejecutar scripts',
+      invalid_hook: 'el script no es válido (programa, argumentos o variables)',
+      email_failed: 'no se ha podido enviar el email',
     },
   },
   common: {

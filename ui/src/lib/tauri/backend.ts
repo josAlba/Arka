@@ -91,6 +91,7 @@ import { createTauriFiles } from './files';
 import { createTauriGit } from './git';
 import { createTauriAlerts } from './alerts';
 import { createTauriTray } from './tray';
+import { createTauriDaily } from './daily';
 import { createTauriOps } from './ops';
 import { createTauriTerminal } from './terminal';
 
@@ -186,6 +187,7 @@ export function createTauriBackend(): Backend {
     // Space watch and notification centre (SDD §10.9, §10.10).
     ...createTauriAlerts(),
     ...createTauriTray(),
+    ...createTauriDaily(),
 
     getSchematic: async () => schematicFromBackend(await call(commands.getSchematic())),
     getPlanDetail: async (planId) => planDetailFromBackend(await call(commands.getPlanDetail(planId))),

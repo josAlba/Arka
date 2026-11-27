@@ -38,7 +38,7 @@ use arka_domain::catalog::{BackupVersion, ContentsSummary, NewVersion, Repositor
 use arka_domain::execution::{BackupRun, RunError, RunPhase, RunState};
 use arka_domain::services::VersionNamer;
 use arka_domain::shared::{ByteSize, RunId, VersionId};
-use arka_domain::tasks::Source;
+use arka_domain::tasks::{HookFailurePolicy, HookOutcome, HookVariables, Source};
 use arka_domain::{DomainError, DomainEvent};
 use chrono::{DateTime, Utc};
 use futures::future::{Either, select};
@@ -52,6 +52,8 @@ use super::breakdown::{file_type_breakdown, table_breakdown};
 use super::failure::{Failure, code, insufficient_space};
 use super::index_builder::{Journal, file_row, phases, plan_row, with_stats};
 use super::manifest::{Manifest, ManifestSource};
+use crate::daily::hooks::{HookRun, HookRunner};
+use crate::daily::ports::{SnapshotGuard, SnapshotOutcome, SourceSnapshots};
 use crate::dto::EntryKind;
 use crate::error::AppError;
 use crate::ports::{
@@ -159,6 +161,14 @@ struct Exec {
     committing: Arc<AtomicBool>,
     /// Warnings and log of the attempt, for the index.
     journal: Journal,
+    /// The script before the copy ran in this attempt: the one after must run too
+    /// (SDD §10.12).
+    hook_before_ran: bool,
+    /// The snapshot of the local volume being read (released by `Cleanup`).
+    snapshot: Option<SnapshotGuard>,
+    /// Warnings of the attempt that are not about a file (a failed script before the copy):
+    /// they count as warnings of the version too.
+    run_warnings: u32,
 }
 
 /// What Preparing found.
@@ -214,6 +224,10 @@ impl Drop for Registration<'_> {
 pub struct BackupPipeline {
     d: PipelineDeps,
     index: Option<IndexDeps>,
+    /// Runs the scripts before and after the copy (SDD §10.12).
+    hooks: Option<HookRunner>,
+    /// Snapshots of local volumes (VSS on Windows, SDD §11.7).
+    snapshots: Option<Arc<dyn SourceSnapshots>>,
 }
 
 impl BackupPipeline {
@@ -222,7 +236,25 @@ impl BackupPipeline {
         Self {
             d: deps,
             index: None,
+            hooks: None,
+            snapshots: None,
         }
+    }
+
+    /// Local file sources are read from a snapshot of their volume when the system offers
+    /// one (VSS on Windows, SDD §11.7), released in `Cleanup`.
+    #[must_use]
+    pub fn with_snapshots(mut self, snapshots: Arc<dyn SourceSnapshots>) -> Self {
+        self.snapshots = Some(snapshots);
+        self
+    }
+
+    /// The scripts before and after each copy run through `runner` (SDD §10.12). Without
+    /// it, plans with scripts fail at the end of `Preparing`.
+    #[must_use]
+    pub fn with_hooks(mut self, runner: HookRunner) -> Self {
+        self.hooks = Some(runner);
+        self
     }
 
     /// Every version gets its index (SDD §12.3), written with `writer`; `host` is the
@@ -272,6 +304,9 @@ impl BackupPipeline {
             meter: Meter::default(),
             committing: Arc::new(AtomicBool::new(false)),
             journal: Journal::default(),
+            hook_before_ran: false,
+            snapshot: None,
+            run_warnings: 0,
         };
         // Every event inside this span goes to the run log (`runs/<run_id>.log`).
         let span = tracing::info_span!(RUN_LOG_SPAN, run_id = %run_id);
@@ -298,7 +333,21 @@ impl BackupPipeline {
             exec.meter = Meter::default();
             exec.journal = Journal::default();
             exec.committing.store(false, Ordering::SeqCst);
-            let error = match self.attempt_guarded(exec).await {
+            exec.hook_before_ran = false;
+            exec.run_warnings = 0;
+            let attempt = self.attempt_guarded(exec).await;
+            // The script after the copy runs whenever the one before ran, also when the copy
+            // failed or was cancelled (a "maintenance mode" never stays on).
+            if exec.hook_before_ran {
+                let outcome = match &attempt {
+                    Ok(_) => HookOutcome::Succeeded,
+                    Err(Failure::Cancelled) => HookOutcome::Cancelled,
+                    Err(_) if exec.cancel.is_cancelled() => HookOutcome::Cancelled,
+                    Err(_) => HookOutcome::Failed,
+                };
+                self.after_hook(exec, outcome).await;
+            }
+            let error = match attempt {
                 Ok(version) => return self.finish_success(exec, &version).await,
                 Err(Failure::Internal(e)) => return Err(e),
                 Err(Failure::Cancelled) => return self.finish_cancelled(exec).await,
@@ -388,6 +437,7 @@ impl BackupPipeline {
             snapshot.options().connect_timeout(),
         )
         .await?;
+        self.snapshot_source(exec, snapshot.source()).await;
         let work = self.prepare(exec, &conn, snapshot.source()).await?;
         let (needed, items) = match &work {
             Work::Database { estimate, .. } => (*estimate, 0),
@@ -408,6 +458,9 @@ impl BackupPipeline {
             // read-and-compress + verify (≤ read).
             Work::Files { total, .. } => total.saturating_mul(2),
         });
+        // The script before the copy, at the end of Preparing (SDD §10.12).
+        self.before_hook(exec).await?;
+        check(exec)?;
         self.complete(exec, RunPhase::Preparing, needed, items)
             .await?;
         check(exec)?;
@@ -593,7 +646,7 @@ impl BackupPipeline {
                 stored_size: stored.size,
                 sha256: verified.sha256,
                 contents: packed.contents,
-                warnings: packed.warnings,
+                warnings: packed.warnings.saturating_add(exec.run_warnings),
             },
             now,
         );
@@ -1027,6 +1080,94 @@ impl BackupPipeline {
         }
     }
 
+    fn hook_vars(exec: &Exec, outcome: Option<HookOutcome>) -> HookVariables {
+        let snapshot = exec.run.plan();
+        HookVariables {
+            plan: snapshot.plan_name().as_str().to_owned(),
+            server: snapshot.server_name().as_str().to_owned(),
+            run_id: exec.run.id().to_string(),
+            outcome,
+        }
+    }
+
+    /// The script before the copy. A failure with `AbortRun` fails the run (permanently:
+    /// retrying would run the script again and again); with `WarnAndContinue` it is a
+    /// warning of the version.
+    async fn before_hook(&self, exec: &mut Exec) -> Result<(), Failure> {
+        let Some(hook) = exec.run.plan().options().hooks().before.clone() else {
+            return Ok(());
+        };
+        exec.hook_before_ran = true;
+        let Some(runner) = &self.hooks else {
+            return Err(Failure::Run(RunError::permanent(
+                code("HookUnavailable"),
+                "Esta instalación no puede ejecutar scripts antes de la copia",
+            )));
+        };
+        tracing::info!("Script previo: {}", hook.display());
+        let vars = Self::hook_vars(exec, None);
+        let run = runner
+            .run(
+                exec.run.plan().server_id(),
+                &hook,
+                &vars,
+                exec.cancel.child_token(),
+            )
+            .await;
+        log_hook("previo", &run);
+        if run.succeeded() {
+            return Ok(());
+        }
+        if exec.cancel.is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        let message = format!("El script previo falló: {}", hook_summary_es(&run));
+        match hook.on_failure() {
+            HookFailurePolicy::AbortRun => Err(Failure::Run(RunError::permanent(
+                code("HookFailed"),
+                message,
+            ))),
+            HookFailurePolicy::WarnAndContinue => {
+                tracing::warn!("{message}");
+                let now = self.now();
+                exec.journal.warn(now, "HookFailed", None, message);
+                exec.run_warnings += 1;
+                Ok(())
+            }
+        }
+    }
+
+    /// The script after the copy, with a fresh token: it runs even if the copy was
+    /// cancelled. Its failure is only a warning of the log: the copy is already made (or
+    /// already failed).
+    async fn after_hook(&self, exec: &mut Exec, outcome: HookOutcome) {
+        let Some(hook) = exec.run.plan().options().hooks().after.clone() else {
+            return;
+        };
+        let Some(runner) = &self.hooks else {
+            tracing::warn!("El script posterior no se ejecutó: no hay quien lo ejecute");
+            return;
+        };
+        tracing::info!(
+            "Script posterior ({}): {}",
+            outcome.as_str(),
+            hook.display()
+        );
+        let vars = Self::hook_vars(exec, Some(outcome));
+        let run = runner
+            .run(
+                exec.run.plan().server_id(),
+                &hook,
+                &vars,
+                CancellationToken::new(),
+            )
+            .await;
+        log_hook("posterior", &run);
+        if !run.succeeded() {
+            tracing::warn!("El script posterior falló: {}", hook_summary_es(&run));
+        }
+    }
+
     /// Retention, then Cleanup, then `Succeeded`.
     async fn finish_success(
         &self,
@@ -1141,8 +1282,40 @@ impl BackupPipeline {
         Ok(RunOutcome::Cancelled)
     }
 
+    /// A local file source is read from a snapshot of its volume when the system offers
+    /// one; when it cannot be taken, locked files are warnings (SDD §11.7, §10.3).
+    async fn snapshot_source(&self, exec: &mut Exec, source: &Source) {
+        let (Some(snapshots), Source::Files { access, root, .. }) = (&self.snapshots, source)
+        else {
+            return;
+        };
+        if *access != arka_domain::inventory::AccessKind::Local || exec.snapshot.is_some() {
+            return;
+        }
+        match snapshots.snapshot(root).await {
+            SnapshotOutcome::NotNeeded => {}
+            SnapshotOutcome::Taken(guard) => {
+                tracing::info!(
+                    "Instantánea del volumen creada: los ficheros abiertos se copian igualmente"
+                );
+                exec.snapshot = Some(guard);
+            }
+            SnapshotOutcome::Unavailable(reason) => {
+                let message = format!(
+                    "Sin instantánea del volumen ({reason}): los ficheros bloqueados se avisarán"
+                );
+                tracing::warn!("{message}");
+                let now = self.now();
+                // Only in the log: the locked files are the warnings of the version (SDD §11.7).
+                exec.journal.warn(now, "SnapshotUnavailable", None, message);
+            }
+        }
+    }
+
     /// The `Cleanup` phase of the current attempt. File removal never fails the run.
     async fn cleanup_phase(&self, exec: &mut Exec) -> Result<(), AppError> {
+        // The snapshot of the volume goes first.
+        exec.snapshot = None;
         let opened = exec.run.begin_phase(RunPhase::Cleanup, self.now()).is_ok();
         if opened {
             self.save(exec).await?;
@@ -1378,6 +1551,34 @@ fn db_index_content(
 }
 
 /// Sets the item counter and name of a per-file context.
+/// The output of a script, line by line, in the run log (never in the activity).
+fn log_hook(stage: &str, run: &HookRun) {
+    for line in run.output.lines() {
+        tracing::info!("[script {stage}] {line}");
+    }
+    if run.truncated {
+        tracing::info!("[script {stage}] … (salida recortada a 64 KB)");
+    }
+    tracing::info!("Script {stage}: {}", run.summary());
+}
+
+/// "salió con el código 2", "superó su tiempo máximo (60 s)"…
+fn hook_summary_es(run: &HookRun) -> String {
+    if run.timed_out {
+        return format!(
+            "superó su tiempo máximo ({} s)",
+            run.duration.as_secs().max(1)
+        );
+    }
+    if let Some(error) = &run.error {
+        return format!("no se pudo ejecutar ({error})");
+    }
+    match run.exit_code {
+        Some(code) => format!("salió con el código {code}"),
+        None => "se interrumpió".to_owned(),
+    }
+}
+
 fn with_item(ctx: TransferContext, index: u64, name: &str) -> TransferContext {
     let inner = ctx.clone();
     let name = name.to_owned();

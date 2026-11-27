@@ -887,8 +887,9 @@ pub enum CompressionInput {
     Zstd,
 }
 
-/// Options of a plan; `None` fields take the defaults (deflate 6, 10 s, no limit, 2 retries).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Options of a plan; `None` fields take the defaults (deflate 6, 10 s, no limit, 2 retries,
+/// no scripts, the general run conditions).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(
     feature = "ipc",
     derive(serde::Serialize, serde::Deserialize, specta::Type),
@@ -905,6 +906,12 @@ pub struct OptionsInput {
     pub run_timeout_secs: Option<u64>,
     #[cfg_attr(feature = "ipc", serde(default))]
     pub max_retries: Option<u8>,
+    /// Scripts before and after the copy (SDD §10.12); absent: none.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub hooks: Option<crate::daily::dto::HooksInput>,
+    /// Run conditions of this task (SDD §10.13); absent: the general ones.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub conditions: Option<crate::daily::dto::RunConditionsInput>,
 }
 
 impl OptionsInput {
@@ -926,7 +933,20 @@ impl OptionsInput {
                 .map(Duration::from_secs)
                 .or(defaults.run_timeout()),
             self.max_retries.unwrap_or(defaults.max_retries()),
-        )?)
+        )?
+        .with_hooks(
+            self.hooks
+                .as_ref()
+                .map(crate::daily::dto::HooksInput::parse)
+                .transpose()?
+                .unwrap_or_default(),
+        )
+        .with_conditions(
+            self.conditions
+                .as_ref()
+                .map(crate::daily::dto::RunConditionsInput::parse)
+                .transpose()?,
+        ))
     }
 }
 
@@ -1020,6 +1040,8 @@ impl From<&BackupOptions> for OptionsInput {
             connect_timeout_secs: Some(o.connect_timeout().as_secs()),
             run_timeout_secs: o.run_timeout().map(|d| d.as_secs()),
             max_retries: Some(o.max_retries()),
+            hooks: (!o.hooks().is_empty()).then(|| o.hooks().into()),
+            conditions: o.conditions().map(Into::into),
         }
     }
 }

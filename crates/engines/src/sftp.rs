@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use russh::client::{self, Handle};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::fs::{File as SftpFile, Metadata};
 use russh_sftp::protocol::StatusCode;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 
@@ -309,41 +309,9 @@ impl SftpClient {
             .and_then(|c| banner_line(&c))
             .unwrap_or_default();
 
-        let auth = match &info.auth {
-            SftpAuth::Password(pw) => handle
-                .authenticate_password(info.user.clone(), pw.expose_secret())
-                .await
-                .map_err(map_ssh_err)?,
-            SftpAuth::PrivateKey { path, passphrase } => {
-                let path = path.clone();
-                let pass = passphrase
-                    .as_ref()
-                    .map(|p| SecretString::from(p.expose_secret().to_owned()));
-                let key = tokio::task::spawn_blocking(move || {
-                    russh::keys::load_secret_key(&path, pass.as_ref().map(|p| p.expose_secret()))
-                        .map_err(|e| match e {
-                            russh::keys::Error::IO(io) => {
-                                EngineError::from_io(&io, &path.display().to_string())
-                            }
-                            other => EngineError::Auth(format!("cannot load private key: {other}")),
-                        })
-                })
-                .await??;
-                let hash = handle
-                    .best_supported_rsa_hash()
-                    .await
-                    .map_err(map_ssh_err)?
-                    .flatten();
-                handle
-                    .authenticate_publickey(
-                        info.user.clone(),
-                        PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-                    )
-                    .await
-                    .map_err(map_ssh_err)?
-            }
-        };
-        if !auth.success() {
+        let authenticated =
+            crate::ssh_auth::authenticate(&mut handle, &info.user, &info.auth).await?;
+        if !authenticated {
             return Err(EngineError::Auth(format!(
                 "ssh authentication rejected for user {}",
                 info.user

@@ -735,6 +735,32 @@ async fn describe(
             .server(*server_id)
             .plan(*plan_id)
         }
+        // The scripts run code on a server: audited with what they run (no secrets: the
+        // domain refuses them in the arguments).
+        E::PlanHooksChanged {
+            plan_id,
+            server_id,
+            before,
+            after,
+            ..
+        } => {
+            let plan = plan_name(c, *plan_id).await?;
+            let none = || "ninguno".to_owned();
+            Entry::new(
+                at,
+                Cat::Config,
+                Lvl::Info,
+                "plan.hooks_changed",
+                json!({ "plan": plan, "before": before, "after": after }),
+                format!(
+                    "Scripts de la tarea {plan} cambiados · antes: {} · después: {}",
+                    before.clone().unwrap_or_else(none),
+                    after.clone().unwrap_or_else(none)
+                ),
+            )
+            .server(*server_id)
+            .plan(*plan_id)
+        }
         E::RetentionChanged {
             plan_id,
             server_id,

@@ -2,7 +2,9 @@
 import { Lock, Power, RotateCcw, Timer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Field, NumberField, Segmented, Slider, Switch, TextInput } from '@/design-system/primitives';
-import type { ResourceKind } from '@/lib/contracts';
+import type { AccessKind, ResourceKind } from '@/lib/contracts';
+import { TaskConditions } from '@/features/daily/components/ConditionsEditor';
+import { HooksEditor } from '@/features/daily/components/HooksEditor';
 import { formatBytes, formatDuration } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import type { DraftAction } from '../../hooks/useWizardDraft';
@@ -16,11 +18,14 @@ export function StepOptions({
   dispatch,
   issues,
   sourceBytes,
+  accesses = [],
 }: {
   draft: WizardDraft;
   dispatch: (a: DraftAction) => void;
   issues: WizardIssue[];
   sourceBytes: number | undefined;
+  /** Accesses of the server: scripts need SFTP or local (SDD §10.12). */
+  accesses?: AccessKind[];
 }) {
   const { t } = useTranslation();
   const o = draft.options;
@@ -98,6 +103,16 @@ export function StepOptions({
             <Switch checked={draft.enabled} onCheckedChange={(v) => dispatch({ type: 'enabled', enabled: v })} label={t('tasks.wizard.options.enabled')} />
           </OptionRow>
         </div>
+      </div>
+      <div className="mt-6 flex flex-col gap-4">
+        <HooksEditor
+          value={o.hooks ?? {}}
+          onChange={(hooks) => dispatch({ type: 'hooks', hooks })}
+          serverId={draft.serverId}
+          noAccess={draft.serverId !== null && !accesses.some((a) => a === 'sftp' || a === 'local')}
+          planName={draft.name}
+        />
+        <TaskConditions value={o.conditions} onChange={(conditions) => dispatch({ type: 'conditions', conditions })} />
       </div>
     </div>
   );

@@ -154,6 +154,8 @@ pub struct OpsRuntime {
     /// Purges the run logs right away (their days changed).
     pub rotation: Arc<Notify>,
     dispatcher: Arc<LateDispatcher>,
+    /// System notifications (also the periodic report, SDD §10.14).
+    pub notifier: Arc<dyn arka_application::ops::ports::Notifier>,
 }
 
 /// What [`prepare`] needs besides the persistence.
@@ -165,6 +167,8 @@ pub struct OpsInputs {
     pub emitter: Arc<dyn UiEmitter>,
     pub notifications: Option<Arc<dyn SystemNotifications>>,
     pub scope: Arc<dyn TransactionScope>,
+    /// E-mail as one more channel of the alerts (SDD §10.14).
+    pub email: Option<Arc<dyn arka_application::daily::email::EmailChannel>>,
 }
 
 /// Builds the ports of the operations context (before the buses).
@@ -191,20 +195,25 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
     );
     let webhook = Arc::new(HttpWebhookClient::default());
     let targets = Arc::new(NotificationTargets::default());
-    let center = Arc::new(NotificationCenter::new(NotificationDeps {
+    let notifier: Arc<dyn arka_application::ops::ports::Notifier> = Arc::new(AppNotifier {
+        emitter: inputs.emitter.clone(),
+        system: inputs.notifications.clone(),
+        targets: targets.clone(),
+    });
+    let center = NotificationCenter::new(NotificationDeps {
         settings: p.settings.clone(),
         servers: p.servers.clone(),
         plans: p.plans.clone(),
         secrets: inputs.secrets.clone(),
-        notifier: Arc::new(AppNotifier {
-            emitter: inputs.emitter.clone(),
-            system: inputs.notifications.clone(),
-            targets: targets.clone(),
-        }),
+        notifier: notifier.clone(),
         webhook: webhook.clone(),
         system: inputs.system.clone(),
         clock: inputs.clock.clone(),
-    }));
+    });
+    let center = Arc::new(match inputs.email {
+        Some(email) => center.with_email(email),
+        None => center,
+    });
     let alerts = Arc::new(SqliteAlertRepository::new(p.db.clone()));
     let ctx = OpsContext {
         verifier: Arc::new(VolumeVerifier::new(inputs.destination.clone())),
@@ -236,6 +245,7 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
         targets,
         rotation: Arc::new(Notify::new()),
         dispatcher,
+        notifier,
     }
 }
 

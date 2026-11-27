@@ -149,6 +149,7 @@ fn group(mut held: Vec<Notification>, now: DateTime<Utc>) -> Option<Notification
             (format!("Han cambiado {count} huellas más"), "Servidores")
         }
         NotificationKind::LowSpace => ("Sigue habiendo poco espacio".to_owned(), "Repositorio"),
+        NotificationKind::Report => (format!("{count} informes más"), "Informes"),
     };
     let body = if names.is_empty() {
         first.body.clone()

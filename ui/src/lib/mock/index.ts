@@ -14,6 +14,7 @@ import { MockGit } from './git';
 import { MockAlerts } from './alerts';
 import { MockFiles } from './files';
 import { MockTray } from './tray';
+import { MockDaily } from './daily';
 import { MockTerminal } from './terminal';
 import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
@@ -25,6 +26,8 @@ export interface MockBackendOptions {
   showcase?: boolean;
   /** `?loginItem=blocked`: the login item cannot be read (a managed system). */
   loginItemBlocked?: boolean;
+  /** A laptop on battery: scheduled copies wait and "Copiar ahora" asks (4-ops). */
+  battery?: boolean;
   /** `?calm=1`: the base story with everything up to date (no copy running, no alerts). */
   calm?: boolean;
   /** `?paused=1`: the scheduled copies start paused for two hours. */
@@ -59,6 +62,7 @@ export interface MockBackend extends Backend {
   readonly alerts: MockAlerts;
   /** Arka in the background (SDD §14.15): the quick panel and the pause. */
   readonly tray: MockTray;
+  readonly daily: MockDaily;
   stop(): void;
 }
 
@@ -164,6 +168,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   );
   engine.runState.on((e) => alerts.onRunState(e, Date.now()));
   const tray = new MockTray(engine, restores, alerts);
+  const daily = new MockDaily(engine, (keys) => engine.invalidated.emit({ keys }), options.battery === true);
   if (options.paused) engine.pauseSchedule(new Date(Math.ceil((now + 2 * 3_600_000) / 3_600_000) * 3_600_000).toISOString(), now);
   if (options.loginItemBlocked) engine.loginItemError = 'El sistema no permite cambiar los elementos de inicio (perfil gestionado).';
   restores.spaceAt = (serverId, path) => alerts.freeAt(serverId, path);
@@ -196,6 +201,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     git,
     alerts,
     tray,
+    daily,
     capabilities: MOCK_CAPABILITIES,
     stop: () => {
       if (timer) clearInterval(timer);
@@ -401,6 +407,21 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     resizeTrayPanel: () => Promise.resolve(),
     hideTrayPanel: () => Promise.resolve(),
     setTrayReducedMotion: () => Promise.resolve(),
+    // Daily operations (4-ops): scripts, conditions, report, e-mail, calendar, SSH import.
+    getDailySettings: () => delay(latency, () => daily.getSettings(Date.now())),
+    updateDailySettings: (input) => delay(latency, () => daily.update(input)),
+    setEmailPassword: (password) => delay(latency, () => daily.setPassword(password)),
+    testEmail: () => delay(latency * 4, () => daily.testEmail()),
+    testHook: (req) => delay(latency * 3, () => daily.testHook(req)),
+    checkRunConditions: (planId) => delay(latency / 2, () => daily.check(planId)),
+    listDeferredRuns: () => delay(latency / 2, () => daily.deferred(Date.now())),
+    getWeeklyReport: (period) => delay(latency * 2, () => daily.report(period, Date.now())),
+    sendReportNow: () => delay(latency * 3, () => daily.sendReport(Date.now())),
+    exportReportHtml: () => delay(latency, () => '~/Downloads/arka-informe.html'),
+    getCalendar: (from, to) => delay(latency, () => daily.calendar(from, to, Date.now())),
+    previewRetime: (req) => delay(latency / 2, () => daily.retime(req, Date.now())),
+    previewSshImport: () => delay(latency * 2, () => daily.sshPreview()),
+    importSshHosts: (hosts) => delay(latency * 3, () => daily.sshImport(hosts)),
     onAppNotification: (listener) => engine.appNotification.on(listener),
     onAppNavigate: (listener) => engine.appNavigate.on(listener),
   };

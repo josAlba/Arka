@@ -14,6 +14,8 @@ workspace = true
 arka-domain = { path = "../domain" }
 arka-application = { path = "../application" }
 arka-engines = { path = "../engines" }
+# 4-ops · FFI with the operating system (ADR-012): power, network, wake-up and VSS.
+arka-platform = { path = "../platform" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"

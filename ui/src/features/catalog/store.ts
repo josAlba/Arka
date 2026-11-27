@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import type { ActivityCategory, ActivityLevel, ResourceKind, VersionDto, VersionStatusFilter } from '@/lib/contracts';
 
-export type CatalogTab = 'versions' | 'activity';
+export type CatalogTab = 'versions' | 'activity' | 'report';
 
 /** `day` = a heatmap day; the rest are the quick ranges of the date chip. */
 export type RangeKind = 'day' | 'today' | '7d' | '30d';

@@ -1,3 +1,4 @@
+import { CopyNowGuard } from '@/features/daily/components/CopyNowGuard';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useEffect, useState, type ComponentType } from 'react';
@@ -108,6 +109,7 @@ function Root() {
         <GitHost />
         <OpsDialogsHost />
         <Toaster />
+        <CopyNowGuard />
       </div>
     </MotionConfig>
   );

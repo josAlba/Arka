@@ -280,6 +280,18 @@ pub enum DomainEvent {
     Space(SpaceEvent),
     /// The notification centre (SDD §10.10).
     Alert(AlertEvent),
+
+    // --- Daily ops (4-ops) -----------------------------------------------------------------
+    /// The scripts before / after the copy of a task changed (SDD §10.12): audited, because
+    /// they run code on a server. `before` / `after` are the new commands as displayed
+    /// (`None`: no script); secrets can not be in them.
+    PlanHooksChanged {
+        plan_id: PlanId,
+        server_id: ServerId,
+        before: Option<String>,
+        after: Option<String>,
+        occurred_at: DateTime<Utc>,
+    },
 }
 
 impl DomainEvent {
@@ -323,7 +335,8 @@ impl DomainEvent {
             | Self::VersionDeleted { occurred_at, .. }
             | Self::VersionVerified { occurred_at, .. }
             | Self::VersionCorruptDetected { occurred_at, .. }
-            | Self::VersionMissingDetected { occurred_at, .. } => *occurred_at,
+            | Self::VersionMissingDetected { occurred_at, .. }
+            | Self::PlanHooksChanged { occurred_at, .. } => *occurred_at,
             Self::Restore(event) => event.occurred_at(),
             Self::Containers(event) => event.occurred_at(),
             Self::SourceControl(event) => event.occurred_at(),
@@ -378,6 +391,7 @@ impl DomainEvent {
             Self::SourceControl(event) => event.name(),
             Self::Space(event) => event.name(),
             Self::Alert(event) => event.name(),
+            Self::PlanHooksChanged { .. } => "PlanHooksChanged",
         }
     }
 }

@@ -86,7 +86,7 @@ impl CommandHandler<DuplicatePlan> for DuplicatePlanHandler {
             schedule: original.schedule().clone(),
             misfire: original.misfire_policy(),
             retention: *original.retention(),
-            options: *original.options(),
+            options: original.options().clone(),
         };
         let subdirs = self.plans.taken_subdirs().await?;
         let mut plan = BackupPlan::create(new, &server, &subdirs, now)?;

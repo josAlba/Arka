@@ -309,6 +309,7 @@ dependencies = [
  "arka-application",
  "arka-domain",
  "arka-engines",
+ "arka-platform",
  "async-trait",
  "base64 0.22.1",
  "bytes",
@@ -340,6 +341,17 @@ dependencies = [
  "uuid",
  "webpki-roots 1.0.12",
  "zip",
+]
+
+[[package]]
+name = "arka-platform"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "chrono",
+ "objc2",
+ "thiserror 2.0.21",
+ "windows",
 ]
 
 [[package]]

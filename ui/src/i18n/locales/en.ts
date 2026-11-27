@@ -339,6 +339,10 @@ export const en: Translation = {
       git_read_only: 'the repository is read-only on this server',
       git_busy: 'another Git operation is running on this repository',
       server_busy: 'a backup or a restore is running on this server',
+      hook_secret: 'an argument looks like a password or a token: read it on the server',
+      hook_access: 'the server needs an SSH (SFTP) or local access to run scripts',
+      invalid_hook: 'the script is not valid (program, arguments or variables)',
+      email_failed: 'the e-mail could not be sent',
     },
   },
   common: {

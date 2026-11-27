@@ -9,6 +9,7 @@ import { terminalEn, terminalEs } from '@/features/terminal/i18n';
 import { gitEn, gitEs } from '@/features/git/i18n';
 import { alertsEn, alertsEs } from '@/features/alerts/i18n';
 import { trayEn, trayEs } from '@/features/tray/i18n';
+import { dailyEn, dailyEs } from '@/features/daily/i18n';
 
 export const LANGUAGES = ['es', 'en'] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -26,8 +27,8 @@ function initialLanguage(): Language {
 void i18n.use(initReactI18next).init({
   // The Containers tab has its own namespace: its texts stay out of the big flat type.
   resources: {
-    es: { translation: es, containers: containersEs, files: filesEs, terminal: terminalEs, git: gitEs, alerts: alertsEs, tray: trayEs },
-    en: { translation: en, containers: containersEn, files: filesEn, terminal: terminalEn, git: gitEn, alerts: alertsEn, tray: trayEn },
+    es: { translation: es, containers: containersEs, files: filesEs, terminal: terminalEs, git: gitEs, alerts: alertsEs, tray: trayEs, daily: dailyEs },
+    en: { translation: en, containers: containersEn, files: filesEn, terminal: terminalEn, git: gitEn, alerts: alertsEn, tray: trayEn, daily: dailyEn },
   },
   lng: initialLanguage(),
   fallbackLng: 'es',

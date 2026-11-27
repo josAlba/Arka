@@ -4,6 +4,7 @@
  * `BackupOptionsDto` of the UI, plus `PlanDto` = `PlanSummaryDto` (`ListPlans`)
  * + `PlanDefinitionDto` (`GetPlan`) + the schematic resource (size and items).
  */
+import type { HookInput, HooksInput } from '@/lib/contracts-daily';
 import type {
   CreatePlan,
   OptionsInput,
@@ -134,7 +135,20 @@ export function optionsFromBackend(o: OptionsInput): BackupOptionsDto {
     compressionLevel: o.level ?? BACKEND_DEFAULT_OPTIONS.compressionLevel,
     timeoutMinutes: o.runTimeoutSecs != null ? Math.max(1, Math.round(o.runTimeoutSecs / 60)) : BACKEND_DEFAULT_OPTIONS.timeoutMinutes,
     retries: o.maxRetries ?? BACKEND_DEFAULT_OPTIONS.retries,
+    ...(o.hooks ? { hooks: hooksFromBackend(o.hooks) } : {}),
+    ...(o.conditions ? { conditions: { ...o.conditions, ssids: o.conditions.ssids ?? [] } } : {}),
   };
+}
+
+/** Scripts as the UI keeps them (absent fields instead of `null`). */
+function hooksFromBackend(h: NonNullable<OptionsInput['hooks']>): HooksInput {
+  const one = (x: NonNullable<NonNullable<OptionsInput['hooks']>['before']>): HookInput => ({
+    program: x.program,
+    args: x.args ?? [],
+    ...(x.timeoutSecs != null ? { timeoutSecs: x.timeoutSecs } : {}),
+    onFailure: x.onFailure,
+  });
+  return { ...(h.before ? { before: one(h.before) } : {}), ...(h.after ? { after: one(h.after) } : {}) };
 }
 
 /**
@@ -149,6 +163,14 @@ export function optionsToBackend(o: BackupOptionsDto, current?: OptionsInput): O
     connectTimeoutSecs: current?.connectTimeoutSecs ?? null,
     runTimeoutSecs: unlimited ? null : Math.round(o.timeoutMinutes * 60),
     maxRetries: o.retries,
+    // Absent = no scripts and the general conditions (the backend reads both as "none").
+    ...(o.hooks && {
+      hooks: {
+        before: o.hooks.before ? { ...o.hooks.before, timeoutSecs: o.hooks.before.timeoutSecs ?? null } : null,
+        after: o.hooks.after ? { ...o.hooks.after, timeoutSecs: o.hooks.after.timeoutSecs ?? null } : null,
+      },
+    }),
+    ...(o.conditions && { conditions: o.conditions }),
   };
 }
 

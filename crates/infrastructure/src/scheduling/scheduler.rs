@@ -17,6 +17,13 @@
 //! `ResumeSchedule` or by itself at `until`) the fires due meanwhile are misfires and each plan
 //! applies its policy. The scheduler clears an expired pause itself, records it in the
 //! activity log and tells its observer (the UI refetches the panel and the band).
+//!
+//! **Run conditions** (SDD §10.13, [`Scheduler::with_conditions`]): before dispatching a
+//! scheduled fire the scheduler asks the [`RunGate`]. When a condition is not met the fire is
+//! **deferred**, not failed: it is kept in [`DeferredRuns`] (the line shows "Esperando
+//! corriente") and checked again every 5 minutes until the conditions hold — then it is
+//! dispatched with its original fire time — or until the next fire of the plan, which
+//! replaces it. "Copiar ahora" is never gated.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,6 +35,7 @@ use arka_application::AppError;
 use arka_application::background::ports::SchedulePauseStore;
 use arka_application::bus::CommandBus;
 use arka_application::commands::RunPlanNow;
+use arka_application::daily::ports::{DeferredRun, DeferredRuns, RunGate};
 use arka_application::dto::{ActivityCategory, ActivityLevel};
 use arka_application::ops::ports::ActivityRecorder;
 use arka_application::ports::{Clock, PlanRepository, RepoError};
@@ -183,6 +191,9 @@ trait Decide: Send + Sync {
         last_fire: DateTime<Utc>,
         now: DateTime<Utc>,
     ) -> FireDecision;
+
+    /// The first fire strictly after `after`.
+    fn next_after(&self, schedule: &Schedule, after: DateTime<Utc>) -> Option<DateTime<Utc>>;
 }
 
 impl<Tz> Decide for NextFireCalculator<Tz>
@@ -198,6 +209,10 @@ where
         now: DateTime<Utc>,
     ) -> FireDecision {
         Self::decide(self, schedule, policy, last_fire, now)
+    }
+
+    fn next_after(&self, schedule: &Schedule, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        Self::upcoming(self, schedule, after, 1).into_iter().next()
     }
 }
 
@@ -225,6 +240,8 @@ pub struct TickReport {
     pub paused: bool,
     /// The pause expired in this tick.
     pub pause_ended: bool,
+    /// Fires deferred because a run condition is not met (SDD §10.13).
+    pub deferred: Vec<(PlanId, arka_domain::tasks::UnmetCondition)>,
 }
 
 /// Whether a tick may decide fires.
@@ -236,6 +253,12 @@ enum Gate {
     Reopened,
 }
 
+/// How often a deferred fire is checked again.
+fn recheck_every() -> chrono::TimeDelta {
+    chrono::TimeDelta::from_std(DeferredRuns::RECHECK_EVERY)
+        .unwrap_or(chrono::TimeDelta::minutes(5))
+}
+
 /// Told when the scheduler ends a pause by itself.
 pub type PauseObserver = Arc<dyn Fn() + Send + Sync>;
 
@@ -244,6 +267,21 @@ struct PauseGate {
     store: Arc<dyn SchedulePauseStore>,
     activity: Option<Arc<dyn ActivityRecorder>>,
     observer: Option<PauseObserver>,
+}
+
+/// The run conditions and the fires they hold back.
+struct ConditionsGate {
+    gate: Arc<dyn RunGate>,
+    deferred: Arc<DeferredRuns>,
+    observer: Option<PauseObserver>,
+}
+
+impl ConditionsGate {
+    fn changed(&self) {
+        if let Some(observer) = &self.observer {
+            observer();
+        }
+    }
 }
 
 /// The scheduler. Cheap to share (`Arc`).
@@ -258,6 +296,8 @@ pub struct Scheduler {
     pause: Option<PauseGate>,
     /// Quitting once the copies end ("esperar a que terminen"): no new fires, not persisted.
     suspended: AtomicBool,
+    /// Run conditions (SDD §10.13).
+    conditions: Option<ConditionsGate>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -290,6 +330,124 @@ impl Scheduler {
             dirty: AtomicBool::new(true),
             pause: None,
             suspended: AtomicBool::new(false),
+            conditions: None,
+        }
+    }
+
+    /// Scheduled fires wait for the run conditions of their plan (SDD §10.13): unmet ones
+    /// go to `deferred`, checked again every 5 minutes; `observer` is told whenever the
+    /// deferred fires change (the UI refetches the lines).
+    #[must_use]
+    pub fn with_conditions(
+        mut self,
+        gate: Arc<dyn RunGate>,
+        deferred: Arc<DeferredRuns>,
+        observer: Option<PauseObserver>,
+    ) -> Self {
+        self.conditions = Some(ConditionsGate {
+            gate,
+            deferred,
+            observer,
+        });
+        self
+    }
+
+    /// Forgets the deferred fire of a plan (it was copied by hand, or changed).
+    pub fn clear_deferred(&self, plan: PlanId) {
+        if let Some(c) = &self.conditions
+            && c.deferred.remove(plan).is_some()
+        {
+            c.changed();
+        }
+    }
+
+    /// Dispatches a scheduled fire, or defers it when a run condition is not met.
+    async fn fire(
+        &self,
+        plan: PlanId,
+        schedule: &Schedule,
+        fire_time: DateTime<Utc>,
+        now: DateTime<Utc>,
+        report: &mut TickReport,
+    ) {
+        if let Some(c) = &self.conditions
+            && let Some(reason) = c.gate.check(plan).await
+        {
+            tracing::info!(plan_id = %plan, reason = reason.as_str(), "scheduled run deferred");
+            c.deferred.set(DeferredRun {
+                plan_id: plan,
+                fire_time,
+                reason,
+                since: now,
+                next_check: now + recheck_every(),
+                until: self.calculator.next_after(schedule, fire_time),
+            });
+            c.changed();
+            report.deferred.push((plan, reason));
+            return;
+        }
+        match self
+            .dispatcher
+            .dispatch(RunPlanNow::scheduled(plan, fire_time))
+            .await
+        {
+            Ok(()) => {
+                tracing::info!(plan_id = %plan, fire_time = %fire_time, "scheduled run dispatched");
+            }
+            // Recorded anyway: a failing plan must not be retried every second.
+            Err(e) => {
+                tracing::warn!(plan_id = %plan, error = %e, "scheduled run not dispatched");
+            }
+        }
+        report.fired.push((plan, fire_time));
+    }
+
+    /// The deferred fires: dropped when their plan's next fire comes (or the plan is gone),
+    /// dispatched once their conditions hold, checked again every 5 minutes otherwise.
+    async fn recheck_deferred(&self, state: &State, now: DateTime<Utc>, report: &mut TickReport) {
+        let Some(c) = &self.conditions else {
+            return;
+        };
+        for waiting in c.deferred.list() {
+            let live = state.entries.contains_key(&waiting.plan_id);
+            if !live || waiting.until.is_some_and(|until| now >= until) {
+                tracing::info!(plan_id = %waiting.plan_id, "deferred run dropped: the next fire takes over");
+                c.deferred.remove(waiting.plan_id);
+                c.changed();
+                continue;
+            }
+            if now < waiting.next_check {
+                continue;
+            }
+            match c.gate.check(waiting.plan_id).await {
+                Some(reason) => {
+                    c.deferred.set(DeferredRun {
+                        reason,
+                        next_check: now + recheck_every(),
+                        ..waiting.clone()
+                    });
+                    if reason != waiting.reason {
+                        c.changed();
+                    }
+                }
+                None => {
+                    c.deferred.remove(waiting.plan_id);
+                    c.changed();
+                    match self
+                        .dispatcher
+                        .dispatch(RunPlanNow::scheduled(waiting.plan_id, waiting.fire_time))
+                        .await
+                    {
+                        Ok(()) => {
+                            tracing::info!(plan_id = %waiting.plan_id, "deferred run dispatched: conditions met")
+                        }
+                        Err(e) => {
+                            tracing::warn!(plan_id = %waiting.plan_id, error = %e, "deferred run not dispatched")
+                        }
+                    }
+                    report.fired.push((waiting.plan_id, waiting.fire_time));
+                }
+            }
         }
     }
 
@@ -462,6 +620,7 @@ impl Scheduler {
             Gate::Reopened => report.pause_ended = true,
             Gate::Open => {}
         }
+        self.recheck_deferred(&state, now, &mut report).await;
         let mut ids: Vec<PlanId> = state.entries.keys().copied().collect();
         ids.sort();
         for id in ids {
@@ -480,21 +639,9 @@ impl Scheduler {
                     if missed > 0 {
                         tracing::info!(plan_id = %id, missed, "missed fires coalesced into one run");
                     }
-                    match self
-                        .dispatcher
-                        .dispatch(RunPlanNow::scheduled(id, scheduled_for))
-                        .await
-                    {
-                        Ok(()) => {
-                            tracing::info!(plan_id = %id, fire_time = %scheduled_for, "scheduled run dispatched");
-                        }
-                        // Recorded anyway: a failing plan must not be retried every second.
-                        Err(e) => {
-                            tracing::warn!(plan_id = %id, error = %e, "scheduled run not dispatched");
-                        }
-                    }
+                    self.fire(id, &entry.schedule, scheduled_for, now, &mut report)
+                        .await;
                     self.advance(&mut state, id, scheduled_for).await;
-                    report.fired.push((id, scheduled_for));
                 }
                 FireDecision::SkipMissed {
                     missed,
@@ -511,6 +658,13 @@ impl Scheduler {
     }
 
     async fn advance(&self, state: &mut State, plan: PlanId, fire: DateTime<Utc>) {
+        // A newer fire replaces a deferred one of the same plan.
+        if let Some(c) = &self.conditions
+            && c.deferred.get(plan).is_some_and(|d| d.fire_time < fire)
+        {
+            c.deferred.remove(plan);
+            c.changed();
+        }
         if let Some(entry) = state.entries.get_mut(&plan) {
             entry.last_fire = fire;
         }

@@ -92,7 +92,7 @@ impl Versioned for BackupPlan {
             schedule: self.schedule().clone(),
             misfire: self.misfire_policy(),
             retention: *self.retention(),
-            options: *self.options(),
+            options: self.options().clone(),
             repo_subdir: self.repo_subdir().clone(),
             enabled: self.is_enabled(),
             deleted: self.is_deleted(),

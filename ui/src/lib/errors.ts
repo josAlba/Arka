@@ -38,6 +38,11 @@ const KNOWN = [
   'git_busy',
   // G-alerts: a measure of the space waits for the backup of the server.
   'server_busy',
+  // 4-ops: scripts before and after a copy, e-mail.
+  'hook_secret',
+  'hook_access',
+  'invalid_hook',
+  'email_failed',
 ] as const;
 
 type Known = (typeof KNOWN)[number];

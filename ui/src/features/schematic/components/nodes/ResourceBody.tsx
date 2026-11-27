@@ -3,6 +3,8 @@
  * version, size and tables/files, last and next copy, versions bar and space on
  * the Mac. While copying, a progress ring surrounds the icon with the phase.
  */
+import { DeferredBadge } from '@/features/daily/components/DeferredBadge';
+import { useDeferred } from '@/features/daily/useDeferred';
 import { Check, Database, Folder, TriangleAlert, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ReactNode } from 'react';
@@ -158,6 +160,7 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
+  const deferred = useDeferred(r.id);
 
   if (progress) {
     return (
@@ -203,6 +206,8 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
         {damaged > 0 ? t('ops.schematic.damaged', { count: damaged }) : t(`lineState.${r.lineState}`)}
       </span>
     );
+  } else if (deferred) {
+    right = <DeferredBadge planId={r.id} />;
   } else if (r.nextRunAt) {
     right = (
       <span className={cx('tabular-nums', r.lineState === 'pending' ? 'text-ok' : 'text-fg-3')}>

@@ -29,16 +29,19 @@ pub enum NotificationKind {
     VerificationFailed,
     /// Optional, off by default.
     RunSucceeded,
+    /// The periodic report (SDD §10.14): its own schedule and channels decide.
+    Report,
 }
 
 impl NotificationKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::RunFailed,
         Self::RestoreFailed,
         Self::LowSpace,
         Self::HostKeyChanged,
         Self::VerificationFailed,
         Self::RunSucceeded,
+        Self::Report,
     ];
 
     /// Stable name (`runFailed`), also the `event` of the webhook.
@@ -51,6 +54,7 @@ impl NotificationKind {
             Self::HostKeyChanged => "hostKeyChanged",
             Self::VerificationFailed => "verificationFailed",
             Self::RunSucceeded => "runSucceeded",
+            Self::Report => "report",
         }
     }
 }
@@ -190,6 +194,7 @@ impl NotificationPrefs {
             NotificationKind::HostKeyChanged => self.host_key_changed,
             NotificationKind::VerificationFailed => self.verification_failed,
             NotificationKind::RunSucceeded => self.run_succeeded,
+            NotificationKind::Report => true,
         }
     }
 }

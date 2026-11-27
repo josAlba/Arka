@@ -27,8 +27,9 @@ import { BackgroundSection } from './components/BackgroundSection';
 import { VerificationSectionIfSupported } from './components/VerificationSection';
 import { SpaceSettingsSection } from '@/features/alerts/space/SpaceSettingsSection';
 import { useSaveSettings } from './hooks/useSaveSettings';
+import { ConditionsSection, EmailSection, ReportSection } from '@/features/daily/components/DailySettings';
 
-const SECTIONS = ['repository', 'execution', 'background', 'system', 'verification', 'space', 'containers', 'config', 'appearance', 'diagnostics'] as const;
+const SECTIONS = ['repository', 'execution', 'conditions', 'background', 'system', 'verification', 'space', 'report', 'email', 'containers', 'config', 'appearance', 'diagnostics'] as const;
 type SectionId = (typeof SECTIONS)[number];
 
 export default function SettingsScreen() {
@@ -128,10 +129,13 @@ export default function SettingsScreen() {
               <>
                 <RepositorySection settings={settings.data} saver={saver} />
                 <ExecutionSection settings={settings.data} saver={saver} />
+                <ConditionsSection />
                 <BackgroundSection settings={settings.data} saver={saver} />
                 <SystemSection settings={settings.data} saver={saver} />
                 <VerificationSectionIfSupported settings={settings.data} saver={saver} />
                 <SpaceSettingsSection settings={settings.data} saver={saver} />
+                <ReportSection />
+                <EmailSection />
                 <ContainersSection />
                 <ConfigSection />
                 <AppearanceSection />

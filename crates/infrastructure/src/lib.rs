@@ -38,3 +38,6 @@ pub mod source_control;
 // G-alerts · the space watch (SDD §10.9) and the notification centre (SDD §10.10).
 pub mod alerts;
 pub mod space;
+
+// 4-ops · scripts, run conditions, report and e-mail, calendar, ~/.ssh/config and VSS.
+pub mod daily;

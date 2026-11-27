@@ -1,7 +1,8 @@
 /** ⌘K palette (cmdk): run a task now, go to a server, navigate, theme and motion. */
+import { guardRunNow } from '@/features/daily/copyGuard';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
-import { Accessibility, ArrowRight, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
+import { Accessibility, ArrowRight, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -42,6 +43,7 @@ export function CommandPalette() {
   const requestFocus = useSchematicUi((s) => s.requestFocus);
   const toast = useToasts((s) => s.push);
   const openWizard = useTasksUi((s) => s.openCreate);
+  const { t: tDaily } = useTranslation('daily');
   const openServerEditor = useServerEditor((s) => s.openCreate);
   const openGroupDialog = useGroupDialogs((s) => s.open);
   const groupActions = useGroupActions();
@@ -129,6 +131,21 @@ export function CommandPalette() {
                       <Item value="new task nueva tarea" icon={<ListPlus size={15} />} onSelect={act(() => openWizard())}>
                         {t('palette.newTask')}
                       </Item>
+                      <Item
+                        value="calendar calendario copias horario"
+                        icon={<CalendarDays size={15} />}
+                        onSelect={act(() => {
+                          try {
+                            globalThis.localStorage?.setItem('arka.tasks.view', 'calendar');
+                          } catch {
+                            // storage unavailable: the request below still works
+                          }
+                          useTasksUi.setState({ requestedView: 'calendar' });
+                          navigate('tasks');
+                        })}
+                      >
+                        {tDaily('calendar.palette')}
+                      </Item>
                       <Item value="new server nuevo servidor" icon={<ServerCog size={15} />} onSelect={act(() => openServerEditor())}>
                         {t('palette.newServer')}
                       </Item>
@@ -163,10 +180,12 @@ export function CommandPalette() {
                             icon={<Play size={15} />}
                             onSelect={act(() => {
                               navigate('schematic');
-                              run.mutate(r.id, {
-                                onSuccess: () => toast({ tone: 'ok', text: t('toast.started', { title: r.title }) }),
-                                onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }),
-                              });
+                              void guardRunNow(r.id, r.title, () =>
+                                run.mutate(r.id, {
+                                  onSuccess: () => toast({ tone: 'ok', text: t('toast.started', { title: r.title }) }),
+                                  onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }),
+                                }),
+                              );
                             })}
                           >
                             {t('palette.runPlan', { title: r.title, server: serverName(r.serverId) })}

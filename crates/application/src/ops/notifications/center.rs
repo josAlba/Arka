@@ -38,6 +38,8 @@ pub struct NotificationDeps {
 pub struct NotificationCenter {
     deps: NotificationDeps,
     throttle: Mutex<NotificationThrottle>,
+    /// E-mail as one more channel (SDD §10.14), with its own preferences.
+    email: Option<Arc<dyn crate::daily::email::EmailChannel>>,
 }
 
 impl NotificationCenter {
@@ -51,6 +53,22 @@ impl NotificationCenter {
         Self {
             deps,
             throttle: Mutex::new(throttle),
+            email: None,
+        }
+    }
+
+    /// E-mail is one more channel of the alerts, with its preferences per kind and the same
+    /// throttling (SDD §10.14).
+    #[must_use]
+    pub fn with_email(mut self, email: Arc<dyn crate::daily::email::EmailChannel>) -> Self {
+        self.email = Some(email);
+        self
+    }
+
+    async fn email_wants(&self, kind: NotificationKind) -> bool {
+        match &self.email {
+            Some(email) => email.wants(kind).await,
+            None => false,
         }
     }
 
@@ -79,7 +97,7 @@ impl NotificationCenter {
                 return;
             }
         };
-        if !prefs.allows(notification.kind) {
+        if !prefs.allows(notification.kind) && !self.email_wants(notification.kind).await {
             return;
         }
         let now = self.deps.clock.now();
@@ -90,6 +108,18 @@ impl NotificationCenter {
     }
 
     async fn deliver(&self, notification: &Notification) {
+        if self.email_wants(notification.kind).await
+            && let Some(email) = &self.email
+        {
+            email.deliver(notification).await;
+        }
+        let allowed = match self.deps.settings.get().await {
+            Ok(settings) => settings.notifications.allows(notification.kind),
+            Err(_) => true,
+        };
+        if !allowed {
+            return;
+        }
         if let Err(e) = self.deps.notifier.notify(notification).await {
             tracing::warn!(kind = notification.kind.as_str(), error = %e, "notification not shown");
         }

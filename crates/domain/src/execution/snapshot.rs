@@ -62,7 +62,7 @@ impl PlanSnapshot {
             host: server.host().clone(),
             access,
             source: plan.source().clone(),
-            options: *plan.options(),
+            options: plan.options().clone(),
             retention: *plan.retention(),
             repo_subdir: plan.repo_subdir().clone(),
         })
