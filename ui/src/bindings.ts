@@ -78,6 +78,11 @@ export const commands = {
 	/**  `TestAccess`: latency, server version and (SFTP) the host key to confirm. */
 	testAccess: (serverId: string, kind: AccessKindDto, options?: InvokeOptions) => __TAURI_INVOKE<AccessTestDto>("test_access", { serverId, kind }, options),
 	/**
+	 *  `TestTunnel` ("Probar SSH"): only the SSH tunnel of a database access, its latency and
+	 *  the host key to confirm (SDD §14.4).
+	 */
+	testTunnel: (serverId: string, kind: AccessKindDto, options?: InvokeOptions) => __TAURI_INVOKE<AccessTestDto>("test_tunnel", { serverId, kind }, options),
+	/**
 	 *  `TrustHostKey` (TOFU): the SSH host key of an SFTP access (`kind` absent or `sftp`), of
 	 *  the tunnel of a database (`mysql`/`postgres`) or the certificate of FTPS (`ftp`).
 	 */
@@ -4230,14 +4235,24 @@ export type SshSkippedDto = {
 };
 
 /**
- *  The SSH tunnel of a database access (bastion). Its host key is trusted with
+ *  The SSH tunnel of a database access (SDD §6.2). Its own host key is trusted with
  *  `TrustHostKey` after a `TestAccess`, like an SFTP one.
+ * 
+ *  - `sameServer`: SSH goes to the server itself (`host` is ignored); otherwise to the bastion
+ *    `host` (the only shape older clients send).
+ *  - `useSftpCredentials` (only with `sameServer`): log in with the SFTP access of the server
+ *    (`user` and `auth` are ignored); otherwise its own `user` and `auth`.
+ *  - `dbHost`: the database host as seen from the SSH host (empty: `127.0.0.1` through the
+ *    server itself, the server's host through a bastion).
  */
 export type SshTunnelInput = {
-	host: string,
+	sameServer?: boolean,
+	host?: string | null,
 	port?: number | null,
-	user: string,
-	auth: SshAuthInput,
+	useSftpCredentials?: boolean,
+	user?: string | null,
+	auth?: SshAuthInput | null,
+	dbHost?: string | null,
 };
 
 export type StartRestore = {
@@ -4515,14 +4530,27 @@ export type TriggerDto = "manual" | "scheduled" | "retry";
 
 /**  The SSH tunnel of a database access, without secrets. */
 export type TunnelDetailDto = {
+	/**  SSH goes to the server itself (otherwise to the bastion `host`). */
+	sameServer: boolean,
+	/**
+	 *  It logs in with the SFTP access of the server (`port`, `user`, auth and `hostKey` are
+	 *  that access's).
+	 */
+	sftpCredentials: boolean,
+	/**  The SSH host it connects to (the server's host when `sameServer`). */
 	host: string,
 	port: number,
 	user: string,
 	/**  `'password' | 'privateKey'`. */
 	authMethod: string,
 	keyPath?: string | null,
-	/**  Trusted SSH host key of the bastion. */
+	/**  Trusted SSH host key of the SSH host. */
 	hostKey?: string | null,
+	/**
+	 *  The database host as seen from the SSH host (`127.0.0.1` through the server itself by
+	 *  default).
+	 */
+	dbHost: string,
 };
 
 /**  A condition that is not met ("Esperando corriente", "Esperando otra red"). */

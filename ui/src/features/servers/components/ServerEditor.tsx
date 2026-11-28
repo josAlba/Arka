@@ -29,6 +29,9 @@ import {
   emptyAccess,
   emptyServerForm,
   formFromServer,
+  isDatabase,
+  sftpLoginOf,
+  usesSftpLogin,
   toServerInput,
   type AccessForm,
   type FormAccessKind,
@@ -125,7 +128,17 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
   };
 
   const trusted = (kind: FormAccessKind, patch: Partial<AccessForm>) =>
-    setFormState((f) => ({ ...f, accesses: f.accesses.map((a) => (a.kind === kind ? { ...a, ...patch } : a)) }));
+    setFormState((f) => {
+      // A database tunnel with the SFTP login trusted the key of the SFTP access (SDD §6.2).
+      const borrowed = f.accesses.some((a) => a.kind === kind && isDatabase(a.kind) && usesSftpLogin(a.tunnel));
+      const key = patch.tunnel?.hostKey;
+      return {
+        ...f,
+        accesses: f.accesses.map((a) =>
+          a.kind === kind ? { ...a, ...patch } : borrowed && key && a.kind === 'sftp' ? { ...a, hostKey: key } : a,
+        ),
+      };
+    });
   const saveBeforeTest = !caps.testUnsavedAccess && (!savedId || dirty) ? persist : undefined;
 
   const showName = submitted || touched.name;
@@ -260,6 +273,7 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
                 onRemove={() => removeAccess(a.kind)}
                 {...(saveBeforeTest ? { saveBeforeTest } : {})}
                 hasSftp={form.accesses.some((x) => x.kind === 'sftp')}
+                {...(sftpLoginOf(form) ? { sftp: sftpLoginOf(form) } : {})}
               />
             ))}
           </AnimatePresence>

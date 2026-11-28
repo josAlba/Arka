@@ -87,6 +87,7 @@ import {
 import { between, createRandom, hex, type Random } from './random';
 import { evaluateRetention, simulateRetentionPreview } from '../retention';
 import { DEFAULT_OPTIONS, failureMessage, hostKeyOf, nextRunAt, planFromSeed } from './scenario';
+import { resolveTunnel } from '../tunnel';
 import { filesBreakdown, listDatabases, listDirectory, listTables, previewFiles } from './sources';
 import {
   availableVersions,
@@ -506,7 +507,7 @@ export class MockEngine {
       host: input.host.trim(),
       health: 'unknown',
       accesses: [],
-      accessConfigs: input.accesses.map((a) => this.toConfig(input.host.trim(), a, undefined)),
+      accessConfigs: input.accesses.map((a) => this.toConfig(input.host.trim(), a, undefined, input.accesses.find((x) => x.kind === 'sftp'))),
       versions: { mysql: 'MySQL 8.4.3', sftp: 'OpenSSH_9.6p1', local: 'macOS 26 · APFS' },
     };
     server.accesses = server.accessConfigs.map((a) => a.kind);
@@ -531,7 +532,9 @@ export class MockEngine {
     const hostChanged = server.host !== input.host.trim();
     server.name = input.name.trim();
     server.host = input.host.trim();
-    server.accessConfigs = input.accesses.map((a) => this.toConfig(server.host, a, server.accessConfigs.find((c) => c.kind === a.kind)));
+    server.accessConfigs = input.accesses.map((a) =>
+      this.toConfig(server.host, a, server.accessConfigs.find((c) => c.kind === a.kind), input.accesses.find((x) => x.kind === 'sftp')),
+    );
     server.accesses = server.accessConfigs.map((a) => a.kind);
     for (const p of [...this.world.plans, ...this.world.deletedPlans]) {
       if (p.resource.serverId !== serverId) continue;
@@ -806,14 +809,33 @@ export class MockEngine {
     if (a.kind === 'local') return { result: { ok: true, latencyMs: 0, serverVersion: 'macOS 26 · APFS' }, delayMs: 600 };
     if (a.kind === 'docker') return dockerTest(input, existing, this.world.knownHosts, random, delayMs);
     const product = { mysql: 'MySQL', postgres: 'PostgreSQL', ftp: 'FTP', sftp: 'SSH' }[a.kind];
-    const tunnel = (a.kind === 'mysql' || a.kind === 'postgres') && a.tunnel ? a.tunnel : undefined;
+    const tunnelInput = (a.kind === 'mysql' || a.kind === 'postgres') && a.tunnel ? a.tunnel : undefined;
+    // The tunnel resolved like the domain does: the server itself or the bastion, its own login
+    // or the SFTP one (the form's, or the stored one).
+    const storedSftp = existing?.accessConfigs.find((c) => c.kind === 'sftp');
+    const sftpLogin =
+      input.sftp ?? (storedSftp?.kind === 'sftp' ? { port: storedSftp.port, user: storedSftp.user, auth: storedSftp.auth } : undefined);
+    const tunnel = tunnelInput ? resolveTunnel(tunnelInput, input.host, sftpLogin) : null;
+    if (tunnelInput && !tunnel) return fail('auth', 'El túnel usa las credenciales SFTP, pero el servidor no tiene acceso SFTP.');
     if (tunnel) {
-      const bastion = tunnel.host.trim().toLowerCase();
+      const bastion = tunnel.host.toLowerCase();
       if (!bastion || bastion.endsWith('.invalid') || bastion.startsWith('nohost')) {
-        return fail('dns', `No se encuentra el bastión «${tunnel.host.trim()}» del túnel SSH.`);
+        return fail('dns', `No se encuentra el host SSH «${tunnel.host}» del túnel.`);
       }
-      if (tunnel.user.trim().toLowerCase() === 'wrong' || ('password' in tunnel && tunnel.password === 'wrong')) {
-        return fail('auth', `El bastión SSH rechazó las credenciales de «${tunnel.user}».`);
+      if (tunnel.user.trim().toLowerCase() === 'wrong' || tunnel.password === 'wrong') {
+        return fail('auth', `El servidor SSH rechazó las credenciales de «${tunnel.user}».`);
+      }
+      if (input.tunnelOnly) {
+        const fingerprint = hostKeyOf(bastion);
+        const known = this.world.knownHosts[`${bastion}:${tunnel.port}`];
+        return {
+          result: {
+            ok: true,
+            latencyMs: Math.round(existing?.latencyMs ?? between(random, 2, 38)) + 4,
+            hostKey: { subject: 'tunnel', algorithm: 'ED25519', fingerprint, trusted: known === fingerprint, changed: known !== undefined && known !== fingerprint },
+          },
+          delayMs: Math.round(delayMs * 0.7),
+        };
       }
     }
     if (a.user.trim().toLowerCase() === 'wrong' || ('password' in a && a.password === 'wrong')) {
@@ -830,7 +852,7 @@ export class MockEngine {
       const serverVersion =
         a.kind === 'mysql' ? (existing?.versions.mysql ?? 'MySQL 8.4.3') : 'PostgreSQL 16.4 · pg_dump 18.1';
       if (!tunnel) return { result: { ok: true, latencyMs, serverVersion }, delayMs };
-      const bastion = tunnel.host.trim().toLowerCase();
+      const bastion = tunnel.host.toLowerCase();
       const fingerprint = hostKeyOf(bastion);
       const known = this.world.knownHosts[`${bastion}:${tunnel.port}`];
       return {
@@ -1435,33 +1457,31 @@ export class MockEngine {
     };
   }
 
-  private toConfig(host: string, a: AccessInputDto, previous: AccessConfigDto | undefined): AccessConfigDto {
+  private toConfig(host: string, a: AccessInputDto, previous: AccessConfigDto | undefined, sftp?: AccessInputDto): AccessConfigDto {
     if (a.kind === 'local') return { kind: 'local' };
     const prevSecret = previous && previous.kind !== 'local' ? previous.hasSecret : false;
     if (a.kind === 'docker') return dockerConfig(host, a, previous, this.world.knownHosts);
     if (a.kind === 'mysql' || a.kind === 'postgres') {
       const t = a.tunnel;
-      const bastion = t?.host.trim().toLowerCase() ?? '';
-      const tunnelKey = t ? this.world.knownHosts[`${bastion}:${t.port}`] : undefined;
-      return {
-        kind: a.kind,
-        port: a.port,
-        user: a.user.trim(),
-        tls: a.tls,
-        hasSecret: a.password ? true : prevSecret,
-        ...(t
+      const sftpConfig = sftp?.kind === 'sftp' ? sftp : undefined;
+      const r = t ? resolveTunnel(t, host, sftpConfig) : null;
+      const tunnelKey = r ? this.world.knownHosts[`${r.host.toLowerCase()}:${r.port}`] : undefined;
+      const base = { port: a.port, user: a.user.trim(), tls: a.tls, hasSecret: a.password ? true : prevSecret };
+      const tunnel =
+        t && r
           ? {
-              tunnel: {
-                host: t.host.trim(),
-                port: t.port,
-                user: t.user.trim(),
-                auth: t.auth,
-                ...(t.auth === 'key' ? { privateKeyPath: t.privateKeyPath } : {}),
-                ...(tunnelKey ? { hostKey: tunnelKey } : {}),
-              },
+              via: t.via,
+              credentials: t.credentials,
+              host: r.host,
+              port: r.port,
+              user: r.user,
+              auth: r.auth,
+              ...(r.privateKeyPath ? { privateKeyPath: r.privateKeyPath } : {}),
+              ...(tunnelKey ? { hostKey: tunnelKey } : {}),
+              dbHost: r.dbHost,
             }
-          : {}),
-      };
+          : undefined;
+      return a.kind === 'mysql' ? { kind: 'mysql', ...base, ...(tunnel ? { tunnel } : {}) } : { kind: 'postgres', ...base, ...(tunnel ? { tunnel } : {}) };
     }
     if (a.kind === 'ftp') {
       const cert = a.security === 'plain' ? undefined : this.world.knownHosts[`${host.toLowerCase()}:${a.port}`];
@@ -1500,8 +1520,12 @@ export class MockEngine {
       }
       if (!a.user.trim() || a.port < 1 || a.port > 65535) throw new EngineError('invalid_input');
       if (a.kind === 'sftp' && a.auth === 'key' && !a.privateKeyPath.trim()) throw new EngineError('invalid_input');
-      if ((a.kind === 'mysql' || a.kind === 'postgres') && a.tunnel && (!a.tunnel.host.trim() || !a.tunnel.user.trim())) {
-        throw new EngineError('invalid_input');
+      if (a.kind === 'mysql' || a.kind === 'postgres') {
+        const t = a.tunnel;
+        if (t && t.via === 'bastion' && !t.host?.trim()) throw new EngineError('invalid_input');
+        if (t && t.credentials === 'own' && !t.user.trim()) throw new EngineError('invalid_input');
+        // The SFTP login needs the SFTP access, through the server itself (SDD §6.2).
+        if (t && t.credentials === 'sftp' && (t.via !== 'server' || !kinds.includes('sftp'))) throw new EngineError('invalid_input');
       }
     }
   }

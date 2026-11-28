@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerDto } from '@/lib/contracts';
 import { chunkFingerprint, shortFingerprint } from './fingerprint';
-import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, toAccessInput, toServerInput, withTrustedKey } from './form';
+import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, toAccessInput, toServerInput, withTrustedKey, withTunnelMode } from './form';
 import { hasErrors, validateAccess, validateHost, validateServerForm } from './validation';
 
 const existing = [
@@ -142,7 +142,16 @@ describe('PostgreSQL, FTP and SSH tunnels', () => {
         user: 'backup',
         tls: 'disabled',
         hasSecret: true,
-        tunnel: { host: 'bastion.example.com', port: 2222, user: 'jump', auth: 'password', hostKey: 'SHA256:bastion' },
+        tunnel: {
+          via: 'bastion',
+          credentials: 'own',
+          host: 'bastion.example.com',
+          port: 2222,
+          user: 'jump',
+          auth: 'password',
+          hostKey: 'SHA256:bastion',
+          dbHost: 'db.internal',
+        },
       },
       { kind: 'ftp', port: 990, user: 'web', security: 'implicitTls', hasSecret: true, certificate: 'SHA256:cert' },
     ],
@@ -151,10 +160,16 @@ describe('PostgreSQL, FTP and SSH tunnels', () => {
   it('round-trips a tunnel (the stored secrets are kept) and an FTPS access', () => {
     const form = formFromServer(tunnelled);
     const [pg, ftp] = form.accesses;
-    expect(pg?.tunnel).toMatchObject({ enabled: true, host: 'bastion.example.com', port: 2222, auth: 'password', hasSecret: true, hostKey: 'SHA256:bastion' });
+    expect(pg?.tunnel).toMatchObject({ mode: 'bastion', host: 'bastion.example.com', port: 2222, auth: 'password', hasSecret: true, hostKey: 'SHA256:bastion' });
     expect(ftp).toMatchObject({ ftpSecurity: 'implicitTls', hostKey: 'SHA256:cert' });
     expect(toServerInput(form).accesses).toEqual([
-      { kind: 'postgres', port: 5432, user: 'backup', tls: 'disabled', tunnel: { host: 'bastion.example.com', port: 2222, user: 'jump', auth: 'password' } },
+      {
+        kind: 'postgres',
+        port: 5432,
+        user: 'backup',
+        tls: 'disabled',
+        tunnel: { via: 'bastion', host: 'bastion.example.com', dbHost: 'db.internal', credentials: 'own', port: 2222, user: 'jump', auth: 'password' },
+      },
       { kind: 'ftp', port: 990, user: 'web', security: 'implicitTls' },
     ]);
     expect(validateServerForm(form, [], 'edit').access).toEqual({});
@@ -163,12 +178,33 @@ describe('PostgreSQL, FTP and SSH tunnels', () => {
   it('a disabled tunnel is not sent and a new one needs its fields', () => {
     const pg = { ...emptyAccess('postgres'), user: 'u', password: 'pw' };
     expect(toAccessInput(pg)).toEqual({ kind: 'postgres', port: 5432, user: 'u', tls: 'preferred', password: 'pw' });
-    const on = { ...pg, tunnel: { ...pg.tunnel, enabled: true, auth: 'password' as const } };
+    const on = { ...pg, tunnel: { ...pg.tunnel, mode: 'bastion' as const, useSftp: false, auth: 'password' as const } };
     expect(validateAccess(on, 'create')).toEqual({ tunnelHost: 'required', tunnelUser: 'required', tunnelPassword: 'required' });
     const bad = { ...on, tunnel: { ...on.tunnel, host: 'no válido', user: 'jump', password: 'x', port: 0 } };
     expect(validateAccess(bad, 'create')).toEqual({ tunnelHost: 'invalid', tunnelPort: 'range' });
     const key = { ...on, tunnel: { ...on.tunnel, host: 'bastion', user: 'jump', auth: 'key' as const, privateKeyPath: '' } };
     expect(validateAccess(key, 'create')).toEqual({ tunnelKeyPath: 'required' });
+  });
+
+  it('a tunnel through the server itself borrows the SFTP login by default', () => {
+    const pg = { ...emptyAccess('postgres'), user: 'u', password: 'pw' };
+    // Turning it on: through the server itself, with the SFTP login when there is one.
+    const withSftp = withTunnelMode(pg.tunnel, 'server', true);
+    expect(withSftp).toMatchObject({ mode: 'server', useSftp: true });
+    expect(withTunnelMode(pg.tunnel, 'server', false)).toMatchObject({ mode: 'server', useSftp: false, port: 22, privateKeyPath: '~/.ssh/id_ed25519' });
+    // A bastion never borrows it.
+    expect(withTunnelMode(withSftp, 'bastion', true).useSftp).toBe(false);
+    const on = { ...pg, tunnel: withSftp };
+    expect(validateAccess(on, 'create')).toEqual({});
+    expect(toAccessInput(on)).toEqual({ kind: 'postgres', port: 5432, user: 'u', tls: 'preferred', password: 'pw', tunnel: { via: 'server', credentials: 'sftp' } });
+    // …which needs the SFTP access.
+    const form = { name: 'db', host: 'db.local', accesses: [on] };
+    expect(validateServerForm(form, [], 'create').access.postgres).toEqual({ tunnelSftp: 'missing' });
+    expect(validateServerForm({ ...form, accesses: [on, { ...emptyAccess('sftp'), user: 'deploy' }] }, [], 'create').access.postgres).toBeUndefined();
+    // Its own database host (the default, 127.0.0.1, is not sent).
+    const custom = { ...on, tunnel: { ...on.tunnel, dbHost: '10.0.0.5' } };
+    expect(toAccessInput(custom)).toMatchObject({ tunnel: { via: 'server', dbHost: '10.0.0.5', credentials: 'sftp' } });
+    expect(validateAccess({ ...on, tunnel: { ...on.tunnel, dbHost: 'no válido' } }, 'create')).toEqual({ tunnelDbHost: 'invalid' });
   });
 
   it('FTP needs a password and follows the implicit TLS port', () => {

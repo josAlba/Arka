@@ -257,6 +257,10 @@ impl AccessTester for MySqlConnector {
         access == AccessKind::MySql
     }
 
+    async fn test_tunnel(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
+        super::tunnel::test_tunnel(conn).await
+    }
+
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
         let (info, endpoint) = session(conn, HostKeyPolicy::TrustOnFirstUse).await?;
         let probe = with_timeout(conn.connect_timeout, "mysql", async {

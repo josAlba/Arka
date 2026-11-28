@@ -3,12 +3,12 @@
 use arka_application::ports::RepoError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, KeyFilePath, MonitoringMode,
-    Port, SecretRef, SocketPath, SshAuth, SshTunnel, Username,
+    Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel, TunnelHost, TunnelLogin, Username,
 };
 use serde::{Deserialize, Serialize};
 
 use super::enums;
-use crate::persistence::codec::valid;
+use crate::persistence::codec::{corrupt, valid};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
@@ -48,36 +48,82 @@ impl SshAuthJson {
     }
 }
 
+/// The SSH tunnel of a database access. Tunnels stored before "same server" and "SFTP
+/// credentials" existed (SDD §6.2) only have `host`, `port`, `user`, `auth` and `host_key`: the
+/// new fields default to a bastion with its own login and the database at the server's host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct TunnelJson {
-    host: String,
-    port: u16,
-    user: String,
-    auth: SshAuthJson,
+    #[serde(default)]
+    same_server: bool,
+    /// The bastion (absent with `same_server`).
+    #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
+    sftp_credentials: bool,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
+    auth: Option<SshAuthJson>,
+    #[serde(default)]
     host_key: Option<String>,
+    /// The database host as seen from the SSH host (absent: the default).
+    #[serde(default)]
+    db_host: Option<String>,
 }
 
 impl From<&SshTunnel> for TunnelJson {
     fn from(t: &SshTunnel) -> Self {
-        Self {
-            host: t.host().to_string(),
-            port: t.port().get(),
-            user: t.user().as_str().to_owned(),
-            auth: t.auth().into(),
-            host_key: t.host_key().map(|k| k.as_str().to_owned()),
+        let (same_server, host) = match t.via() {
+            TunnelHost::SameServer => (true, None),
+            TunnelHost::Bastion(h) => (false, Some(h.to_string())),
+        };
+        let mut json = Self {
+            same_server,
+            host,
+            sftp_credentials: false,
+            port: None,
+            user: None,
+            auth: None,
+            host_key: None,
+            db_host: t.db_host().map(ToString::to_string),
+        };
+        match t.login() {
+            TunnelLogin::SftpCredentials => json.sftp_credentials = true,
+            TunnelLogin::Own(login) => {
+                json.port = Some(login.port.get());
+                json.user = Some(login.user.as_str().to_owned());
+                json.auth = Some((&login.auth).into());
+                json.host_key = login.host_key.as_ref().map(|k| k.as_str().to_owned());
+            }
         }
+        json
     }
 }
 
 impl TunnelJson {
     fn into_domain(self) -> Result<SshTunnel, RepoError> {
-        Ok(SshTunnel::new(
-            valid(Host::parse(&self.host))?,
-            valid(Port::new(self.port))?,
-            valid(Username::new(self.user))?,
-            self.auth.into_domain()?,
-            fingerprint(self.host_key)?,
-        ))
+        let missing = |field: &str| corrupt(format_args!("tunnel without {field}"));
+        let via = if self.same_server {
+            TunnelHost::SameServer
+        } else {
+            TunnelHost::Bastion(valid(Host::parse(
+                &self.host.ok_or_else(|| missing("host"))?,
+            ))?)
+        };
+        let login = if self.sftp_credentials {
+            TunnelLogin::SftpCredentials
+        } else {
+            TunnelLogin::Own(SshLogin {
+                port: valid(Port::new(self.port.ok_or_else(|| missing("port"))?))?,
+                user: valid(Username::new(self.user.ok_or_else(|| missing("user"))?))?,
+                auth: self.auth.ok_or_else(|| missing("auth"))?.into_domain()?,
+                host_key: fingerprint(self.host_key)?,
+            })
+        };
+        let db_host = self.db_host.map(|h| valid(Host::parse(&h))).transpose()?;
+        valid(SshTunnel::build(via, login, db_host))
     }
 }
 
@@ -335,5 +381,41 @@ impl AccessJson {
                 monitoring: valid(MonitoringMode::parse(&monitoring))?,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tunnel_compat_tests {
+    use super::*;
+
+    #[test]
+    fn a_tunnel_stored_before_same_server_is_still_a_bastion() {
+        let old = r#"{"host":"bastion.example.com","port":2222,"user":"jump",
+                      "auth":{"method":"password","secret":"arka/x/mysql/tunnel-password"},
+                      "host_key":null}"#;
+        let t = serde_json::from_str::<TunnelJson>(old)
+            .unwrap()
+            .into_domain()
+            .unwrap();
+        let e = t.endpoint().unwrap();
+        assert_eq!(e.host.to_string(), "bastion.example.com");
+        assert_eq!(e.port.get(), 2222);
+        assert_eq!(e.db_host, None, "the server's host, as before");
+    }
+
+    #[test]
+    fn the_new_choices_round_trip() {
+        let t = SshTunnel::build(
+            TunnelHost::SameServer,
+            TunnelLogin::SftpCredentials,
+            Some(Host::parse("10.0.0.5").unwrap()),
+        )
+        .unwrap();
+        let json = serde_json::to_string(&TunnelJson::from(&t)).unwrap();
+        let back = serde_json::from_str::<TunnelJson>(&json)
+            .unwrap()
+            .into_domain()
+            .unwrap();
+        assert_eq!(back, t);
     }
 }

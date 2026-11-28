@@ -74,14 +74,15 @@ impl QueryHandler<BrowseSource> for BrowseSourceHandler {
         let id: ServerId = parse_id(&query.server_id)?;
         let kind: AccessKind = query.access.into();
         let server = load_server(&*self.servers, id).await?;
+        // Resolved: a tunnel through the server itself or with the SFTP login (SDD §6.2).
         let access = server
-            .access(kind)
+            .effective_access(kind)
             .ok_or(DomainError::AccessNotFound(kind.as_str()))?;
         let conn = resolve_access(
             &*self.secrets,
             id,
             server.host(),
-            access,
+            &access,
             BackupOptions::default().connect_timeout(),
         )
         .await?;

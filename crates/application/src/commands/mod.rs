@@ -31,6 +31,7 @@ mod set_server_appearance;
 mod set_server_group_appearance;
 mod set_server_group_plans;
 mod test_access;
+mod test_tunnel;
 mod trust_host_key;
 mod unpin_version;
 mod update_plan;
@@ -68,6 +69,7 @@ pub use set_server_group_plans::{
     DisableServerGroupPlans, EnableServerGroupPlans, SetServerGroupPlansHandler,
 };
 pub use test_access::{TestAccess, TestAccessHandler};
+pub use test_tunnel::{TestTunnel, TestTunnelHandler};
 pub use trust_host_key::{TrustHostKey, TrustHostKeyHandler};
 pub use unpin_version::{UnpinVersion, UnpinVersionHandler};
 pub use update_plan::{UpdatePlan, UpdatePlanHandler};
@@ -95,6 +97,7 @@ pub fn register_all(builder: CommandBusBuilder, ctx: &AppContext) -> CommandBusB
         .handler::<RemoveAccess>(Arc::new(RemoveAccessHandler::new(ctx)))
         .handler::<RemoveServer>(Arc::new(RemoveServerHandler::new(ctx)))
         .handler::<TestAccess>(Arc::new(TestAccessHandler::new(ctx)))
+        .handler::<TestTunnel>(Arc::new(TestTunnelHandler::new(ctx)))
         .handler::<TrustHostKey>(Arc::new(TrustHostKeyHandler::new(ctx)))
         .handler::<CreatePlan>(Arc::new(CreatePlanHandler::new(ctx)))
         .handler::<UpdatePlan>(Arc::new(UpdatePlanHandler::new(ctx)))

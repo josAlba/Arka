@@ -64,22 +64,27 @@ function tunnelFromBackend(t: TunnelDetailDto | null | undefined): TunnelConfigD
   if (!t) return undefined;
   const key = t.authMethod === 'privateKey';
   return {
+    via: t.sameServer ? 'server' : 'bastion',
+    credentials: t.sftpCredentials ? 'sftp' : 'own',
     host: t.host,
     port: t.port,
     user: t.user,
     auth: key ? 'key' : 'password',
     ...some('privateKeyPath', t.keyPath),
     ...some('hostKey', t.hostKey),
+    dbHost: t.dbHost,
   };
 }
 
 function tunnelToBackend(t: TunnelInputDto | undefined): SshTunnelInput | null {
   if (!t) return null;
+  const where = { sameServer: t.via === 'server', host: t.via === 'bastion' ? (t.host ?? null) : null, dbHost: t.dbHost || null };
+  if (t.credentials === 'sftp') return { ...where, useSftpCredentials: true };
   const auth: SshAuthInput =
     t.auth === 'password'
       ? { method: 'password', password: t.password || null }
       : { method: 'privateKey', keyPath: t.privateKeyPath, passphrase: t.passphrase || null };
-  return { host: t.host, port: t.port, user: t.user, auth };
+  return { ...where, useSftpCredentials: false, port: t.port, user: t.user, auth };
 }
 
 /**

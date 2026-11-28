@@ -10,8 +10,8 @@ use std::time::Duration;
 use arka_domain::DomainError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, ImageFormat, KeyFilePath, Port,
-    SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SocketPath, SshAuth, SshTunnel,
-    Tag, Username,
+    SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SocketPath, SshAuth, SshLogin,
+    SshTunnel, Tag, TunnelHost, TunnelLogin, Username,
 };
 use arka_domain::shared::{
     Appearance, IconRef, IdentityColor, ImageId, PlanId, ServerGroupId, ServerId,
@@ -260,22 +260,47 @@ fn build_access(
                 .tunnel
                 .as_ref()
                 .map(|t| -> Result<SshTunnel, DomainError> {
-                    let auth = ssh_auth(
-                        t.auth.as_ref(),
-                        t.key_path.as_ref(),
-                        has("tunnel-passphrase"),
-                        server,
-                        kind,
-                        "tunnel-",
-                        &mut needed,
-                    )?;
-                    Ok(SshTunnel::new(
-                        Host::parse(required("host", t.host.as_ref())?)?,
-                        port(t.port.as_ref(), Port::SSH)?,
-                        Username::new(required("user", t.user.as_ref())?)?,
-                        auth,
-                        fingerprint(t.host_key.as_ref())?,
-                    ))
+                    // Format 1 before "same server": no `via`, a bastion with its own login.
+                    let via = match t.via.as_deref() {
+                        Some("server") => TunnelHost::SameServer,
+                        None | Some("bastion") => {
+                            TunnelHost::Bastion(Host::parse(required("host", t.host.as_ref())?)?)
+                        }
+                        Some(other) => {
+                            return Err(DomainError::InvalidValue {
+                                field: "via",
+                                reason: format!("unknown '{other}'"),
+                            });
+                        }
+                    };
+                    let login = match t.credentials.as_deref() {
+                        Some("sftp") => TunnelLogin::SftpCredentials,
+                        None => {
+                            let auth = ssh_auth(
+                                t.auth.as_ref(),
+                                t.key_path.as_ref(),
+                                has("tunnel-passphrase"),
+                                server,
+                                kind,
+                                "tunnel-",
+                                &mut needed,
+                            )?;
+                            TunnelLogin::Own(SshLogin {
+                                port: port(t.port.as_ref(), Port::SSH)?,
+                                user: Username::new(required("user", t.user.as_ref())?)?,
+                                auth,
+                                host_key: fingerprint(t.host_key.as_ref())?,
+                            })
+                        }
+                        Some(other) => {
+                            return Err(DomainError::InvalidValue {
+                                field: "credentials",
+                                reason: format!("unknown '{other}'"),
+                            });
+                        }
+                    };
+                    let db_host = t.db_host.as_deref().map(Host::parse).transpose()?;
+                    SshTunnel::build(via, login, db_host)
                 })
                 .transpose()?;
             let (port, user, secret, tls) = (

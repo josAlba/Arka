@@ -2,7 +2,8 @@
 
 use arka_application::commands::inputs::AccessInput;
 use arka_application::commands::{
-    AddAccess, RegisterServer, RemoveAccess, RemoveServer, TestAccess, TrustHostKey, UpdateServer,
+    AddAccess, RegisterServer, RemoveAccess, RemoveServer, TestAccess, TestTunnel, TrustHostKey,
+    UpdateServer,
 };
 use arka_application::dto::{
     AccessKindDto, AccessTestDto, BrowseDto, FileSelectionPreviewDto, ServerDetailDto,
@@ -111,6 +112,21 @@ pub async fn test_access(
     // SSH and this computer: can they run `git`? (SDD §6.14; in the background.)
     crate::ipc::git_runtime::probe_after_test(backend, server_id, kind);
     Ok(report)
+}
+
+/// `TestTunnel` ("Probar SSH"): only the SSH tunnel of a database access, its latency and
+/// the host key to confirm (SDD §14.4).
+#[tauri::command]
+#[specta::specta]
+pub async fn test_tunnel(
+    state: State<'_, AppState>,
+    server_id: String,
+    kind: AccessKindDto,
+) -> Result<AccessTestDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(TestTunnel { server_id, kind })
+        .await?)
 }
 
 /// `TrustHostKey` (TOFU): the SSH host key of an SFTP access (`kind` absent or `sftp`), of

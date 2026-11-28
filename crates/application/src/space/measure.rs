@@ -10,7 +10,7 @@
 //! It never takes the slot of a server: whoever calls it decides (the monitor and
 //! `CheckSpaceNow` do; a restore already holds it).
 
-use arka_domain::inventory::{Access, AccessKind, Server, ServerHealth};
+use arka_domain::inventory::{Access, AccessKind, Server, ServerHealth, TunnelHost};
 use arka_domain::ops::{
     PathObservation, SpacePath, SpaceReading, SpaceSubject, SpaceUnavailable, UpcomingCopy,
 };
@@ -65,7 +65,15 @@ fn no_access_reason(server: &Server) -> SpaceUnavailable {
 fn same_host(server: &Server, access: &Access) -> bool {
     match access {
         Access::MySql { tunnel, .. } | Access::Postgres { tunnel, .. } => {
-            tunnel.as_ref().is_none_or(|t| t.host() == server.host())
+            tunnel.as_ref().is_none_or(|t| {
+                let db = t.effective_db_host(server.host());
+                let ssh_host = match t.via() {
+                    TunnelHost::SameServer => server.host(),
+                    TunnelHost::Bastion(h) => h,
+                };
+                // On the loopback of the SSH host (the server itself), or the server's host.
+                (db.is_local() && ssh_host == server.host()) || db == *server.host()
+            })
         }
         _ => false,
     }

@@ -5,8 +5,12 @@
 //! bastion's host key follows the same TOFU rules as SFTP: only an access test connects to an
 //! unknown key, to report it.
 
-use arka_application::ports::{ConnectorError, ConnectorErrorKind, ResolvedAccess};
-use arka_domain::inventory::{SshAuth, SshTunnel as TunnelConfig};
+use std::time::Instant;
+
+use arka_application::ports::{
+    AccessTestReport, ConnectorError, ConnectorErrorKind, ResolvedAccess,
+};
+use arka_domain::inventory::{Access, HostKeyFingerprint, SshAuth, SshTunnel as TunnelConfig};
 use arka_engines::sftp::SftpAuth;
 use arka_engines::ssh_tunnel::{self, SshTunnel, SshTunnelInfo};
 
@@ -37,18 +41,30 @@ impl DbEndpoint {
     }
 }
 
-/// The bastion of a tunnel with its secrets.
+fn unresolved(tunnel: &TunnelConfig) -> ConnectorError {
+    ConnectorError::new(
+        ConnectorErrorKind::InvalidInput,
+        format!(
+            "the SSH tunnel {:?} must be resolved (Server::effective_access)",
+            tunnel.via()
+        ),
+    )
+}
+
+/// The SSH host of a tunnel with its secrets. The tunnel must be resolved
+/// (`Server::effective_access`: "same server" and the SFTP credentials made explicit).
 pub(crate) fn tunnel_info(
     conn: &ResolvedAccess,
     tunnel: &TunnelConfig,
     policy: HostKeyPolicy,
 ) -> Result<SshTunnelInfo, ConnectorError> {
-    if tunnel.host_key().is_none() && policy == HostKeyPolicy::RequireTrusted {
+    let e = tunnel.endpoint().ok_or_else(|| unresolved(tunnel))?;
+    if e.host_key.is_none() && policy == HostKeyPolicy::RequireTrusted {
         return Err(ConnectorError::new(
             ConnectorErrorKind::HostKeyUnknown,
             format!(
                 "the SSH host key of the tunnel {} was never confirmed",
-                tunnel.host()
+                e.host
             ),
         ));
     }
@@ -60,7 +76,7 @@ pub(crate) fn tunnel_info(
             )
         })
     };
-    let auth = match tunnel.auth() {
+    let auth = match e.auth {
         SshAuth::Password(reference) => SftpAuth::Password(secret(reference)?),
         SshAuth::PrivateKey { path, passphrase } => SftpAuth::PrivateKey {
             path: expand_home(path.as_str()),
@@ -68,16 +84,17 @@ pub(crate) fn tunnel_info(
         },
     };
     Ok(SshTunnelInfo {
-        host: tunnel.host().to_string(),
-        port: tunnel.port().get(),
-        user: tunnel.user().as_str().to_owned(),
+        host: e.host.to_string(),
+        port: e.port.get(),
+        user: e.user.as_str().to_owned(),
         auth,
-        expected_host_key: tunnel.host_key().map(|k| k.as_str().to_owned()),
+        expected_host_key: e.host_key.map(|k| k.as_str().to_owned()),
     })
 }
 
 /// The endpoint of the database of `conn` (port `port`), through its tunnel if it has one.
-/// The database host is the server's host as seen from the bastion.
+/// Through a tunnel, the database host is the one the tunnel names as seen from its SSH host
+/// (`127.0.0.1` through the server itself), or the server's host.
 pub(crate) async fn db_endpoint(
     conn: &ResolvedAccess,
     port: u16,
@@ -91,7 +108,7 @@ pub(crate) async fn db_endpoint(
         });
     };
     let info = tunnel_info(conn, tunnel, policy)?;
-    let target = conn.host.to_string();
+    let target = tunnel.effective_db_host(&conn.host).to_string();
     let open = with_timeout(conn.connect_timeout, "ssh tunnel", async {
         ssh_tunnel::open(&info, &target, port)
             .await
@@ -102,6 +119,41 @@ pub(crate) async fn db_endpoint(
         host: "127.0.0.1".to_owned(),
         port: open.local_port(),
         tunnel: Some(open),
+    })
+}
+
+/// "Probar SSH": opens the tunnel of `conn` (accepting an unknown host key, to report it) and
+/// closes it, without talking to the database.
+pub(crate) async fn test_tunnel(conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
+    let db_port = match &conn.access {
+        Access::MySql {
+            port,
+            tunnel: Some(_),
+            ..
+        }
+        | Access::Postgres {
+            port,
+            tunnel: Some(_),
+            ..
+        } => port.get(),
+        _ => {
+            return Err(ConnectorError::new(
+                ConnectorErrorKind::InvalidInput,
+                "this access has no SSH tunnel",
+            ));
+        }
+    };
+    let started = Instant::now();
+    let endpoint = db_endpoint(conn, db_port, HostKeyPolicy::TrustOnFirstUse).await?;
+    let latency = started.elapsed();
+    let host_key = endpoint
+        .host_key()
+        .and_then(|k| HostKeyFingerprint::new(k).ok());
+    endpoint.close().await;
+    Ok(AccessTestReport {
+        latency_ms: u32::try_from(latency.as_millis()).unwrap_or(u32::MAX),
+        server_version: None,
+        host_key,
     })
 }
 

@@ -172,7 +172,7 @@ function AccessRow({ access: a }: { access: AccessConfigDto }) {
   const Icon = ACCESS_ICON[a.kind];
   const detail =
     a.kind === 'mysql' || a.kind === 'postgres'
-      ? [t(`servers.card.tls.${a.tls}`), ...(a.tunnel ? [t('servers.card.tunnel', { host: a.tunnel.host })] : [])].join(' · ')
+      ? [t(`servers.card.tls.${a.tls}`), ...(a.tunnel ? [a.tunnel.via === 'server' ? t('servers.card.tunnelSame') : t('servers.card.tunnel', { host: a.tunnel.host })] : [])].join(' · ')
       : a.kind === 'ftp'
         ? t(`servers.card.ftpSecurity.${a.security}`)
         : a.kind === 'sftp'

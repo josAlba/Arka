@@ -34,5 +34,5 @@ pub use server_group::{
 pub use server_health::ServerHealth;
 pub use server_name::{ServerName, Tag};
 pub use ssh_auth::{KeyFilePath, SshAuth};
-pub use ssh_tunnel::SshTunnel;
+pub use ssh_tunnel::{SshLogin, SshTunnel, TunnelEndpoint, TunnelHost, TunnelLogin};
 pub use tls_mode::TlsMode;

@@ -90,15 +90,13 @@ impl PreviewRestoreHandler {
             Some(server) => {
                 let kind = planned.target.access();
                 let access = server
-                    .accesses()
-                    .iter()
-                    .find(|a| a.kind() == kind)
+                    .effective_access(kind)
                     .ok_or(arka_domain::DomainError::AccessNotFound(kind.as_str()))?;
                 Ok(resolve_access(
                     &*self.secrets,
                     server.id(),
                     server.host(),
-                    access,
+                    &access,
                     RESTORE_CONNECT_TIMEOUT,
                 )
                 .await?)

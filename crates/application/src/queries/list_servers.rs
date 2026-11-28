@@ -59,7 +59,10 @@ impl QueryHandler<ListServers> for ListServersHandler {
             .await?
             .iter()
             .map(|s| {
-                let accesses = s.accesses().iter().map(super::get_server::access_detail);
+                let accesses = s
+                    .accesses()
+                    .iter()
+                    .map(|a| super::get_server::access_detail(s, a));
                 (s.id(), accesses.collect())
             })
             .collect();

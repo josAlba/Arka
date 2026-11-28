@@ -20,7 +20,7 @@ describe('transit lock', () => {
   it('the mock derives it from the access like the domain', () => {
     expect(transitOf({ kind: 'local' })).toBeUndefined();
     expect(transitOf({ kind: 'mysql', port: 3306, user: 'u', tls: 'disabled', hasSecret: true })).toEqual({ encrypted: false, channel: 'plainDatabase' });
-    expect(transitOf({ kind: 'postgres', port: 5432, user: 'u', tls: 'disabled', hasSecret: true, tunnel: { host: 'b', port: 22, user: 'j', auth: 'key' } })).toEqual({
+    expect(transitOf({ kind: 'postgres', port: 5432, user: 'u', tls: 'disabled', hasSecret: true, tunnel: { via: 'bastion', credentials: 'own', host: 'b', port: 22, user: 'j', auth: 'key', dbHost: 'db' } })).toEqual({
       encrypted: true,
       channel: 'sshTunnel',
     });

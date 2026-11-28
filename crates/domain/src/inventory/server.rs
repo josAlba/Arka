@@ -3,7 +3,8 @@
 use chrono::{DateTime, Utc};
 
 use super::{
-    Access, AccessKind, DockerTransport, Host, MonitoringMode, ServerHealth, ServerName, Tag,
+    Access, AccessKind, DockerTransport, Host, MonitoringMode, ServerHealth, ServerName, SshTunnel,
+    Tag, TunnelHost,
 };
 use crate::containers::ContainerEvent;
 use crate::shared::{Appearance, DomainError, DomainEvent, ServerGroupId, ServerId};
@@ -128,6 +129,19 @@ impl Server {
                 {
                     *host_key = None;
                 }
+                // So did the key of a tunnel that logs into the server itself.
+                if let Access::MySql {
+                    tunnel: Some(tunnel),
+                    ..
+                }
+                | Access::Postgres {
+                    tunnel: Some(tunnel),
+                    ..
+                } = access
+                    && *tunnel.via() == TunnelHost::SameServer
+                {
+                    *tunnel = tunnel.with_host_key(None);
+                }
             }
         }
         self.name = name;
@@ -198,10 +212,12 @@ impl Server {
         if self.accesses.len() == 1 {
             return Err(DomainError::NoAccesses);
         }
-        if kind == AccessKind::Sftp && self.docker_uses_sftp_credentials() {
+        if kind == AccessKind::Sftp
+            && let Some(by) = self.sftp_credentials_user()
+        {
             return Err(DomainError::AccessRequiredBy {
                 access: AccessKind::Sftp.as_str(),
-                by: AccessKind::Docker.as_str(),
+                by: by.as_str(),
             });
         }
         self.accesses.retain(|a| a.kind() != kind);
@@ -282,25 +298,61 @@ impl Server {
     /// The access of `kind` ready to connect: for Docker with the SFTP credentials, an
     /// `Access::Docker` over its own SSH login built from the SFTP access.
     #[must_use]
+    ///
+    /// For a database through an SSH tunnel, the tunnel resolved (SDD §6.2): "same server" as
+    /// the server's host, the SFTP credentials as the SFTP login and the database host made
+    /// explicit.
     pub fn effective_access(&self, kind: AccessKind) -> Option<Access> {
+        let sftp = self.access(AccessKind::Sftp);
         match self.access(kind)? {
             Access::Docker { monitoring, .. } => Some(Access::Docker {
                 transport: self.docker_endpoint()?,
                 monitoring: *monitoring,
             }),
+            Access::MySql {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel,
+            } => Some(Access::MySql {
+                port: *port,
+                user: user.clone(),
+                secret: secret.clone(),
+                tls: *tls,
+                tunnel: resolve_tunnel(tunnel.as_ref(), &self.host, sftp)?,
+            }),
+            Access::Postgres {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel,
+            } => Some(Access::Postgres {
+                port: *port,
+                user: user.clone(),
+                secret: secret.clone(),
+                tls: *tls,
+                tunnel: resolve_tunnel(tunnel.as_ref(), &self.host, sftp)?,
+            }),
             other => Some(other.clone()),
         }
     }
 
-    fn docker_uses_sftp_credentials(&self) -> bool {
-        self.accesses.iter().any(|a| {
-            matches!(
-                a,
-                Access::Docker {
-                    transport: DockerTransport::SftpCredentials { .. },
-                    ..
-                }
-            )
+    /// The access that borrows the SFTP login (Docker, or a database tunnel), if any.
+    fn sftp_credentials_user(&self) -> Option<AccessKind> {
+        self.accesses.iter().find_map(|a| match a {
+            Access::Docker {
+                transport: DockerTransport::SftpCredentials { .. },
+                ..
+            } => Some(AccessKind::Docker),
+            Access::MySql {
+                tunnel: Some(t), ..
+            }
+            | Access::Postgres {
+                tunnel: Some(t), ..
+            } if t.uses_sftp_credentials() => Some(a.kind()),
+            _ => None,
         })
     }
 
@@ -457,15 +509,34 @@ fn check_accesses(accesses: &[Access]) -> Result<(), DomainError> {
 }
 
 /// A Docker access with the SFTP credentials needs the SFTP access.
+/// `None` without a tunnel, `Some(None)` when it cannot be resolved (no SFTP access to borrow),
+/// `Some(Some(t))` resolved.
+#[allow(clippy::option_option)]
+fn resolve_tunnel(
+    tunnel: Option<&SshTunnel>,
+    host: &Host,
+    sftp: Option<&Access>,
+) -> Option<Option<SshTunnel>> {
+    match tunnel {
+        None => Some(None),
+        Some(t) => t.resolve(host, sftp).map(Some),
+    }
+}
+
+/// Docker or a database tunnel with the SFTP credentials need the SFTP access.
 fn check_docker_dependency(accesses: &[Access]) -> Result<(), DomainError> {
-    let needs_sftp = accesses.iter().any(|a| {
-        matches!(
-            a,
-            Access::Docker {
-                transport: DockerTransport::SftpCredentials { .. },
-                ..
-            }
-        )
+    let needs_sftp = accesses.iter().any(|a| match a {
+        Access::Docker {
+            transport: DockerTransport::SftpCredentials { .. },
+            ..
+        } => true,
+        Access::MySql {
+            tunnel: Some(t), ..
+        }
+        | Access::Postgres {
+            tunnel: Some(t), ..
+        } => t.uses_sftp_credentials(),
+        _ => false,
     });
     if needs_sftp && !accesses.iter().any(|a| a.kind() == AccessKind::Sftp) {
         return Err(DomainError::AccessNotFound(AccessKind::Sftp.as_str()));
@@ -523,6 +594,101 @@ mod tests {
             vec![Tag::new("prod").unwrap(), Tag::new("prod").unwrap()],
             now(),
         )
+    }
+
+    fn mysql_through(tunnel: SshTunnel) -> Access {
+        Access::MySql {
+            port: Port::MYSQL,
+            user: Username::new("backup").unwrap(),
+            secret: SecretRef::new("arka/web-01/mysql").unwrap(),
+            tls: TlsMode::Preferred,
+            tunnel: Some(tunnel),
+        }
+    }
+
+    fn sftp_tunnel() -> SshTunnel {
+        SshTunnel::build(
+            TunnelHost::SameServer,
+            crate::inventory::TunnelLogin::SftpCredentials,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tunnel_with_the_sftp_credentials_needs_and_keeps_the_sftp_access() {
+        assert_eq!(
+            server(vec![mysql_through(sftp_tunnel())]).unwrap_err(),
+            DomainError::AccessNotFound("sftp")
+        );
+        let mut s = server(vec![mysql_through(sftp_tunnel()), sftp()]).unwrap();
+        assert_eq!(
+            s.remove_access(AccessKind::Sftp, 0, now()).unwrap_err(),
+            DomainError::AccessRequiredBy {
+                access: "sftp",
+                by: "mysql"
+            }
+        );
+        // Resolved: the server's host, the SFTP login and the database on its loopback.
+        let Some(Access::MySql {
+            tunnel: Some(t), ..
+        }) = s.effective_access(AccessKind::MySql)
+        else {
+            panic!("a resolved MySQL access");
+        };
+        let e = t.endpoint().unwrap();
+        assert_eq!(e.host.to_string(), "10.0.0.12");
+        assert_eq!(e.user.as_str(), "deploy");
+        assert_eq!(e.db_host, Some(&Host::loopback()));
+    }
+
+    #[test]
+    fn a_new_host_forgets_the_key_of_a_same_server_tunnel_only() {
+        let key = super::super::HostKeyFingerprint::new(
+            "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s",
+        )
+        .unwrap();
+        let login = crate::inventory::SshLogin {
+            port: Port::SSH,
+            user: Username::new("jump").unwrap(),
+            auth: SshAuth::Password(SecretRef::new("arka/web-01/tunnel").unwrap()),
+            host_key: Some(key.clone()),
+        };
+        let same = SshTunnel::build(
+            TunnelHost::SameServer,
+            crate::inventory::TunnelLogin::Own(login.clone()),
+            None,
+        )
+        .unwrap();
+        let bastion = SshTunnel::new(
+            Host::parse("bastion").unwrap(),
+            login.port,
+            login.user,
+            login.auth,
+            Some(key),
+        );
+        let pg = Access::Postgres {
+            port: Port::POSTGRES,
+            user: Username::new("backup").unwrap(),
+            secret: SecretRef::new("arka/web-01/pg").unwrap(),
+            tls: TlsMode::Preferred,
+            tunnel: Some(bastion),
+        };
+        let mut s = server(vec![mysql_through(same), pg]).unwrap();
+        s.update_details(
+            s.name().clone(),
+            Host::parse("10.0.0.99").unwrap(),
+            vec![],
+            now(),
+        );
+        let key_of = |kind| {
+            s.access(kind)
+                .and_then(Access::tunnel)
+                .and_then(SshTunnel::own_host_key)
+                .is_some()
+        };
+        assert!(!key_of(AccessKind::MySql), "the server itself changed");
+        assert!(key_of(AccessKind::Postgres), "the bastion did not");
     }
 
     #[test]

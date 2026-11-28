@@ -1,5 +1,5 @@
 /** Validation of the server form (mirrors the `Server` invariants of SDD §6.2). */
-import type { AccessForm, FormAccessKind, ServerForm } from './form';
+import { tunnelOn, usesSftpLogin, type AccessForm, type FormAccessKind, type ServerForm } from './form';
 
 export type NameIssue = 'required' | 'taken';
 export type HostIssue = 'required' | 'invalid';
@@ -13,6 +13,10 @@ export interface AccessIssues {
   tunnelUser?: 'required';
   tunnelKeyPath?: 'required';
   tunnelPassword?: 'required';
+  /** The database host as seen from the SSH host. */
+  tunnelDbHost?: 'invalid';
+  /** The tunnel borrows the SFTP login, but the server has no SFTP access. */
+  tunnelSftp?: 'missing';
   /** Docker with the SFTP credentials, but the server has no SFTP access. */
   dockerSftp?: 'missing';
   /** Docker socket: an absolute path. */
@@ -51,9 +55,14 @@ export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIs
   // A new access needs its secret; an existing one keeps the keychain entry.
   if (needsPassword && !a.password && !(mode === 'edit' && a.hasSecret)) issues.password = 'required';
   const t = a.tunnel;
-  if ((a.kind === 'mysql' || a.kind === 'postgres') && t.enabled) {
-    const host = validateHost(t.host);
-    if (host) issues.tunnelHost = host;
+  if ((a.kind === 'mysql' || a.kind === 'postgres') && tunnelOn(t)) {
+    if (t.mode === 'bastion') {
+      const host = validateHost(t.host);
+      if (host) issues.tunnelHost = host;
+    }
+    if (t.dbHost.trim() && validateHost(t.dbHost)) issues.tunnelDbHost = 'invalid';
+    // With the SFTP login, the SSH fields are the SFTP access's.
+    if (usesSftpLogin(t)) return issues;
     if (!Number.isInteger(t.port) || t.port < 1 || t.port > 65_535) issues.tunnelPort = 'range';
     if (!t.user.trim()) issues.tunnelUser = 'required';
     if (t.auth === 'key' && !t.privateKeyPath.trim()) issues.tunnelKeyPath = 'required';
@@ -77,7 +86,9 @@ export function validateServerForm(
   if (form.accesses.length === 0) errors.accesses = 'required';
   for (const a of form.accesses) {
     const issues = validateAccess(a, mode);
-    if (a.kind === 'docker' && a.docker.via === 'sftp' && !form.accesses.some((x) => x.kind === 'sftp')) issues.dockerSftp = 'missing';
+    const hasSftp = form.accesses.some((x) => x.kind === 'sftp');
+    if (a.kind === 'docker' && a.docker.via === 'sftp' && !hasSftp) issues.dockerSftp = 'missing';
+    if ((a.kind === 'mysql' || a.kind === 'postgres') && usesSftpLogin(a.tunnel) && !hasSftp) issues.tunnelSftp = 'missing';
     if (Object.keys(issues).length > 0) errors.access[a.kind] = issues;
   }
   return errors;

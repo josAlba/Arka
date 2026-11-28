@@ -45,13 +45,7 @@ impl Command for TrustHostKey {
 }
 
 fn trusted_tunnel(t: &SshTunnel, key: HostKeyFingerprint) -> SshTunnel {
-    SshTunnel::new(
-        t.host().clone(),
-        t.port(),
-        t.user().clone(),
-        t.auth().clone(),
-        Some(key),
-    )
+    t.with_host_key(Some(key))
 }
 
 pub struct TrustHostKeyHandler {
@@ -81,6 +75,14 @@ impl CommandHandler<TrustHostKey> for TrustHostKeyHandler {
             transport: DockerTransport::SftpCredentials { .. },
             ..
         }) = server.access(kind)
+        {
+            kind = AccessKind::Sftp;
+        }
+        // So does a database tunnel that logs in with the SFTP credentials (SDD §6.2).
+        if server
+            .access(kind)
+            .and_then(Access::tunnel)
+            .is_some_and(SshTunnel::uses_sftp_credentials)
         {
             kind = AccessKind::Sftp;
         }
@@ -213,7 +215,7 @@ mod tests {
                 .unwrap()
                 .tunnel()
                 .unwrap()
-                .host_key()
+                .own_host_key()
                 .unwrap()
                 .as_str(),
             FINGERPRINT
@@ -221,6 +223,36 @@ mod tests {
         assert!(matches!(
             stored.access(AccessKind::Ftp),
             Some(Access::Ftp { certificate: Some(k), .. }) if k.as_str() == FINGERPRINT
+        ));
+    }
+
+    #[test]
+    fn a_tunnel_with_the_sftp_credentials_trusts_the_sftp_key() {
+        let env = TestEnv::new();
+        let tunnel = SshTunnel::build(
+            arka_domain::inventory::TunnelHost::SameServer,
+            arka_domain::inventory::TunnelLogin::SftpCredentials,
+            None,
+        )
+        .unwrap();
+        let mysql = Access::MySql {
+            port: Port::MYSQL,
+            user: Username::new("u").unwrap(),
+            secret: SecretRef::new("arka/web/mysql").unwrap(),
+            tls: TlsMode::Disabled,
+            tunnel: Some(tunnel),
+        };
+        let server = env.seed_server("web-01", vec![mysql, sftp_access(None)]);
+        block_on(env.commands().dispatch(TrustHostKey {
+            server_id: server.id().to_string(),
+            fingerprint: FINGERPRINT.into(),
+            kind: Some(crate::dto::AccessKindDto::Mysql),
+        }))
+        .unwrap();
+        let stored = env.server(server.id());
+        assert!(matches!(
+            stored.access(AccessKind::Sftp),
+            Some(Access::Sftp { host_key: Some(k), .. }) if k.as_str() == FINGERPRINT
         ));
     }
 

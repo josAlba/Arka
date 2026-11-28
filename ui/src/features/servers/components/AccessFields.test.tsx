@@ -43,18 +43,21 @@ function setup() {
 const field = (scope: HTMLElement, label: string) => within(scope).getByLabelText(label, { exact: true });
 
 describe('access forms', () => {
-  it('PostgreSQL through an SSH tunnel sends the bastion to the test', async () => {
+  it('PostgreSQL through a bastion: the steps and what reaches the test', async () => {
     const { testAccess } = setup();
     fireEvent.click(screen.getByRole('button', { name: /^PostgreSQL/ }));
     const section = screen.getByRole('region', { name: 'PostgreSQL' });
     expect(within(section).getByDisplayValue('5432')).toBeTruthy();
+    // Without a tunnel: how to reach it, the database, save and test (no SSH step).
+    const steps = () => within(section).getAllByRole('listitem').map((li) => li.getAttribute('data-step'));
+    expect(steps()).toEqual(['reach', 'database', 'test']);
     fireEvent.change(field(section, 'Usuario'), { target: { value: 'backup' } });
     fireEvent.change(field(section, 'Contraseña'), { target: { value: 'pw' } });
-    fireEvent.click(within(section).getByRole('switch', { name: 'Conectar a través de un túnel SSH' }));
-    const tunnel = within(section).getByRole('group', { name: 'Túnel SSH' });
-    fireEvent.change(field(tunnel, 'Bastión SSH'), { target: { value: 'bastion.example.com' } });
-    fireEvent.change(field(tunnel, 'Usuario SSH'), { target: { value: 'jump' } });
-    expect(within(tunnel).getByText('Huella del bastión sin confirmar todavía.')).toBeTruthy();
+    fireEvent.click(within(section).getByRole('radio', { name: 'Otro servidor (bastión)' }));
+    expect(steps()).toEqual(['reach', 'ssh', 'database', 'test']);
+    fireEvent.change(field(section, 'Bastión SSH'), { target: { value: 'bastion.example.com' } });
+    fireEvent.change(field(section, 'Usuario SSH'), { target: { value: 'jump' } });
+    expect(within(section).getByText('Huella SSH sin confirmar todavía: pulsa «Probar SSH».')).toBeTruthy();
     await act(async () => {
       fireEvent.click(within(section).getByRole('button', { name: 'Probar acceso' }));
     });
@@ -67,9 +70,39 @@ describe('access forms', () => {
         user: 'backup',
         tls: 'preferred',
         password: 'pw',
-        tunnel: { host: 'bastion.example.com', port: 22, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/id_ed25519' },
+        tunnel: { via: 'bastion', host: 'bastion.example.com', credentials: 'own', port: 22, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/id_ed25519' },
       },
     });
+  });
+
+  it('through this same server, the tunnel borrows the SFTP login and "Probar SSH" tests only it', async () => {
+    const { testAccess } = setup();
+    fireEvent.click(screen.getByRole('button', { name: /^SFTP/ }));
+    const sftp = screen.getByRole('region', { name: 'SFTP' });
+    fireEvent.change(field(sftp, 'Usuario'), { target: { value: 'deploy' } });
+    fireEvent.click(screen.getByRole('button', { name: /^MySQL/ }));
+    const section = screen.getByRole('region', { name: 'MySQL' });
+    fireEvent.click(within(section).getByRole('radio', { name: 'Este mismo servidor' }));
+    const borrow = within(section).getByRole('switch', { name: 'Usar las credenciales SFTP' });
+    expect(borrow.getAttribute('aria-checked')).toBe('true');
+    // Its own SSH fields are hidden: the SFTP access has them.
+    expect(within(section).queryByLabelText('Usuario SSH')).toBeNull();
+    expect(within(section).getByText('Usa la huella del acceso SFTP.')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(section).getByRole('button', { name: 'Probar SSH' }));
+    });
+    await waitFor(() => expect(testAccess).toHaveBeenCalledTimes(1));
+    expect(testAccess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: 'db.internal',
+        tunnelOnly: true,
+        sftp: { port: 22, user: 'deploy', auth: 'key', privateKeyPath: '~/.ssh/id_ed25519' },
+        access: expect.objectContaining({ kind: 'mysql', tunnel: { via: 'server', credentials: 'sftp' } }),
+      }),
+    );
+    // Its own login instead: the SSH fields come back, prefilled.
+    fireEvent.click(borrow);
+    expect((field(section, 'Puerto SSH') as HTMLInputElement).value).toBe('22');
   });
 
   it('FTP without TLS warns that everything travels in clear', () => {

@@ -138,11 +138,23 @@
   </xs:complexType>
 
   <xs:complexType name="Tunnel">
-    <xs:annotation><xs:documentation>The SSH tunnel (bastion) of a database access.</xs:documentation></xs:annotation>
+    <xs:annotation><xs:documentation>The SSH tunnel of a database access (SDD §6.2). `via`: `server` (the server
+      itself) or `bastion` (another machine, `host`); absent: `bastion`, as in the files written before it existed.
+      `credentials="sftp"`: it logs in with the SFTP access of the server (only through the server itself) and
+      has no `port`, `user`, `auth`, `key-path`, `host-key` or secrets of its own. `db-host`: the database host as
+      seen from the SSH host; absent: 127.0.0.1 through the server itself, the server's host through a bastion.
+      `host` is required with a bastion, `user` with its own login.</xs:documentation></xs:annotation>
     <xs:sequence><xs:element name="secret" type="Secret" minOccurs="0" maxOccurs="2"/></xs:sequence>
-    <xs:attribute name="host" type="xs:string" use="required"/>
+    <xs:attribute name="via">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="server"/><xs:enumeration value="bastion"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="credentials">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="sftp"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="db-host" type="xs:string"/>
+    <xs:attribute name="host" type="xs:string"/>
     <xs:attribute name="port" type="Port"/>
-    <xs:attribute name="user" type="xs:string" use="required"/>
+    <xs:attribute name="user" type="xs:string"/>
     <xs:attribute name="auth" type="SshAuth"/>
     <xs:attribute name="key-path" type="xs:string"/>
     <xs:attribute name="host-key" type="Fingerprint"/>

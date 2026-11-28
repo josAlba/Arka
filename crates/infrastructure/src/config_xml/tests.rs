@@ -54,6 +54,7 @@ fn document() -> ConfigDocument {
                         auth: s("privateKey"),
                         key_path: s("~/.ssh/id_ed25519"),
                         host_key: s("SHA256:abc"),
+                        ..TunnelNode::default()
                     }),
                     secrets: vec![
                         SecretNode {

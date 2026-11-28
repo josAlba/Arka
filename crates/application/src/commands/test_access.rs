@@ -83,7 +83,10 @@ impl CommandHandler<TestAccess> for TestAccessHandler {
                 transport: arka_domain::inventory::DockerTransport::Ssh { host_key, .. },
                 ..
             } => host_key.as_ref(),
-            other => other.tunnel().and_then(|t| t.host_key()),
+            other => other
+                .tunnel()
+                .and_then(|t| t.endpoint())
+                .and_then(|e| e.host_key),
         };
         let trusted = report
             .host_key
