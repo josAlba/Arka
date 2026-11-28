@@ -65,8 +65,8 @@ Ninguna versión es visible con su nombre definitivo antes de estar completa y c
 | Volumen | `<nombre>.partial` → *rename* atómico | relectura y SHA-256 |
 | SFTP | nombre temporal → `posix-rename@openssh.com` (o `rename`) | tamaño + SHA-256 por `exec sha256sum` si está permitido; si no, tamaño |
 | FTP/FTPS | nombre temporal → `RNFR`/`RNTO` | tamaño (`SIZE`) |
-| WebDAV | nombre temporal → `MOVE` | tamaño |
-| S3 / R2 / B2… | *multipart upload*: el objeto no existe hasta `CompleteMultipartUpload` | `x-amz-checksum-sha256` por parte y del objeto |
+| WebDAV | nombre temporal → `MOVE` (`Overwrite: F`) | tamaño |
+| S3 / R2 / B2… | *multipart upload*: el objeto no existe hasta `CompleteMultipartUpload` | SHA-256 firmado de cada parte; `x-amz-checksum-sha256` del objeto si se sube en un `PutObject` (ver la enmienda) |
 | Drive / Dropbox / OneDrive | sesión de subida reanudable: el fichero aparece al completarla | hash del proveedor (`sha256Checksum`, `content_hash`, `quickXorHash`) frente al calculado en local |
 
 Todo se abstrae en un puerto pequeño, **`DestinationStore`** (`begin` → `write` → `commit` / `abort`, `stat`, `open`, `delete`, `list`, `space`), con una **única batería de pruebas de contrato** que pasan todas las implementaciones (LSP). El actual `VersionStore` se divide en `StagingArea` (staging del Mac) y la implementación de volumen de `DestinationStore`.
@@ -142,3 +142,22 @@ El staging del Mac contiene la versión en claro durante la ejecución (con perm
 - **UI**: pantalla y asistente de **Destinos**, cuarta columna del esquema, iconos nuevos e indicador de copias pendientes. Los estados de línea no cambian.
 - **Pruebas**: batería de contrato de `DestinationStore` (volumen en `tempfile`, SFTP `atmoz/sftp`, FTP, WebDAV y MinIO con `testcontainers`; Drive/Dropbox/OneDrive con *fakes* HTTP), ida y vuelta del cifrado (cifrar → descifrar con la contraseña y con la CLI `age` → mismos hashes), y propiedades de la retención por destino.
 - **Fases**: volúmenes (disco externo, pendrive y NAS), SFTP, FTP y cifrado en la fase 2; S3-compatible (S3, R2, B2, MinIO) y WebDAV en la fase 3; Google Drive, Dropbox y OneDrive en la fase 4.
+
+## Enmienda (fase 3, 2026-11-28): S3 y WebDAV sin `opendal`
+
+**Decisión**: los destinos S3-compatibles y WebDAV se implementan con un cliente propio y pequeño en `arka_engines::cloud` (HTTP/1.1 con `hyper` + `rustls`/`ring`, la misma pila que ya usan los motores de Docker y FTPS), y **no** con `opendal`.
+
+**Por qué** (se evaluó `opendal` 0.59.5 con `services-s3` y `services-webdav`):
+
+1. **Le faltan dos cosas que el diseño exige**: no expone `ListMultipartUploads` / `AbortMultipartUpload` sobre subidas ajenas (§11.4: `remove_orphans` aborta las subidas que dejó un cierre a medias, que S3 cobra aunque no se vean) ni la cuota de WebDAV (`quota-available-bytes` / `quota-used-bytes`, RFC 4331, §10.9). Para ambas habría hecho falta firmar y enviar peticiones propias igualmente.
+2. **Peso**: unas 200 crates más en el árbol (`reqsign`, `ctor`, su capa de transporte `reqwest` con una segunda configuración de `rustls`). El cliente propio no añade **ninguna** crate nueva: usa `hyper`, `hyper-util`, `http-body-util`, `tokio-rustls`, `webpki-roots`, `sha2`, `base64` y `quick-xml`, que ya estaban.
+3. **Control**: clasificación exacta de los errores (`401/403` → credenciales, `404` del bucket → permanente, `5xx`/`429`/tiempos → transitorio con reintentos), el progreso por parte, la cancelación entre partes y la honestidad del `checksum()` dependen de detalles del protocolo que una capa genérica oculta.
+
+**Qué hace el cliente** (§11.4):
+
+| Destino | Escritura atómica | Integridad |
+|---|---|---|
+| S3 / R2 / B2 / Wasabi / MinIO | hasta 8 MiB, un `PutObject`; por encima, *multipart* (partes de 8 MiB o más, 3 en paralelo, abortada si falla o se cancela): el objeto no existe hasta `CompleteMultipartUpload` | cada cuerpo va firmado con su SHA-256 (`x-amz-content-sha256`, Signature V4), que el servicio comprueba; un `PutObject` envía además `x-amz-checksum-sha256` y `checksum()` lo devuelve si el proveedor lo guarda. Un objeto *multipart* no tiene SHA-256 del objeto entero: `checksum()` responde `None` y valen la firma por parte, la compleción atómica y el tamaño |
+| WebDAV | `PUT` a `.<nombre>.arka-<id>.partial` → `MOVE` con `Overwrite: F` | tamaño (`PROPFIND`); `checksum()` = `None` |
+
+Las fases y el resto de la decisión no cambian. Si en la fase 4 se necesitan Drive, Dropbox u OneDrive, se volverá a evaluar `opendal` para ellos (OAuth y sesiones reanudables) frente a clientes propios sobre esta misma pila.

@@ -357,7 +357,101 @@ pub(crate) fn parse_location(
                 draft.secrets,
             )
         }
+        L::S3 {
+            provider,
+            endpoint,
+            region,
+            bucket,
+            prefix,
+            path_style,
+            access_key,
+            secret_key,
+        } => {
+            use arka_domain::storage::{AccessKeyId, BucketName, HttpsUrl, S3Region};
+            let previous = match existing {
+                Some(DestinationLocation::S3 { secret, .. }) => Some(secret.clone()),
+                _ => None,
+            };
+            let (secret, secrets) = cloud_secret(id, "s3", "secret", secret_key, previous)?;
+            let bucket = BucketName::new(bucket)?;
+            let endpoint = endpoint
+                .as_deref()
+                .filter(|e| !e.trim().is_empty())
+                .map(HttpsUrl::new)
+                .transpose()?;
+            (
+                DestinationLocation::S3 {
+                    provider: (*provider).into(),
+                    endpoint,
+                    region: S3Region::new(region)?,
+                    // Dots or capitals in the name break virtual-hosted URLs.
+                    path_style: *path_style || !bucket.dns_safe(),
+                    bucket,
+                    prefix: RelativePath::new(prefix)?,
+                    access_key: AccessKeyId::new(access_key)?,
+                    secret,
+                },
+                secrets,
+            )
+        }
+        L::WebDav {
+            url,
+            root,
+            user,
+            password,
+        } => {
+            let previous = match existing {
+                Some(DestinationLocation::WebDav { secret, .. }) => Some(secret.clone()),
+                _ => None,
+            };
+            let (secret, secrets) = cloud_secret(id, "webdav", "password", password, previous)?;
+            (
+                DestinationLocation::WebDav {
+                    url: arka_domain::storage::HttpsUrl::new(url)?,
+                    root: RelativePath::new(root)?,
+                    user: arka_domain::inventory::Username::new(user)?,
+                    secret,
+                },
+                secrets,
+            )
+        }
     })
+}
+
+/// The keychain reference of the secret of a cloud destination (`arka/<id>/<kind>/<purpose>`,
+/// like the accesses) and the secret to store: a new one replaces the stored one; none
+/// keeps the previous reference (editing) and is required for a new destination.
+#[allow(clippy::type_complexity)]
+fn cloud_secret(
+    id: DestinationId,
+    kind: &str,
+    purpose: &str,
+    given: &Option<secrecy::SecretString>,
+    previous: Option<arka_domain::inventory::SecretRef>,
+) -> Result<
+    (
+        arka_domain::inventory::SecretRef,
+        Vec<(arka_domain::inventory::SecretRef, secrecy::SecretString)>,
+    ),
+    AppError,
+> {
+    use secrecy::ExposeSecret as _;
+    let given = given
+        .as_ref()
+        .filter(|s| !s.expose_secret().trim().is_empty());
+    match (given, previous) {
+        (Some(secret), _) => {
+            let reference =
+                arka_domain::inventory::SecretRef::new(format!("arka/{id}/{kind}/{purpose}"))?;
+            Ok((reference.clone(), vec![(reference, secret.clone())]))
+        }
+        (None, Some(reference)) => Ok((reference, Vec::new())),
+        (None, None) => Err(arka_domain::DomainError::InvalidValue {
+            field: "secret",
+            reason: format!("the {purpose} is required"),
+        }
+        .into()),
+    }
 }
 
 /// The secret references of a location (to forget them when it is removed).
@@ -367,6 +461,10 @@ pub(crate) fn location_secrets(
     match location {
         arka_domain::storage::DestinationLocation::Remote { access, .. } => {
             crate::ports::secret_refs(access)
+        }
+        arka_domain::storage::DestinationLocation::S3 { secret, .. }
+        | arka_domain::storage::DestinationLocation::WebDav { secret, .. } => {
+            vec![secret.clone()]
         }
         _ => Vec::new(),
     }
@@ -726,6 +824,43 @@ pub(crate) fn same_location(a: &Destination, b: &Destination) -> bool {
             ha == hb
                 && aa.kind() == ab.kind()
                 && (nested(ra.as_str(), rb.as_str()) || nested(rb.as_str(), ra.as_str()))
+        }
+        (
+            L::S3 {
+                endpoint: ea,
+                region: rga,
+                bucket: ba,
+                prefix: pa,
+                ..
+            },
+            L::S3 {
+                endpoint: eb,
+                region: rgb,
+                bucket: bb,
+                prefix: pb,
+                ..
+            },
+        ) => {
+            ea.as_ref().map(arka_domain::storage::HttpsUrl::host)
+                == eb.as_ref().map(arka_domain::storage::HttpsUrl::host)
+                && (ea.is_some() || rga == rgb)
+                && ba == bb
+                && (pa.is_within(pb) || pb.is_within(pa))
+        }
+        (
+            L::WebDav {
+                url: ua, root: ra, ..
+            },
+            L::WebDav {
+                url: ub, root: rb, ..
+            },
+        ) => {
+            let a = format!("{}{}", ua.host(), ua.path());
+            let b = format!("{}{}", ub.host(), ub.path());
+            let ra = format!("{}/{}", a, ra.as_str());
+            let rb = format!("{}/{}", b, rb.as_str());
+            nested(ra.trim_end_matches('/'), rb.trim_end_matches('/'))
+                || nested(rb.trim_end_matches('/'), ra.trim_end_matches('/'))
         }
         _ => false,
     }

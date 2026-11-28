@@ -1323,7 +1323,7 @@ export type DestinationEstimateDto = {
 export type DestinationGroupDto = "thisMac" | "drives" | "network" | "cloud";
 
 /**  What a destination is (its icon in the schematic, SDD §14.3). */
-export type DestinationKindDto = "thisMac" | "externalDisk" | "usbStick" | "networkShare" | "sftp" | "ftp";
+export type DestinationKindDto = "thisMac" | "externalDisk" | "usbStick" | "networkShare" | "sftp" | "ftp" | "s3Compatible" | "webDav";
 
 /**  The listing of a folder of a destination. */
 export type DestinationListingDto = {
@@ -1347,6 +1347,17 @@ export type DestinationLocationDto = {
 	access: AccessKindDto | null,
 	/**  FTP without TLS: an open padlock in transit. */
 	plainFtp: boolean,
+	/**
+	 *  S3: who serves it, its endpoint (`None`: Amazon S3 by region), region, bucket
+	 *  and addressing. `user` is the access key id; `root` the prefix.
+	 */
+	provider: S3ProviderDto | null,
+	endpoint: string | null,
+	region: string | null,
+	bucket: string | null,
+	pathStyle: boolean,
+	/**  WebDAV: the collection URL (`root` is the folder inside it). */
+	url: string | null,
 };
 
 /**  Where a destination keeps its versions, as typed in the wizard. */
@@ -1365,7 +1376,21 @@ share?: string | null } |
  */
 { type: "remote"; host: string; access: AccessInput; root: string; 
 /**  The fingerprint the user confirmed after "Probar" (`SHA256:…`). */
-hostKey?: string | null };
+hostKey?: string | null } | 
+/**
+ *  A prefix of an S3 bucket (RF-36). `endpoint`: required except for Amazon S3. The
+ *  secret key goes to the keychain; `None` keeps the stored one when editing.
+ */
+{ type: "s3"; provider: S3ProviderDto; endpoint?: string | null; region: string; bucket: string; 
+/**  Folder inside the bucket (`arka`, `copias/arka`; empty = the bucket root). */
+prefix?: string; 
+/**  `https://endpoint/bucket/key` (MinIO) instead of `https://bucket.endpoint/key`. */
+pathStyle?: boolean; accessKey: string; secretKey?: string | null } | 
+/**
+ *  A folder of a WebDAV collection (Nextcloud, ownCloud, a NAS). The password goes to
+ *  the keychain; `None` keeps the stored one when editing.
+ */
+{ type: "webDav"; url: string; root?: string; user: string; password?: string | null };
 
 /**  What a plan keeps in a destination (detail panel). */
 export type DestinationPlanUsageDto = {
@@ -3828,6 +3853,12 @@ export type RunStateEvent = {
 
 /**  `run://state`: every run transition. */
 export type RunStatePayload = RunStateEvent;
+
+/**
+ *  Who serves an S3-compatible destination (the presets of the wizard, the name next to
+ *  the cloud icon; SDD §14.3, §14.4).
+ */
+export type S3ProviderDto = "aws" | "cloudflareR2" | "backblazeB2" | "wasabi" | "minio" | "other";
 
 /**  The safety backup of a restore. */
 export type SafetyBackupDto = {

@@ -65,7 +65,7 @@ export default function DestinationsScreen() {
       ) : (
         <div className="flex flex-col gap-8" data-testid="destinations-screen">
           {groupDestinations(list).map(({ group, items }) => (
-            <section key={group} aria-labelledby={`dest-group-${group}`}>
+            <section key={group} aria-labelledby={`dest-group-${group}`} data-testid={`destination-group-${group}`}>
               <h2 id={`dest-group-${group}`} className="mb-3 text-xs font-semibold tracking-wide text-fg-3 uppercase">
                 {t(`groups.${group}`)}
               </h2>
@@ -73,9 +73,7 @@ export default function DestinationsScreen() {
                 <p className="flex items-center gap-2 rounded-node border border-dashed border-border-1 px-4 py-5 text-sm text-fg-3">
                   {group === 'cloud' && <Cloud size={16} aria-hidden />}
                   {group === 'cloud' ? (
-                    <>
-                      {t('groups.cloudEmpty')} <Badge tone="neutral">{tr('common.comingSoon')}</Badge>
-                    </>
+                    t('groups.cloudEmpty')
                   ) : group === 'drives' ? (
                     t('groups.drivesEmpty')
                   ) : (

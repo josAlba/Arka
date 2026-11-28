@@ -31,7 +31,7 @@ export const DEFAULT_SPACE_POLICY: LowSpacePolicyDto = {
 };
 
 /** Why a path cannot be measured. */
-export type SpaceUnavailableCode = 'databaseOnly' | 'noFileAccess' | 'sftpNotReported' | 'ftpNotReported' | 'disconnected' | 'failed';
+export type SpaceUnavailableCode = 'databaseOnly' | 'noFileAccess' | 'sftpNotReported' | 'ftpNotReported' | 'objectStorage' | 'webDavNotReported' | 'disconnected' | 'failed';
 
 export interface SpaceUnavailableDto {
   code: string;

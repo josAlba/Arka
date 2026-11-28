@@ -38,6 +38,20 @@ export function locationToBackend(l: DestinationLocationDraft): DestinationLocat
       return { type: 'volume', volumeUuid: l.volumeUuid, root: l.root, share: l.share ?? null };
     case 'remote':
       return { type: 'remote', host: l.host.trim(), access: remoteAccessToBackend(l.access), root: l.root, hostKey: l.hostKey ?? null };
+    case 's3':
+      return {
+        type: 's3',
+        provider: l.provider,
+        endpoint: l.endpoint?.trim() || null,
+        region: l.region.trim(),
+        bucket: l.bucket.trim(),
+        prefix: l.prefix.trim(),
+        pathStyle: l.pathStyle,
+        accessKey: l.accessKey.trim(),
+        secretKey: l.secretKey || null,
+      };
+    case 'webDav':
+      return { type: 'webDav', url: l.url.trim(), root: l.root.trim(), user: l.user.trim(), password: l.password || null };
   }
 }
 

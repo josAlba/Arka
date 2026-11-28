@@ -271,6 +271,7 @@ async fn this_mac_follows_the_contract() {
     ));
     let store = VolumeDestination::new(storage);
     contract(&store, &Folder(root), true).await;
+    contract_extras(&store).await;
 }
 
 #[tokio::test]
@@ -284,6 +285,7 @@ async fn a_volume_destination_follows_the_contract() {
         watcher,
     );
     contract(&store, &Folder(mount.path().join("Copias/Arka")), true).await;
+    contract_extras(&store).await;
     assert!(
         mount
             .path()
@@ -616,5 +618,466 @@ async fn ftp_follows_the_contract() {
         root: "/home/arka/backups".into(),
     };
     contract(&store, &back, false).await;
+    drop(container);
+}
+
+/// MinIO stopped publishing its community image on Docker Hub (`minio/minio` cannot be
+/// pulled any more); Chainguard builds the same server (arm64 and amd64, no login).
+const MINIO_IMAGE: &str = "cgr.dev/chainguard/minio";
+
+// --- Cloud: MinIO for S3, rclone's WebDAV server --------------------------------
+
+/// A random secret generated for this run (never a fixed credential).
+fn random_secret() -> String {
+    format!("Arka-{}", uuid::Uuid::now_v7().simple())
+}
+
+/// The object store seen through the engine clients, to check and plant from outside.
+enum Cloud {
+    S3(arka_engines::cloud::s3::S3Client, String),
+    Dav(arka_engines::cloud::webdav::WebDavClient, String),
+}
+
+impl Cloud {
+    fn path(&self, relative: &str) -> String {
+        match self {
+            Self::S3(_, root) | Self::Dav(_, root) => format!("{root}/{relative}"),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Backdoor for Cloud {
+    async fn put(&self, relative: &str, bytes: &[u8]) {
+        let cancel = CancellationToken::new();
+        let path = self.path(relative);
+        match self {
+            Self::S3(c, _) => c
+                .put_bytes(&path, bytes.to_vec().into(), &cancel)
+                .await
+                .unwrap(),
+            Self::Dav(c, _) => {
+                let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+                c.create_dirs(dir, &cancel).await.unwrap();
+                c.put_bytes(&path, bytes.to_vec().into(), &cancel)
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+
+    async fn has(&self, relative: &str) -> bool {
+        let cancel = CancellationToken::new();
+        let path = self.path(relative);
+        match self {
+            Self::S3(c, _) => c.head(&path, &cancel).await.unwrap().is_some(),
+            Self::Dav(c, _) => c.stat(&path, &cancel).await.unwrap().is_some(),
+        }
+    }
+
+    async fn read(&self, relative: &str) -> Option<Vec<u8>> {
+        let cancel = CancellationToken::new();
+        let path = self.path(relative);
+        let bytes = match self {
+            Self::S3(c, _) => c.get_bytes(&path, 1 << 20, &cancel).await.unwrap(),
+            Self::Dav(c, _) => c.get_bytes(&path, 1 << 20, &cancel).await.unwrap(),
+        };
+        bytes.map(|b| b.to_vec())
+    }
+}
+
+/// Meta files and checksum honesty, on top of [`contract`]: `.arka/` round trip and a
+/// checksum that, when given, is the SHA-256 of the stored bytes (never the sidecar's).
+async fn contract_extras(store: &dyn DestinationStore) {
+    use sha2::Digest as _;
+    assert_eq!(store.read_meta("snapshots/none.json").await.unwrap(), None);
+    store
+        .write_meta("snapshots/a.json", b"{\"a\":1}".to_vec())
+        .await
+        .unwrap();
+    store
+        .write_meta("snapshots/a.json", b"{\"a\":2}".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_meta("snapshots/a.json").await.unwrap().unwrap(),
+        b"{\"a\":2}"
+    );
+    store.remove_meta("snapshots/a.json").await.unwrap();
+    store.remove_meta("snapshots/a.json").await.unwrap();
+    assert_eq!(store.read_meta("snapshots/a.json").await.unwrap(), None);
+    assert!(store.write_meta("../escape", vec![]).await.is_err());
+
+    let staging = tempfile::tempdir().unwrap();
+    let content = b"PK checksum honesty";
+    let file = staged(staging.path(), "c.zip", content);
+    let target = RepositoryPath::new("web-01/db-sum/2026-11-27_031500.zip").unwrap();
+    store
+        .store(
+            &file,
+            &target,
+            &Sha256::new(SHA).unwrap(),
+            Delivery::Copy,
+            &ctx(),
+        )
+        .await
+        .unwrap();
+    if let Some(sum) = store.checksum(&target).await.unwrap() {
+        let actual: String = sha2::Sha256::digest(content)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(sum.as_str(), actual, "the checksum is the stored bytes'");
+    }
+    store.delete(&target).await.unwrap();
+}
+
+async fn wait_until<F, Fut>(what: &str, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..120 {
+        if check().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    panic!("{what} never became ready");
+}
+
+pub(crate) async fn start_minio(user: &str, password: &str) -> (ContainerAsync<GenericImage>, u16) {
+    let container = GenericImage::new(MINIO_IMAGE, "latest")
+        .with_exposed_port(9000.tcp())
+        .with_env_var("MINIO_ROOT_USER", user)
+        .with_env_var("MINIO_ROOT_PASSWORD", password)
+        .with_cmd(["server", "/tmp/minio-data"])
+        .with_startup_timeout(Duration::from_secs(180))
+        .start()
+        .await
+        .expect("start minio");
+    let port = container.get_host_port_ipv4(9000).await.unwrap();
+    (container, port)
+}
+
+fn s3_location(port: u16, user: &str, prefix: &str) -> DestinationLocation {
+    use arka_domain::storage::{AccessKeyId, BucketName, HttpsUrl, S3Provider, S3Region};
+    DestinationLocation::S3 {
+        provider: S3Provider::Minio,
+        endpoint: Some(HttpsUrl::new(format!("http://127.0.0.1:{port}")).unwrap()),
+        region: S3Region::new("us-east-1").unwrap(),
+        bucket: BucketName::new("arka-copies").unwrap(),
+        prefix: RelativePath::new(prefix).unwrap(),
+        path_style: true,
+        access_key: AccessKeyId::new(user).unwrap(),
+        secret: SecretRef::new("arka/dest/s3/secret").unwrap(),
+    }
+}
+
+fn s3_client(port: u16, user: &str, password: &str) -> arka_engines::cloud::s3::S3Client {
+    use arka_engines::cloud::http::{HttpClient, Origin};
+    use arka_engines::cloud::s3::{S3Client, S3Config};
+    S3Client::new(
+        HttpClient::new(),
+        S3Config {
+            endpoint: Origin {
+                tls: false,
+                host: "127.0.0.1".into(),
+                port,
+            },
+            base_path: String::new(),
+            bucket: "arka-copies".into(),
+            path_style: true,
+            credentials: arka_engines::cloud::sigv4::Credentials {
+                access_key: user.into(),
+                secret_key: SecretString::from(password.to_owned()),
+                region: "us-east-1".into(),
+            },
+        },
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker (cgr.dev/chainguard/minio)"]
+async fn s3_follows_the_contract() {
+    use arka_infrastructure::destinations::CloudDestinationStore;
+    let user = "arka-test";
+    let password = random_secret();
+    let (container, port) = start_minio(user, &password).await;
+    let client = s3_client(port, user, &password);
+    let cancel = CancellationToken::new();
+    wait_until("minio", || async {
+        client.create_bucket(&cancel).await.is_ok()
+    })
+    .await;
+    let id = DestinationId::new();
+    let store = CloudDestinationStore::new(
+        id,
+        &s3_location(port, user, "copias/arka"),
+        secrets(&[("arka/dest/s3/secret", &password)]),
+        arka_engines::cloud::http::HttpClient::new(),
+    )
+    .unwrap()
+    .with_abort_grace(Duration::ZERO);
+    let back = Cloud::S3(client.clone(), "copias/arka".into());
+    // An upload a crash left unfinished: invisible, and aborted with the orphans.
+    let dangling = client
+        .create_upload("copias/arka/web-01/db-shop/2026-11-29_031500.zip", &cancel)
+        .await
+        .unwrap();
+    assert!(!dangling.is_empty());
+    contract(&store, &back, true).await;
+    assert!(
+        client
+            .list_uploads("copias/arka/web-01/db-shop/", &cancel)
+            .await
+            .unwrap()
+            .is_empty(),
+        "unfinished uploads aborted"
+    );
+    contract_extras(&store).await;
+    assert!(back.has(".arka-repository.json").await);
+    // Status: reachable, and object storage reports no free space.
+    let status = store.status().await.unwrap();
+    assert!(status.mounted);
+    assert_eq!(status.total.bytes(), 0);
+    assert_eq!(store.free_space().await.unwrap().bytes(), u64::MAX);
+    // A single PutObject keeps its SHA-256: the checksum is real.
+    let staging = tempfile::tempdir().unwrap();
+    let small = staged(staging.path(), "s.zip", b"PK small");
+    let target = RepositoryPath::new("web-01/db-x/2026-11-27_031500.zip").unwrap();
+    store
+        .store(
+            &small,
+            &target,
+            &Sha256::new(SHA).unwrap(),
+            Delivery::Copy,
+            &ctx(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        store.checksum(&target).await.unwrap().is_some(),
+        "MinIO keeps x-amz-checksum-sha256"
+    );
+    // A multipart upload (3 parts) streamed with progress, then read back whole.
+    let big_bytes: Vec<u8> = (0..(17 * 1024 * 1024 + 123))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let big = staged(staging.path(), "big.zip", &big_bytes);
+    let seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let progress = {
+        let seen = seen.clone();
+        TransferContext::new(CancellationToken::new(), move |t| {
+            seen.fetch_max(t.bytes, std::sync::atomic::Ordering::Relaxed);
+        })
+    };
+    let big_target = RepositoryPath::new("web-01/files-www/2026-11-27_031500.zip").unwrap();
+    store
+        .store(
+            &big,
+            &big_target,
+            &Sha256::new(SHA).unwrap(),
+            Delivery::Copy,
+            &progress,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        seen.load(std::sync::atomic::Ordering::Relaxed),
+        big_bytes.len() as u64
+    );
+    let mut read = Vec::new();
+    store
+        .open(&big_target)
+        .await
+        .unwrap()
+        .read_to_end(&mut read)
+        .await
+        .unwrap();
+    assert_eq!(read, big_bytes, "streamed back intact");
+    assert_eq!(
+        store.checksum(&big_target).await.unwrap(),
+        None,
+        "multipart: no full-object checksum"
+    );
+    // A cancelled multipart upload leaves neither the object nor an unfinished upload.
+    let cancel_now = CancellationToken::new();
+    let cancelled_target = RepositoryPath::new("web-01/files-www/2026-11-28_031500.zip").unwrap();
+    let trigger = cancel_now.clone();
+    let cancelling = TransferContext::new(cancel_now, move |t| {
+        if t.bytes > 0 {
+            trigger.cancel();
+        }
+    });
+    assert!(
+        store
+            .store(
+                &big,
+                &cancelled_target,
+                &Sha256::new(SHA).unwrap(),
+                Delivery::Copy,
+                &cancelling
+            )
+            .await
+            .is_err()
+    );
+    assert!(!store.exists(&cancelled_target).await.unwrap());
+    assert!(
+        client
+            .list_uploads("copias/arka/web-01/files-www/", &cancel)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the cancelled upload was aborted"
+    );
+    // Browse the bucket: the prefix folder, marked as a repository.
+    let entries = store.browse("copias").await.unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.name == "arka" && e.is_repository && e.is_dir),
+        "{entries:?}"
+    );
+    // Wrong secret: denied (permanent), not unavailable.
+    let wrong = CloudDestinationStore::new(
+        id,
+        &s3_location(port, user, "copias/arka"),
+        secrets(&[("arka/dest/s3/secret", "nope-nope-nope")]),
+        arka_engines::cloud::http::HttpClient::new(),
+    )
+    .unwrap();
+    let err = wrong.status().await.unwrap_err();
+    assert!(matches!(err, StoreError::Denied(_)), "{err:?}");
+    // A bucket that does not exist: denied too.
+    let mut missing = s3_location(port, user, "arka");
+    if let DestinationLocation::S3 { bucket, .. } = &mut missing {
+        *bucket = arka_domain::storage::BucketName::new("no-such-bucket").unwrap();
+    }
+    let missing = CloudDestinationStore::new(
+        id,
+        &missing,
+        secrets(&[("arka/dest/s3/secret", &password)]),
+        arka_engines::cloud::http::HttpClient::new(),
+    )
+    .unwrap();
+    assert!(matches!(missing.status().await, Err(StoreError::Denied(_))));
+    drop(container);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker (rclone/rclone)"]
+async fn webdav_follows_the_contract() {
+    use arka_domain::storage::HttpsUrl;
+    use arka_engines::cloud::http::{HttpClient, Origin};
+    use arka_engines::cloud::webdav::{WebDavClient, WebDavConfig};
+    use arka_infrastructure::destinations::CloudDestinationStore;
+    let password = random_secret();
+    let container = GenericImage::new("rclone/rclone", "latest")
+        .with_exposed_port(8080.tcp())
+        .with_cmd([
+            "serve",
+            "webdav",
+            "/data",
+            "--addr",
+            ":8080",
+            "--user",
+            "arka",
+            "--pass",
+            password.as_str(),
+        ])
+        .with_startup_timeout(Duration::from_secs(180))
+        .start()
+        .await
+        .expect("start rclone webdav");
+    let port = container.get_host_port_ipv4(8080).await.unwrap();
+    let client = WebDavClient::new(
+        HttpClient::new(),
+        WebDavConfig {
+            origin: Origin {
+                tls: false,
+                host: "127.0.0.1".into(),
+                port,
+            },
+            base_path: String::new(),
+            user: "arka".into(),
+            password: SecretString::from(password.clone()),
+        },
+    );
+    let cancel = CancellationToken::new();
+    wait_until("rclone webdav", || async {
+        client.propfind("", 0, &cancel).await.is_ok()
+    })
+    .await;
+    let location = DestinationLocation::WebDav {
+        url: HttpsUrl::new(format!("http://127.0.0.1:{port}")).unwrap(),
+        root: RelativePath::new("Copias/Arka").unwrap(),
+        user: Username::new("arka").unwrap(),
+        secret: SecretRef::new("arka/dest/webdav/password").unwrap(),
+    };
+    let store = CloudDestinationStore::new(
+        DestinationId::new(),
+        &location,
+        secrets(&[("arka/dest/webdav/password", &password)]),
+        HttpClient::new(),
+    )
+    .unwrap();
+    let back = Cloud::Dav(client.clone(), "Copias/Arka".into());
+    contract(&store, &back, true).await;
+    contract_extras(&store).await;
+    assert!(back.has(".arka-repository.json").await);
+    assert!(store.status().await.unwrap().mounted);
+    // A bigger file streamed, read back whole.
+    let staging = tempfile::tempdir().unwrap();
+    let bytes: Vec<u8> = (0..(3 * 1024 * 1024 + 7))
+        .map(|i| (i % 253) as u8)
+        .collect();
+    let file = staged(staging.path(), "big.zip", &bytes);
+    let target = RepositoryPath::new("web-01/files-www/2026-11-27_031500.zip").unwrap();
+    store
+        .store(
+            &file,
+            &target,
+            &Sha256::new(SHA).unwrap(),
+            Delivery::Copy,
+            &ctx(),
+        )
+        .await
+        .unwrap();
+    let mut read = Vec::new();
+    store
+        .open(&target)
+        .await
+        .unwrap()
+        .read_to_end(&mut read)
+        .await
+        .unwrap();
+    assert_eq!(read, bytes);
+    assert_eq!(
+        store.checksum(&target).await.unwrap(),
+        None,
+        "WebDAV keeps no checksum"
+    );
+    // No temporary file left next to it.
+    let left = client
+        .list("Copias/Arka/web-01/files-www", &cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        left.iter().all(|e| !e.path.ends_with(".partial")),
+        "{left:?}"
+    );
+    let entries = store.browse("Copias").await.unwrap();
+    assert!(entries.iter().any(|e| e.name == "Arka" && e.is_repository));
+    // Wrong password: denied.
+    let wrong = CloudDestinationStore::new(
+        DestinationId::new(),
+        &location,
+        secrets(&[("arka/dest/webdav/password", "nope")]),
+        HttpClient::new(),
+    )
+    .unwrap();
+    assert!(matches!(wrong.status().await, Err(StoreError::Denied(_))));
     drop(container);
 }

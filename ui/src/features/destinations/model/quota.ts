@@ -26,14 +26,16 @@ export function quotaFractions(d: Pick<DestinationDto, 'usedByArka' | 'quota'>):
 }
 
 /** The slider of the limit, in whole GB: from 1 GB to the size of the disk (or 2× what Arka uses, 100 GB at least). */
-export function sliderBounds(d: Pick<DestinationDto, 'totalBytes' | 'usedByArka'>): { min: number; max: number } {
-  const total = d.totalBytes !== undefined && d.totalBytes > 0 ? Math.floor(d.totalBytes / GB) : Math.max(100, Math.ceil((d.usedByArka * 2) / GB));
+export function sliderBounds(d: Pick<DestinationDto, 'totalBytes' | 'usedByArka'>, objectStorage = false): { min: number; max: number } {
+  // Object storage (S3) has no disk: the slider goes up to 5 TB.
+  const unknown = Math.max(objectStorage ? 5_000 : 100, Math.ceil((d.usedByArka * 2) / GB));
+  const total = d.totalBytes !== undefined && d.totalBytes > 0 ? Math.floor(d.totalBytes / GB) : unknown;
   return { min: MIN_QUOTA_GB, max: Math.max(MIN_QUOTA_GB, total) };
 }
 
 /** A sensible first limit: what Arka uses plus 25 %, rounded up to 10 GB, within the slider. */
-export function defaultQuota(d: Pick<DestinationDto, 'totalBytes' | 'usedByArka'>): DestinationQuotaDto {
-  const { min, max } = sliderBounds(d);
+export function defaultQuota(d: Pick<DestinationDto, 'totalBytes' | 'usedByArka'>, objectStorage = false): DestinationQuotaDto {
+  const { min, max } = sliderBounds(d, objectStorage);
   const wanted = Math.ceil((d.usedByArka * 1.25) / GB / 10) * 10;
   const gb = Math.min(max, Math.max(min, wanted || Math.min(max, 100)));
   return { maxBytes: gb * GB, whenFull: 'freeOldest', warnAtPercent: DEFAULT_WARN_AT };

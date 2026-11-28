@@ -23,8 +23,11 @@ export function QuotaEditor({
   destinationId,
   value,
   onChange,
+  objectStorage = false,
 }: {
   disk: Disk;
+  /** S3: no disk to measure, the slider goes up to 5 TB. */
+  objectStorage?: boolean;
   /** A saved destination: the preview of what the limit frees or blocks. */
   destinationId?: string;
   value: DestinationQuotaDto | null;
@@ -33,7 +36,7 @@ export function QuotaEditor({
   const { t } = useTranslation('destinations');
   const locale = useLocale();
   const id = useId();
-  const bounds = sliderBounds(disk);
+  const bounds = sliderBounds(disk, objectStorage);
   const gb = value ? quotaGb(value) : 0;
   const bar = value ? diskBar(disk, value.maxBytes) : null;
   const settled = useDebounced(value, QUOTA_DEBOUNCE_MS);
@@ -44,7 +47,7 @@ export function QuotaEditor({
   return (
     <section className="flex flex-col gap-3" data-testid="quota-editor">
       <div className="flex items-center gap-3">
-        <Switch checked={value !== null} onCheckedChange={(on) => onChange(on ? defaultQuota(disk) : null)} label={t('quota.toggle')} />
+        <Switch checked={value !== null} onCheckedChange={(on) => onChange(on ? defaultQuota(disk, objectStorage) : null)} label={t('quota.toggle')} />
         <span className="flex items-center gap-2 text-sm font-medium text-fg-1">
           <Gauge size={15} aria-hidden className="text-fg-3" />
           {t('quota.toggle')}

@@ -4,6 +4,7 @@
  * volume that comes back slides in from the right (`spring.soft`) while its line draws; one
  * that goes away stays in place with "desconectado desde …" (the line crossfades to offline).
  */
+import { providerName } from '@/features/destinations/model/cloud';
 import type { Node, NodeProps } from '@xyflow/react';
 import { Clock, Lock, LockOpen, PlugZap } from 'lucide-react';
 import { motion, useAnimate } from 'motion/react';
@@ -83,7 +84,7 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
         desaturate={offline || !d.enabled}
         source={false}
         target
-        label={t('schematic.nodeAria', { name: d.name, kind: t(`kind.${d.kind}`), state: status })}
+        label={t('schematic.nodeAria', { name: d.name, kind: (providerName(d) ?? t(`kind.${d.kind}`)), state: status })}
         className="cursor-pointer"
       >
         <div className="flex h-full flex-col justify-between p-3 pl-4">
@@ -115,7 +116,7 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
                 <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
                 <SpeedTierIcon speed={d.speed} focusable={false} />
               </p>
-              <p className="truncate text-[11px] text-fg-3">{t(`kind.${d.kind}`)}</p>
+              <p className="truncate text-[11px] text-fg-3">{(providerName(d) ?? t(`kind.${d.kind}`))}</p>
             </div>
             <SpaceRing destination={d} size={34} label={space} />
           </div>

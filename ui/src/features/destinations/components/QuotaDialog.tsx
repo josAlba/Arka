@@ -71,7 +71,7 @@ export function QuotaDialog({ destination: d, open, onOpenChange }: { destinatio
           </Button>
         }
       >
-        <QuotaEditor disk={d} destinationId={d.id} value={value} onChange={setValue} />
+        <QuotaEditor disk={d} destinationId={d.id} value={value} onChange={setValue} objectStorage={d.kind === 's3Compatible'} />
       </Dialog>
       <ConfirmDialog
         open={confirm}

@@ -122,6 +122,8 @@ function group(kind: DestinationKindDto): DestinationDto['group'] {
     case 'externalDisk':
     case 'usbStick':
       return 'drives';
+    case 's3Compatible':
+      return 'cloud';
     default:
       return 'network';
   }
@@ -182,7 +184,7 @@ export class MockDestinations {
     seeded: boolean,
   ) {
     this.startedAt = now;
-    const mac = base(THIS_MAC_DESTINATION, 'Este Mac', 'thisMac', { kind: 'thisMac', root: '', plainFtp: false }, now);
+    const mac = base(THIS_MAC_DESTINATION, 'Este Mac', 'thisMac', { kind: 'thisMac', root: '', plainFtp: false, pathStyle: false }, now);
     this.items.set(mac.id, { dto: mac, pending: new Set(), delivered: new Set() });
     this.volumes.push({
       uuid: 'SYSTEM-0001',
@@ -197,7 +199,7 @@ export class MockDestinations {
       isSystem: true,
     });
     if (!seeded) return;
-    const usb = base(USB_ID, 'Pendrive azul', 'usbStick', { kind: 'volume', volumeUuid: USB_UUID, root: 'Arka', plainFtp: false }, now);
+    const usb = base(USB_ID, 'Pendrive azul', 'usbStick', { kind: 'volume', volumeUuid: USB_UUID, root: 'Arka', plainFtp: false, pathStyle: false }, now);
     usb.totalBytes = 64 * GB;
     usb.freeBytes = 21 * GB;
     usb.fileSystem = 'exfat';
@@ -217,7 +219,7 @@ export class MockDestinations {
       NAS_ID,
       'NAS oficina',
       'sftp',
-      { kind: 'remote', root: '/volume1/arka', host: 'nas.oficina.lan', port: 22, user: 'arka', access: 'sftp', plainFtp: false },
+      { kind: 'remote', root: '/volume1/arka', host: 'nas.oficina.lan', port: 22, user: 'arka', access: 'sftp', plainFtp: false, pathStyle: false },
       now,
     );
     nas.status = 'disconnected';
@@ -505,9 +507,9 @@ export class MockDestinations {
   private locationDto(l: DestinationLocationDraft): DestinationDto['location'] {
     switch (l.type) {
       case 'thisMac':
-        return { kind: 'thisMac', root: '', plainFtp: false };
+        return { kind: 'thisMac', root: '', plainFtp: false, pathStyle: false };
       case 'volume':
-        return { kind: 'volume', volumeUuid: l.volumeUuid, root: l.root, ...(l.share ? { share: l.share } : {}), plainFtp: false };
+        return { kind: 'volume', volumeUuid: l.volumeUuid, root: l.root, ...(l.share ? { share: l.share } : {}), plainFtp: false, pathStyle: false };
       case 'remote':
         return {
           kind: 'remote',
@@ -517,7 +519,25 @@ export class MockDestinations {
           user: l.access.user,
           access: l.access.kind,
           plainFtp: l.access.kind === 'ftp' && (l.access.security ?? 'plain') === 'plain',
+          pathStyle: false,
         };
+      case 's3': {
+        const endpoint = l.endpoint ?? `https://s3.${l.region}.amazonaws.com`;
+        return {
+          kind: 's3',
+          root: l.prefix,
+          host: endpoint.replace(/^https?:\/\//, '').split('/')[0] ?? '',
+          user: l.accessKey,
+          provider: l.provider,
+          ...(l.endpoint ? { endpoint: l.endpoint } : {}),
+          region: l.region,
+          bucket: l.bucket,
+          pathStyle: l.pathStyle,
+          plainFtp: false,
+        };
+      }
+      case 'webDav':
+        return { kind: 'webDav', root: l.root, host: l.url.replace(/^https?:\/\//, '').split('/')[0] ?? '', user: l.user, url: l.url.replace(/\/+$/, ''), pathStyle: false, plainFtp: false };
     }
   }
 
@@ -537,6 +557,15 @@ export class MockDestinations {
         dto.totalBytes = vol.totalBytes;
         dto.freeBytes = vol.freeBytes;
         dto.fileSystem = vol.fileSystem;
+      }
+    }
+    if (draft.location.type === 's3' || draft.location.type === 'webDav') {
+      const secret = draft.location.type === 's3' ? draft.location.secretKey : draft.location.password;
+      if (!secret) throw new BackendError('invalid_input');
+      // Object storage reports no free space: the maximum space is what limits it.
+      if (draft.location.type === 'webDav') {
+        dto.totalBytes = 1_000 * GB;
+        dto.freeBytes = 640 * GB;
       }
     }
     if (draft.location.type === 'remote') {
@@ -589,7 +618,8 @@ export class MockDestinations {
     // The quick measure (64 MB, 16 MB remote): the tier of the destination, or "Normal".
     const id = 'destinationId' in target ? target.destinationId : undefined;
     const known = id ? this.items.get(id)?.dto.speed : undefined;
-    const remote = 'draft' in target ? target.draft.location.type === 'remote' : this.items.get(id ?? '')?.dto.location.kind === 'remote';
+    const remoteKinds = ['remote', 's3', 'webDav'];
+    const remote = 'draft' in target ? remoteKinds.includes(target.draft.location.type) : remoteKinds.includes(this.items.get(id ?? '')?.dto.location.kind ?? '');
     const writeBps = known?.writeBps ?? (remote ? 9_000_000 : 64_000_000);
     const readBps = known?.readBps ?? (remote ? 14_000_000 : 120_000_000);
     if (id) {
@@ -625,6 +655,15 @@ export class MockDestinations {
         ...(vol.maxFileBytes !== undefined ? { maxFileBytes: vol.maxFileBytes } : {}),
         latencyMs: 3,
       };
+    }
+    if (l.type === 's3') {
+      if (l.secretKey === 'wrong') return { ok: false, code: 'AccessDenied', message: 's3 bucket: HTTP 403 SignatureDoesNotMatch' };
+      if (l.bucket === 'no-such-bucket') return { ok: false, code: 'AccessDenied', message: `s3: the bucket ${l.bucket} does not exist` };
+      return { ok: true, totalBytes: 0, freeBytes: 0, latencyMs: 64 };
+    }
+    if (l.type === 'webDav') {
+      if (l.password === 'wrong') return { ok: false, code: 'AccessDenied', message: 'webdav propfind: HTTP 401' };
+      return { ok: true, totalBytes: 1_000 * GB, freeBytes: 640 * GB, latencyMs: 41 };
     }
     if (l.type === 'remote') {
       if (l.access.password === 'wrong') return { ok: false, code: 'AccessDenied', message: 'Credenciales rechazadas' };
@@ -1141,7 +1180,7 @@ export class MockDestinations {
     const last = planId ? versions.filter((v) => v.planId === planId && v.status !== 'deleted').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] : undefined;
     const next = last?.storedSize ?? sizeBytes;
     const size = next ?? 0;
-    const assumed = (d: DestinationDto) => (d.kind === 'sftp' || d.kind === 'ftp' ? 10e6 : d.kind === 'usbStick' ? 30e6 : d.kind === 'networkShare' ? 50e6 : d.kind === 'externalDisk' ? 100e6 : 300e6);
+    const assumed = (d: DestinationDto) => (d.kind === 'sftp' || d.kind === 'ftp' || d.kind === 's3Compatible' || d.kind === 'webDav' ? 10e6 : d.kind === 'usbStick' ? 30e6 : d.kind === 'networkShare' ? 50e6 : d.kind === 'externalDisk' ? 100e6 : 300e6);
     const scored = list.map((d) => {
       const availability = d.speed.availabilityPermille !== undefined ? d.speed.availabilityPermille / 1000 : d.mounted ? 0.8 : 0.5;
       const speed = d.speed.writeBps ? Math.min(1, Math.max(0, Math.log10(Math.max(1, d.speed.writeBps / 1e6)) / 3)) : 0.5;
@@ -1168,7 +1207,7 @@ export class MockDestinations {
         .filter((x) => filter(x.d) && x.d.id !== except)
         .sort((a, b) => b.estimate.score - a.estimate.score)[0]?.d.id;
     const primary = best((d) => d.mounted);
-    const offsite = best((d) => d.kind === 'sftp' || d.kind === 'ftp' || d.kind === 'networkShare', primary);
+    const offsite = best((d) => d.kind === 'sftp' || d.kind === 'ftp' || d.kind === 's3Compatible' || d.kind === 'webDav' || d.kind === 'networkShare', primary);
     return {
       ...(next !== undefined ? { nextCopyBytes: next } : {}),
       ...(primary ? { recommendedPrimary: primary } : {}),

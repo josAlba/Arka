@@ -44,6 +44,9 @@ describe('maximum space', () => {
   it('slider bounds and the default limit', () => {
     expect(sliderBounds({ totalBytes: 2_000 * GB, usedByArka: 0 })).toEqual({ min: 1, max: 2000 });
     expect(sliderBounds({ usedByArka: 30 * GB })).toEqual({ min: 1, max: 100 });
+    // S3 has no disk: up to 5 TB.
+    expect(sliderBounds({ usedByArka: 30 * GB }, true)).toEqual({ min: 1, max: 5000 });
+    expect(defaultQuota({ usedByArka: 0 }, true).maxBytes).toBe(100 * GB);
     expect(defaultQuota({ totalBytes: 2_000 * GB, usedByArka: 372 * GB })).toEqual({ maxBytes: 470 * GB, whenFull: 'freeOldest', warnAtPercent: 90 });
     expect(defaultQuota({ totalBytes: 64 * GB, usedByArka: 60 * GB }).maxBytes).toBe(64 * GB);
   });

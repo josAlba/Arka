@@ -43,7 +43,9 @@ ipc_enum!(
         UsbStick,
         NetworkShare,
         Sftp,
-        Ftp
+        Ftp,
+        S3Compatible,
+        WebDav
     }
 );
 
@@ -56,6 +58,8 @@ impl From<DestinationKind> for DestinationKindDto {
             DestinationKind::NetworkShare => Self::NetworkShare,
             DestinationKind::Sftp => Self::Sftp,
             DestinationKind::Ftp => Self::Ftp,
+            DestinationKind::S3Compatible => Self::S3Compatible,
+            DestinationKind::WebDav => Self::WebDav,
         }
     }
 }
@@ -69,6 +73,48 @@ impl From<DestinationKindDto> for DestinationKind {
             DestinationKindDto::NetworkShare => Self::NetworkShare,
             DestinationKindDto::Sftp => Self::Sftp,
             DestinationKindDto::Ftp => Self::Ftp,
+            DestinationKindDto::S3Compatible => Self::S3Compatible,
+            DestinationKindDto::WebDav => Self::WebDav,
+        }
+    }
+}
+
+ipc_enum!(
+    /// Who serves an S3-compatible destination (the presets of the wizard, the name next to
+    /// the cloud icon; SDD §14.3, §14.4).
+    S3ProviderDto {
+        Aws,
+        CloudflareR2,
+        BackblazeB2,
+        Wasabi,
+        Minio,
+        Other
+    }
+);
+
+impl From<arka_domain::storage::S3Provider> for S3ProviderDto {
+    fn from(p: arka_domain::storage::S3Provider) -> Self {
+        use arka_domain::storage::S3Provider as P;
+        match p {
+            P::Aws => Self::Aws,
+            P::CloudflareR2 => Self::CloudflareR2,
+            P::BackblazeB2 => Self::BackblazeB2,
+            P::Wasabi => Self::Wasabi,
+            P::Minio => Self::Minio,
+            P::Other => Self::Other,
+        }
+    }
+}
+
+impl From<S3ProviderDto> for arka_domain::storage::S3Provider {
+    fn from(p: S3ProviderDto) -> Self {
+        match p {
+            S3ProviderDto::Aws => Self::Aws,
+            S3ProviderDto::CloudflareR2 => Self::CloudflareR2,
+            S3ProviderDto::BackblazeB2 => Self::BackblazeB2,
+            S3ProviderDto::Wasabi => Self::Wasabi,
+            S3ProviderDto::Minio => Self::Minio,
+            S3ProviderDto::Other => Self::Other,
         }
     }
 }
@@ -110,9 +156,11 @@ impl DestinationGroupDto {
         match kind {
             DestinationKind::ThisMac => Self::ThisMac,
             DestinationKind::ExternalDisk | DestinationKind::UsbStick => Self::Drives,
-            DestinationKind::NetworkShare | DestinationKind::Sftp | DestinationKind::Ftp => {
-                Self::Network
-            }
+            DestinationKind::NetworkShare
+            | DestinationKind::Sftp
+            | DestinationKind::Ftp
+            | DestinationKind::WebDav => Self::Network,
+            DestinationKind::S3Compatible => Self::Cloud,
         }
     }
 }
@@ -226,6 +274,34 @@ pub enum DestinationLocationInput {
         #[cfg_attr(feature = "ipc", serde(default))]
         host_key: Option<String>,
     },
+    /// A prefix of an S3 bucket (RF-36). `endpoint`: required except for Amazon S3. The
+    /// secret key goes to the keychain; `None` keeps the stored one when editing.
+    S3 {
+        provider: S3ProviderDto,
+        #[cfg_attr(feature = "ipc", serde(default))]
+        endpoint: Option<String>,
+        region: String,
+        bucket: String,
+        /// Folder inside the bucket (`arka`, `copias/arka`; empty = the bucket root).
+        #[cfg_attr(feature = "ipc", serde(default))]
+        prefix: String,
+        /// `https://endpoint/bucket/key` (MinIO) instead of `https://bucket.endpoint/key`.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        path_style: bool,
+        access_key: String,
+        #[cfg_attr(feature = "ipc", serde(default), specta(type = Option<String>))]
+        secret_key: Option<secrecy::SecretString>,
+    },
+    /// A folder of a WebDAV collection (Nextcloud, ownCloud, a NAS). The password goes to
+    /// the keychain; `None` keeps the stored one when editing.
+    WebDav {
+        url: String,
+        #[cfg_attr(feature = "ipc", serde(default))]
+        root: String,
+        user: String,
+        #[cfg_attr(feature = "ipc", serde(default), specta(type = Option<String>))]
+        password: Option<secrecy::SecretString>,
+    },
 }
 
 ipc_struct!(
@@ -245,6 +321,15 @@ ipc_struct!(
         pub access: Option<AccessKindDto>,
         /// FTP without TLS: an open padlock in transit.
         pub plain_ftp: bool,
+        /// S3: who serves it, its endpoint (`None`: Amazon S3 by region), region, bucket
+        /// and addressing. `user` is the access key id; `root` the prefix.
+        pub provider: Option<S3ProviderDto>,
+        pub endpoint: Option<String>,
+        pub region: Option<String>,
+        pub bucket: Option<String>,
+        pub path_style: bool,
+        /// WebDAV: the collection URL (`root` is the folder inside it).
+        pub url: Option<String>,
     }
 );
 
@@ -261,6 +346,22 @@ impl DestinationLocationDto {
                 format!("{scheme}://{host}{}", self.root)
             }
             _ if self.kind == "thisMac" => "~/ArkaBackups".to_owned(),
+            _ if self.kind == "s3" => {
+                let bucket = self.bucket.as_deref().unwrap_or_default();
+                if self.root.is_empty() {
+                    format!("s3://{bucket}")
+                } else {
+                    format!("s3://{bucket}/{}", self.root)
+                }
+            }
+            _ if self.kind == "webDav" => {
+                let url = self.url.as_deref().unwrap_or_default();
+                if self.root.is_empty() {
+                    url.to_owned()
+                } else {
+                    format!("{url}/{}", self.root)
+                }
+            }
             _ => self.root.clone(),
         }
     }
@@ -278,6 +379,12 @@ impl DestinationLocationDto {
             user: None,
             access: None,
             plain_ftp: false,
+            provider: None,
+            endpoint: None,
+            region: None,
+            bucket: None,
+            path_style: false,
+            url: None,
         };
         match location {
             DestinationLocation::ThisMac => empty,
@@ -314,6 +421,35 @@ impl DestinationLocationDto {
                     ..empty
                 }
             }
+            DestinationLocation::S3 {
+                provider,
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                path_style,
+                access_key,
+                ..
+            } => Self {
+                root: prefix.as_str().to_owned(),
+                user: Some(access_key.as_str().to_owned()),
+                host: endpoint.as_ref().map(|e| e.host().to_owned()),
+                provider: Some((*provider).into()),
+                endpoint: endpoint.as_ref().map(ToString::to_string),
+                region: Some(region.as_str().to_owned()),
+                bucket: Some(bucket.as_str().to_owned()),
+                path_style: *path_style,
+                ..empty
+            },
+            DestinationLocation::WebDav {
+                url, root, user, ..
+            } => Self {
+                root: root.as_str().to_owned(),
+                user: Some(user.as_str().to_owned()),
+                host: Some(url.host().to_owned()),
+                url: Some(url.to_string()),
+                ..empty
+            },
         }
     }
 }

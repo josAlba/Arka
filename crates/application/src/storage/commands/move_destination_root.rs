@@ -72,6 +72,34 @@ fn relocated(location: &DestinationLocation, root: &str) -> Result<DestinationLo
             access: access.clone(),
             root: RemotePath::new(root)?,
         },
+        // The prefix inside the same bucket, or the folder inside the same collection.
+        DestinationLocation::S3 {
+            provider,
+            endpoint,
+            region,
+            bucket,
+            path_style,
+            access_key,
+            secret,
+            ..
+        } => DestinationLocation::S3 {
+            provider: *provider,
+            endpoint: endpoint.clone(),
+            region: region.clone(),
+            bucket: bucket.clone(),
+            prefix: RelativePath::new(root)?,
+            path_style: *path_style,
+            access_key: access_key.clone(),
+            secret: secret.clone(),
+        },
+        DestinationLocation::WebDav {
+            url, user, secret, ..
+        } => DestinationLocation::WebDav {
+            url: url.clone(),
+            root: RelativePath::new(root)?,
+            user: user.clone(),
+            secret: secret.clone(),
+        },
     })
 }
 

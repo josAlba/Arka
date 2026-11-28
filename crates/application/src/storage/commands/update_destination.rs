@@ -73,6 +73,26 @@ fn same_root(a: &DestinationLocation, b: &DestinationLocation) -> bool {
             DestinationLocation::Remote { root: ra, .. },
             DestinationLocation::Remote { root: rb, .. },
         ) => ra == rb,
+        (
+            DestinationLocation::S3 {
+                bucket: ba,
+                prefix: pa,
+                ..
+            },
+            DestinationLocation::S3 {
+                bucket: bb,
+                prefix: pb,
+                ..
+            },
+        ) => ba == bb && pa == pb,
+        (
+            DestinationLocation::WebDav {
+                url: ua, root: ra, ..
+            },
+            DestinationLocation::WebDav {
+                url: ub, root: rb, ..
+            },
+        ) => ua.host() == ub.host() && ua.path() == ub.path() && ra == rb,
         _ => false,
     }
 }

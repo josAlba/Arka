@@ -642,3 +642,127 @@ fn a_remote_destination_asks_to_trust_its_host_key_first() {
         "trust and test deliver"
     );
 }
+
+#[test]
+fn cloud_destinations_keep_their_secrets_in_the_keychain() {
+    use super::commands::UpdateDestination;
+    use super::dto::{DestinationGroupDto, S3ProviderDto};
+    use secrecy::SecretString;
+    let (env, fakes, _plan) = env_with_plan();
+    let bus = fakes.commands(&env);
+    let queries = fakes.queries(&env);
+    let s3 = |secret: Option<&str>| DestinationLocationInput::S3 {
+        provider: S3ProviderDto::CloudflareR2,
+        endpoint: Some("https://acc123.r2.cloudflarestorage.com".into()),
+        region: "auto".into(),
+        bucket: "arka-offsite".into(),
+        prefix: "copias/arka".into(),
+        path_style: false,
+        access_key: "AKR2".into(),
+        secret_key: secret.map(|s| SecretString::from(s.to_owned())),
+    };
+    // A new destination needs its secret key.
+    let err = block_on(bus.dispatch(AddDestination {
+        name: "R2 · offsite".into(),
+        kind: DestinationKindDto::S3Compatible,
+        location: s3(None),
+    }))
+    .unwrap_err();
+    assert_eq!(err.code(), "validation");
+    let id = block_on(bus.dispatch(AddDestination {
+        name: "R2 · offsite".into(),
+        kind: DestinationKindDto::S3Compatible,
+        location: s3(Some("r2-secret")),
+    }))
+    .unwrap();
+    let reference = format!("arka/{id}/s3/secret");
+    assert_eq!(
+        env.secrets.get_sync(&reference).as_deref(),
+        Some("r2-secret")
+    );
+    let list = block_on(queries.ask(ListDestinations {})).unwrap();
+    let r2 = list.iter().find(|d| d.id == id).unwrap();
+    assert_eq!(r2.kind, DestinationKindDto::S3Compatible);
+    assert_eq!(r2.group, DestinationGroupDto::Cloud);
+    assert_eq!(r2.location.provider, Some(S3ProviderDto::CloudflareR2));
+    assert_eq!(r2.location.bucket.as_deref(), Some("arka-offsite"));
+    assert_eq!(r2.location.user.as_deref(), Some("AKR2"));
+    assert_eq!(r2.location.describe(), "s3://arka-offsite/copias/arka");
+    // Editing without a secret keeps the stored one; a new one replaces it.
+    block_on(bus.dispatch(UpdateDestination {
+        destination_id: id.clone(),
+        name: "R2".into(),
+        kind: DestinationKindDto::S3Compatible,
+        location: Some(s3(None)),
+    }))
+    .unwrap();
+    assert_eq!(
+        env.secrets.get_sync(&reference).as_deref(),
+        Some("r2-secret")
+    );
+    block_on(bus.dispatch(UpdateDestination {
+        destination_id: id.clone(),
+        name: "R2".into(),
+        kind: DestinationKindDto::S3Compatible,
+        location: Some(s3(Some("rotated"))),
+    }))
+    .unwrap();
+    assert_eq!(env.secrets.get_sync(&reference).as_deref(), Some("rotated"));
+    // A provider other than Amazon needs its endpoint; TLS is required off this computer.
+    let mut no_endpoint = s3(Some("x"));
+    if let DestinationLocationInput::S3 { endpoint, .. } = &mut no_endpoint {
+        *endpoint = None;
+    }
+    assert!(
+        block_on(bus.dispatch(AddDestination {
+            name: "Sin endpoint".into(),
+            kind: DestinationKindDto::S3Compatible,
+            location: no_endpoint,
+        }))
+        .is_err()
+    );
+    let dav = |url: &str| DestinationLocationInput::WebDav {
+        url: url.into(),
+        root: "Arka".into(),
+        user: "jose".into(),
+        password: Some(SecretString::from("app-password".to_owned())),
+    };
+    assert!(
+        block_on(bus.dispatch(AddDestination {
+            name: "Nube en claro".into(),
+            kind: DestinationKindDto::WebDav,
+            location: dav("http://cloud.example.com/remote.php/dav/files/jose"),
+        }))
+        .is_err(),
+        "plain http to another computer is refused"
+    );
+    let dav_id = block_on(bus.dispatch(AddDestination {
+        name: "Nextcloud".into(),
+        kind: DestinationKindDto::WebDav,
+        location: dav("https://cloud.example.com/remote.php/dav/files/jose/"),
+    }))
+    .unwrap();
+    let list = block_on(queries.ask(ListDestinations {})).unwrap();
+    let nc = list.iter().find(|d| d.id == dav_id).unwrap();
+    assert_eq!(nc.group, DestinationGroupDto::Network);
+    assert_eq!(
+        nc.location.describe(),
+        "https://cloud.example.com/remote.php/dav/files/jose/Arka"
+    );
+    assert_eq!(
+        env.secrets
+            .get_sync(&format!("arka/{dav_id}/webdav/password"))
+            .as_deref(),
+        Some("app-password")
+    );
+    // Removed: its secret leaves the keychain.
+    block_on(bus.dispatch(RemoveDestination {
+        destination_id: dav_id.clone(),
+    }))
+    .unwrap();
+    assert_eq!(
+        env.secrets
+            .get_sync(&format!("arka/{dav_id}/webdav/password")),
+        None
+    );
+}

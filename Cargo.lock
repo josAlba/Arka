@@ -209,6 +209,7 @@ version = "0.1.4"
 dependencies = [
  "arka-application",
  "arka-domain",
+ "arka-engines",
  "arka-infrastructure",
  "async-trait",
  "base64 0.22.1",
@@ -292,6 +293,7 @@ dependencies = [
  "nix 0.31.4",
  "portable-pty",
  "proptest",
+ "quick-xml",
  "rusqlite",
  "russh",
  "russh-sftp",
