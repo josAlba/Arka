@@ -14,6 +14,8 @@ use crate::source_control::ports::ExecCapabilityStore;
 pub struct SpaceDestinations {
     pub destinations: Arc<dyn crate::storage::ports::DestinationRepository>,
     pub stores: Arc<dyn crate::storage::ports::DestinationStores>,
+    /// The copies of each destination: its maximum space (SDD §6.11.3).
+    pub versions: Arc<dyn crate::ports::VersionRepository>,
 }
 
 /// The ports of the space watch (SDD §10.9).

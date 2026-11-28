@@ -3,9 +3,9 @@
 
 use chrono::{DateTime, Utc};
 
-use super::{DestinationKind, DestinationName};
+use super::{DestinationKind, DestinationName, DestinationQuota, TransferMode};
 use crate::catalog::DeletionReason;
-use crate::shared::{ByteSize, DestinationId, PlanId, VersionId};
+use crate::shared::{ByteSize, DestinationId, PlanId, TransferId, VersionId};
 
 /// Something that happened to a destination or to a copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +52,74 @@ pub enum StorageEvent {
         message: String,
         occurred_at: DateTime<Utc>,
     },
+    /// The maximum space of the destination changed (`None` = no maximum, SDD §6.11.3).
+    DestinationQuotaChanged {
+        destination_id: DestinationId,
+        name: DestinationName,
+        from: Option<DestinationQuota>,
+        to: Option<DestinationQuota>,
+        occurred_at: DateTime<Utc>,
+    },
+    /// The copies of Arka are over the maximum space (nothing more could be freed), or a
+    /// copy did not fit with `StopAndWarn`.
+    DestinationQuotaExceeded {
+        destination_id: DestinationId,
+        name: DestinationName,
+        used: ByteSize,
+        max: ByteSize,
+        occurred_at: DateTime<Utc>,
+    },
+    /// Back under the maximum space.
+    DestinationQuotaRestored {
+        destination_id: DestinationId,
+        name: DestinationName,
+        used: ByteSize,
+        max: ByteSize,
+        occurred_at: DateTime<Utc>,
+    },
+    /// A transfer from `from` to `to` started (or was resumed) (SDD §6.11.2).
+    DestinationTransferStarted {
+        transfer_id: TransferId,
+        from: DestinationId,
+        to: DestinationId,
+        from_name: DestinationName,
+        to_name: DestinationName,
+        mode: TransferMode,
+        occurred_at: DateTime<Utc>,
+    },
+    DestinationTransferCompleted {
+        transfer_id: TransferId,
+        from: DestinationId,
+        to: DestinationId,
+        from_name: DestinationName,
+        to_name: DestinationName,
+        mode: TransferMode,
+        copied: u32,
+        skipped: u32,
+        failed: u32,
+        bytes: ByteSize,
+        occurred_at: DateTime<Utc>,
+    },
+    /// `culprit`: the destination that caused it (its "Destino con error" alert opens).
+    DestinationTransferFailed {
+        transfer_id: TransferId,
+        from: DestinationId,
+        to: DestinationId,
+        from_name: DestinationName,
+        to_name: DestinationName,
+        culprit: DestinationId,
+        resumable: bool,
+        reason: String,
+        occurred_at: DateTime<Utc>,
+    },
+    DestinationTransferCancelled {
+        transfer_id: TransferId,
+        from: DestinationId,
+        to: DestinationId,
+        from_name: DestinationName,
+        to_name: DestinationName,
+        occurred_at: DateTime<Utc>,
+    },
     /// A copy of a version was written and checked in a destination.
     VersionCopyStored {
         version_id: VersionId,
@@ -96,6 +164,13 @@ impl StorageEvent {
             | Self::DestinationConnected { occurred_at, .. }
             | Self::DestinationDisconnected { occurred_at, .. }
             | Self::DestinationError { occurred_at, .. }
+            | Self::DestinationQuotaChanged { occurred_at, .. }
+            | Self::DestinationQuotaExceeded { occurred_at, .. }
+            | Self::DestinationQuotaRestored { occurred_at, .. }
+            | Self::DestinationTransferStarted { occurred_at, .. }
+            | Self::DestinationTransferCompleted { occurred_at, .. }
+            | Self::DestinationTransferFailed { occurred_at, .. }
+            | Self::DestinationTransferCancelled { occurred_at, .. }
             | Self::VersionCopyStored { occurred_at, .. }
             | Self::VersionCopyPending { occurred_at, .. }
             | Self::VersionCopyFailed { occurred_at, .. }
@@ -112,6 +187,13 @@ impl StorageEvent {
             Self::DestinationConnected { .. } => "DestinationConnected",
             Self::DestinationDisconnected { .. } => "DestinationDisconnected",
             Self::DestinationError { .. } => "DestinationError",
+            Self::DestinationQuotaChanged { .. } => "DestinationQuotaChanged",
+            Self::DestinationQuotaExceeded { .. } => "DestinationQuotaExceeded",
+            Self::DestinationQuotaRestored { .. } => "DestinationQuotaRestored",
+            Self::DestinationTransferStarted { .. } => "DestinationTransferStarted",
+            Self::DestinationTransferCompleted { .. } => "DestinationTransferCompleted",
+            Self::DestinationTransferFailed { .. } => "DestinationTransferFailed",
+            Self::DestinationTransferCancelled { .. } => "DestinationTransferCancelled",
             Self::VersionCopyStored { .. } => "VersionCopyStored",
             Self::VersionCopyPending { .. } => "VersionCopyPending",
             Self::VersionCopyFailed { .. } => "VersionCopyFailed",
@@ -119,20 +201,40 @@ impl StorageEvent {
         }
     }
 
-    /// The destination the event is about.
+    /// The destination the event is about (the source of a transfer, or the one that made
+    /// it fail).
     #[must_use]
     pub const fn destination_id(&self) -> DestinationId {
         match self {
+            Self::DestinationTransferStarted { from, .. }
+            | Self::DestinationTransferCompleted { from, .. }
+            | Self::DestinationTransferCancelled { from, .. } => *from,
+            Self::DestinationTransferFailed { culprit, .. } => *culprit,
             Self::DestinationAdded { destination_id, .. }
             | Self::DestinationUpdated { destination_id, .. }
             | Self::DestinationRemoved { destination_id, .. }
             | Self::DestinationConnected { destination_id, .. }
             | Self::DestinationDisconnected { destination_id, .. }
             | Self::DestinationError { destination_id, .. }
+            | Self::DestinationQuotaChanged { destination_id, .. }
+            | Self::DestinationQuotaExceeded { destination_id, .. }
+            | Self::DestinationQuotaRestored { destination_id, .. }
             | Self::VersionCopyStored { destination_id, .. }
             | Self::VersionCopyPending { destination_id, .. }
             | Self::VersionCopyFailed { destination_id, .. }
             | Self::VersionCopyDeleted { destination_id, .. } => *destination_id,
+        }
+    }
+
+    /// The other destination of a transfer event (the new one), if any.
+    #[must_use]
+    pub const fn transfer_target(&self) -> Option<DestinationId> {
+        match self {
+            Self::DestinationTransferStarted { to, .. }
+            | Self::DestinationTransferCompleted { to, .. }
+            | Self::DestinationTransferFailed { to, .. }
+            | Self::DestinationTransferCancelled { to, .. } => Some(*to),
+            _ => None,
         }
     }
 }

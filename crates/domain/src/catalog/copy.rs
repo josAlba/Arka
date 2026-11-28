@@ -177,6 +177,10 @@ impl VersionCopy {
         self.state = state;
     }
 
+    pub(crate) fn set_role(&mut self, role: TargetRole) {
+        self.role = role;
+    }
+
     pub(crate) fn set_verified_at(&mut self, now: DateTime<Utc>) {
         self.last_verified_at = Some(now);
     }

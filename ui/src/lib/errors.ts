@@ -48,6 +48,10 @@ const KNOWN = [
   'copy_not_found',
   'when_connected_needs_volume',
   'source_volume_is_destination',
+  // Transfers between destinations (2B-transfer).
+  'transfer_busy',
+  'invalid_transfer',
+  'copy_not_transferred',
   // 4-ops: scripts before and after a copy, e-mail.
   'hook_secret',
   'hook_access',

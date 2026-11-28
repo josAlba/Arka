@@ -171,7 +171,7 @@ struct VersionRecord {
     warnings: i64,
     pinned: bool,
     status: &'static str,
-    deleted_reason: Option<&'static str>,
+    deleted_reason: Option<String>,
     deleted_at: Option<String>,
     last_verified_at: Option<String>,
 }
@@ -179,7 +179,7 @@ struct VersionRecord {
 impl VersionRecord {
     fn of(v: &BackupVersion) -> Result<Self, RepoError> {
         let (deleted_reason, deleted_at) = match v.status() {
-            VersionStatus::Deleted { reason, at } => (Some(reason.as_str()), Some(ts(at))),
+            VersionStatus::Deleted { reason, at } => (Some(reason.code()), Some(ts(at))),
             _ => (None, None),
         };
         Ok(Self {

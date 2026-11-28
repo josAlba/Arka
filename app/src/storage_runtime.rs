@@ -11,11 +11,14 @@ use arka_application::ops::ports::Notifier;
 use arka_application::ports::{Clock, PowerGuard, SecretStore, StagingArea};
 use arka_application::space::commands::CheckSpaceNow;
 use arka_application::space::dto::SpaceSubjectRefDto;
-use arka_application::storage::dto::DeliveryProgressDto;
+use arka_application::storage::dto::{DeliveryProgressDto, TransferProgressDto};
 use arka_application::storage::ports::{ClearCopies, DeliveryObserver, VolumeWatcher};
-use arka_application::storage::{CopySynchronizer, DeliveryProgressSink, StorageContext};
+use arka_application::storage::{
+    CopySynchronizer, DeliveryProgressSink, DestinationTransferService, StorageContext,
+    TransferProgressSink,
+};
 use arka_domain::ops::SpaceSubject;
-use arka_domain::shared::DestinationId;
+use arka_domain::shared::{DestinationId, TransferId};
 use arka_domain::storage::THIS_MAC_DESTINATION;
 use arka_infrastructure::destinations::{
     CatalogReadStore, DestinationRegistry, SystemVolumeWatcher,
@@ -23,7 +26,8 @@ use arka_infrastructure::destinations::{
 use arka_infrastructure::persistence::Persistence;
 use arka_infrastructure::repository::VolumeDestination;
 use arka_infrastructure::scheduling::{
-    DestinationMonitor, DestinationMonitorDeps, SyncHandle, SyncRuntime,
+    DestinationLocks, DestinationMonitor, DestinationMonitorDeps, SyncHandle, SyncRuntime,
+    TransferHandle, TransferRunner,
 };
 use arka_infrastructure::space::SqliteSpaceRepository;
 use tokio::sync::mpsc;
@@ -125,6 +129,53 @@ impl DeliveryProgressSink for ProgressHub {
     }
 }
 
+/// `transfer://progress` at most every 100 ms (an empty list when nothing is transferred).
+pub struct TransferHub {
+    emitter: Arc<dyn UiEmitter>,
+    live: Mutex<(HashMap<String, TransferProgressDto>, Option<Instant>)>,
+}
+
+impl TransferHub {
+    const EVERY: Duration = Duration::from_millis(100);
+
+    #[must_use]
+    pub fn new(emitter: Arc<dyn UiEmitter>) -> Self {
+        Self {
+            emitter,
+            live: Mutex::new((HashMap::new(), None)),
+        }
+    }
+
+    fn emit(&self, force: bool) {
+        let snapshot = {
+            let mut live = lock(&self.live);
+            let due = live.1.is_none_or(|at| at.elapsed() >= Self::EVERY);
+            if !force && !due {
+                return;
+            }
+            live.1 = Some(Instant::now());
+            live.0.values().cloned().collect::<Vec<_>>()
+        };
+        self.emitter.emit(UiEvent::TransferProgress(snapshot));
+    }
+}
+
+impl TransferProgressSink for TransferHub {
+    fn publish(&self, progress: TransferProgressDto) {
+        lock(&self.live)
+            .0
+            .insert(progress.transfer_id.clone(), progress);
+        self.emit(false);
+    }
+
+    fn finished(&self, transfer: TransferId) {
+        let removed = lock(&self.live).0.remove(&transfer.to_string()).is_some();
+        if removed {
+            self.emit(true);
+        }
+    }
+}
+
 /// Everything built before the buses.
 pub struct StorageParts {
     pub ctx: StorageContext,
@@ -135,6 +186,8 @@ pub struct StorageParts {
     pub observer: Arc<SpaceAfterDelivery>,
     sync: Arc<SyncHandle>,
     requests: Mutex<Option<mpsc::UnboundedReceiver<Option<DestinationId>>>>,
+    transfers: Arc<TransferHandle>,
+    transfer_requests: Mutex<Option<mpsc::UnboundedReceiver<TransferId>>>,
     emitter: Arc<dyn UiEmitter>,
 }
 
@@ -173,6 +226,8 @@ pub async fn prepare(
     ));
     let (sync, requests) = SyncHandle::channel();
     let sync = Arc::new(sync);
+    let (transfers, transfer_requests) = TransferHandle::channel();
+    let transfers = Arc::new(transfers);
     let observer = Arc::new(SpaceAfterDelivery::default());
     let ctx = StorageContext {
         destinations: p.destinations.clone(),
@@ -193,6 +248,8 @@ pub async fn prepare(
         clock: inputs.clock,
         connectors: inputs.connectors,
         calendar: inputs.calendar,
+        transfers: p.transfers.clone(),
+        transfer_runtime: transfers.clone(),
     };
     StorageParts {
         ctx,
@@ -202,6 +259,8 @@ pub async fn prepare(
         observer,
         sync,
         requests: Mutex::new(Some(requests)),
+        transfers,
+        transfer_requests: Mutex::new(Some(transfer_requests)),
         emitter: inputs.emitter,
     }
 }
@@ -218,17 +277,32 @@ impl StorageParts {
     ) -> Vec<JoinHandle<()>> {
         self.observer.bind(bus.clone());
         let mut tasks = Vec::new();
-        let synchronizer = Arc::new(CopySynchronizer::new(
-            self.ctx.clone(),
-            Arc::new(ProgressHub::new(self.emitter.clone())),
-        ));
-        let runtime = Arc::new(SyncRuntime::new(
-            synchronizer,
-            power,
-            self.ctx.clock.clone(),
-        ));
+        let lines: Arc<ProgressHub> = Arc::new(ProgressHub::new(self.emitter.clone()));
+        let synchronizer = Arc::new(CopySynchronizer::new(self.ctx.clone(), lines.clone()));
+        // One writer per destination: the deliveries and the transfers share the locks.
+        let locks = Arc::new(DestinationLocks::default());
+        let runtime = Arc::new(
+            SyncRuntime::new(synchronizer, power.clone(), self.ctx.clock.clone())
+                .with_locks(locks.clone()),
+        );
         if let Some(requests) = lock(&self.requests).take() {
             tasks.push(tokio::spawn(runtime.run(requests, cancel.clone())));
+        }
+        let service = Arc::new(DestinationTransferService::new(
+            self.ctx.clone(),
+            Arc::new(TransferHub::new(self.emitter.clone())),
+            lines,
+        ));
+        let runner = Arc::new(TransferRunner::new(
+            service,
+            p.transfers.clone(),
+            locks,
+            power,
+            self.ctx.clock.clone(),
+            &self.transfers,
+        ));
+        if let Some(requests) = lock(&self.transfer_requests).take() {
+            tasks.push(tokio::spawn(runner.run(requests, cancel.clone())));
         }
         let monitor = Arc::new(DestinationMonitor::new(DestinationMonitorDeps {
             bus,

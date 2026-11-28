@@ -85,6 +85,7 @@ export const alertsEs = {
     retentionQuota: 'Cuota de retención',
     containerProblem: 'Contenedores',
     missedSchedule: 'Copia perdida',
+    destinationQuota: 'Espacio máximo',
   },
   kind: {
     runFailed: { title: 'Copia fallida · {{plan}} ({{server}})', reason: '{{message}}' },
@@ -129,6 +130,7 @@ export const alertsEs = {
       dockerUnreachable: 'No se puede leer el motor Docker: {{detail}}',
     },
     missedSchedule: { title: 'Copia programada perdida · {{plan}}', reason: 'No se hizo a su hora y la tarea omite las copias perdidas.' },
+    destinationQuota: { title: '{{name}} ha llegado a su espacio máximo', reason: 'Usa {{used}} de {{max}}: sube el límite o revisa la retención.' },
     fallback: { server: 'un servidor', plan: 'una tarea' },
   },
   space: {
@@ -267,6 +269,7 @@ export const alertsEn: DeepString<typeof alertsEs> = {
     retentionQuota: 'Retention quota',
     containerProblem: 'Containers',
     missedSchedule: 'Missed backup',
+    destinationQuota: 'Maximum space',
   },
   kind: {
     runFailed: { title: 'Failed backup · {{plan}} ({{server}})', reason: '{{message}}' },
@@ -311,6 +314,7 @@ export const alertsEn: DeepString<typeof alertsEs> = {
       dockerUnreachable: 'The Docker engine cannot be read: {{detail}}',
     },
     missedSchedule: { title: 'Missed scheduled backup · {{plan}}', reason: 'It did not run on time and the task skips missed backups.' },
+    destinationQuota: { title: '{{name}} reached its maximum space', reason: 'It uses {{used}} of {{max}}: raise the limit or review the retention.' },
     fallback: { server: 'a server', plan: 'a task' },
   },
   space: {

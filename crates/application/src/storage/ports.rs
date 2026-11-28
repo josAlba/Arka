@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arka_domain::shared::{ByteSize, DestinationId};
-use arka_domain::storage::{Destination, DestinationName, FileSystemKind, VolumeUuid};
+use arka_domain::shared::{ByteSize, DestinationId, TransferId};
+use arka_domain::storage::{
+    Destination, DestinationName, DestinationTransfer, FileSystemKind, VolumeUuid,
+};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
@@ -132,6 +134,23 @@ pub trait CopyEncryptor: Send + Sync {
     ) -> Result<Option<SealedFile>, StoreError>;
 }
 
+/// Wave 2B-crypt hook of the transfers (SDD §6.11.2, §16.1): what to deliver to `to` from a
+/// file read from `from`. Until 2B-crypt no destination encrypts, so the file is copied as it
+/// is (`Ok(None)`); with encryption this is where a copy is decrypted from `from` and
+/// encrypted again for `to` in streaming (or copied as is when both use the same key).
+pub async fn reencrypt_for_transfer(
+    from: &Destination,
+    to: &Destination,
+    _file: &Path,
+) -> Result<Option<SealedFile>, StoreError> {
+    if from.encryption().is_some() || to.encryption().is_some() {
+        return Err(StoreError::Unavailable(
+            "las transferencias entre destinos cifrados llegan con el cifrado (2B-crypt)".into(),
+        ));
+    }
+    Ok(None)
+}
+
 /// No destination encrypts (wave 2B-dest).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClearCopies;
@@ -173,6 +192,37 @@ pub struct NoObserver;
 
 impl DeliveryObserver for NoObserver {
     fn delivered(&self, _destination: DestinationId) {}
+}
+
+/// `destination_transfers` (SDD §6.11.2): the aggregate and its events in one transaction.
+#[async_trait]
+pub trait TransferRepository: Send + Sync {
+    async fn get(&self, id: TransferId) -> Result<Option<DestinationTransfer>, RepoError>;
+    async fn save(&self, transfer: &mut DestinationTransfer) -> Result<(), RepoError>;
+    /// The transfers queued or running.
+    async fn active(&self) -> Result<Vec<DestinationTransfer>, RepoError>;
+    /// The most recent transfers, newest first.
+    async fn recent(&self, limit: u32) -> Result<Vec<DestinationTransfer>, RepoError>;
+}
+
+/// Runs the transfers in the background (one at a time per destination, with the
+/// semaphore of the synchronizer).
+pub trait TransferRuntime: Send + Sync {
+    /// Starts (or queues) the transfer.
+    fn submit(&self, id: TransferId);
+    /// Cancels it if it is running. `true` if it was: the runtime finishes it as cancelled.
+    fn cancel(&self, id: TransferId) -> bool;
+}
+
+/// No runtime (tests of the handlers, or before it starts).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoTransferRuntime;
+
+impl TransferRuntime for NoTransferRuntime {
+    fn submit(&self, _id: TransferId) {}
+    fn cancel(&self, _id: TransferId) -> bool {
+        false
+    }
 }
 
 // --- Read side -----------------------------------------------------------------------------

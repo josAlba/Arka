@@ -49,6 +49,8 @@ pub struct Persistence {
     pub scope: Arc<SqliteTransactionScope>,
     /// The destinations (wave 2B): aggregate, `rm_destinations` and the copies.
     pub destinations: Arc<crate::storage::SqliteDestinationRepository>,
+    /// The transfers between destinations (SDD §6.11.2).
+    pub transfers: Arc<crate::storage::SqliteTransferRepository>,
     /// The schematic projector (also inside `projections`), to record probe latencies.
     pub schematic_projector: Arc<SchematicProjector>,
     /// Schematic + catalog + activity + restore projectors, for the `OutboxRelay`.
@@ -99,6 +101,7 @@ impl Persistence {
             activity_log: Arc::new(SqliteActivityLog::new(db.clone())),
             scope: Arc::new(SqliteTransactionScope::new(db.clone())),
             destinations: Arc::new(crate::storage::SqliteDestinationRepository::new(db.clone())),
+            transfers: Arc::new(crate::storage::SqliteTransferRepository::new(db.clone())),
             schematic_projector,
             projections,
             db,

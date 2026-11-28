@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { VersionDto } from '../contracts';
 import { createMockBackend, type MockBackend } from '.';
 import { INDEX_DAYS } from './version-index';
@@ -104,6 +104,24 @@ describe('mock version index · search', () => {
     expect(res.versionsWithoutIndex).toBeGreaterThan(0);
     expect(res.versionsScanned).toBeGreaterThan(0);
   });
+
+  it('the legacy task has versions with and without index on any weekday', () => {
+    // Its weekly runs fall on either side of a 30-day cutoff depending on the day: the mock
+    // decides it explicitly when the story is built (`markPreIndexVersions`).
+    for (let day = 0; day < 7; day++) {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(Date.UTC(2026, 10, 23 + day, 1, 30)));
+        const m = createMockBackend({ autoStart: false });
+        const res = m.versionIndex.search({ query: 'config.php', planId: 'plan-legacy' });
+        expect(res.versionsWithoutIndex, `day ${day}`).toBeGreaterThan(0);
+        expect(res.versionsScanned, `day ${day}`).toBeGreaterThan(0);
+        m.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  }, 60_000);
 
   it('globs and truncates at the limit', () => {
     const { idx } = setup();

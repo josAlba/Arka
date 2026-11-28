@@ -21,6 +21,7 @@ export default function DestinationsScreen() {
   const query = useDestinations();
   const openDetail = useDestinationsUi((s) => s.openDetail);
   const openWizard = useDestinationsUi((s) => s.openWizard);
+  const openTransfer = useDestinationsUi((s) => s.openTransfer);
   const deliver = useDeliverPendingCopies();
   const toast = useToasts((s) => s.push);
   const list = query.data ?? [];
@@ -84,7 +85,7 @@ export default function DestinationsScreen() {
               ) : (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
                   {items.map((d) => (
-                    <DestinationCard key={d.id} destination={d} index={index++} onOpen={() => openDetail(d.id)} />
+                    <DestinationCard key={d.id} destination={d} index={index++} onOpen={() => openDetail(d.id)} onTransfer={() => openTransfer(d.id)} />
                   ))}
                 </div>
               )}

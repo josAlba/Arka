@@ -64,6 +64,8 @@ pub const EXPLORER_PROGRESS: &str = "explorer://progress";
 pub const FILES_TRANSFERS: &str = "files://transfers";
 /// `destination://progress` (deliveries of the copy synchronizer, SDD §10.6).
 pub const DESTINATION_PROGRESS: &str = "destination://progress";
+/// The transfers between destinations in flight (SDD §6.11.2).
+pub const TRANSFER_PROGRESS: &str = "transfer://progress";
 /// `app://notification` (a system notification was shown, SDD §15).
 pub const APP_NOTIFICATION: &str = "app://notification";
 /// `app://navigate` (the user clicked a system notification).
@@ -95,6 +97,8 @@ pub enum UiEvent {
     FileTransfers(Vec<arka_application::files::dto::FsTransferDto>),
     /// The deliveries of the copy synchronizer in flight (≤ 10 Hz; empty when they end).
     DeliveryProgress(Vec<arka_application::storage::dto::DeliveryProgressDto>),
+    /// The transfers between destinations in flight (≤ 10 Hz; empty when they end).
+    TransferProgress(Vec<arka_application::storage::dto::TransferProgressDto>),
 }
 
 impl UiEvent {
@@ -116,6 +120,7 @@ impl UiEvent {
             Self::AppNavigate(_) => APP_NAVIGATE,
             Self::FileTransfers(_) => FILES_TRANSFERS,
             Self::DeliveryProgress(_) => DESTINATION_PROGRESS,
+            Self::TransferProgress(_) => TRANSFER_PROGRESS,
         }
     }
 
@@ -136,6 +141,7 @@ impl UiEvent {
             Self::AppNavigate(p) => serde_json::to_value(p),
             Self::FileTransfers(p) => serde_json::to_value(p),
             Self::DeliveryProgress(p) => serde_json::to_value(p),
+            Self::TransferProgress(p) => serde_json::to_value(p),
         }
     }
 }

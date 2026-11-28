@@ -299,3 +299,53 @@ fn copy_into_place(src: &Path, dst: &Path) -> Result<(), StoreError> {
     }
     result
 }
+
+/// The SHA-256 of a file, read back from the disk (the check of a transfer). Blocking.
+pub(crate) fn sha256_file(path: &Path) -> Result<String, StoreError> {
+    let file = std::fs::File::open(path).map_err(|e| io_error(&e, path))?;
+    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut reader, &mut buf).map_err(|e| io_error(&e, path))?;
+        if n == 0 {
+            break;
+        }
+        sha2::Digest::update(&mut hasher, buf.get(..n).unwrap_or_default());
+    }
+    let digest = sha2::Digest::finalize(hasher);
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Renames the repository folder `from` to `to` in place (`MoveDestinationRoot`). `false`
+/// when it cannot be a rename: `to` exists and is not empty, one is inside the other, or
+/// they are on different file systems (the caller copies instead). Blocking.
+pub(crate) fn rename_root(from: &Path, to: &Path) -> Result<bool, StoreError> {
+    if from == to || to.starts_with(from) || from.starts_with(to) {
+        return Ok(false);
+    }
+    if !from.exists() {
+        return Ok(false);
+    }
+    if to.exists() {
+        let empty = std::fs::read_dir(to)
+            .map_err(|e| io_error(&e, to))?
+            .next()
+            .is_none();
+        if !empty {
+            return Ok(false);
+        }
+        std::fs::remove_dir(to).map_err(|e| io_error(&e, to))?;
+    }
+    if let Some(parent) = to.parent() {
+        create_private_dirs(parent)?;
+    }
+    match std::fs::rename(from, to) {
+        Ok(()) => Ok(true),
+        // Another file system (EXDEV) or a refusal: copy instead.
+        Err(e) => {
+            tracing::info!(error = %e, from = %from.display(), to = %to.display(), "root not renamed: copying instead");
+            Ok(false)
+        }
+    }
+}

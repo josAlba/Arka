@@ -117,11 +117,49 @@ export interface MockWorld {
   /** Uploaded images (`images`): id → `data:` URL and content key (deduplication). */
   images: Record<string, { url: string; key: string; createdAt: number }>;
   bootedAt: number;
+  /**
+   * Versions made before the version index existed (SDD §12.3): decided once, when the story
+   * is built ([`markPreIndexVersions`]), never by comparing with today's date later.
+   */
+  unindexedVersions?: string[];
 }
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
+
+/** Versions newer than this have an index (older ones predate the feature). */
+export const INDEX_DAYS = 30;
+
+/**
+ * Tasks whose history predates the index on purpose (the paused legacy app): the oldest half
+ * of their versions never has one and the newest half always has, whatever today's date is.
+ * Their weekly runs (and a manual one) fall on either side of a 30-day cutoff depending on
+ * the weekday, so a cutoff cannot decide it.
+ */
+export const PRE_INDEX_PLANS: readonly string[] = ['plan-legacy'];
+
+/**
+ * Marks which versions of a freshly built story have no index: those older than
+ * `INDEX_DAYS` at `now` and, for `PRE_INDEX_PLANS`, exactly the oldest half of the versions it
+ * keeps. Versions made later, while the mock runs, always have one.
+ */
+export function markPreIndexVersions(world: MockWorld, now: number): void {
+  const cutoff = now - INDEX_DAYS * DAY;
+  const out = new Set<string>();
+  for (const plan of [...world.plans, ...world.deletedPlans]) {
+    if (PRE_INDEX_PLANS.includes(plan.resource.id)) {
+      const kept = plan.versions
+        .filter((v) => v.status !== 'deleted')
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const old = kept.length < 2 ? kept.length : Math.floor(kept.length / 2);
+      for (const v of kept.slice(0, old)) out.add(v.id);
+      continue;
+    }
+    for (const v of plan.versions) if (Date.parse(v.createdAt) < cutoff) out.add(v.id);
+  }
+  world.unindexedVersions = [...out];
+}
 
 export function availableVersions(plan: MockPlan): VersionDto[] {
   return plan.versions.filter((v) => v.status === 'available');

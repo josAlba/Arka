@@ -1,7 +1,8 @@
 //! Contract of the Storage context (SDD §9.2, §9.3, §14.3 "Destinos", §14.4, §15).
 
 use arka_domain::storage::{
-    Destination, DestinationKind, DestinationLocation, DestinationStatus, FileSystemKind,
+    Destination, DestinationKind, DestinationLocation, DestinationQuota, DestinationStatus,
+    DestinationTransfer, FileSystemKind, QuotaPolicy, TransferMode, TransferScope, TransferState,
 };
 
 use super::ports::{VolumeInfo, VolumeKind};
@@ -340,6 +341,301 @@ ipc_struct!(
         pub file_system: Option<String>,
         /// The volume is mounted now (volumes) or answered the last check (remote).
         pub mounted: bool,
+        /// The maximum space Arka may use here (SDD §6.11.3).
+        pub quota: Option<DestinationQuotaDto>,
+        /// The copies are over the quota (or the last copy did not fit with `stopAndWarn`).
+        pub quota_exceeded: bool,
+        /// A transfer from or to this destination is queued or running (SDD §6.11.2).
+        pub transfer_id: Option<String>,
+    }
+);
+
+ipc_enum!(
+    /// What happens when the copies reach the maximum space (SDD §6.11.3).
+    QuotaPolicyDto {
+        FreeOldest,
+        StopAndWarn
+    }
+);
+
+impl From<QuotaPolicy> for QuotaPolicyDto {
+    fn from(p: QuotaPolicy) -> Self {
+        match p {
+            QuotaPolicy::FreeOldest => Self::FreeOldest,
+            QuotaPolicy::StopAndWarn => Self::StopAndWarn,
+        }
+    }
+}
+
+impl From<QuotaPolicyDto> for QuotaPolicy {
+    fn from(p: QuotaPolicyDto) -> Self {
+        match p {
+            QuotaPolicyDto::FreeOldest => Self::FreeOldest,
+            QuotaPolicyDto::StopAndWarn => Self::StopAndWarn,
+        }
+    }
+}
+
+ipc_struct!(
+    /// The maximum space of a destination (in and out of the IPC).
+    pub struct DestinationQuotaDto {
+        pub max_bytes: u64,
+        pub when_full: QuotaPolicyDto,
+        pub warn_at_percent: u8,
+    }
+);
+
+impl DestinationQuotaDto {
+    #[must_use]
+    pub fn of(q: &DestinationQuota) -> Self {
+        Self {
+            max_bytes: q.max().bytes(),
+            when_full: q.when_full().into(),
+            warn_at_percent: q.warn_at_percent(),
+        }
+    }
+
+    /// The value object (validated).
+    pub fn parse(&self) -> Result<DestinationQuota, arka_domain::DomainError> {
+        DestinationQuota::new(
+            arka_domain::shared::ByteSize::new(self.max_bytes),
+            self.when_full.into(),
+            self.warn_at_percent,
+        )
+    }
+}
+
+ipc_struct!(
+    /// What a plan keeps in a destination with a maximum space (`PreviewDestinationQuota`).
+    pub struct QuotaPlanDto {
+        pub plan_id: String,
+        pub plan_name: String,
+        /// Average size of its copies here (the estimate of the next one is ×1.2).
+        pub average_bytes: u64,
+        /// How many versions of it fit in the maximum ("caben ~38 versiones de shop").
+        pub fits_versions: u32,
+        /// Its next version fits (with `stopAndWarn`, in what is left).
+        pub next_fits: bool,
+    }
+);
+
+ipc_struct!(
+    /// A version listed by a preview (freed by the quota, too large for the new destination).
+    pub struct TransferVersionDto {
+        pub version_id: String,
+        pub plan_id: String,
+        pub plan_name: String,
+        pub created_at: String,
+        pub bytes: u64,
+    }
+);
+
+ipc_struct!(
+    /// The editor of the maximum space (`PreviewDestinationQuota`, SDD §6.11.3).
+    pub struct QuotaPreviewDto {
+        pub used_bytes: u64,
+        pub max_bytes: u64,
+        /// The disk itself (last measure).
+        pub total_bytes: Option<u64>,
+        pub free_bytes: Option<u64>,
+        /// `freeOldest`: the copies that would be freed now.
+        pub would_free: Vec<TransferVersionDto>,
+        pub freed_bytes: u64,
+        /// Still over the maximum after freeing what the safeguards allow.
+        pub exceeded_after: bool,
+        /// `stopAndWarn`: plans that could not store their next version here.
+        pub blocked_plans: Vec<QuotaPlanDto>,
+        /// Every plan with copies here.
+        pub plans: Vec<QuotaPlanDto>,
+    }
+);
+
+ipc_enum!(
+    /// Move or copy (SDD §6.11.2).
+    TransferModeDto { Move, Copy }
+);
+
+impl From<TransferMode> for TransferModeDto {
+    fn from(m: TransferMode) -> Self {
+        match m {
+            TransferMode::Move => Self::Move,
+            TransferMode::Copy => Self::Copy,
+        }
+    }
+}
+
+impl From<TransferModeDto> for TransferMode {
+    fn from(m: TransferModeDto) -> Self {
+        match m {
+            TransferModeDto::Move => Self::Move,
+            TransferModeDto::Copy => Self::Copy,
+        }
+    }
+}
+
+ipc_enum!(
+    /// The state of a transfer.
+    TransferStateDto {
+        Queued,
+        Copying,
+        Retargeting,
+        Cleaning,
+        Succeeded,
+        Failed,
+        Cancelled
+    }
+);
+
+impl From<&TransferState> for TransferStateDto {
+    fn from(s: &TransferState) -> Self {
+        match s {
+            TransferState::Queued => Self::Queued,
+            TransferState::Copying => Self::Copying,
+            TransferState::Retargeting => Self::Retargeting,
+            TransferState::Cleaning => Self::Cleaning,
+            TransferState::Succeeded => Self::Succeeded,
+            TransferState::Failed { .. } => Self::Failed,
+            TransferState::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+ipc_struct!(
+    /// A transfer between destinations (`GetDestinationTransfer`, `ListDestinationTransfers`).
+    pub struct DestinationTransferDto {
+        pub id: String,
+        pub from_id: String,
+        pub from_name: String,
+        pub to_id: String,
+        pub to_name: String,
+        pub mode: TransferModeDto,
+        /// `None`: every plan.
+        pub plan_ids: Option<Vec<String>>,
+        pub retarget_plans: bool,
+        pub remove_source: bool,
+        pub state: TransferStateDto,
+        /// A failure that "Reanudar" continues.
+        pub resumable: bool,
+        pub reason: Option<String>,
+        pub versions_total: u32,
+        pub copied: u32,
+        pub already_present: u32,
+        pub too_large: u32,
+        pub failed: u32,
+        pub released: u32,
+        pub bytes_total: u64,
+        pub bytes_done: u64,
+        pub created_at: String,
+        pub finished_at: Option<String>,
+    }
+);
+
+impl DestinationTransferDto {
+    #[must_use]
+    pub fn of(t: &DestinationTransfer) -> Self {
+        let p = t.progress();
+        let (resumable, reason) = match t.state() {
+            TransferState::Failed { resumable, reason } => (*resumable, Some(reason.clone())),
+            _ => (false, None),
+        };
+        Self {
+            id: t.id().to_string(),
+            from_id: t.from().to_string(),
+            from_name: t.from_name().as_str().to_owned(),
+            to_id: t.to().to_string(),
+            to_name: t.to_name().as_str().to_owned(),
+            mode: t.mode().into(),
+            plan_ids: match t.scope() {
+                TransferScope::All => None,
+                TransferScope::Plans(p) => Some(p.iter().map(ToString::to_string).collect()),
+            },
+            retarget_plans: t.retarget_plans(),
+            remove_source: t.remove_source(),
+            state: t.state().into(),
+            resumable,
+            reason,
+            versions_total: p.versions_total,
+            copied: p.copied,
+            already_present: p.already_present,
+            too_large: p.too_large,
+            failed: p.failed,
+            released: p.released,
+            bytes_total: p.bytes_total.bytes(),
+            bytes_done: p.bytes_done.bytes(),
+            created_at: timestamp(t.created_at()),
+            finished_at: t.finished_at().map(timestamp),
+        }
+    }
+}
+
+ipc_struct!(
+    /// A transfer in flight (`transfer://progress`, ≤ 10 Hz): the dock entry.
+    pub struct TransferProgressDto {
+        pub transfer_id: String,
+        pub from_id: String,
+        pub to_id: String,
+        pub state: TransferStateDto,
+        pub versions_done: u32,
+        pub versions_total: u32,
+        pub bytes_done: u64,
+        pub bytes_total: u64,
+        pub throughput_bps: u64,
+        pub eta_s: Option<u64>,
+        /// The file being copied.
+        pub current: Option<String>,
+    }
+);
+
+ipc_struct!(
+    /// What a transfer changes in a plan (`PreviewDestinationTransfer`).
+    pub struct TransferPlanChangeDto {
+        pub plan_id: String,
+        pub plan_name: String,
+        pub server_name: String,
+        /// The role of the source in the plan: `primary` | `copy` | `none` (copies left by an
+        /// older configuration).
+        pub role: String,
+        /// `replace` (the new one takes its place), `promote` (the new one, already a copy,
+        /// becomes the primary), `merge` (the new one was already there: the source goes) or
+        /// `keep` (the plan is not changed).
+        pub change: String,
+        pub versions: u32,
+        pub bytes: u64,
+    }
+);
+
+ipc_struct!(
+    /// The summary of the transfer wizard (`PreviewDestinationTransfer`, SDD §6.11.2).
+    pub struct TransferPreviewDto {
+        pub from_id: String,
+        pub from_name: String,
+        pub from_connected: bool,
+        pub to_id: String,
+        pub to_name: String,
+        pub to_connected: bool,
+        /// Both are the same place (same volume and folder, same server and path): refused.
+        pub same_location: bool,
+        /// Another transfer uses one of them.
+        pub busy: bool,
+        /// Versions to copy and their bytes.
+        pub versions: u32,
+        pub bytes: u64,
+        /// Already in the new destination with the same SHA-256 (skipped).
+        pub already_present: u32,
+        pub already_present_bytes: u64,
+        /// Too large for the file system of the new destination (FAT32): skipped and, when
+        /// moving, kept in the source.
+        pub too_large: Vec<TransferVersionDto>,
+        /// Free space of the new destination (last measure), and what is left of its maximum.
+        pub free_bytes: Option<u64>,
+        pub quota_left_bytes: Option<u64>,
+        pub fits: bool,
+        /// Estimated duration (no speed is measured yet: an approximation by kind).
+        pub estimated_seconds: u64,
+        pub estimate_approximate: bool,
+        pub plans: Vec<TransferPlanChangeDto>,
+        /// 2B-crypt: the copies would leave an encrypted destination in clear.
+        pub decrypts: bool,
     }
 );
 
@@ -535,6 +831,9 @@ pub fn bare_destination(d: &Destination) -> DestinationDto {
         },
         file_system: None,
         mounted: d.status().is_connected(),
+        quota: d.quota().map(DestinationQuotaDto::of),
+        quota_exceeded: d.is_quota_exceeded(),
+        transfer_id: None,
     }
 }
 

@@ -38,10 +38,12 @@ pub enum AlertKind {
     ContainerProblem,
     /// A scheduled copy was skipped by its misfire policy (no event feeds it yet).
     MissedSchedule,
+    /// The copies of Arka are over the maximum space of a destination (SDD §6.11.3).
+    DestinationQuota,
 }
 
 impl AlertKind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::RunFailed,
         Self::RestoreFailed,
         Self::ServerDown,
@@ -55,6 +57,7 @@ impl AlertKind {
         Self::RetentionQuota,
         Self::ContainerProblem,
         Self::MissedSchedule,
+        Self::DestinationQuota,
     ];
 
     /// Stable name (`runFailed`): stored, in the DTOs and in the i18n keys of the UI.
@@ -74,6 +77,7 @@ impl AlertKind {
             Self::RetentionQuota => "retentionQuota",
             Self::ContainerProblem => "containerProblem",
             Self::MissedSchedule => "missedSchedule",
+            Self::DestinationQuota => "destinationQuota",
         }
     }
 

@@ -105,6 +105,7 @@ pub(super) fn duration(ms: i64) -> String {
 /// `"máx. 20 GB"`.
 pub(super) fn rule_label(rule: RetentionRule, policy: Option<&RetentionPolicy>) -> String {
     match rule {
+        RetentionRule::DestinationQuota => "espacio máximo del destino".to_owned(),
         RetentionRule::MaxTotalSize => policy
             .and_then(RetentionPolicy::max_total_size)
             .map_or_else(

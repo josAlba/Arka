@@ -9,33 +9,43 @@ pub mod ports;
 pub mod queries;
 pub(crate) mod support;
 pub mod sync;
+pub mod transfer;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transfer_tests;
 
 use std::sync::Arc;
 
 use arka_domain::storage::StorageEvent;
 
 pub use context::StorageContext;
-pub use support::RetentionOutcome;
+pub use support::{QuotaOutcome, RetentionOutcome};
 pub use sync::{CopySynchronizer, DeliveryProgressSink, NoProgress, SyncReport};
+pub use transfer::{DestinationTransferService, NoTransferProgress, TransferProgressSink};
 
 use self::commands::{
-    AddDestination, AddDestinationHandler, ChangePlanTargets, ChangePlanTargetsHandler,
+    AddDestination, AddDestinationHandler, CancelDestinationTransfer,
+    CancelDestinationTransferHandler, ChangePlanTargets, ChangePlanTargetsHandler,
     DeliverPendingCopies, DeliverPendingCopiesHandler, EjectDestination, EjectDestinationHandler,
     EjectVolume, EjectVolumeHandler, MoveDestinationRoot, MoveDestinationRootHandler,
     ObserveDestination, ObserveDestinationHandler, RemoveDestination, RemoveDestinationHandler,
-    TestDestination, TestDestinationHandler, TrustDestinationHostKey,
-    TrustDestinationHostKeyHandler, UpdateDestination, UpdateDestinationHandler,
+    ResumeDestinationTransfer, ResumeDestinationTransferHandler, SetDestinationQuota,
+    SetDestinationQuotaHandler, TestDestination, TestDestinationHandler, TransferDestination,
+    TransferDestinationHandler, TrustDestinationHostKey, TrustDestinationHostKeyHandler,
+    UpdateDestination, UpdateDestinationHandler,
 };
 use self::queries::{
     BrowseDestination, BrowseDestinationHandler, DetectVolumes, DetectVolumesHandler,
-    GetDestinationDetail, GetDestinationDetailHandler, ListDestinations, ListDestinationsHandler,
-    LocateVolume, LocateVolumeHandler,
+    GetDestinationDetail, GetDestinationDetailHandler, GetDestinationTransfer,
+    GetDestinationTransferHandler, ListDestinationTransfers, ListDestinationTransfersHandler,
+    ListDestinations, ListDestinationsHandler, LocateVolume, LocateVolumeHandler,
+    PreviewDestinationQuota, PreviewDestinationQuotaHandler, PreviewDestinationTransfer,
+    PreviewDestinationTransferHandler,
 };
 use crate::bus::{CommandBusBuilder, QueryBusBuilder};
 use crate::ports::SettingsRepository;
@@ -59,6 +69,10 @@ pub fn register_commands(
         .handler::<DeliverPendingCopies>(Arc::new(DeliverPendingCopiesHandler::new(ctx)))
         .handler::<ObserveDestination>(Arc::new(ObserveDestinationHandler::new(ctx)))
         .handler::<ChangePlanTargets>(Arc::new(ChangePlanTargetsHandler::new(ctx, settings)))
+        .handler::<TransferDestination>(Arc::new(TransferDestinationHandler::new(ctx)))
+        .handler::<ResumeDestinationTransfer>(Arc::new(ResumeDestinationTransferHandler::new(ctx)))
+        .handler::<CancelDestinationTransfer>(Arc::new(CancelDestinationTransferHandler::new(ctx)))
+        .handler::<SetDestinationQuota>(Arc::new(SetDestinationQuotaHandler::new(ctx)))
 }
 
 /// Replaces the catalog handlers that touch files with their multi-destination versions
@@ -90,6 +104,12 @@ pub fn register_queries(builder: QueryBusBuilder, ctx: &StorageContext) -> Query
         .handler::<GetDestinationDetail>(Arc::new(GetDestinationDetailHandler::new(ctx)))
         .handler::<DetectVolumes>(Arc::new(DetectVolumesHandler::new(ctx)))
         .handler::<BrowseDestination>(Arc::new(BrowseDestinationHandler::new(ctx)))
+        .handler::<PreviewDestinationTransfer>(Arc::new(PreviewDestinationTransferHandler::new(
+            ctx,
+        )))
+        .handler::<GetDestinationTransfer>(Arc::new(GetDestinationTransferHandler::new(ctx)))
+        .handler::<ListDestinationTransfers>(Arc::new(ListDestinationTransfersHandler::new(ctx)))
+        .handler::<PreviewDestinationQuota>(Arc::new(PreviewDestinationQuotaHandler::new(ctx)))
 }
 
 /// `GetSchematic` with the fourth column. Call it after `queries::register_all`.
@@ -117,10 +137,27 @@ pub fn invalidated_keys(event: &StorageEvent) -> Vec<Vec<String>> {
         | StorageEvent::DestinationRemoved { .. }
         | StorageEvent::DestinationConnected { .. }
         | StorageEvent::DestinationDisconnected { .. }
-        | StorageEvent::DestinationError { .. } => vec![
+        | StorageEvent::DestinationError { .. }
+        | StorageEvent::DestinationQuotaChanged { .. }
+        | StorageEvent::DestinationQuotaExceeded { .. }
+        | StorageEvent::DestinationQuotaRestored { .. } => vec![
             key("destinations"),
             destination,
             key("schematic"),
+            key("activity"),
+            key("space"),
+        ],
+        StorageEvent::DestinationTransferStarted { to, .. }
+        | StorageEvent::DestinationTransferCompleted { to, .. }
+        | StorageEvent::DestinationTransferFailed { to, .. }
+        | StorageEvent::DestinationTransferCancelled { to, .. } => vec![
+            key("destinations"),
+            destination,
+            vec!["destination".to_owned(), to.to_string()],
+            key("transfers"),
+            key("schematic"),
+            key("plans"),
+            key("versions"),
             key("activity"),
         ],
         StorageEvent::VersionCopyStored { plan_id, .. }

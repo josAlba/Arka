@@ -175,6 +175,16 @@ pub enum DomainError {
     /// A database source in a container needs a database engine image (RF-33).
     #[error("'{0}' is not a database container")]
     ContainerNotDatabase(String),
+
+    /// A transfer between destinations is not valid (SDD §6.11.2): the same destination on
+    /// both sides, removing the source of a copy, an empty list of plans…
+    #[error("invalid transfer: {0}")]
+    InvalidTransfer(&'static str),
+
+    /// A copy of the source of a transfer is only released once the same file is verified
+    /// in the new destination (SDD §6.11.2).
+    #[error("the copy is not verified in the new destination yet")]
+    CopyNotTransferred,
 }
 
 impl DomainError {

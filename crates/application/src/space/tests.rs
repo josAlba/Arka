@@ -251,6 +251,7 @@ fn a_destination_is_measured_where_its_volume_is_mounted() {
     env.ctx.storage = Some(super::SpaceDestinations {
         destinations: fakes.destinations.clone(),
         stores: fakes.stores.clone(),
+        versions: env.base.versions.clone(),
     });
     let dto = check(&env, SpaceSubject::Destination(usb.id())).unwrap();
     assert_eq!(dto.paths.len(), 1);

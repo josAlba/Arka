@@ -376,6 +376,7 @@ impl AlertPolicy {
                     AlertKind::DestinationError,
                     AlertKind::CopiesPending,
                     AlertKind::CopyFailed,
+                    AlertKind::DestinationQuota,
                 ]
                 .into_iter()
                 .map(|kind| resolve(kind, *occurred_at))
@@ -430,7 +431,73 @@ impl AlertPolicy {
                 occurred_at,
                 ..
             } => self.copy_settled(destination, *version_id, *occurred_at),
-            S::DestinationAdded { .. } | S::DestinationUpdated { .. } => Vec::new(),
+            S::DestinationQuotaExceeded {
+                used,
+                max,
+                occurred_at,
+                ..
+            } => vec![AlertSignal::Open {
+                kind: AlertKind::DestinationQuota,
+                severity: Severity::Warning,
+                subject: subject.clone(),
+                params: params([
+                    ("destinationName", name),
+                    ("destinationId", destination.to_string()),
+                    ("used", used.bytes().to_string()),
+                    ("max", max.bytes().to_string()),
+                ]),
+                at: *occurred_at,
+            }],
+            S::DestinationQuotaRestored { occurred_at, .. } => {
+                vec![resolve(AlertKind::DestinationQuota, *occurred_at)]
+            }
+            S::DestinationQuotaChanged {
+                to: None,
+                occurred_at,
+                ..
+            } => vec![resolve(AlertKind::DestinationQuota, *occurred_at)],
+            // A failed transfer opens "Destino con error" on the destination that caused it.
+            S::DestinationTransferFailed {
+                from_name,
+                to_name,
+                reason,
+                resumable,
+                occurred_at,
+                ..
+            } => vec![AlertSignal::Open {
+                kind: AlertKind::DestinationError,
+                severity: if *resumable {
+                    Severity::Warning
+                } else {
+                    Severity::Critical
+                },
+                subject: subject.clone(),
+                params: params([
+                    ("destinationName", name),
+                    ("destinationId", destination.to_string()),
+                    ("code", "transfer_failed".to_owned()),
+                    (
+                        "message",
+                        format!("Transferencia de {from_name} a {to_name}: {reason}"),
+                    ),
+                ]),
+                at: *occurred_at,
+            }],
+            S::DestinationTransferCompleted {
+                to, occurred_at, ..
+            } => vec![
+                resolve(AlertKind::DestinationError, *occurred_at),
+                AlertSignal::Resolve {
+                    kind: AlertKind::DestinationError,
+                    subject: AlertSubject::Destination(*to),
+                    at: *occurred_at,
+                },
+            ],
+            S::DestinationAdded { .. }
+            | S::DestinationUpdated { .. }
+            | S::DestinationQuotaChanged { .. }
+            | S::DestinationTransferStarted { .. }
+            | S::DestinationTransferCancelled { .. } => Vec::new(),
         }
     }
 

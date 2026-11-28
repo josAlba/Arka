@@ -9,6 +9,9 @@ interface DestinationsUi {
   openDetail: (id: string | null) => void;
   openWizard: (volumeUuid?: string) => void;
   closeWizard: () => void;
+  /** The source of the transfer wizard (SDD §6.11.2). */
+  transferFrom: string | null;
+  openTransfer: (fromId: string | null) => void;
 }
 
 export const useDestinationsUi = create<DestinationsUi>((set) => ({
@@ -18,4 +21,6 @@ export const useDestinationsUi = create<DestinationsUi>((set) => ({
   openDetail: (detailId) => set({ detailId }),
   openWizard: (volumeUuid) => set({ wizardOpen: true, wizardVolume: volumeUuid ?? null }),
   closeWizard: () => set({ wizardOpen: false, wizardVolume: null }),
+  transferFrom: null,
+  openTransfer: (transferFrom) => set({ transferFrom }),
 }));

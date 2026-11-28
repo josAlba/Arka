@@ -34,6 +34,9 @@ const VALIDATION: Record<string, string> = {
   'errors.validation.copyNotFound': 'copy_not_found',
   'errors.validation.whenConnectedNeedsVolume': 'when_connected_needs_volume',
   'errors.validation.sourceVolumeIsDestination': 'source_volume_is_destination',
+  // Transfers (2B-transfer).
+  'errors.validation.invalidTransfer': 'invalid_transfer',
+  'errors.validation.copyNotTransferred': 'copy_not_transferred',
 };
 
 /** `not_found` details start with the entity: `plan '…' not found`. */

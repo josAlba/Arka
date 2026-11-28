@@ -31,6 +31,9 @@ pub enum ConflictKind {
     /// Acting on a container needs the monitoring of its server on and not paused (code
     /// `container_monitoring_off`, RF-32).
     ContainerMonitoringOff,
+    /// Another transfer is running on one of the two destinations (code `transfer_busy`,
+    /// SDD §6.11.2).
+    TransferBusy,
 }
 
 /// Every way a command or query can fail. Each variant has a stable [`AppError::code`] and an
@@ -119,6 +122,7 @@ impl AppError {
             Self::Conflict(ConflictKind::InsufficientSpace { .. }) => "insufficient_space",
             Self::Conflict(ConflictKind::GitBusy) => "git_busy",
             Self::Conflict(ConflictKind::ServerBusy) => "server_busy",
+            Self::Conflict(ConflictKind::TransferBusy) => "transfer_busy",
             Self::Conflict(ConflictKind::ContainerMonitoringOff) => "container_monitoring_off",
             Self::Validation(_) => "validation",
             Self::Connector { .. } => "connector",
@@ -150,6 +154,7 @@ impl AppError {
             }
             Self::Conflict(ConflictKind::GitBusy) => "errors.conflict.gitBusy",
             Self::Conflict(ConflictKind::ServerBusy) => "errors.conflict.serverBusy",
+            Self::Conflict(ConflictKind::TransferBusy) => "errors.conflict.transferBusy",
             Self::Conflict(ConflictKind::ContainerMonitoringOff) => {
                 "errors.conflict.containerMonitoringOff"
             }
@@ -219,6 +224,8 @@ const fn domain_message_key(error: &DomainError) -> &'static str {
             "errors.validation.containerActionNotConfirmed"
         }
         DomainError::ContainerNotDatabase(_) => "errors.validation.containerNotDatabase",
+        DomainError::InvalidTransfer(_) => "errors.validation.invalidTransfer",
+        DomainError::CopyNotTransferred => "errors.validation.copyNotTransferred",
     }
 }
 

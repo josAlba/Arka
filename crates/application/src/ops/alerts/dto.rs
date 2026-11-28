@@ -49,6 +49,7 @@ ipc_enum!(
         RetentionQuota,
         ContainerProblem,
         MissedSchedule,
+        DestinationQuota,
     }
 );
 
@@ -68,6 +69,7 @@ impl From<AlertKind> for AlertKindDto {
             AlertKind::RetentionQuota => Self::RetentionQuota,
             AlertKind::ContainerProblem => Self::ContainerProblem,
             AlertKind::MissedSchedule => Self::MissedSchedule,
+            AlertKind::DestinationQuota => Self::DestinationQuota,
         }
     }
 }
@@ -88,6 +90,7 @@ impl From<AlertKindDto> for AlertKind {
             AlertKindDto::RetentionQuota => Self::RetentionQuota,
             AlertKindDto::ContainerProblem => Self::ContainerProblem,
             AlertKindDto::MissedSchedule => Self::MissedSchedule,
+            AlertKindDto::DestinationQuota => Self::DestinationQuota,
         }
     }
 }

@@ -20,7 +20,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::StorageContext;
 use super::dto::DeliveryProgressDto;
-use super::support::{PlanRef, apply_retention, deliver, load_destination};
+use super::support::{
+    PlanRef, apply_retention, deliver, enforce_quota, load_destination, observe_quota, quota_fit,
+    quota_reached_message, retention_paused,
+};
 use crate::error::AppError;
 use crate::ports::{Delivery, DestinationStore, StoreError, Transfer, TransferContext};
 
@@ -51,6 +54,8 @@ pub struct SyncReport {
     pub retention_deleted: u32,
     /// Files of copies deleted while the destination was away.
     pub purged: u32,
+    /// Copies freed by the maximum space of the destination (SDD §6.11.3).
+    pub quota_freed: u32,
     /// Leftovers of interrupted deliveries.
     pub orphans: u32,
     /// The destination is not reachable: nothing was done (the copies wait).
@@ -172,6 +177,11 @@ impl CopySynchronizer {
         if gone || cancel.is_cancelled() {
             return Ok(report);
         }
+        // A transfer from or to it is running: its retention waits (SDD §6.11.2).
+        if retention_paused(&self.ctx, destination_id).await {
+            tracing::info!(destination = %destination_id, "synchronizer: retention waits for a transfer");
+            return Ok(report);
+        }
         for plan in &plans {
             // The retention that waited for the destination.
             match apply_retention(
@@ -196,6 +206,13 @@ impl CopySynchronizer {
                 Err(e) => tracing::debug!(error = %e, "synchronizer: orphans not removed"),
             }
         }
+        // The maximum space, once the retention of every plan ran (SDD §6.11.3).
+        match enforce_quota(&self.ctx, destination_id, &*store).await {
+            Ok(outcome) => report.quota_freed = outcome.deleted,
+            Err(e) => {
+                tracing::warn!(destination = %destination_id, error = %e, "synchronizer: quota skipped")
+            }
+        }
         tracing::info!(destination = %destination_id, ?report, "synchronizer pass finished");
         Ok(report)
     }
@@ -213,6 +230,28 @@ impl CopySynchronizer {
         let Some(version) = self.ctx.versions.get(version_id).await? else {
             return Ok(Delivered::Later);
         };
+        // `StopAndWarn`: a copy that does not fit in the maximum space fails (SDD §6.11.3).
+        if destination
+            .quota()
+            .is_some_and(|q| q.when_full() == arka_domain::storage::QuotaPolicy::StopAndWarn)
+            && let Some(fit) = quota_fit(&self.ctx, destination, version.stored_size()).await?
+            && !fit.fits()
+        {
+            let now = self.ctx.clock.now();
+            let message = quota_reached_message(destination);
+            self.update(version_id, |v| {
+                v.copy_failed(
+                    destination.id(),
+                    TargetRole::Copy,
+                    QUOTA_REACHED,
+                    message.clone(),
+                    now,
+                )
+            })
+            .await?;
+            observe_quota(&self.ctx, destination.id(), None, true).await;
+            return Ok(Delivered::Failed);
+        }
         let Some(origin) = self.origin(&version, plan).await else {
             return Ok(Delivered::Later);
         };
@@ -385,6 +424,9 @@ impl CopySynchronizer {
         purged
     }
 }
+
+/// The code of a copy refused by the maximum space of its destination (SDD §6.11.3).
+pub const QUOTA_REACHED: &str = "quota_reached";
 
 enum Delivered {
     Yes,

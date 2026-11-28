@@ -20,7 +20,7 @@ pub use identity::{
 };
 pub use ids::{
     AlertId, DestinationId, GitRepoId, ImageId, PlanId, RestoreId, RestoreItemId, RunId,
-    ServerGroupId, ServerId, VersionId,
+    ServerGroupId, ServerId, TransferId, VersionId,
 };
 pub use sha256::Sha256;
 pub use slug::Slug;

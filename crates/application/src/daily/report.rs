@@ -328,6 +328,7 @@ fn alert_title(alert: &OpenAlert) -> String {
         K::DestinationDisconnected => "Destino desconectado",
         K::DestinationError => "Destino con error",
         K::MissedSchedule => "Copia programada perdida",
+        K::DestinationQuota => "Destino en su espacio máximo",
     };
     if alert.subject.is_empty() {
         what.to_owned()

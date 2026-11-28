@@ -186,6 +186,33 @@ impl PlanTargets {
     pub fn as_slice(&self) -> &[PlanTarget] {
         &self.0
     }
+
+    /// The destinations after a transfer from `from` to `to` (SDD §6.11.2): `to` takes the
+    /// place of `from` with the same role and retention; when the plan already had `to`, the
+    /// repeated entry goes (and `to` becomes the primary if `from` was). `None` when the plan
+    /// does not use `from`.
+    #[must_use]
+    pub fn retarget(&self, from: DestinationId, to: DestinationId) -> Option<Self> {
+        let source = *self.get(from)?;
+        let existing = self.get(to).copied();
+        let mut out: Vec<PlanTarget> = Vec::with_capacity(self.0.len());
+        for t in &self.0 {
+            if t.destination == to {
+                continue;
+            }
+            if t.destination == from {
+                let replacement = match existing {
+                    // `to` keeps its own entry unless `from` was the primary.
+                    Some(e) if !source.is_primary() => e,
+                    _ => PlanTarget::new(to, source.role, source.retention),
+                };
+                out.push(replacement);
+            } else {
+                out.push(*t);
+            }
+        }
+        Self::new(out).ok()
+    }
 }
 
 impl Default for PlanTargets {
@@ -197,6 +224,39 @@ impl Default for PlanTargets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retarget_replaces_the_source_with_the_same_role() {
+        let (mac, old, new, usb) = (
+            THIS_MAC_DESTINATION,
+            DestinationId::new(),
+            DestinationId::new(),
+            DestinationId::new(),
+        );
+        let t = PlanTargets::new(vec![PlanTarget::primary(old), PlanTarget::copy(usb)]).unwrap();
+        let r = t.retarget(old, new).unwrap();
+        assert_eq!(r.primary().destination(), new);
+        assert!(r.contains(usb) && !r.contains(old));
+        // The new one was already a copy and the old one the primary: it becomes the primary.
+        let t = PlanTargets::new(vec![PlanTarget::primary(old), PlanTarget::copy(new)]).unwrap();
+        let r = t.retarget(old, new).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r.primary().destination(), new);
+        // Both copies: one entry left.
+        let t = PlanTargets::new(vec![
+            PlanTarget::primary(mac),
+            PlanTarget::copy(old),
+            PlanTarget::copy(new),
+        ])
+        .unwrap();
+        let r = t.retarget(old, new).unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(r.primary().destination(), mac);
+        // The old one was a copy and the new one the primary: the copy goes.
+        let t = PlanTargets::new(vec![PlanTarget::primary(new), PlanTarget::copy(old)]).unwrap();
+        assert_eq!(t.retarget(old, new).unwrap().len(), 1);
+        assert!(t.retarget(usb, new).is_none());
+    }
 
     #[test]
     fn exactly_one_primary_and_no_repetitions() {

@@ -7,7 +7,7 @@
 //!   independent of the runs (`RunExecutor`), and the power assertion while it delivers.
 //! - Nothing it does changes the result of a run.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -55,6 +55,57 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// One writer per destination at a time (SDD §10.6, §6.11.2), shared by the synchronizer and
+/// the transfers: a delivery skips a destination that is busy (the periodic pass retries
+/// it); a transfer waits until both of its destinations are free and holds them until it
+/// ends.
+#[derive(Debug, Default)]
+pub struct DestinationLocks {
+    busy: Mutex<HashSet<DestinationId>>,
+    released: tokio::sync::Notify,
+}
+
+impl DestinationLocks {
+    /// Takes every destination of `ids`, or none.
+    pub fn try_acquire(&self, ids: &[DestinationId]) -> bool {
+        let mut busy = lock(&self.busy);
+        if ids.iter().any(|id| busy.contains(id)) {
+            return false;
+        }
+        busy.extend(ids.iter().copied());
+        true
+    }
+
+    /// Waits until every destination of `ids` is free and takes them; `false` if `cancel`
+    /// fired first.
+    pub async fn acquire(&self, ids: &[DestinationId], cancel: &CancellationToken) -> bool {
+        loop {
+            if self.try_acquire(ids) {
+                return true;
+            }
+            tokio::select! {
+                () = cancel.cancelled() => return false,
+                () = self.released.notified() => {}
+                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+        }
+    }
+
+    pub fn release(&self, ids: &[DestinationId]) {
+        let mut busy = lock(&self.busy);
+        for id in ids {
+            busy.remove(id);
+        }
+        drop(busy);
+        self.released.notify_waiters();
+    }
+
+    #[must_use]
+    pub fn is_busy(&self, id: DestinationId) -> bool {
+        lock(&self.busy).contains(&id)
+    }
+}
+
 /// Retry schedule of a destination that is not reachable.
 #[derive(Debug, Clone, Copy)]
 struct Backoff {
@@ -68,8 +119,8 @@ pub struct SyncRuntime {
     power: Arc<dyn PowerGuard>,
     clock: Arc<dyn Clock>,
     permits: Arc<Semaphore>,
-    /// One delivery per destination at a time.
-    busy: Mutex<HashMap<DestinationId, ()>>,
+    /// One delivery (or transfer) per destination at a time.
+    locks: Arc<DestinationLocks>,
     backoff: Mutex<HashMap<DestinationId, Backoff>>,
     tick: Duration,
 }
@@ -86,10 +137,17 @@ impl SyncRuntime {
             power,
             clock,
             permits: Arc::new(Semaphore::new(MAX_PARALLEL)),
-            busy: Mutex::new(HashMap::new()),
+            locks: Arc::new(DestinationLocks::default()),
             backoff: Mutex::new(HashMap::new()),
             tick: TICK,
         }
+    }
+
+    /// Shares the locks of the destinations with the transfers (SDD §6.11.2).
+    #[must_use]
+    pub fn with_locks(mut self, locks: Arc<DestinationLocks>) -> Self {
+        self.locks = locks;
+        self
     }
 
     /// A faster periodic pass (tests).
@@ -162,14 +220,14 @@ impl SyncRuntime {
         id: DestinationId,
         shutdown: &CancellationToken,
     ) {
-        if lock(&self.busy).insert(id, ()).is_some() {
-            return; // Already delivering to it.
+        if !self.locks.try_acquire(&[id]) {
+            return; // Already delivering to it, or a transfer holds it.
         }
         let me = self.clone();
         let cancel = shutdown.child_token();
         tasks.spawn(async move {
             let report = me.deliver(id, &cancel).await;
-            lock(&me.busy).remove(&id);
+            me.locks.release(&[id]);
             me.after(id, report.as_ref());
         });
     }

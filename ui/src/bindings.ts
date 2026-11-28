@@ -203,6 +203,22 @@ export const commands = {
 	deliverPendingCopies: (destinationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<DeliveryRequestDto>("deliver_pending_copies", { destinationId }, options),
 	/**  `ChangePlanTargets`: the primary destination and the copies of a task. */
 	changePlanTargets: (planId: string, targets: TargetInput[], options?: InvokeOptions) => __TAURI_INVOKE<null>("change_plan_targets", { planId, targets }, options),
+	/**  `TransferDestination` ("Transferir a otro destino…", SDD §6.11.2) → the id of the transfer. */
+	transferDestination: (fromId: string, toId: string, mode: TransferModeDto, planIds: string[] | null, retargetPlans: boolean, removeSource: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("transfer_destination", { fromId, toId, mode, planIds, retargetPlans, removeSource }, options),
+	/**  `ResumeDestinationTransfer` ("Reanudar"). */
+	resumeDestinationTransfer: (transferId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("resume_destination_transfer", { transferId }, options),
+	/**  `CancelDestinationTransfer`. */
+	cancelDestinationTransfer: (transferId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_destination_transfer", { transferId }, options),
+	/**  `PreviewDestinationTransfer`: the summary of the transfer wizard. */
+	previewDestinationTransfer: (fromId: string, toId: string, mode: TransferModeDto, planIds: string[] | null, options?: InvokeOptions) => __TAURI_INVOKE<TransferPreviewDto>("preview_destination_transfer", { fromId, toId, mode, planIds }, options),
+	/**  `GetDestinationTransfer`. */
+	getDestinationTransfer: (transferId: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationTransferDto>("get_destination_transfer", { transferId }, options),
+	/**  `ListDestinationTransfers`: the recent transfers (the open ones with `openOnly`). */
+	listDestinationTransfers: (openOnly: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DestinationTransferDto[]>("list_destination_transfers", { openOnly }, options),
+	/**  `SetDestinationQuota` (SDD §6.11.3): `null` removes the maximum. */
+	setDestinationQuota: (destinationId: string, quota: DestinationQuotaDto | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_destination_quota", { destinationId, quota }, options),
+	/**  `PreviewDestinationQuota`: the editor of the maximum space. */
+	previewDestinationQuota: (destinationId: string, quota: DestinationQuotaDto, options?: InvokeOptions) => __TAURI_INVOKE<QuotaPreviewDto>("preview_destination_quota", { destinationId, quota }, options),
 	/**  `GetFileExplorer`: accesses with their locks, where it opens and the quick places. */
 	getFileExplorer: (input: GetFileExplorer, options?: InvokeOptions) => __TAURI_INVOKE<FsExplorerDto>("get_file_explorer", { input }, options),
 	/**  `ListRemoteDir`: one level, folders first. */
@@ -462,6 +478,7 @@ export const events = {
 	runProgress: makeEvent<RunProgressPayload, RunProgressPayload>("run://progress"),
 	runState: makeEvent<RunStatePayload, RunStatePayload>("run://state"),
 	serverHealth: makeEvent<ServerHealthPayload, ServerHealthPayload>("server://health"),
+	transferProgress: makeEvent<TransferProgressPayload, TransferProgressPayload>("transfer://progress"),
 };
 
 /* Types */
@@ -617,7 +634,7 @@ export type AlertFilterInput = {
 };
 
 /**  The kinds of SDD §10.10 (names as in the i18n keys `alerts.kind.*`). */
-export type AlertKindDto = "runFailed" | "restoreFailed" | "serverDown" | "hostKeyChanged" | "destinationDisconnected" | "destinationError" | "copiesPending" | "copyFailed" | "lowSpace" | "versionDamaged" | "retentionQuota" | "containerProblem" | "missedSchedule";
+export type AlertKindDto = "runFailed" | "restoreFailed" | "serverDown" | "hostKeyChanged" | "destinationDisconnected" | "destinationError" | "copiesPending" | "copyFailed" | "lowSpace" | "versionDamaged" | "retentionQuota" | "containerProblem" | "missedSchedule" | "destinationQuota";
 
 export type AlertStateDto = "open" | "resolved";
 
@@ -1176,6 +1193,12 @@ export type DestinationDto = {
 	fileSystem: string | null,
 	/**  The volume is mounted now (volumes) or answered the last check (remote). */
 	mounted: boolean,
+	/**  The maximum space Arka may use here (SDD §6.11.3). */
+	quota: DestinationQuotaDto | null,
+	/**  The copies are over the quota (or the last copy did not fit with `stopAndWarn`). */
+	quotaExceeded: boolean,
+	/**  A transfer from or to this destination is queued or running (SDD §6.11.2). */
+	transferId: string | null,
 };
 
 /**  A folder while choosing the root of a destination (`BrowseDestination`). */
@@ -1251,6 +1274,13 @@ export type DestinationPlanUsageDto = {
 /**  `destination://progress`: the deliveries of the synchronizer in flight (≤ 10 Hz). */
 export type DestinationProgressPayload = DeliveryProgressDto[];
 
+/**  The maximum space of a destination (in and out of the IPC). */
+export type DestinationQuotaDto = {
+	maxBytes: number,
+	whenFull: QuotaPolicyDto,
+	warnAtPercent: number,
+};
+
 /**  Whether the destination can be reached. */
 export type DestinationStatusDto = "unknown" | "connected" | "disconnected" | "unavailable";
 
@@ -1271,6 +1301,34 @@ export type DestinationTestDto = {
 	 *  with `TrustDestinationHostKey` (or send it as `hostKey` when adding a draft).
 	 */
 	hostKey: string | null,
+};
+
+/**  A transfer between destinations (`GetDestinationTransfer`, `ListDestinationTransfers`). */
+export type DestinationTransferDto = {
+	id: string,
+	fromId: string,
+	fromName: string,
+	toId: string,
+	toName: string,
+	mode: TransferModeDto,
+	/**  `None`: every plan. */
+	planIds: string[] | null,
+	retargetPlans: boolean,
+	removeSource: boolean,
+	state: TransferStateDto,
+	/**  A failure that "Reanudar" continues. */
+	resumable: boolean,
+	reason: string | null,
+	versionsTotal: number,
+	copied: number,
+	alreadyPresent: number,
+	tooLarge: number,
+	failed: number,
+	released: number,
+	bytesTotal: number,
+	bytesDone: number,
+	createdAt: string,
+	finishedAt: string | null,
 };
 
 /**  Ajustes → Diagnóstico: the app plus the state of the runtime. */
@@ -2765,6 +2823,39 @@ export type PreviewUpload = {
 
 export type PullStrategyDto = "ffOnly" | "merge" | "rebase";
 
+/**  What a plan keeps in a destination with a maximum space (`PreviewDestinationQuota`). */
+export type QuotaPlanDto = {
+	planId: string,
+	planName: string,
+	/**  Average size of its copies here (the estimate of the next one is ×1.2). */
+	averageBytes: number,
+	/**  How many versions of it fit in the maximum ("caben ~38 versiones de shop"). */
+	fitsVersions: number,
+	/**  Its next version fits (with `stopAndWarn`, in what is left). */
+	nextFits: boolean,
+};
+
+/**  What happens when the copies reach the maximum space (SDD §6.11.3). */
+export type QuotaPolicyDto = "freeOldest" | "stopAndWarn";
+
+/**  The editor of the maximum space (`PreviewDestinationQuota`, SDD §6.11.3). */
+export type QuotaPreviewDto = {
+	usedBytes: number,
+	maxBytes: number,
+	/**  The disk itself (last measure). */
+	totalBytes: number | null,
+	freeBytes: number | null,
+	/**  `freeOldest`: the copies that would be freed now. */
+	wouldFree: TransferVersionDto[],
+	freedBytes: number,
+	/**  Still over the maximum after freeing what the safeguards allow. */
+	exceededAfter: boolean,
+	/**  `stopAndWarn`: plans that could not store their next version here. */
+	blockedPlans: QuotaPlanDto[],
+	/**  Every plan with copies here. */
+	plans: QuotaPlanDto[],
+};
+
 /**  `'unknown' | 'reachable' | 'unreachable'`. */
 export type ReachabilityDto = "unknown" | "reachable" | "unreachable";
 
@@ -4025,6 +4116,95 @@ export type TestHook = {
 
 /**  TLS of a database access. */
 export type TlsModeInput = "disabled" | "preferred" | "required" | "verifyIdentity";
+
+/**  Move or copy (SDD §6.11.2). */
+export type TransferModeDto = "move" | "copy";
+
+/**  What a transfer changes in a plan (`PreviewDestinationTransfer`). */
+export type TransferPlanChangeDto = {
+	planId: string,
+	planName: string,
+	serverName: string,
+	/**
+	 *  The role of the source in the plan: `primary` | `copy` | `none` (copies left by an
+	 *  older configuration).
+	 */
+	role: string,
+	/**
+	 *  `replace` (the new one takes its place), `promote` (the new one, already a copy,
+	 *  becomes the primary), `merge` (the new one was already there: the source goes) or
+	 *  `keep` (the plan is not changed).
+	 */
+	change: string,
+	versions: number,
+	bytes: number,
+};
+
+/**  The summary of the transfer wizard (`PreviewDestinationTransfer`, SDD §6.11.2). */
+export type TransferPreviewDto = {
+	fromId: string,
+	fromName: string,
+	fromConnected: boolean,
+	toId: string,
+	toName: string,
+	toConnected: boolean,
+	/**  Both are the same place (same volume and folder, same server and path): refused. */
+	sameLocation: boolean,
+	/**  Another transfer uses one of them. */
+	busy: boolean,
+	/**  Versions to copy and their bytes. */
+	versions: number,
+	bytes: number,
+	/**  Already in the new destination with the same SHA-256 (skipped). */
+	alreadyPresent: number,
+	alreadyPresentBytes: number,
+	/**
+	 *  Too large for the file system of the new destination (FAT32): skipped and, when
+	 *  moving, kept in the source.
+	 */
+	tooLarge: TransferVersionDto[],
+	/**  Free space of the new destination (last measure), and what is left of its maximum. */
+	freeBytes: number | null,
+	quotaLeftBytes: number | null,
+	fits: boolean,
+	/**  Estimated duration (no speed is measured yet: an approximation by kind). */
+	estimatedSeconds: number,
+	estimateApproximate: boolean,
+	plans: TransferPlanChangeDto[],
+	/**  2B-crypt: the copies would leave an encrypted destination in clear. */
+	decrypts: boolean,
+};
+
+/**  A transfer in flight (`transfer://progress`, ≤ 10 Hz): the dock entry. */
+export type TransferProgressDto = {
+	transferId: string,
+	fromId: string,
+	toId: string,
+	state: TransferStateDto,
+	versionsDone: number,
+	versionsTotal: number,
+	bytesDone: number,
+	bytesTotal: number,
+	throughputBps: number,
+	etaS: number | null,
+	/**  The file being copied. */
+	current: string | null,
+};
+
+/**  `transfer://progress`: the transfers between destinations in flight (≤ 10 Hz). */
+export type TransferProgressPayload = TransferProgressDto[];
+
+/**  The state of a transfer. */
+export type TransferStateDto = "queued" | "copying" | "retargeting" | "cleaning" | "succeeded" | "failed" | "cancelled";
+
+/**  A version listed by a preview (freed by the quota, too large for the new destination). */
+export type TransferVersionDto = {
+	versionId: string,
+	planId: string,
+	planName: string,
+	createdAt: string,
+	bytes: number,
+};
 
 /**  The channel of a server → Mac line. */
 export type TransitChannelDto = "ssh" | "sshTunnel" | "tls" | "tlsIfOffered" | "ftps" | "plainFtp" | "plainDatabase";

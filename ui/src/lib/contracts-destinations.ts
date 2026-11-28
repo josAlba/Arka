@@ -27,6 +27,28 @@ export type VersionCopyDto = NoNulls<B.VersionCopyDto>;
 export type VolumeDto = NoNulls<B.VolumeDto>;
 export type VolumeKindDto = NoNulls<B.VolumeKindDto>;
 export type VolumeLocationDto = NoNulls<B.VolumeLocationDto>;
+export type DestinationQuotaDto = NoNulls<B.DestinationQuotaDto>;
+export type QuotaPolicyDto = NoNulls<B.QuotaPolicyDto>;
+export type QuotaPreviewDto = NoNulls<B.QuotaPreviewDto>;
+export type QuotaPlanDto = NoNulls<B.QuotaPlanDto>;
+export type TransferVersionDto = NoNulls<B.TransferVersionDto>;
+export type TransferModeDto = NoNulls<B.TransferModeDto>;
+export type TransferStateDto = NoNulls<B.TransferStateDto>;
+export type DestinationTransferDto = NoNulls<B.DestinationTransferDto>;
+export type TransferProgressDto = NoNulls<B.TransferProgressDto>;
+export type TransferPlanChangeDto = NoNulls<B.TransferPlanChangeDto>;
+export type TransferPreviewDto = NoNulls<B.TransferPreviewDto>;
+
+/** What the transfer wizard sends (SDD §6.11.2). */
+export interface TransferRequest {
+  fromId: string;
+  toId: string;
+  mode: TransferModeDto;
+  /** `undefined`: every task. */
+  planIds?: string[];
+  retargetPlans: boolean;
+  removeSource: boolean;
+}
 
 /** The id of the default destination (*Este Mac*), fixed in the backend. */
 export const THIS_MAC_DESTINATION = '00000000-0000-7000-8000-000000000001';
@@ -81,4 +103,22 @@ export interface DestinationsBackend {
   deliverPendingCopies(destinationId?: string): Promise<DeliveryRequestDto>;
   /** `destination://progress`: the deliveries of the synchronizer in flight. */
   onDestinationProgress(listener: (progress: DeliveryProgressDto[]) => void): () => void;
+  /** `PreviewDestinationTransfer`: the summary of the transfer wizard. */
+  previewDestinationTransfer(request: Omit<TransferRequest, 'retargetPlans' | 'removeSource'>): Promise<TransferPreviewDto>;
+  /** `TransferDestination` → the id of the transfer. */
+  transferDestination(request: TransferRequest): Promise<string>;
+  /** `ResumeDestinationTransfer` ("Reanudar"). */
+  resumeDestinationTransfer(transferId: string): Promise<void>;
+  /** `CancelDestinationTransfer`. */
+  cancelDestinationTransfer(transferId: string): Promise<void>;
+  /** `GetDestinationTransfer`. */
+  getDestinationTransfer(transferId: string): Promise<DestinationTransferDto>;
+  /** `ListDestinationTransfers` (the open ones with `openOnly`). */
+  listDestinationTransfers(openOnly: boolean): Promise<DestinationTransferDto[]>;
+  /** `SetDestinationQuota`: `undefined` removes the maximum. */
+  setDestinationQuota(destinationId: string, quota?: DestinationQuotaDto): Promise<void>;
+  /** `PreviewDestinationQuota`. */
+  previewDestinationQuota(destinationId: string, quota: DestinationQuotaDto): Promise<QuotaPreviewDto>;
+  /** `transfer://progress`: the transfers in flight. */
+  onTransferProgress(listener: (progress: TransferProgressDto[]) => void): () => void;
 }

@@ -3,7 +3,7 @@
  * encryption slot and the actions Probar, Entregar ahora, Expulsar (volumes), Editar, Mover
  * carpeta and Eliminar (with confirmation; "in use" explains why it cannot go).
  */
-import { FolderInput, LogOut, Pencil, Play, PlugZap, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, ConfirmDialog, Dialog, TextInput } from '@/design-system/primitives';
@@ -16,6 +16,7 @@ import { useLocale, useNow } from '@/lib/hooks';
 import {
   useDeliverPendingCopies,
   useDestinationDetail,
+  useOpenTransfers,
   useEjectDestination,
   useMoveDestinationRoot,
   useRemoveDestination,
@@ -31,7 +32,10 @@ import type { HostKeyDto } from '@/lib/contracts';
 import { presentedHostKey } from '../model/destinations';
 import { StatusLabel } from './DestinationCard';
 import { AtRestLock, DestinationIcon } from './DestinationIcon';
+import { spaceText, spaceTitle } from '../model/quota';
+import { QuotaDialog } from './QuotaDialog';
 import { SpaceRing } from './SpaceRing';
+import { TransferRow } from './TransferRow';
 
 const VOLUME_KINDS: DestinationKindDto[] = ['externalDisk', 'usbStick', 'networkShare'];
 
@@ -63,6 +67,9 @@ export function DestinationDetail() {
   const trust = useTrustDestinationHostKey();
   const [presented, setPresented] = useState<HostKeyDto | null>(null);
   const [editing, setEditing] = useState<{ name: string; kind: DestinationKindDto } | null>(null);
+  const [quotaOpen, setQuotaOpen] = useState(false);
+  const openTransfer = useDestinationsUi((s) => s.openTransfer);
+  const transfers = useOpenTransfers();
   const fail = (e: unknown) => toast({ tone: 'err', text: tr('toast.commandFailed', { message: errorText(tr, e) }) });
 
   // A different destination starts with a fresh handshake (adjusted while rendering).
@@ -74,6 +81,7 @@ export function DestinationDetail() {
   }
   const detail = query.data;
   const d = detail?.destination;
+  const transfer = d ? transfers.data?.find((x) => x.fromId === d.id || x.toId === d.id) : undefined;
 
   const runTest = (destinationId: string) => {
     setHandshake('testing');
@@ -115,20 +123,23 @@ export function DestinationDetail() {
       {d && detail && (
         <div className="flex flex-col gap-5" data-testid="destination-detail">
           <div className="flex items-center gap-4">
-            <SpaceRing destination={d} size={56} label={t('detail.space')} />
+            <SpaceRing destination={d} size={56} label={spaceTitle(d, t, (n) => formatBytes(n, locale))} />
             <div className="min-w-0 flex-1">
               <StatusLabel destination={d} />
               {d.statusReason && <p className="mt-1 text-sm text-err">{d.statusReason}</p>}
               {!d.mounted && d.statusSince && (
                 <p className="mt-1 text-xs text-fg-3">{t('status.disconnectedSince', { when: formatRelative(d.statusSince, now, locale) })}</p>
               )}
-              <p className="num mt-1 text-sm text-fg-2">
-                {d.totalBytes !== undefined && d.freeBytes !== undefined
-                  ? t('card.space', { free: formatBytes(d.freeBytes, locale), total: formatBytes(d.totalBytes, locale) })
-                  : t('card.spaceUnknown')}
-                {' · '}
-                {t('card.usedByArka', { size: formatBytes(d.usedByArka, locale) })}
+              <p className="num mt-1 text-sm text-fg-2" data-testid="destination-detail-space">
+                {spaceTitle(d, t, (n) => formatBytes(n, locale))}
+                {d.quota ? '' : ` · ${t('card.usedByArka', { size: formatBytes(d.usedByArka, locale) })}`}
               </p>
+              {d.quota && (
+                <p className={cx('mt-1 text-xs', d.quotaExceeded ? 'text-err' : 'text-fg-3')}>
+                  {d.quotaExceeded ? t('quota.badgeExceeded') : t('quota.badge')}: {spaceText(d, t, (n) => formatBytes(n, locale))} ·{' '}
+                  {t(d.quota.whenFull === 'freeOldest' ? 'quota.freeOldest' : 'quota.stopAndWarn')}
+                </p>
+              )}
               <p className="mt-1 truncate font-mono text-xs text-fg-3">
                 {t('detail.location')}: {where(d)}
                 {detail.volume ? ` · ${detail.volume.name} (${detail.volume.fileSystem.toUpperCase()})` : ''}
@@ -174,6 +185,20 @@ export function DestinationDetail() {
             <Button icon={<Pencil size={14} aria-hidden />} onClick={() => setEditing({ name: d.name, kind: d.kind })}>
               {t('actions.edit')}
             </Button>
+            <Button icon={<Gauge size={14} aria-hidden />} onClick={() => setQuotaOpen(true)} data-testid="destination-quota">
+              {t('quota.action')}
+            </Button>
+            <Button
+              icon={<ArrowRightLeft size={14} aria-hidden />}
+              disabled={transfer !== undefined}
+              onClick={() => {
+                close(null);
+                openTransfer(d.id);
+              }}
+              data-testid="destination-transfer"
+            >
+              {t('transfer.menu')}
+            </Button>
             {!d.isDefault && (
               <Button icon={<FolderInput size={14} aria-hidden />} onClick={() => setMoving(d.location.root)}>
                 {t('actions.move')}
@@ -185,6 +210,13 @@ export function DestinationDetail() {
               </Button>
             )}
           </div>
+
+          {transfer && (
+            <section className="rounded-md border border-border-1 p-2" data-testid="destination-transfer-status">
+              <h3 className="mb-1 px-2 text-sm font-semibold text-fg-1">{t('transfer.detailTitle')}</h3>
+              <TransferRow transfer={transfer} />
+            </section>
+          )}
 
           <section>
             <h3 className="mb-2 text-sm font-semibold text-fg-1">{t('detail.plans')}</h3>
@@ -236,6 +268,7 @@ export function DestinationDetail() {
         </div>
       )}
 
+      {d && <QuotaDialog destination={d} open={quotaOpen} onOpenChange={setQuotaOpen} />}
       <TofuDialog
         open={presented !== null}
         onOpenChange={(open) => !open && setPresented(null)}

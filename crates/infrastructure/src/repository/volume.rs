@@ -225,6 +225,15 @@ impl DestinationStore for VolumeDestination {
         Some(self.absolute(path))
     }
 
+    /// Read back from the disk (the check of a transfer to *Este Mac*).
+    async fn checksum(&self, path: &RepositoryPath) -> Result<Option<Sha256>, StoreError> {
+        let file = self.absolute(path);
+        let hex = blocking(move || fs_ops::sha256_file(&file)).await?;
+        Sha256::new(hex)
+            .map(Some)
+            .map_err(|e| StoreError::Io(e.to_string()))
+    }
+
     /// `RebuildCatalog` over *Este Mac* (the same walk as [`crate::ops::VolumeScanner`]).
     async fn scan(&self) -> Result<arka_application::ops::ports::RepositoryScan, StoreError> {
         crate::ops::scan_root(self.config().root.clone()).await

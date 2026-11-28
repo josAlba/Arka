@@ -325,9 +325,17 @@ impl SpaceMeasurer {
         }
         let reading = SpaceReading::new(Some(status.total), status.free.min(status.total))?;
         let upcoming = self.upcoming_here().await?;
-        Ok(vec![
-            PathObservation::measured(path, reading).with_upcoming(upcoming),
-        ])
+        let mut observation = PathObservation::measured(path, reading);
+        // *Este Mac* may have a maximum space too (SDD §6.11.3).
+        if let Some(storage) = &self.ctx.storage
+            && let Ok(Some(mac)) = storage
+                .destinations
+                .get(arka_domain::storage::THIS_MAC_DESTINATION)
+                .await
+        {
+            observation = with_quota(&*self.ctx.plans, storage, &mac, observation).await;
+        }
+        Ok(vec![observation.with_upcoming(upcoming)])
     }
 
     /// A destination (wave 2B): a volume is measured with `statvfs` where it is mounted
@@ -414,6 +422,7 @@ impl SpaceMeasurer {
                 }
             }
         };
+        let observation = with_quota(&*self.ctx.plans, storage, &destination, observation).await;
         Ok((name, vec![observation.with_upcoming(upcoming)]))
     }
 
@@ -527,6 +536,44 @@ pub fn not_reported_error(what: &str) -> ConnectorError {
         ConnectorErrorKind::Unsupported,
         format!("{what}: not reported"),
     )
+}
+
+/// The maximum space of a destination (SDD §6.11.3) is tighter than its disk: its level and
+/// "la próxima copia no cabe" use what is left of it (with `FreeOldest`, what is left once
+/// everything the safeguards allow is freed).
+async fn with_quota(
+    plans: &dyn crate::ports::PlanRepository,
+    storage: &super::SpaceDestinations,
+    destination: &arka_domain::storage::Destination,
+    observation: PathObservation,
+) -> PathObservation {
+    use arka_domain::services::DestinationQuotaEvaluator;
+    use arka_domain::storage::QuotaPolicy;
+    let (Some(quota), Ok(reading)) = (destination.quota(), observation.result.as_ref()) else {
+        return observation;
+    };
+    let Ok((versions, min_keep)) =
+        crate::storage::support::quota_inputs_of(plans, &*storage.versions, destination.id()).await
+    else {
+        return observation;
+    };
+    let used = match quota.when_full() {
+        QuotaPolicy::StopAndWarn => DestinationQuotaEvaluator::usage(&versions, destination.id()),
+        QuotaPolicy::FreeOldest => {
+            DestinationQuotaEvaluator::floor(&versions, destination.id(), &min_keep)
+        }
+    };
+    let left = quota.left(used);
+    if left >= reading.free() {
+        return observation;
+    }
+    match arka_domain::ops::SpaceReading::new(Some(quota.max()), left) {
+        Ok(tighter) => PathObservation {
+            result: Ok(tighter),
+            ..observation
+        },
+        Err(_) => observation,
+    }
 }
 
 #[cfg(test)]

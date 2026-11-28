@@ -47,6 +47,11 @@ export function alertTexts(t: T, alert: Pick<AlertDto, 'kind' | 'params'>, local
       return { title: t('kind.destinationDisconnected.title', { name: p.destinationName ?? '' }), reason: t('kind.destinationDisconnected.reason', { since: when(p.since) }) };
     case 'destinationError':
       return { title: t('kind.destinationError.title', { name: p.destinationName ?? '' }), reason: t('kind.destinationError.reason', { message: p.message ?? '' }) };
+    case 'destinationQuota':
+      return {
+        title: t('kind.destinationQuota.title', { name: p.destinationName ?? '' }),
+        reason: t('kind.destinationQuota.reason', { used: bytes(p, 'used', locale) ?? '—', max: bytes(p, 'max', locale) ?? '—' }),
+      };
     case 'copiesPending':
       return { title: t('kind.copiesPending.title', { name: p.destinationName ?? '' }), reason: t('kind.copiesPending.reason', { count: Number(p.count ?? 0) }) };
     case 'copyFailed':

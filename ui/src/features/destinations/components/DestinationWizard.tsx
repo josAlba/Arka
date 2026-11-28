@@ -13,11 +13,11 @@ import { reduced as reducedPreset, smooth } from '@/design-system/motion';
 import { Badge, Button, Dialog, NumberField, Segmented, Switch, TextInput } from '@/design-system/primitives';
 import { FormField } from './FormField';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
-import type { VolumeDto } from '@/lib/contracts-destinations';
+import type { DestinationQuotaDto, VolumeDto } from '@/lib/contracts-destinations';
 import { errorText } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
-import { useAddDestination, useBrowseDestination, useTestDestination, useVolumes } from '@/lib/ipc-destinations';
+import { useAddDestination, useBrowseDestination, useSetDestinationQuota, useTestDestination, useVolumes } from '@/lib/ipc-destinations';
 import { HandshakeStrip, type HandshakeState } from '@/features/servers/components/HandshakeStrip';
 import { TofuDialog } from '@/features/servers/components/TofuDialog';
 import type { HostKeyDto } from '@/lib/contracts';
@@ -25,6 +25,7 @@ import { presentedHostKey } from '../model/destinations';
 import { useToasts } from '@/shell/toasts';
 import { useDestinationsUi } from '../store';
 import { DestinationIcon } from './DestinationIcon';
+import { QuotaEditor } from './QuotaEditor';
 import { EMPTY, formIssues, formToDraft, type Form } from '../model/wizardForm';
 
 const STEPS = ['type', 'location', 'encryption', 'summary'] as const;
@@ -40,6 +41,9 @@ export function DestinationWizard() {
   const openDetail = useDestinationsUi((s) => s.openDetail);
   const volumes = useVolumes(open ? 4_000 : 0);
   const add = useAddDestination();
+  const setQuota = useSetDestinationQuota();
+  /** "Limitar el espacio que usa Arka aquí" (SDD §6.11.3), set right after adding it. */
+  const [quota, setQuotaDraft] = useState<DestinationQuotaDto | null>(null);
   const test = useTestDestination();
   const toast = useToasts((s) => s.push);
   const [step, setStep] = useState<Step>('type');
@@ -67,6 +71,7 @@ export function DestinationWizard() {
       setAttempted(false);
       setPresented(null);
       setForm(EMPTY);
+      setQuotaDraft(null);
     }
   } else if (open && preset && session.preset !== preset) {
     const v = volumes.data?.find((x) => x.uuid === preset);
@@ -141,6 +146,7 @@ export function DestinationWizard() {
       {
         onSuccess: (id) => {
           toast({ tone: 'ok', text: t('toast.added', { name: form.name.trim() }) });
+          if (quota) setQuota.mutate({ id, quota }, { onError: (e) => toast({ tone: 'err', text: tr('toast.commandFailed', { message: errorText(tr, e) }) }) });
           close();
           openDetail(id);
         },
@@ -438,6 +444,11 @@ export function DestinationWizard() {
                   <dd>{t('wizard.summary.none')}</dd>
                 </dl>
                 <p className="text-sm text-fg-3">{t('wizard.summary.hint')}</p>
+                <QuotaEditor
+                  disk={{ usedByArka: 0, ...(volume ? { totalBytes: volume.totalBytes, freeBytes: volume.freeBytes } : {}) }}
+                  value={quota}
+                  onChange={setQuotaDraft}
+                />
               </div>
             )}
           </motion.div>

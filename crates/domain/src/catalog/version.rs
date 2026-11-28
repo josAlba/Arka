@@ -348,6 +348,90 @@ impl BackupVersion {
         Ok(())
     }
 
+    /// A transfer (SDD §6.11.2) copied the file of `from` to `to` and checked it there:
+    /// records the copy of `to` (with its role if it already had one, else as a plain copy).
+    /// Fails if `from` holds no available copy or if the SHA-256 stored in `to` is not the
+    /// one of the copy of `from` (the transfer skips that version and never releases it).
+    /// Emits `VersionCopyStored`.
+    pub fn copy_transferred(
+        &mut self,
+        from: DestinationId,
+        to: DestinationId,
+        stored: (ByteSize, Sha256),
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        let expected = self
+            .copy(from)
+            .filter(|c| c.state().is_available())
+            .map(|c| c.sha256().cloned().unwrap_or_else(|| self.sha256.clone()))
+            .ok_or(DomainError::CopyNotFound)?;
+        if stored.1 != expected {
+            return Err(DomainError::CopyNotTransferred);
+        }
+        let role = self.copy(to).map_or(TargetRole::Copy, VersionCopy::role);
+        self.copy_stored(to, role, stored, now)
+    }
+
+    /// `to` holds an available copy with the same SHA-256 as the copy of `from`: the copy of
+    /// `from` may be released by a transfer.
+    #[must_use]
+    pub fn is_transferred(&self, from: DestinationId, to: DestinationId) -> bool {
+        let (Some(source), Some(target)) = (self.copy(from), self.copy(to)) else {
+            return false;
+        };
+        let expected = source.sha256().unwrap_or(&self.sha256);
+        target.state().is_available() && target.sha256() == Some(expected)
+    }
+
+    /// The plan moved its primary from `from` to `to` (a transfer): when `to` holds the same
+    /// file, its copy becomes the primary one (the source of the pending copies) and the copy
+    /// of `from` a plain copy. Returns whether the roles changed.
+    pub fn hand_over_primary(&mut self, from: DestinationId, to: DestinationId) -> bool {
+        if self.status.is_deleted() || !self.is_transferred(from, to) {
+            return false;
+        }
+        if !self.copy(from).is_some_and(VersionCopy::is_primary) {
+            return false;
+        }
+        for copy in &mut self.copies {
+            if copy.destination() == from {
+                copy.set_role(TargetRole::Copy);
+            } else if copy.destination() == to {
+                copy.set_role(TargetRole::Primary);
+            }
+        }
+        true
+    }
+
+    /// Releases the copy of `from` after a transfer (`Move`): only once the same file is
+    /// verified in `to` ([`Self::is_transferred`]); pinned versions move too (they protect
+    /// against the retention, not against a transfer), but the copy of the primary is never
+    /// released while other copies are pending (hand it over first). Emits
+    /// `VersionCopyDeleted` with `Transferred { to }`.
+    pub fn release_transferred(
+        &mut self,
+        from: DestinationId,
+        to: DestinationId,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        if !self.is_transferred(from, to) {
+            return Err(DomainError::CopyNotTransferred);
+        }
+        let copy = self
+            .copy(from)
+            .filter(|c| !c.state().is_deleted())
+            .ok_or(DomainError::CopyNotFound)?;
+        if copy.is_primary() && self.has_pending_copies() {
+            return Err(DomainError::PrimaryHasPendingCopies);
+        }
+        let reason = DeletionReason::Transferred { to };
+        self.mark_copy_deleted(from, reason, now);
+        self.summarize(now);
+        Ok(())
+    }
+
     /// The destination was not available: the copy waits (the synchronizer delivers it from
     /// the primary). Emits `VersionCopyPending` when it was not pending yet.
     pub fn copy_pending(
@@ -902,5 +986,78 @@ mod tests {
         });
         assert!(restored.pull_events().is_empty());
         assert!(restored.is_pinned());
+    }
+
+    fn sha(c: char) -> Sha256 {
+        Sha256::new(c.to_string().repeat(64)).unwrap()
+    }
+
+    #[test]
+    fn a_transferred_copy_is_released_only_once_verified() {
+        let mut v = version();
+        let (from, to) = (THIS_MAC_DESTINATION, DestinationId::new());
+        assert!(!v.is_transferred(from, to));
+        assert_eq!(
+            v.release_transferred(from, to, now()),
+            Err(DomainError::CopyNotTransferred)
+        );
+        // A different SHA-256 is never recorded as transferred.
+        assert_eq!(
+            v.copy_transferred(from, to, (ByteSize::new(1), sha('b')), now()),
+            Err(DomainError::CopyNotTransferred)
+        );
+        v.copy_transferred(from, to, (ByteSize::new(212_000_000), sha('a')), now())
+            .unwrap();
+        assert!(v.is_transferred(from, to));
+        // The primary is the source of a pending copy: hand it over first.
+        let usb = DestinationId::new();
+        v.copy_pending(usb, TargetRole::Copy, now()).unwrap();
+        assert_eq!(
+            v.release_transferred(from, to, now()),
+            Err(DomainError::PrimaryHasPendingCopies)
+        );
+        assert!(v.hand_over_primary(from, to));
+        assert!(v.copy(to).unwrap().is_primary());
+        // Pinned versions move too.
+        v.pin(now()).unwrap();
+        v.release_transferred(from, to, now()).unwrap();
+        assert!(matches!(
+            v.copy(from).unwrap().state(),
+            CopyState::Deleted { reason: DeletionReason::Transferred { to: t }, .. } if *t == to
+        ));
+        assert!(v.status().is_available());
+        assert_eq!(v.readable_in(), vec![to]);
+    }
+
+    proptest::proptest! {
+        /// Whatever happens in between (failed copies, wrong hashes, copies of another
+        /// destination, pending copies), the copy of the source is released only when the
+        /// same file is available in the new destination.
+        #[test]
+        fn nothing_is_released_before_it_is_verified(
+            steps in proptest::collection::vec(0u8..6, 0..24)
+        ) {
+            let mut v = version();
+            let (from, to, usb) = (THIS_MAC_DESTINATION, DestinationId::new(), DestinationId::new());
+            for step in steps {
+                let verified = v.is_transferred(from, to);
+                let before = v.copy(from).map(|c| c.state().clone());
+                match step {
+                    0 => { let _ = v.copy_transferred(from, to, (ByteSize::new(1), sha('a')), now()); }
+                    1 => { let _ = v.copy_transferred(from, to, (ByteSize::new(1), sha('c')), now()); }
+                    2 => { let _ = v.copy_failed(to, TargetRole::Copy, "x", "x", now()); }
+                    3 => { let _ = v.copy_pending(usb, TargetRole::Copy, now()); }
+                    4 => { let _ = v.hand_over_primary(from, to); }
+                    _ => {
+                        let released = v.release_transferred(from, to, now()).is_ok();
+                        proptest::prop_assert!(!released || verified);
+                    }
+                }
+                let after = v.copy(from).map(|c| c.state().clone());
+                if after.as_ref().is_some_and(CopyState::is_deleted) && !before.as_ref().is_some_and(CopyState::is_deleted) {
+                    proptest::prop_assert!(verified);
+                }
+            }
+        }
     }
 }

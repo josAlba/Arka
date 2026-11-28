@@ -2,7 +2,7 @@
 import { guardRunNow } from '@/features/daily/copyGuard';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
-import { Accessibility, ArrowRight, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
+import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,8 @@ import { errorText } from '@/lib/errors';
 import { useRunPlanNow, useSchematic } from '@/lib/ipc';
 import { useStartVerification } from '@/lib/ipc-ops';
 import { useOpsDialogs } from '@/features/settings/store/opsDialogs';
+import { useDestinationsUi } from '@/features/destinations/store';
+import { useDestinations } from '@/lib/ipc-destinations';
 import { useCommandPalette } from './commandPaletteStore';
 import { useToasts } from './toasts';
 
@@ -63,6 +65,10 @@ export function CommandPalette() {
   const { t: tGit } = useTranslation('git');
   const gitRepos = useGitRepositories().data?.repositories ?? [];
   const fileServers = (data?.servers ?? []).filter((x) => explorerAccess(x.accesses) !== null);
+  // "Transferir a otro destino…" (SDD §6.11.2): the destinations holding versions.
+  const { t: tDest } = useTranslation('destinations');
+  const transferable = (useDestinations().data ?? []).filter((d) => d.versions > 0 && !d.transferId);
+  const openTransfer = useDestinationsUi((s) => s.openTransfer);
   const terminalServers = (data?.servers ?? []).filter((s) => terminalTargets.data?.some((x) => x.serverId === s.id && x.kind));
   const goToGroup = (groupId: string) => {
     navigate('schematic');
@@ -231,6 +237,20 @@ export function CommandPalette() {
                             </Item>
                           );
                         })}
+                      </Group>
+                    )}
+                    {transferable.length > 0 && (
+                      <Group heading={tDest('screen.title')}>
+                        {transferable.map((d) => (
+                          <Item
+                            key={`transfer-${d.id}`}
+                            value={`transfer transferir mover copiar destino disco ${d.name}`}
+                            icon={<ArrowRightLeft size={15} />}
+                            onSelect={act(() => openTransfer(d.id))}
+                          >
+                            {tDest('transfer.action', { name: d.name })}
+                          </Item>
+                        ))}
                       </Group>
                     )}
                     {fileServers.length > 0 && (

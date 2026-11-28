@@ -11,7 +11,7 @@ use arka_domain::tasks::TargetRole;
 use async_trait::async_trait;
 use chrono::Utc;
 
-use super::model::{LocationJson, StatusJson, kind};
+use super::model::{LocationJson, QuotaJson, StatusJson, kind};
 use crate::persistence::Database;
 use crate::persistence::codec::{
     conflict_or_backend, db_err, from_json, int, name_key, parse, parse_opt_ts, parse_ts, to_json,
@@ -20,7 +20,8 @@ use crate::persistence::codec::{
 use crate::persistence::repos::outbox::{encode_all, insert_events};
 use crate::persistence::tx::{read, write};
 
-const COLUMNS: &str = "id, name, kind, location_json, status_json, enabled, removed, version";
+const COLUMNS: &str = "id, name, kind, location_json, status_json, enabled, removed, version, \
+                       quota_json, quota_exceeded";
 
 #[derive(sqlx::FromRow)]
 struct DestinationRecord {
@@ -32,6 +33,8 @@ struct DestinationRecord {
     enabled: bool,
     removed: bool,
     version: i64,
+    quota_json: Option<String>,
+    quota_exceeded: bool,
 }
 
 impl DestinationRecord {
@@ -42,6 +45,12 @@ impl DestinationRecord {
             kind: kind(&self.kind)?,
             location: from_json::<LocationJson>(&self.location_json)?.into_domain()?,
             encryption: None,
+            quota: self
+                .quota_json
+                .as_deref()
+                .map(|raw| from_json::<QuotaJson>(raw)?.into_domain())
+                .transpose()?,
+            quota_exceeded: self.quota_exceeded,
             status: from_json::<StatusJson>(&self.status_json)?.into_domain()?,
             enabled: self.enabled,
             removed: self.removed,
@@ -109,6 +118,11 @@ impl DestinationRepository for SqliteDestinationRepository {
         let kind = d.kind().as_str();
         let location = to_json(&LocationJson::from(d.location()))?;
         let status = to_json(&StatusJson::from(d.status()))?;
+        let quota = d
+            .quota()
+            .map(|q| to_json(&QuotaJson::from(q)))
+            .transpose()?;
+        let quota_exceeded = d.is_quota_exceeded();
         let (enabled, removed) = (d.is_enabled(), d.is_removed());
         let now = ts(Utc::now());
         write(&self.db, move |c| {
@@ -117,8 +131,8 @@ impl DestinationRepository for SqliteDestinationRepository {
                     sqlx::query(
                         "INSERT INTO destinations (id, name, name_key, kind, location_json,
                                 encryption_json, status_json, enabled, removed, created_at,
-                                updated_at, version)
-                         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+                                updated_at, version, quota_json, quota_exceeded)
+                         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
                     .bind(&id)
                     .bind(&name)
@@ -131,6 +145,8 @@ impl DestinationRepository for SqliteDestinationRepository {
                     .bind(&now)
                     .bind(&now)
                     .bind(next)
+                    .bind(&quota)
+                    .bind(quota_exceeded)
                     .execute(&mut *c)
                     .await
                     .map_err(|e| conflict_or_backend(e, "destination", &id))?;
@@ -138,7 +154,7 @@ impl DestinationRepository for SqliteDestinationRepository {
                     let done = sqlx::query(
                         "UPDATE destinations SET name = ?, name_key = ?, kind = ?,
                                 location_json = ?, status_json = ?, enabled = ?, removed = ?,
-                                updated_at = ?, version = ?
+                                updated_at = ?, version = ?, quota_json = ?, quota_exceeded = ?
                          WHERE id = ? AND version = ?",
                     )
                     .bind(&name)
@@ -150,6 +166,8 @@ impl DestinationRepository for SqliteDestinationRepository {
                     .bind(removed)
                     .bind(&now)
                     .bind(next)
+                    .bind(&quota)
+                    .bind(quota_exceeded)
                     .bind(&id)
                     .bind(current)
                     .execute(&mut *c)
@@ -172,6 +190,8 @@ impl DestinationRepository for SqliteDestinationRepository {
             kind: d.kind(),
             location: d.location().clone(),
             encryption: d.encryption().cloned(),
+            quota: d.quota().copied(),
+            quota_exceeded: d.is_quota_exceeded(),
             status: d.status().clone(),
             enabled: d.is_enabled(),
             removed: d.is_removed(),

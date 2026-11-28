@@ -72,9 +72,10 @@ fn every_kind_opens_repeats_and_resolves() {
         apply(&bus, vec![open(&env, kind, &subject, "web-01")]);
         assert_eq!(fakes.alerts.open(kind).unwrap().count(), 1);
     }
-    assert_eq!(fakes.alerts.events_named("AlertRaised"), 26);
-    assert_eq!(fakes.alerts.events_named("AlertRepeated"), 13);
-    assert_eq!(fakes.alerts.events_named("AlertResolved"), 13);
+    let kinds = AlertKind::ALL.len();
+    assert_eq!(fakes.alerts.events_named("AlertRaised"), 2 * kinds);
+    assert_eq!(fakes.alerts.events_named("AlertRepeated"), kinds);
+    assert_eq!(fakes.alerts.events_named("AlertResolved"), kinds);
 }
 
 #[test]

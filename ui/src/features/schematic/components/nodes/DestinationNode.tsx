@@ -18,6 +18,7 @@ import { useLocale, useNow } from '@/lib/hooks';
 import { useDeliveryLive } from '@/lib/ipc-destinations';
 import { AtRestLock, DestinationIcon } from '@/features/destinations/components/DestinationIcon';
 import { SpaceRing } from '@/features/destinations/components/SpaceRing';
+import { spaceTitle } from '@/features/destinations/model/quota';
 import { NODE_SIZE, type DestinationNodeData } from '../../model/graph';
 import { useOnRoute } from '../../hooks/useOnRoute';
 import { deliveryState } from '../../model/delivery';
@@ -50,10 +51,7 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
   }, [d.mounted, reduced, animate, scope]);
 
   const offline = state === 'offline';
-  const space =
-    d.totalBytes !== undefined && d.freeBytes !== undefined
-      ? t('card.space', { free: formatBytes(d.freeBytes, locale), total: formatBytes(d.totalBytes, locale) })
-      : t('card.spaceUnknown');
+  const space = spaceTitle(d, t, (n) => formatBytes(n, locale));
   const status = offline
     ? d.statusSince
       ? t('schematic.disconnectedSince', { when: formatRelative(d.statusSince, now, locale) })
@@ -106,6 +104,11 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
           </p>
           <div className="num flex items-center gap-2 text-[11px] text-fg-3">
             <span>{t('card.versions', { count: d.versions })}</span>
+            {d.quota && (
+              <span className={d.quotaExceeded ? 'text-err' : undefined} data-testid="destination-node-quota">
+                {t('quota.ringText', { used: formatBytes(d.usedByArka, locale), max: formatBytes(d.quota.maxBytes, locale) })}
+              </span>
+            )}
             {d.pending > 0 && (
               <span className="rounded-full bg-bg-1 px-1.5 py-px text-fg-1 ring-1 ring-border-1" data-testid="destination-node-pending">
                 {t('schematic.pendingShort', { count: d.pending })}

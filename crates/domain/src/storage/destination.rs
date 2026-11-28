@@ -4,10 +4,10 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::{
-    DestinationEncryption, DestinationKind, DestinationLocation, DestinationName,
+    DestinationEncryption, DestinationKind, DestinationLocation, DestinationName, DestinationQuota,
     DestinationStatus, StorageEvent,
 };
-use crate::shared::{DestinationId, DomainError, DomainEvent};
+use crate::shared::{ByteSize, DestinationId, DomainError, DomainEvent};
 
 /// Id of the default destination, *Este Mac* (the repository of the settings). Fixed so the
 /// migration of existing data and every install agree on it.
@@ -29,6 +29,10 @@ pub struct Destination {
     kind: DestinationKind,
     location: DestinationLocation,
     encryption: Option<DestinationEncryption>,
+    /// The maximum space Arka may use here (SDD §6.11.3).
+    quota: Option<DestinationQuota>,
+    /// The copies are over the quota (`DestinationQuotaExceeded` was emitted).
+    quota_exceeded: bool,
     status: DestinationStatus,
     enabled: bool,
     removed: bool,
@@ -44,6 +48,8 @@ pub struct DestinationParts {
     pub kind: DestinationKind,
     pub location: DestinationLocation,
     pub encryption: Option<DestinationEncryption>,
+    pub quota: Option<DestinationQuota>,
+    pub quota_exceeded: bool,
     pub status: DestinationStatus,
     pub enabled: bool,
     pub removed: bool,
@@ -71,6 +77,8 @@ impl Destination {
             kind,
             location,
             encryption: None,
+            quota: None,
+            quota_exceeded: false,
             status: DestinationStatus::Unknown,
             enabled: true,
             removed: false,
@@ -94,6 +102,8 @@ impl Destination {
             kind: DestinationKind::ThisMac,
             location: DestinationLocation::ThisMac,
             encryption: None,
+            quota: None,
+            quota_exceeded: false,
             status: DestinationStatus::Unknown,
             enabled: true,
             removed: false,
@@ -118,6 +128,8 @@ impl Destination {
             kind,
             location,
             encryption,
+            quota,
+            quota_exceeded,
             status,
             enabled,
             removed,
@@ -129,6 +141,8 @@ impl Destination {
             kind,
             location,
             encryption,
+            quota,
+            quota_exceeded,
             status,
             enabled,
             removed,
@@ -167,6 +181,70 @@ impl Destination {
             });
         }
         Ok(())
+    }
+
+    /// Sets (or removes, with `None`) the maximum space Arka may use here. Emits
+    /// `DestinationQuotaChanged` when it changes; removing it clears the "over the quota"
+    /// state.
+    pub fn set_quota(
+        &mut self,
+        quota: Option<DestinationQuota>,
+        now: DateTime<Utc>,
+    ) -> Result<bool, DomainError> {
+        self.ensure_alive()?;
+        if self.quota == quota {
+            return Ok(false);
+        }
+        let from = std::mem::replace(&mut self.quota, quota);
+        if self.quota.is_none() {
+            self.quota_exceeded = false;
+        }
+        self.push(StorageEvent::DestinationQuotaChanged {
+            destination_id: self.id,
+            name: self.name.clone(),
+            from,
+            to: quota,
+            occurred_at: now,
+        });
+        Ok(true)
+    }
+
+    /// What the copies of Arka use now (after a delivery and its retention), and whether a
+    /// copy was just refused because it did not fit (`StopAndWarn`). Emits
+    /// `DestinationQuotaExceeded` when it goes over the quota and `DestinationQuotaRestored`
+    /// when it is back under it. Returns whether it is over the quota.
+    pub fn observe_quota_usage(
+        &mut self,
+        used: ByteSize,
+        refused: bool,
+        now: DateTime<Utc>,
+    ) -> Result<bool, DomainError> {
+        self.ensure_alive()?;
+        let Some(quota) = self.quota else {
+            self.quota_exceeded = false;
+            return Ok(false);
+        };
+        let over = refused || quota.is_exceeded(used);
+        if over && !self.quota_exceeded {
+            self.quota_exceeded = true;
+            self.push(StorageEvent::DestinationQuotaExceeded {
+                destination_id: self.id,
+                name: self.name.clone(),
+                used,
+                max: quota.max(),
+                occurred_at: now,
+            });
+        } else if !over && self.quota_exceeded {
+            self.quota_exceeded = false;
+            self.push(StorageEvent::DestinationQuotaRestored {
+                destination_id: self.id,
+                name: self.name.clone(),
+                used,
+                max: quota.max(),
+                occurred_at: now,
+            });
+        }
+        Ok(over)
     }
 
     /// The volume was mounted, or the remote destination answered. Emits
@@ -301,6 +379,17 @@ impl Destination {
     }
 
     #[must_use]
+    pub const fn quota(&self) -> Option<&DestinationQuota> {
+        self.quota.as_ref()
+    }
+
+    /// The copies were over the quota the last time it was observed.
+    #[must_use]
+    pub const fn is_quota_exceeded(&self) -> bool {
+        self.quota_exceeded
+    }
+
+    #[must_use]
     pub const fn status(&self) -> &DestinationStatus {
         &self.status
     }
@@ -397,6 +486,51 @@ mod tests {
                 "DestinationConnected",
                 "DestinationDisconnected",
                 "DestinationError"
+            ]
+        );
+    }
+
+    #[test]
+    fn quota_changes_and_transitions() {
+        use crate::storage::QuotaPolicy;
+        let mut d = usb();
+        d.pull_events();
+        let q = DestinationQuota::new(ByteSize::new(10_000_000_000), QuotaPolicy::FreeOldest, 90)
+            .unwrap();
+        assert!(d.set_quota(Some(q), now()).unwrap());
+        assert!(!d.set_quota(Some(q), now()).unwrap());
+        assert!(
+            !d.observe_quota_usage(ByteSize::new(9_000_000_000), false, now())
+                .unwrap()
+        );
+        assert!(
+            d.observe_quota_usage(ByteSize::new(11_000_000_000), false, now())
+                .unwrap()
+        );
+        assert!(
+            d.observe_quota_usage(ByteSize::new(12_000_000_000), false, now())
+                .unwrap()
+        );
+        assert!(d.is_quota_exceeded());
+        assert!(
+            !d.observe_quota_usage(ByteSize::new(8_000_000_000), false, now())
+                .unwrap()
+        );
+        assert!(
+            d.observe_quota_usage(ByteSize::new(8_000_000_000), true, now())
+                .unwrap()
+        );
+        d.set_quota(None, now()).unwrap();
+        assert!(!d.is_quota_exceeded());
+        let names: Vec<_> = d.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(
+            names,
+            [
+                "DestinationQuotaChanged",
+                "DestinationQuotaExceeded",
+                "DestinationQuotaRestored",
+                "DestinationQuotaExceeded",
+                "DestinationQuotaChanged"
             ]
         );
     }

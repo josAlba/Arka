@@ -95,7 +95,8 @@ export type AlertKind =
   | 'versionDamaged'
   | 'retentionQuota'
   | 'containerProblem'
-  | 'missedSchedule';
+  | 'missedSchedule'
+  | 'destinationQuota';
 
 export const ALERT_KINDS: readonly AlertKind[] = [
   'runFailed',
@@ -111,6 +112,7 @@ export const ALERT_KINDS: readonly AlertKind[] = [
   'retentionQuota',
   'containerProblem',
   'missedSchedule',
+  'destinationQuota',
 ];
 
 export type Severity = 'info' | 'warning' | 'critical';

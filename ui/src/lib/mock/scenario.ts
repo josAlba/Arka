@@ -28,7 +28,7 @@ import { ActivityLog, buildPlanHistory } from './history';
 import { PALETTE_COLORS } from '@/design-system/identity';
 import { exampleLogoPng, dataUrl } from './png';
 import { between, createRandom, pick, type Random } from './random';
-import { DAY, HOUR, MINUTE, type MockPlan, type MockServer, type MockWorld, type ResourceCore } from './world';
+import { DAY, HOUR, MINUTE, markPreIndexVersions, type MockPlan, type MockServer, type MockWorld, type ResourceCore } from './world';
 
 export { makeVersion, slugOf } from './history';
 
@@ -450,6 +450,7 @@ export function buildBaseWorld(now: number, seed = 7, historyDays = 90, showcase
 
   log.finalize();
   world.runs.sort((a, b) => a.startedAt - b.startedAt);
+  markPreIndexVersions(world, now);
   return world;
 }
 
@@ -534,6 +535,7 @@ function addShowcase(world: MockWorld, { random, log, now, from, created }: Stor
 export function buildEmptyWorld(now = Date.now()): MockWorld {
   const world = emptyWorld(now);
   world.local = { ...localNode(), otherBytes: 0.41 * TB };
+  markPreIndexVersions(world, now);
   return world;
 }
 
@@ -633,5 +635,6 @@ export function buildStressWorld(now: number, seed = 11): MockWorld {
   }
   log.finalize();
   world.runs.sort((a, b) => a.startedAt - b.startedAt);
+  markPreIndexVersions(world, now);
   return world;
 }

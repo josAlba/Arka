@@ -45,6 +45,8 @@ function DeliveryEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: Edge
   const pathRef = useRef<SVGPathElement>(null);
   const destinationId = data?.destinationId ?? '';
   const live = useDeliveryLive((s) => s.byDestination[destinationId]);
+  // The source of a transfer (SDD §6.11.2): its particles go to the Mac.
+  const source = useDeliveryLive((s) => s.sources[destinationId] === true);
   const state = deliveryState(data?.state ?? 'disabled', live !== undefined);
   const tones = useIdentityTones(data?.hue);
   const strokeWidth = data?.strokeWidth ?? DELIVERY_STROKE_PX;
@@ -72,12 +74,12 @@ function DeliveryEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: Edge
       sizeBytes: DELIVERY_SIZE_BYTES,
       active: moving && !reduced && !closing,
       color: { core: tones.vivid, glow: tones.glow },
-      reverse: false,
+      reverse: source,
       destinationId,
       serverIds: serverIds ?? [],
       density,
     });
-  }, [id, path, planIds, serverIds, moving, reduced, closing, tones, destinationId, density]);
+  }, [id, path, planIds, serverIds, moving, reduced, closing, tones, destinationId, density, source]);
   useEffect(() => () => removeTrack(id), [id]);
 
   useEffect(() => {

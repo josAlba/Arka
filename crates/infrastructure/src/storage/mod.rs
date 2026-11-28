@@ -7,7 +7,9 @@ pub(crate) mod model;
 pub(crate) mod projector;
 mod repos;
 mod scanner;
+mod transfers;
 
 pub use projector::StorageProjector;
 pub use repos::SqliteDestinationRepository;
 pub use scanner::DestinationsScanner;
+pub use transfers::SqliteTransferRepository;

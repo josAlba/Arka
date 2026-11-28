@@ -164,6 +164,20 @@ pub trait DestinationStore: Send + Sync {
     fn file_system(&self) -> Option<arka_domain::storage::FileSystemKind> {
         None
     }
+    /// The SHA-256 of a stored version as it is now in the destination (the check of a
+    /// transfer, SDD §6.11.2). `None` when the destination cannot hash it cheaply (remote
+    /// destinations: their atomic upload already checks the size).
+    async fn checksum(&self, path: &RepositoryPath) -> Result<Option<Sha256>, StoreError> {
+        let _ = path;
+        Ok(None)
+    }
+    /// Renames the whole repository of the destination to `new_root` in place (same volume
+    /// or server: `MoveDestinationRoot`, SDD §6.11.2). `Ok(false)` when it cannot (another
+    /// file system, the folder exists…): the caller copies the versions instead.
+    async fn rename_root(&self, new_root: &str) -> Result<bool, StoreError> {
+        let _ = new_root;
+        Ok(false)
+    }
 }
 
 // --- Archiver ------------------------------------------------------------------------------

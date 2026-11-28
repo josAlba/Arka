@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::ports::{
     CopyEncryptor, DeliveryObserver, DestinationReader, DestinationRepository, DestinationStores,
-    SyncTrigger, VolumeWatcher,
+    SyncTrigger, TransferRepository, TransferRuntime, VolumeWatcher,
 };
 use crate::context::FireCalendar;
 use crate::ports::{
@@ -41,4 +41,8 @@ pub struct StorageContext {
     pub connectors: Arc<crate::ports::ConnectorRegistry>,
     /// GFS buckets of the retention of each destination.
     pub calendar: Arc<dyn FireCalendar>,
+    /// The transfers between destinations (SDD §6.11.2): their retention waits meanwhile.
+    pub transfers: Arc<dyn TransferRepository>,
+    /// Runs them in the background.
+    pub transfer_runtime: Arc<dyn TransferRuntime>,
 }

@@ -346,6 +346,9 @@ export const es = {
       copy_not_found: 'la versión no tiene copia en ese destino',
       when_connected_needs_volume: '«Al conectarlo» necesita una carpeta de un disco extraíble',
       source_volume_is_destination: 'el disco de origen no puede ser también destino de la tarea',
+      transfer_busy: 'ya hay una transferencia con ese destino',
+      invalid_transfer: 'la transferencia no es válida (¿el mismo destino?)',
+      copy_not_transferred: 'la copia aún no está comprobada en el destino nuevo',
       hook_secret: 'un argumento parece una contraseña o un token: léelo en el servidor',
       hook_access: 'el servidor necesita un acceso SSH (SFTP) o local para ejecutar scripts',
       invalid_hook: 'el script no es válido (programa, argumentos o variables)',
@@ -362,6 +365,8 @@ export const es = {
       copyNotFound: 'La versión no tiene copia en ese destino.',
       whenConnectedNeedsVolume: '«Al conectarlo» necesita una carpeta de un disco extraíble.',
       sourceVolumeIsDestination: 'El disco de origen no puede ser también destino de la tarea.',
+      invalidTransfer: 'La transferencia no es válida: elige otro destino.',
+      copyNotTransferred: 'La copia aún no está comprobada en el destino nuevo.',
     },
   },
   common: {

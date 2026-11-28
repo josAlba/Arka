@@ -8,8 +8,9 @@
  * Everything is a pure function of the plan, the version's creation time and its id, so the
  * same file has the same fingerprint in consecutive versions until its next (deterministic)
  * change: search finds it in several versions and compare yields added / modified / removed.
- * Versions older than `INDEX_DAYS` (or deleted ones) have no index, like real versions from
- * before the feature.
+ * Versions that predate the index (decided once when the story is built, see
+ * `markPreIndexVersions`) and deleted ones have no index, like real versions from before the
+ * feature.
  */
 import type {
   CompareRequestDto,
@@ -44,10 +45,9 @@ import { EngineError, type MockEngine } from './engine';
 import { globToRegExp } from './glob';
 import { createRandom, hex, type Random } from './random';
 import { listTables } from './sources';
-import { DAY, HOUR, MINUTE, type MockPlan, type MockWorld } from './world';
+import { DAY, HOUR, INDEX_DAYS, MINUTE, markPreIndexVersions, type MockPlan, type MockWorld } from './world';
 
-/** Versions newer than this have an index (older ones predate the feature). */
-export const INDEX_DAYS = 30;
+export { INDEX_DAYS };
 export const INDEX_FORMAT_VERSION = 1;
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 2_000;
@@ -399,11 +399,16 @@ const ext = (path: string) => {
 
 export class MockVersionIndex {
   private readonly snapshots = new Map<string, IndexFileDto[]>();
+  /** The versions without an index (fixed when the story was built). */
+  private readonly unindexed: Set<string>;
 
   constructor(
     private readonly world: MockWorld,
     private readonly engine: MockEngine,
-  ) {}
+  ) {
+    if (!world.unindexedVersions) markPreIndexVersions(world, world.bootedAt);
+    this.unindexed = new Set(world.unindexedVersions);
+  }
 
   // --- Queries -------------------------------------------------------------------------------
 
@@ -640,7 +645,7 @@ export class MockVersionIndex {
   }
 
   private indexedAt(v: VersionDto): boolean {
-    return v.status !== 'deleted' && Date.parse(v.createdAt) >= this.world.bootedAt - INDEX_DAYS * DAY;
+    return v.status !== 'deleted' && !this.unindexed.has(v.id);
   }
 
   private locate(versionId: string): Located {

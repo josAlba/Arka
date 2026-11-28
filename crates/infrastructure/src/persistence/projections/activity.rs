@@ -1257,6 +1257,11 @@ async fn describe(
                     Lvl::Warn,
                     format!("`{file}` retirada del registro: ya no está en el disco"),
                 ),
+                DeletionReason::Transferred { .. } => (
+                    Cat::System,
+                    Lvl::Info,
+                    format!("`{file}` pasada a otro destino"),
+                ),
             };
             let mut entry = Entry::new(
                 at,

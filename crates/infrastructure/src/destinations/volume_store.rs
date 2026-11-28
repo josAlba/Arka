@@ -267,6 +267,29 @@ impl DestinationStore for MountedVolumeStore {
     fn file_system(&self) -> Option<FileSystemKind> {
         self.mounted().map(|v| v.file_system)
     }
+    async fn checksum(&self, path: &RepositoryPath) -> Result<Option<Sha256>, StoreError> {
+        let (_, config) = self.config()?;
+        let file = native_join(&config.root, path.as_str());
+        let hex = blocking(move || {
+            fs_ops::require_volume(&config)?;
+            fs_ops::sha256_file(&file)
+        })
+        .await?;
+        Sha256::new(hex)
+            .map(Some)
+            .map_err(|e| StoreError::Io(e.to_string()))
+    }
+
+    async fn rename_root(&self, new_root: &str) -> Result<bool, StoreError> {
+        let (info, config) = self.config()?;
+        let target = RelativePath::new(new_root).map_err(|e| StoreError::Io(e.to_string()))?;
+        let to = native_join(&info.mount_point, target.as_str());
+        blocking(move || {
+            fs_ops::require_volume(&config)?;
+            fs_ops::rename_root(&config.root, &to)
+        })
+        .await
+    }
 }
 
 /// The visible folders of `base` (`prefix`: its path relative to the volume root).

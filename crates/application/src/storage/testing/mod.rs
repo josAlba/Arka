@@ -21,8 +21,8 @@ use futures::stream::BoxStream;
 use super::StorageContext;
 use super::ports::{
     ClearCopies, CopyRow, DeliveryObserver, DestinationReader, DestinationRepository,
-    DestinationRow, DestinationStores, SyncTrigger, VolumeEvent, VolumeInfo, VolumeKind,
-    VolumeWatcher,
+    DestinationRow, DestinationStores, SyncTrigger, TransferRepository, TransferRuntime,
+    VolumeEvent, VolumeInfo, VolumeKind, VolumeWatcher,
 };
 use crate::ports::{
     BrowseEntry, Delivery, DestinationStore, RepoError, RepositoryStatus, StoreError, StoredFile,
@@ -73,10 +73,115 @@ fn parts(d: &Destination, version: u64) -> arka_domain::storage::DestinationPart
         kind: d.kind(),
         location: d.location().clone(),
         encryption: d.encryption().cloned(),
+        quota: d.quota().copied(),
+        quota_exceeded: d.is_quota_exceeded(),
         status: d.status().clone(),
         enabled: d.is_enabled(),
         removed: d.is_removed(),
         version,
+    }
+}
+
+/// `destination_transfers` in memory.
+pub struct MemoryTransfers {
+    items: Mutex<Vec<arka_domain::storage::DestinationTransfer>>,
+    outbox: Arc<MemoryOutbox>,
+}
+
+impl MemoryTransfers {
+    #[must_use]
+    pub fn new(outbox: Arc<MemoryOutbox>) -> Self {
+        Self {
+            items: Mutex::new(Vec::new()),
+            outbox,
+        }
+    }
+
+    #[must_use]
+    pub fn all(&self) -> Vec<arka_domain::storage::DestinationTransfer> {
+        lock(&self.items).clone()
+    }
+}
+
+fn transfer_parts(
+    t: &arka_domain::storage::DestinationTransfer,
+    version: u64,
+) -> arka_domain::storage::TransferParts {
+    arka_domain::storage::TransferParts {
+        id: t.id(),
+        from: t.from(),
+        to: t.to(),
+        from_name: t.from_name().clone(),
+        to_name: t.to_name().clone(),
+        mode: t.mode(),
+        scope: t.scope().clone(),
+        retarget_plans: t.retarget_plans(),
+        remove_source: t.remove_source(),
+        state: t.state().clone(),
+        progress: t.progress(),
+        created_at: t.created_at(),
+        finished_at: t.finished_at(),
+        version,
+    }
+}
+
+#[async_trait]
+impl TransferRepository for MemoryTransfers {
+    async fn get(
+        &self,
+        id: arka_domain::shared::TransferId,
+    ) -> Result<Option<arka_domain::storage::DestinationTransfer>, RepoError> {
+        Ok(lock(&self.items).iter().find(|t| t.id() == id).cloned())
+    }
+
+    async fn save(
+        &self,
+        transfer: &mut arka_domain::storage::DestinationTransfer,
+    ) -> Result<(), RepoError> {
+        self.outbox.push(transfer.pull_events());
+        let mut items = lock(&self.items);
+        let version = transfer.version() + 1;
+        items.retain(|t| t.id() != transfer.id());
+        let stored =
+            arka_domain::storage::DestinationTransfer::restore(transfer_parts(transfer, version));
+        items.push(stored.clone());
+        *transfer = stored;
+        Ok(())
+    }
+
+    async fn active(&self) -> Result<Vec<arka_domain::storage::DestinationTransfer>, RepoError> {
+        Ok(lock(&self.items)
+            .iter()
+            .filter(|t| t.state().is_active())
+            .cloned()
+            .collect())
+    }
+
+    async fn recent(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<arka_domain::storage::DestinationTransfer>, RepoError> {
+        let mut all = lock(&self.items).clone();
+        all.sort_by_key(|t| std::cmp::Reverse(t.created_at()));
+        all.truncate(limit as usize);
+        Ok(all)
+    }
+}
+
+/// Records the transfers submitted (the tests run them with the service).
+#[derive(Default)]
+pub struct RecordingTransferRuntime {
+    pub submitted: Mutex<Vec<arka_domain::shared::TransferId>>,
+    pub running: Mutex<Vec<arka_domain::shared::TransferId>>,
+}
+
+impl TransferRuntime for RecordingTransferRuntime {
+    fn submit(&self, id: arka_domain::shared::TransferId) {
+        lock(&self.submitted).push(id);
+    }
+
+    fn cancel(&self, id: arka_domain::shared::TransferId) -> bool {
+        lock(&self.running).contains(&id)
     }
 }
 
@@ -123,6 +228,12 @@ struct CopyState {
     fail_always: Option<StoreError>,
     orphans: Vec<String>,
     stores: usize,
+    /// The next stored file reads back with another SHA-256.
+    corrupt_next: bool,
+    /// Fail after this many more successful stores (an interruption half-way).
+    fail_after: Option<(usize, StoreError)>,
+    /// Never deletable (a read-only source).
+    refuse_deletes: bool,
 }
 
 /// A copy destination (pen drive, NAS, SFTP…) in memory. It reads the staged files of the
@@ -175,6 +286,42 @@ impl FakeCopyStore {
 
     pub fn fail_always(&self, e: StoreError) {
         lock(&self.state).fail_always = Some(e);
+    }
+
+    /// The next file stored reads back with a different SHA-256 (a bad write).
+    pub fn corrupt_next(&self) {
+        lock(&self.state).corrupt_next = true;
+    }
+
+    /// After `n` more successful stores, every store fails with `e` (until `plug`/`heal`).
+    pub fn fail_after(&self, n: usize, e: StoreError) {
+        lock(&self.state).fail_after = Some((n, e));
+    }
+
+    /// Stops failing (`fail_after`, `fail_always`).
+    pub fn heal(&self) {
+        let mut state = lock(&self.state);
+        state.fail_after = None;
+        state.fail_always = None;
+    }
+
+    pub fn refuse_deletes(&self) {
+        lock(&self.state).refuse_deletes = true;
+    }
+
+    /// The bytes of a stored file.
+    #[must_use]
+    pub fn file(&self, path: &str) -> Option<Vec<u8>> {
+        lock(&self.state).files.get(path).cloned()
+    }
+
+    /// Puts a version file (as if a run had stored it there).
+    pub fn put(&self, path: &str, bytes: Vec<u8>, sha: &str) {
+        let mut state = lock(&self.state);
+        state
+            .files
+            .insert(format!("{path}.sha256"), sha.as_bytes().to_vec());
+        state.files.insert(path.to_owned(), bytes);
     }
 
     pub fn put_orphan(&self, path: &str) {
@@ -256,6 +403,12 @@ impl DestinationStore for FakeCopyStore {
             if let Some(e) = state.fail_always.clone() {
                 return Err(e);
             }
+            if let Some((n, e)) = state.fail_after.clone() {
+                if n == 0 {
+                    return Err(e);
+                }
+                state.fail_after = Some((n - 1, e));
+            }
         }
         let bytes = self
             .read_source(file)
@@ -270,10 +423,14 @@ impl DestinationStore for FakeCopyStore {
         if state.files.contains_key(target.as_str()) {
             return Err(StoreError::Io(format!("{target} already exists")));
         }
-        state.files.insert(
-            format!("{target}.sha256"),
-            sha256.as_str().as_bytes().to_vec(),
-        );
+        let recorded = if std::mem::take(&mut state.corrupt_next) {
+            "f".repeat(64)
+        } else {
+            sha256.as_str().to_owned()
+        };
+        state
+            .files
+            .insert(format!("{target}.sha256"), recorded.into_bytes());
         state.files.insert(target.to_string(), bytes);
         state.stores += 1;
         drop(state);
@@ -291,6 +448,9 @@ impl DestinationStore for FakeCopyStore {
     async fn delete(&self, path: &RepositoryPath) -> Result<(), StoreError> {
         self.mounted()?;
         let mut state = lock(&self.state);
+        if state.refuse_deletes {
+            return Err(StoreError::Denied(format!("{path}: read-only")));
+        }
         state.files.remove(&format!("{path}.sha256"));
         state
             .files
@@ -352,6 +512,19 @@ impl DestinationStore for FakeCopyStore {
 
     fn file_system(&self) -> Option<FileSystemKind> {
         self.file_system
+    }
+
+    /// The SHA-256 the store recorded (a corrupt write records another one).
+    async fn checksum(&self, path: &RepositoryPath) -> Result<Option<Sha256>, StoreError> {
+        self.mounted()?;
+        let state = lock(&self.state);
+        if !state.files.contains_key(path.as_str()) {
+            return Err(StoreError::NotFound(path.to_string()));
+        }
+        Ok(state
+            .files
+            .get(&format!("{path}.sha256"))
+            .and_then(|b| Sha256::new(String::from_utf8_lossy(b)).ok()))
     }
 }
 
@@ -580,6 +753,8 @@ pub struct StorageFakes {
     pub sync: Arc<RecordingSync>,
     pub observer: Arc<RecordingObserver>,
     pub space: Arc<MemorySpaceWatches>,
+    pub transfers: Arc<MemoryTransfers>,
+    pub transfer_runtime: Arc<RecordingTransferRuntime>,
     pub ctx: StorageContext,
 }
 
@@ -597,6 +772,8 @@ impl StorageFakes {
         let sync = Arc::new(RecordingSync::default());
         let observer = Arc::new(RecordingObserver::default());
         let space = Arc::new(MemorySpaceWatches::default());
+        let transfers = Arc::new(MemoryTransfers::new(env.outbox.clone()));
+        let transfer_runtime = Arc::new(RecordingTransferRuntime::default());
         let reader = Arc::new(FakeDestinationReader {
             destinations: destinations.clone(),
             env_versions: env.versions.clone(),
@@ -621,6 +798,8 @@ impl StorageFakes {
             clock: env.clock.clone(),
             connectors: env.ctx.connectors.clone(),
             calendar: env.ctx.calendar.clone(),
+            transfers: transfers.clone(),
+            transfer_runtime: transfer_runtime.clone(),
         };
         Self {
             destinations,
@@ -629,6 +808,8 @@ impl StorageFakes {
             sync,
             observer,
             space,
+            transfers,
+            transfer_runtime,
             ctx,
         }
     }

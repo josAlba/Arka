@@ -1,8 +1,9 @@
-//! `MoveDestinationRoot`: moves the repository of a destination to another folder of the
-//! same volume or server. Safe and minimal: every version is copied to the new folder first
-//! (atomically, like any delivery); only when all of them are there the destination points
-//! to the new folder and the old files are deleted. Any failure removes what was copied and
-//! leaves the destination as it was.
+//! `MoveDestinationRoot` (SDD §6.11.2): moves the repository of a destination to another
+//! folder of the same volume or server. Where the store can rename it in place (a volume,
+//! same file system) it is a single rename; otherwise every version is copied to the new
+//! folder first (atomically, like any delivery) and only when all of them are there the
+//! destination points to the new folder and the old files are deleted — the safe order of a
+//! transfer. Any failure removes what was copied and leaves the destination as it was.
 
 use arka_domain::DomainError;
 use arka_domain::catalog::RepositoryPath;
@@ -18,7 +19,7 @@ use crate::error::AppError;
 use crate::ports::{Delivery, DestinationStore, TransferContext};
 use crate::storage::StorageContext;
 use crate::storage::dto::MoveRootReportDto;
-use crate::storage::support::load_destination;
+use crate::storage::support::{ensure_transfer_free, load_destination};
 use crate::support::parse_id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +94,26 @@ impl CommandHandler<MoveDestinationRoot> for MoveDestinationRootHandler {
                 destination.name()
             )));
         }
+        ensure_transfer_free(&self.ctx, &[id], None).await?;
+        self.ctx.stores.wait_idle(id).await;
+        let files = self.files_in(id).await?;
+        // The fast way: one rename of the whole repository.
+        if old_store.rename_root(&cmd.root).await? {
+            destination.update(
+                destination.name().clone(),
+                destination.kind(),
+                location,
+                self.ctx.clock.now(),
+            )?;
+            self.ctx.destinations.save(&mut destination).await?;
+            self.ctx.stores.forget(id);
+            let bytes = self.ctx.reader.get(id).await?.map_or(0, |r| r.used_bytes);
+            tracing::info!(destination = %id, root = %cmd.root, "destination root renamed in place");
+            return Ok(MoveRootReportDto {
+                moved_files: u32::try_from(files.len()).unwrap_or(u32::MAX),
+                moved_bytes: bytes,
+            });
+        }
         // A transient twin with its own id: the cache of stores keeps the old one meanwhile.
         let twin = Destination::add(
             DestinationId::new(),
@@ -102,8 +123,6 @@ impl CommandHandler<MoveDestinationRoot> for MoveDestinationRootHandler {
             self.ctx.clock.now(),
         )?;
         let new_store = self.ctx.stores.store(&twin).await?;
-        self.ctx.stores.wait_idle(id).await;
-        let files = self.files_in(id).await?;
         for (path, _) in &files {
             if new_store.exists(path).await.unwrap_or(false) {
                 self.ctx.stores.forget(twin.id());

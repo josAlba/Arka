@@ -10,6 +10,8 @@ import { Checkbox } from '@/design-system/primitives';
 import type { PlanTargetDto, RetentionPolicyDto } from '@/lib/contracts';
 import type { DestinationDto } from '@/lib/contracts-destinations';
 import { RETENTION_PRESETS, presetOf, type RetentionPresetId } from '@/lib/retention-format';
+import { formatBytes } from '@/lib/format';
+import { useLocale } from '@/lib/hooks';
 import { AtRestLock, DestinationIcon } from '@/features/destinations/components/DestinationIcon';
 import { onlyThisMac, toggleCopy, withPrimary } from '@/features/destinations/model/destinations';
 import type { WizardIssue } from '../../model/validation';
@@ -47,11 +49,20 @@ export function StepDestinations({
       }),
     );
 
+  const locale = useLocale();
+  // A destination with a maximum space says what is left of it (SDD §6.11.3).
+  const quotaLeft = (d: DestinationDto) =>
+    d.quota
+      ? ` · ${t('task.quotaLeft', { left: formatBytes(Math.max(0, d.quota.maxBytes - d.usedByArka), locale), max: formatBytes(d.quota.maxBytes, locale) })}`
+      : '';
   const status = (d: DestinationDto) =>
     !d.mounted ? (
       <span className="text-xs text-warn">{t('task.disconnected')}</span>
     ) : (
-      <span className="text-xs text-fg-3">{t(`status.${d.status}`)}</span>
+      <span className={cx('text-xs', d.quotaExceeded ? 'text-err' : 'text-fg-3')}>
+        {t(`status.${d.status}`)}
+        {quotaLeft(d)}
+      </span>
     );
 
   return (

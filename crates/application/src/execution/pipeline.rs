@@ -70,7 +70,10 @@ use crate::ports::{
 };
 use crate::storage::StorageContext;
 use crate::storage::ports::mounted_volume;
-use crate::storage::support::{PlanRef, apply_retention, deliver};
+use crate::storage::support::{
+    PlanRef, apply_retention, deliver, enforce_quota, next_version_estimate, observe_quota,
+    quota_fit, quota_reached_message, retention_paused,
+};
 use crate::storage::sync::copy_failure_message;
 use crate::support::{load_run, resolve_access};
 
@@ -520,7 +523,7 @@ impl BackupPipeline {
         };
         // The destination first: an unreachable destination is the clearer error.
         let free = match &self.storage {
-            Some(storage) => self.prepare_primary(exec, storage).await?,
+            Some(storage) => self.prepare_primary(exec, storage, needed).await?,
             None => self.d.destination.free_space().await?,
         };
         let free = free.min(self.d.staging.free_space().await?);
@@ -1196,6 +1199,7 @@ impl BackupPipeline {
         &self,
         exec: &mut Exec,
         storage: &StorageDeps,
+        needed: ByteSize,
     ) -> Result<ByteSize, Failure> {
         let unavailable = |name: &str, why: String| {
             Failure::Run(RunError::permanent(
@@ -1229,6 +1233,26 @@ impl BackupPipeline {
             .free_space()
             .await
             .map_err(|e| unavailable(&name, e.to_string()))?;
+        // The maximum space of the primary (SDD §6.11.3): a version that does not fit (with
+        // `FreeOldest`, not even freeing everything the safeguards allow) fails here, not
+        // half-way.
+        if primary.quota().is_some() {
+            let versions = self
+                .d
+                .versions
+                .list_by_plan(exec.run.plan().plan_id())
+                .await?;
+            let incoming = next_version_estimate(&versions, needed);
+            if let Some(fit) = quota_fit(&storage.ctx, &primary, incoming).await?
+                && !fit.fits()
+            {
+                observe_quota(&storage.ctx, primary.id(), None, true).await;
+                return Err(Failure::Run(RunError::permanent(
+                    code("QuotaReached"),
+                    quota_reached_message(&primary),
+                )));
+            }
+        }
         exec.primary = Some((primary, store));
         Ok(free)
     }
@@ -1307,6 +1331,21 @@ impl BackupPipeline {
             if !store.status().await.is_ok_and(|s| s.mounted) {
                 tracing::info!(destination = %id, "copy pending: destination not connected");
                 outcomes.push(CopyOutcome::Pending(id));
+                continue;
+            }
+            // `StopAndWarn`: a copy that does not fit in the maximum space fails (SDD §6.11.3).
+            if destination
+                .quota()
+                .is_some_and(|q| q.when_full() == arka_domain::storage::QuotaPolicy::StopAndWarn)
+                && let Some(fit) = quota_fit(&storage.ctx, &destination, stored.0).await?
+                && !fit.fits()
+            {
+                observe_quota(&storage.ctx, id, None, true).await;
+                outcomes.push(CopyOutcome::Failed(
+                    id,
+                    crate::storage::sync::QUOTA_REACHED.to_owned(),
+                    quota_reached_message(&destination),
+                ));
                 continue;
             }
             if let Some(index) = &index {
@@ -1397,6 +1436,10 @@ impl BackupPipeline {
             if !store.status().await.is_ok_and(|s| s.mounted) {
                 continue;
             }
+            // A transfer from or to it is running: its retention waits (SDD §6.11.2).
+            if retention_paused(&storage.ctx, id).await {
+                continue;
+            }
             match apply_retention(
                 &storage.ctx,
                 &*self.d.versions,
@@ -1428,6 +1471,14 @@ impl BackupPipeline {
                     }
                 }
                 Err(e) => tracing::warn!(destination = %id, error = %e, "retention skipped"),
+            }
+            // The maximum space of the destination, after the retention of the plan.
+            match enforce_quota(&storage.ctx, id, &*store).await {
+                Ok(outcome) => {
+                    deleted += outcome.deleted;
+                    freed = freed + outcome.freed;
+                }
+                Err(e) => tracing::warn!(destination = %id, error = %e, "quota skipped"),
             }
             exec.sink.publish(ProgressUpdate {
                 items_done: u64::from(deleted),

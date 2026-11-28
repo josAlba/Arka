@@ -391,6 +391,13 @@ fn storage_query_handlers_never_write() {
             "pull_events",
             ".mark_",
             ".deliver_now(",
+            // Transfers and the maximum space (SDD §6.11.2, §6.11.3): previews only.
+            ".submit(",
+            ".cancel(",
+            "set_quota(",
+            "observe_quota",
+            "enforce_quota",
+            "release_transferred",
         ],
         "CQRS: a query never changes state (no saves, deliveries, ejects or status changes)",
     );

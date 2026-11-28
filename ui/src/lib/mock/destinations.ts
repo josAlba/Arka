@@ -8,6 +8,12 @@
 import type { PageDto, PlanDto, PlanTargetDto, SchematicDto, VersionDto } from '../contracts';
 import {
   THIS_MAC_DESTINATION,
+  type DestinationQuotaDto,
+  type DestinationTransferDto,
+  type QuotaPreviewDto,
+  type TransferPreviewDto,
+  type TransferProgressDto,
+  type TransferRequest,
   type DeliveryProgressDto,
   type DestinationDetailDto,
   type DestinationDraft,
@@ -75,11 +81,17 @@ function base(id: string, name: string, kind: DestinationKindDto, location: Dest
     primaryOf: 0,
     lineState: 'healthy',
     mounted: true,
+    quotaExceeded: false,
   };
 }
 
+const FAT32_MAX = 4_294_967_295;
+
 export class MockDestinations {
   readonly progress = new Emitter<DeliveryProgressDto[]>();
+  readonly transferProgress = new Emitter<TransferProgressDto[]>();
+  private transfers: DestinationTransferDto[] = [];
+  private transferTimers = new Map<string, ReturnType<typeof setInterval>>();
   private readonly items = new Map<string, Stored>();
   private volumes: VolumeDto[] = [];
   private readonly targets = new Map<string, PlanTargetDto[]>();
@@ -174,9 +186,9 @@ export class MockDestinations {
   /** The state of a copy of `version` in a destination of its task. */
   private copyState(version: VersionDto, newest: boolean, destinationId: string, role: 'primary' | 'copy'): VersionCopyDto['state'] {
     if (version.status === 'deleted') return 'deleted';
-    if (role === 'primary') return version.status;
     const stored = this.items.get(destinationId);
     if (stored?.delivered.has(version.id)) return 'available';
+    if (role === 'primary') return version.status;
     if (destinationId === NAS_ID) return newest ? 'pending' : 'available';
     if (destinationId === USB_ID && newest && !stored?.delivered.has(version.id)) return 'pending';
     return 'available';
@@ -251,13 +263,19 @@ export class MockDestinations {
       }
     }
     for (const { dto: d } of this.items.values()) {
+      const q = d.quota;
+      d.quotaExceeded = q !== undefined && d.usedByArka > q.maxBytes;
+      if (q) d.spaceLevel = d.usedByArka >= q.maxBytes ? 'critical' : d.usedByArka >= (q.maxBytes * q.warnAtPercent) / 100 ? 'low' : 'ok';
+      const active = this.transfers.find((t) => isOpen(t) && t.state !== 'failed' && (t.fromId === d.id || t.toId === d.id));
+      if (active) d.transferId = active.id;
+      else delete d.transferId;
       d.lineState = !d.enabled
         ? 'disabled'
         : !d.mounted
           ? 'offline'
           : d.failed > 0 || d.status === 'unavailable'
             ? 'error'
-            : d.spaceLevel === 'low'
+            : d.spaceLevel === 'low' || d.spaceLevel === 'critical'
               ? 'warning'
               : d.pending > 0
                 ? 'pending'
@@ -566,6 +584,287 @@ export class MockDestinations {
     return { pending, disconnected };
   }
 
+  // --- Transfers (SDD §6.11.2) ---------------------------------------------------------
+
+  /** The available copies of `from` within the scope (decorated like the Registro). */
+  private copiesOf(fromId: string, planIds: string[] | undefined, versions: readonly VersionDto[]): VersionDto[] {
+    const decorated = this.decorateVersions({ items: [...versions], total: versions.length, offset: 0 }, versions).items;
+    return decorated.filter(
+      (v) => v.status !== 'deleted' && (planIds === undefined || planIds.includes(v.planId)) && v.copies?.some((c) => c.destinationId === fromId && c.state === 'available'),
+    );
+  }
+
+  previewTransfer(req: Omit<TransferRequest, 'retargetPlans' | 'removeSource'>, versions: readonly VersionDto[], plans: readonly PlanDto[]): TransferPreviewDto {
+    const from = this.items.get(req.fromId)?.dto;
+    const to = this.items.get(req.toId)?.dto;
+    if (!from || !to) throw new BackendError('not_found');
+    this.list(versions, plans);
+    const candidates = this.copiesOf(from.id, req.planIds, versions);
+    const present = candidates.filter((v) => v.copies?.some((c) => c.destinationId === to.id && c.state === 'available'));
+    const fat32 = (to.fileSystem ?? '').toLowerCase() === 'fat32';
+    const tooLarge = candidates.filter((v) => !present.includes(v) && fat32 && v.storedSize > FAT32_MAX);
+    const toCopy = candidates.filter((v) => !present.includes(v) && !tooLarge.includes(v));
+    const bytes = toCopy.reduce((s, v) => s + v.storedSize, 0);
+    const quotaLeft = to.quota ? Math.max(0, to.quota.maxBytes - to.usedByArka) : undefined;
+    const room = [to.freeBytes, quotaLeft].filter((x): x is number => x !== undefined);
+    const remote = from.location.kind === 'remote' || to.location.kind === 'remote';
+    const planChanges = plans
+      .filter((p) => req.planIds === undefined || req.planIds.includes(p.id))
+      .map((p) => {
+        const targets = this.targets.get(p.id) ?? [{ destinationId: THIS_MAC_DESTINATION, role: 'primary' as const }];
+        const role = targets.find((t) => t.destinationId === from.id)?.role;
+        const own = candidates.filter((v) => v.planId === p.id);
+        if (!role && own.length === 0) return null;
+        const hasTo = targets.some((t) => t.destinationId === to.id);
+        return {
+          planId: p.id,
+          planName: p.name,
+          serverName: p.serverName,
+          role: role ?? 'none',
+          change: !role ? 'keep' : !hasTo ? 'replace' : role === 'primary' ? 'promote' : 'merge',
+          versions: own.length,
+          bytes: own.reduce((s, v) => s + v.storedSize, 0),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    return {
+      fromId: from.id,
+      fromName: from.name,
+      fromConnected: from.mounted,
+      toId: to.id,
+      toName: to.name,
+      toConnected: to.mounted,
+      sameLocation: from.id === to.id,
+      busy: this.transfers.some((t) => isOpen(t) && t.state !== 'failed' && [t.fromId, t.toId].some((x) => x === from.id || x === to.id)),
+      versions: toCopy.length,
+      bytes,
+      alreadyPresent: present.length,
+      alreadyPresentBytes: present.reduce((s, v) => s + v.storedSize, 0),
+      tooLarge: tooLarge.map((v) => ({ versionId: v.id, planId: v.planId, planName: v.planName, createdAt: v.createdAt, bytes: v.storedSize })),
+      ...(to.freeBytes !== undefined ? { freeBytes: to.freeBytes } : {}),
+      ...(quotaLeft !== undefined ? { quotaLeftBytes: quotaLeft } : {}),
+      fits: room.every((r) => bytes <= r),
+      estimatedSeconds: Math.round(bytes / (remote ? 10e6 : 100e6)),
+      estimateApproximate: true,
+      plans: planChanges,
+      decrypts: false,
+    };
+  }
+
+  transfer(req: TransferRequest, versions: readonly VersionDto[], plans: readonly PlanDto[]): string {
+    const preview = this.previewTransfer(req, versions, plans);
+    if (preview.sameLocation) throw new BackendError('invalid_transfer', 'errors.validation.invalidTransfer');
+    if (preview.busy) throw new BackendError('transfer_busy', 'errors.conflict.transferBusy');
+    if (!preview.fromConnected || !preview.toConnected) throw new BackendError('unavailable');
+    if (req.removeSource && req.mode !== 'move') throw new BackendError('invalid_transfer', 'errors.validation.invalidTransfer');
+    const id = `transfer-${++this.seq}-${Date.now()}`;
+    const dto: DestinationTransferDto = {
+      id,
+      fromId: preview.fromId,
+      fromName: preview.fromName,
+      toId: preview.toId,
+      toName: preview.toName,
+      mode: req.mode,
+      ...(req.planIds ? { planIds: [...req.planIds] } : {}),
+      retargetPlans: req.retargetPlans,
+      removeSource: req.removeSource,
+      state: 'copying',
+      resumable: false,
+      versionsTotal: preview.versions + preview.alreadyPresent + preview.tooLarge.length,
+      copied: 0,
+      alreadyPresent: preview.alreadyPresent,
+      tooLarge: preview.tooLarge.length,
+      failed: 0,
+      released: 0,
+      bytesTotal: preview.bytes,
+      bytesDone: 0,
+      createdAt: new Date().toISOString(),
+    };
+    this.transfers.unshift(dto);
+    this.runTransfer(dto, req, versions);
+    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['activity']]);
+    return id;
+  }
+
+  /** ~4 s of progress (two lines: source → Mac and Mac → new), then the effects. */
+  private runTransfer(dto: DestinationTransferDto, req: TransferRequest, versions: readonly VersionDto[]): void {
+    const candidates = this.copiesOf(dto.fromId, req.planIds, versions).filter(
+      (v) => !v.copies?.some((c) => c.destinationId === dto.toId && c.state === 'available'),
+    );
+    const steps = 40;
+    let step = 0;
+    const timer = setInterval(() => {
+      step += 1;
+      const fraction = Math.min(1, step / steps);
+      dto.bytesDone = Math.round(dto.bytesTotal * fraction);
+      dto.copied = Math.min(candidates.length, Math.floor(candidates.length * fraction));
+      const current = candidates[Math.min(candidates.length - 1, dto.copied)];
+      if (step < steps) {
+        const left = dto.bytesTotal - dto.bytesDone;
+        this.transferProgress.emit([
+          {
+            transferId: dto.id,
+            fromId: dto.fromId,
+            toId: dto.toId,
+            state: 'copying',
+            versionsDone: dto.copied + dto.alreadyPresent,
+            versionsTotal: dto.versionsTotal,
+            bytesDone: dto.bytesDone,
+            bytesTotal: dto.bytesTotal,
+            throughputBps: 85_000_000,
+            etaS: Math.round(left / 85_000_000),
+            ...(current ? { current: `${current.createdAt.slice(0, 10)}.zip` } : {}),
+          },
+        ]);
+        if (current) {
+          const line = { versionId: current.id, planId: current.planId, bytesDone: dto.bytesDone, bytesTotal: dto.bytesTotal, remaining: candidates.length - dto.copied, throughputBps: 85_000_000 };
+          this.progress.emit([
+            { destinationId: dto.fromId, ...line },
+            { destinationId: dto.toId, ...line },
+          ]);
+        }
+        return;
+      }
+      clearInterval(timer);
+      this.transferTimers.delete(dto.id);
+      this.finishTransfer(dto, req, candidates);
+    }, 100);
+    this.transferTimers.set(dto.id, timer);
+  }
+
+  private finishTransfer(dto: DestinationTransferDto, req: TransferRequest, copied: VersionDto[]): void {
+    const to = this.items.get(dto.toId);
+    const from = this.items.get(dto.fromId);
+    for (const v of copied) to?.delivered.add(v.id);
+    if (req.retargetPlans) {
+      for (const [planId, targets] of this.targets) {
+        if (req.planIds && !req.planIds.includes(planId)) continue;
+        const source = targets.find((t) => t.destinationId === dto.fromId);
+        if (!source) continue;
+        const existing = targets.find((t) => t.destinationId === dto.toId);
+        const next = targets
+          .filter((t) => t.destinationId !== dto.toId)
+          .map((t) => (t.destinationId === dto.fromId ? (existing && source.role !== 'primary' ? existing : { ...source, destinationId: dto.toId }) : t));
+        this.targets.set(planId, next.sort((a, b) => (a.role === 'primary' ? -1 : b.role === 'primary' ? 1 : 0)));
+      }
+      // A task without destinations of its own used Este Mac: it moves too.
+      if (dto.fromId === THIS_MAC_DESTINATION) {
+        for (const v of copied) {
+          if (!this.targets.has(v.planId)) this.targets.set(v.planId, [{ destinationId: dto.toId, role: 'primary' }]);
+        }
+      }
+    }
+    if (dto.mode === 'move') {
+      dto.released = copied.length;
+      for (const v of copied) from?.delivered.delete(v.id);
+    }
+    if (req.removeSource && from && !from.dto.isDefault && ![...this.targets.values()].some((ts) => ts.some((t) => t.destinationId === dto.fromId))) {
+      this.items.delete(dto.fromId);
+    }
+    dto.state = 'succeeded';
+    dto.bytesDone = dto.bytesTotal;
+    dto.finishedAt = new Date().toISOString();
+    if (to) to.dto.lastDeliveryAt = dto.finishedAt;
+    this.transferProgress.emit([]);
+    this.progress.emit([]);
+    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['versions'], ['plans'], ['destination', dto.toId], ['destination', dto.fromId], ['activity']]);
+  }
+
+  cancelTransfer(id: string): void {
+    const dto = this.transfers.find((t) => t.id === id);
+    if (!dto) throw new BackendError('not_found');
+    if (!isOpen(dto)) throw new BackendError('invalid_input');
+    const timer = this.transferTimers.get(id);
+    if (timer) clearInterval(timer);
+    this.transferTimers.delete(id);
+    dto.state = 'cancelled';
+    dto.resumable = false;
+    dto.finishedAt = new Date().toISOString();
+    this.transferProgress.emit([]);
+    this.progress.emit([]);
+    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['activity']]);
+  }
+
+  resumeTransfer(id: string, versions: readonly VersionDto[]): void {
+    const dto = this.transfers.find((t) => t.id === id);
+    if (!dto) throw new BackendError('not_found');
+    if (dto.state !== 'failed' || !dto.resumable) throw new BackendError('invalid_input');
+    dto.state = 'copying';
+    dto.resumable = false;
+    delete dto.reason;
+    delete dto.finishedAt;
+    this.runTransfer(
+      dto,
+      { fromId: dto.fromId, toId: dto.toId, mode: dto.mode, ...(dto.planIds ? { planIds: dto.planIds } : {}), retargetPlans: dto.retargetPlans, removeSource: dto.removeSource },
+      versions,
+    );
+    this.invalidate([['destinations'], ['transfers']]);
+  }
+
+  getTransfer(id: string): DestinationTransferDto {
+    const dto = this.transfers.find((t) => t.id === id);
+    if (!dto) throw new BackendError('not_found');
+    return structuredClone(dto);
+  }
+
+  listTransfers(openOnly: boolean): DestinationTransferDto[] {
+    return structuredClone(this.transfers.filter((t) => !openOnly || isOpen(t)).slice(0, 20));
+  }
+
+  // --- Maximum space (SDD §6.11.3) -------------------------------------------------------
+
+  setQuota(id: string, quota: DestinationQuotaDto | undefined): void {
+    const stored = this.items.get(id);
+    if (!stored) throw new BackendError('not_found');
+    if (quota && (quota.maxBytes < 1e9 || quota.warnAtPercent < 1 || quota.warnAtPercent > 100)) throw new BackendError('invalid_input');
+    if (quota) stored.dto.quota = { ...quota };
+    else {
+      delete stored.dto.quota;
+      stored.dto.spaceLevel = 'ok';
+    }
+    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity']]);
+  }
+
+  previewQuota(id: string, quota: DestinationQuotaDto, versions: readonly VersionDto[], plans: readonly PlanDto[]): QuotaPreviewDto {
+    const d = this.list(versions, plans).find((x) => x.id === id);
+    if (!d) throw new BackendError('not_found');
+    const here = this.copiesOf(id, undefined, versions).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const used = here.reduce((s, v) => s + v.storedSize, 0);
+    const byPlan = new Map<string, VersionDto[]>();
+    for (const v of here) byPlan.set(v.planId, [...(byPlan.get(v.planId) ?? []), v]);
+    const wouldFree: VersionDto[] = [];
+    let after = used;
+    if (quota.whenFull === 'freeOldest') {
+      const left = new Map([...byPlan].map(([p, vs]) => [p, vs.length]));
+      for (const v of here) {
+        if (after <= quota.maxBytes) break;
+        const own = byPlan.get(v.planId) ?? [];
+        const newest = own[own.length - 1];
+        if (newest?.id === v.id || (left.get(v.planId) ?? 0) <= 1 || v.pinned) continue;
+        wouldFree.push(v);
+        after -= v.storedSize;
+        left.set(v.planId, (left.get(v.planId) ?? 1) - 1);
+      }
+    }
+    const planDtos = [...byPlan].map(([planId, vs]) => {
+      const average = Math.round(vs.reduce((s, v) => s + v.storedSize, 0) / vs.length);
+      const next = Math.round(average * 1.2);
+      const nextFits = quota.whenFull === 'stopAndWarn' ? used + next <= quota.maxBytes : next <= quota.maxBytes;
+      return { planId, planName: vs[0]?.planName ?? '', averageBytes: average, fitsVersions: Math.floor(quota.maxBytes / Math.max(1, average)), nextFits };
+    });
+    return {
+      usedBytes: used,
+      maxBytes: quota.maxBytes,
+      ...(d.totalBytes !== undefined ? { totalBytes: d.totalBytes } : {}),
+      ...(d.freeBytes !== undefined ? { freeBytes: d.freeBytes } : {}),
+      wouldFree: wouldFree.map((v) => ({ versionId: v.id, planId: v.planId, planName: v.planName, createdAt: v.createdAt, bytes: v.storedSize })),
+      freedBytes: used - after,
+      exceededAfter: after > quota.maxBytes,
+      blockedPlans: planDtos.filter((p) => !p.nextFits),
+      plans: planDtos,
+    };
+  }
+
   private play(destinationId: string, versions: VersionDto[]): void {
     const stored = this.items.get(destinationId);
     if (!stored || versions.length === 0) return;
@@ -604,4 +903,9 @@ export function mockHostKey(host: string): string {
   for (const c of host) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   const bytes = Array.from({ length: 32 }, (_, i) => String.fromCharCode(65 + ((h >>> (i % 24)) + i * 7) % 26)).join('');
   return `SHA256:${bytes}${host.length.toString(36)}Q`;
+}
+
+/** Queued, running or paused by a failure that "Reanudar" continues. */
+function isOpen(t: Pick<DestinationTransferDto, 'state' | 'resumable'>): boolean {
+  return t.state === 'queued' || t.state === 'copying' || t.state === 'retargeting' || t.state === 'cleaning' || (t.state === 'failed' && t.resumable);
 }

@@ -6,8 +6,8 @@ use arka_domain::catalog::{CopyParts, CopyState, VersionCopy};
 use arka_domain::inventory::Host;
 use arka_domain::shared::ByteSize;
 use arka_domain::storage::{
-    DestinationKind, DestinationLocation, DestinationName, DestinationStatus, KeyId, RelativePath,
-    ShareUrl, StorageEvent, VolumeUuid,
+    DestinationKind, DestinationLocation, DestinationName, DestinationQuota, DestinationStatus,
+    KeyId, QuotaPolicy, RelativePath, ShareUrl, StorageEvent, TransferMode, VolumeUuid,
 };
 use arka_domain::tasks::{RemotePath, TargetRole};
 use serde::{Deserialize, Serialize};
@@ -120,6 +120,35 @@ impl StatusJson {
     }
 }
 
+/// `quota_json` and the quotas of `DestinationQuotaChanged`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuotaJson {
+    max: u64,
+    when_full: String,
+    warn_at_percent: u8,
+}
+
+impl From<&DestinationQuota> for QuotaJson {
+    fn from(q: &DestinationQuota) -> Self {
+        Self {
+            max: q.max().bytes(),
+            when_full: q.when_full().as_str().to_owned(),
+            warn_at_percent: q.warn_at_percent(),
+        }
+    }
+}
+
+impl QuotaJson {
+    pub(crate) fn into_domain(self) -> Result<DestinationQuota, RepoError> {
+        valid(DestinationQuota::new(
+            ByteSize::new(self.max),
+            valid(QuotaPolicy::parse(&self.when_full))?,
+            self.warn_at_percent,
+        ))
+    }
+}
+
 pub(crate) fn kind(raw: &str) -> Result<DestinationKind, RepoError> {
     valid(DestinationKind::parse(raw))
 }
@@ -146,9 +175,7 @@ pub(crate) struct CopyRecord {
 impl CopyRecord {
     pub(crate) fn of(version: &str, c: &VersionCopy) -> Result<Self, RepoError> {
         let (deleted_reason, deleted_at, error_code, error_message) = match c.state() {
-            CopyState::Deleted { reason, at } => {
-                (Some(reason.as_str().to_owned()), Some(ts(*at)), None, None)
-            }
+            CopyState::Deleted { reason, at } => (Some(reason.code()), Some(ts(*at)), None, None),
             CopyState::Failed { code, message } => {
                 (None, None, Some(code.clone()), Some(message.clone()))
             }
@@ -261,6 +288,68 @@ pub(crate) enum StorageEventJson {
         message: String,
         occurred_at: String,
     },
+    DestinationQuotaChanged {
+        destination_id: String,
+        name: String,
+        from: Option<QuotaJson>,
+        to: Option<QuotaJson>,
+        occurred_at: String,
+    },
+    DestinationQuotaExceeded {
+        destination_id: String,
+        name: String,
+        used: u64,
+        max: u64,
+        occurred_at: String,
+    },
+    DestinationQuotaRestored {
+        destination_id: String,
+        name: String,
+        used: u64,
+        max: u64,
+        occurred_at: String,
+    },
+    DestinationTransferStarted {
+        transfer_id: String,
+        from: String,
+        to: String,
+        from_name: String,
+        to_name: String,
+        mode: String,
+        occurred_at: String,
+    },
+    DestinationTransferCompleted {
+        transfer_id: String,
+        from: String,
+        to: String,
+        from_name: String,
+        to_name: String,
+        mode: String,
+        copied: u32,
+        skipped: u32,
+        failed: u32,
+        bytes: u64,
+        occurred_at: String,
+    },
+    DestinationTransferFailed {
+        transfer_id: String,
+        from: String,
+        to: String,
+        from_name: String,
+        to_name: String,
+        culprit: String,
+        resumable: bool,
+        reason: String,
+        occurred_at: String,
+    },
+    DestinationTransferCancelled {
+        transfer_id: String,
+        from: String,
+        to: String,
+        from_name: String,
+        to_name: String,
+        occurred_at: String,
+    },
     VersionCopyStored {
         version_id: String,
         plan_id: String,
@@ -363,6 +452,123 @@ impl From<&StorageEvent> for StorageEventJson {
                 message: message.clone(),
                 occurred_at: ts(*occurred_at),
             },
+            S::DestinationQuotaChanged {
+                destination_id,
+                name,
+                from,
+                to,
+                occurred_at,
+            } => Self::DestinationQuotaChanged {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                from: from.as_ref().map(QuotaJson::from),
+                to: to.as_ref().map(QuotaJson::from),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationQuotaExceeded {
+                destination_id,
+                name,
+                used,
+                max,
+                occurred_at,
+            } => Self::DestinationQuotaExceeded {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                used: used.bytes(),
+                max: max.bytes(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationQuotaRestored {
+                destination_id,
+                name,
+                used,
+                max,
+                occurred_at,
+            } => Self::DestinationQuotaRestored {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                used: used.bytes(),
+                max: max.bytes(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationTransferStarted {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                mode,
+                occurred_at,
+            } => Self::DestinationTransferStarted {
+                transfer_id: transfer_id.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+                from_name: from_name.as_str().to_owned(),
+                to_name: to_name.as_str().to_owned(),
+                mode: mode.as_str().to_owned(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationTransferCompleted {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                mode,
+                copied,
+                skipped,
+                failed,
+                bytes,
+                occurred_at,
+            } => Self::DestinationTransferCompleted {
+                transfer_id: transfer_id.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+                from_name: from_name.as_str().to_owned(),
+                to_name: to_name.as_str().to_owned(),
+                mode: mode.as_str().to_owned(),
+                copied: *copied,
+                skipped: *skipped,
+                failed: *failed,
+                bytes: bytes.bytes(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationTransferFailed {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                culprit,
+                resumable,
+                reason,
+                occurred_at,
+            } => Self::DestinationTransferFailed {
+                transfer_id: transfer_id.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+                from_name: from_name.as_str().to_owned(),
+                to_name: to_name.as_str().to_owned(),
+                culprit: culprit.to_string(),
+                resumable: *resumable,
+                reason: reason.clone(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationTransferCancelled {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                occurred_at,
+            } => Self::DestinationTransferCancelled {
+                transfer_id: transfer_id.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+                from_name: from_name.as_str().to_owned(),
+                to_name: to_name.as_str().to_owned(),
+                occurred_at: ts(*occurred_at),
+            },
             S::VersionCopyStored {
                 version_id,
                 plan_id,
@@ -412,7 +618,7 @@ impl From<&StorageEvent> for StorageEventJson {
                 version_id: version_id.to_string(),
                 plan_id: plan_id.to_string(),
                 destination_id: destination_id.to_string(),
-                reason: reason.as_str().to_owned(),
+                reason: reason.code(),
                 occurred_at: ts(*occurred_at),
             },
         }
@@ -493,6 +699,123 @@ impl StorageEventJson {
                 kind: kind(&destination_kind)?,
                 code,
                 message,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationQuotaChanged {
+                destination_id,
+                name: n,
+                from,
+                to,
+                occurred_at,
+            } => S::DestinationQuotaChanged {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                from: from.map(QuotaJson::into_domain).transpose()?,
+                to: to.map(QuotaJson::into_domain).transpose()?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationQuotaExceeded {
+                destination_id,
+                name: n,
+                used,
+                max,
+                occurred_at,
+            } => S::DestinationQuotaExceeded {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                used: ByteSize::new(used),
+                max: ByteSize::new(max),
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationQuotaRestored {
+                destination_id,
+                name: n,
+                used,
+                max,
+                occurred_at,
+            } => S::DestinationQuotaRestored {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                used: ByteSize::new(used),
+                max: ByteSize::new(max),
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationTransferStarted {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                mode,
+                occurred_at,
+            } => S::DestinationTransferStarted {
+                transfer_id: parse(&transfer_id)?,
+                from: parse(&from)?,
+                to: parse(&to)?,
+                from_name: name(from_name)?,
+                to_name: name(to_name)?,
+                mode: valid(TransferMode::parse(&mode))?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationTransferCompleted {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                mode,
+                copied,
+                skipped,
+                failed,
+                bytes,
+                occurred_at,
+            } => S::DestinationTransferCompleted {
+                transfer_id: parse(&transfer_id)?,
+                from: parse(&from)?,
+                to: parse(&to)?,
+                from_name: name(from_name)?,
+                to_name: name(to_name)?,
+                mode: valid(TransferMode::parse(&mode))?,
+                copied,
+                skipped,
+                failed,
+                bytes: ByteSize::new(bytes),
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationTransferFailed {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                culprit,
+                resumable,
+                reason,
+                occurred_at,
+            } => S::DestinationTransferFailed {
+                transfer_id: parse(&transfer_id)?,
+                from: parse(&from)?,
+                to: parse(&to)?,
+                from_name: name(from_name)?,
+                to_name: name(to_name)?,
+                culprit: parse(&culprit)?,
+                resumable,
+                reason,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationTransferCancelled {
+                transfer_id,
+                from,
+                to,
+                from_name,
+                to_name,
+                occurred_at,
+            } => S::DestinationTransferCancelled {
+                transfer_id: parse(&transfer_id)?,
+                from: parse(&from)?,
+                to: parse(&to)?,
+                from_name: name(from_name)?,
+                to_name: name(to_name)?,
                 occurred_at: parse_ts(&occurred_at)?,
             },
             Self::VersionCopyStored {

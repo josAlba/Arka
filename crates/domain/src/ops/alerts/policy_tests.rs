@@ -606,5 +606,76 @@ fn destination_errors_and_failed_copies() {
         name: DestinationName::new("SFTP").unwrap(),
         occurred_at: Utc::now(),
     });
-    assert_eq!(p.on_event(&removed, &destination_facts(false)).len(), 4);
+    assert_eq!(p.on_event(&removed, &destination_facts(false)).len(), 5);
+}
+
+#[test]
+fn destination_quota_and_failed_transfers() {
+    use crate::shared::TransferId;
+    use crate::storage::{DestinationName, StorageEvent as S, TransferMode};
+    let mut p = AlertPolicy::new();
+    let (id, other) = (DestinationId::new(), DestinationId::new());
+    let name = || DestinationName::new("Disco").unwrap();
+    let exceeded = storage(S::DestinationQuotaExceeded {
+        destination_id: id,
+        name: name(),
+        used: ByteSize::new(12),
+        max: ByteSize::new(10),
+        occurred_at: Utc::now(),
+    });
+    assert_eq!(
+        summary(&p.on_event(&exceeded, &destination_facts(false))),
+        vec![(AlertKind::DestinationQuota, Some(Severity::Warning))]
+    );
+    let restored = storage(S::DestinationQuotaRestored {
+        destination_id: id,
+        name: name(),
+        used: ByteSize::new(8),
+        max: ByteSize::new(10),
+        occurred_at: Utc::now(),
+    });
+    assert_eq!(
+        summary(&p.on_event(&restored, &destination_facts(false))),
+        vec![(AlertKind::DestinationQuota, None)]
+    );
+    let failed = storage(S::DestinationTransferFailed {
+        transfer_id: TransferId::new(),
+        from: id,
+        to: other,
+        from_name: name(),
+        to_name: DestinationName::new("Nuevo").unwrap(),
+        culprit: other,
+        resumable: true,
+        reason: "Desconectado".into(),
+        occurred_at: Utc::now(),
+    });
+    let signals = p.on_event(&failed, &destination_facts(false));
+    assert_eq!(
+        summary(&signals),
+        vec![(AlertKind::DestinationError, Some(Severity::Warning))]
+    );
+    assert!(matches!(
+        &signals[0],
+        AlertSignal::Open { subject: AlertSubject::Destination(d), .. } if *d == other
+    ));
+    let done = storage(S::DestinationTransferCompleted {
+        transfer_id: TransferId::new(),
+        from: id,
+        to: other,
+        from_name: name(),
+        to_name: DestinationName::new("Nuevo").unwrap(),
+        mode: TransferMode::Move,
+        copied: 1,
+        skipped: 0,
+        failed: 0,
+        bytes: ByteSize::new(1),
+        occurred_at: Utc::now(),
+    });
+    assert_eq!(
+        summary(&p.on_event(&done, &destination_facts(false))),
+        vec![
+            (AlertKind::DestinationError, None),
+            (AlertKind::DestinationError, None)
+        ]
+    );
 }

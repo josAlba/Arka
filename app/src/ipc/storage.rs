@@ -3,23 +3,27 @@
 
 use arka_application::commands::inputs::TargetInput;
 use arka_application::storage::commands::{
-    AddDestination, ChangePlanTargets, DeliverPendingCopies, DestinationDraftInput,
-    EjectDestination, EjectVolume, MoveDestinationRoot, RemoveDestination, TestDestination,
+    AddDestination, CancelDestinationTransfer, ChangePlanTargets, DeliverPendingCopies,
+    DestinationDraftInput, EjectDestination, EjectVolume, MoveDestinationRoot, RemoveDestination,
+    ResumeDestinationTransfer, SetDestinationQuota, TestDestination, TransferDestination,
     TrustDestinationHostKey, UpdateDestination,
 };
 use arka_application::storage::dto::{
     DeliveryProgressDto, DeliveryRequestDto, DestinationDetailDto, DestinationDto,
-    DestinationKindDto, DestinationListingDto, DestinationLocationInput, DestinationTestDto,
-    EjectReportDto, MoveRootReportDto, VolumeDto, VolumeLocationDto,
+    DestinationKindDto, DestinationListingDto, DestinationLocationInput, DestinationQuotaDto,
+    DestinationTestDto, DestinationTransferDto, EjectReportDto, MoveRootReportDto, QuotaPreviewDto,
+    TransferModeDto, TransferPreviewDto, TransferProgressDto, VolumeDto, VolumeLocationDto,
 };
 use arka_application::storage::queries::{
-    BrowseDestination, DetectVolumes, GetDestinationDetail, ListDestinations, LocateVolume,
+    BrowseDestination, DetectVolumes, GetDestinationDetail, GetDestinationTransfer,
+    ListDestinationTransfers, ListDestinations, LocateVolume, PreviewDestinationQuota,
+    PreviewDestinationTransfer,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use super::{AppState, IpcError, backend};
-use crate::events::DESTINATION_PROGRESS;
+use crate::events::{DESTINATION_PROGRESS, TRANSFER_PROGRESS};
 
 /// `destination://progress`: the deliveries of the synchronizer in flight (≤ 10 Hz).
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -28,6 +32,15 @@ pub struct DestinationProgressPayload(pub Vec<DeliveryProgressDto>);
 
 impl tauri_specta::Event for DestinationProgressPayload {
     const NAME: &'static str = DESTINATION_PROGRESS;
+}
+
+/// `transfer://progress`: the transfers between destinations in flight (≤ 10 Hz).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(transparent)]
+pub struct TransferProgressPayload(pub Vec<TransferProgressDto>);
+
+impl tauri_specta::Event for TransferProgressPayload {
+    const NAME: &'static str = TRANSFER_PROGRESS;
 }
 
 /// `ListDestinations`: the Destinos screen and the fourth column of the schematic.
@@ -245,6 +258,138 @@ pub async fn trust_destination_host_key(
         .dispatch(TrustDestinationHostKey {
             destination_id,
             fingerprint,
+        })
+        .await?)
+}
+
+/// `TransferDestination` ("Transferir a otro destino…", SDD §6.11.2) → the id of the transfer.
+#[tauri::command]
+#[specta::specta]
+pub async fn transfer_destination(
+    state: State<'_, AppState>,
+    from_id: String,
+    to_id: String,
+    mode: TransferModeDto,
+    plan_ids: Option<Vec<String>>,
+    retarget_plans: bool,
+    remove_source: bool,
+) -> Result<String, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(TransferDestination {
+            from_id,
+            to_id,
+            mode,
+            plan_ids,
+            retarget_plans,
+            remove_source,
+        })
+        .await?)
+}
+
+/// `ResumeDestinationTransfer` ("Reanudar").
+#[tauri::command]
+#[specta::specta]
+pub async fn resume_destination_transfer(
+    state: State<'_, AppState>,
+    transfer_id: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(ResumeDestinationTransfer { transfer_id })
+        .await?)
+}
+
+/// `CancelDestinationTransfer`.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_destination_transfer(
+    state: State<'_, AppState>,
+    transfer_id: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(CancelDestinationTransfer { transfer_id })
+        .await?)
+}
+
+/// `PreviewDestinationTransfer`: the summary of the transfer wizard.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_destination_transfer(
+    state: State<'_, AppState>,
+    from_id: String,
+    to_id: String,
+    mode: TransferModeDto,
+    plan_ids: Option<Vec<String>>,
+) -> Result<TransferPreviewDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(PreviewDestinationTransfer {
+            from_id,
+            to_id,
+            mode,
+            plan_ids,
+        })
+        .await?)
+}
+
+/// `GetDestinationTransfer`.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_destination_transfer(
+    state: State<'_, AppState>,
+    transfer_id: String,
+) -> Result<DestinationTransferDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(GetDestinationTransfer { transfer_id })
+        .await?)
+}
+
+/// `ListDestinationTransfers`: the recent transfers (the open ones with `openOnly`).
+#[tauri::command]
+#[specta::specta]
+pub async fn list_destination_transfers(
+    state: State<'_, AppState>,
+    open_only: bool,
+) -> Result<Vec<DestinationTransferDto>, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(ListDestinationTransfers { open_only })
+        .await?)
+}
+
+/// `SetDestinationQuota` (SDD §6.11.3): `null` removes the maximum.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_destination_quota(
+    state: State<'_, AppState>,
+    destination_id: String,
+    quota: Option<DestinationQuotaDto>,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(SetDestinationQuota {
+            destination_id,
+            quota,
+        })
+        .await?)
+}
+
+/// `PreviewDestinationQuota`: the editor of the maximum space.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_destination_quota(
+    state: State<'_, AppState>,
+    destination_id: String,
+    quota: DestinationQuotaDto,
+) -> Result<QuotaPreviewDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(PreviewDestinationQuota {
+            destination_id,
+            quota,
         })
         .await?)
 }

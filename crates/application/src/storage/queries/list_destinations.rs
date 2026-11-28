@@ -3,6 +3,7 @@
 //! they are mounted now (live, `VolumeWatcher`).
 
 use arka_domain::ops::{SpaceLevel, SpaceSubject};
+use arka_domain::shared::ByteSize;
 use arka_domain::storage::DestinationKind;
 use async_trait::async_trait;
 
@@ -48,6 +49,7 @@ impl QueryHandler<ListDestinations> for ListDestinationsHandler {
 pub async fn list(ctx: &StorageContext) -> Result<Vec<DestinationDto>, AppError> {
     let rows = ctx.reader.list().await?;
     let space = ctx.space.paths(None).await?;
+    let transfers = ctx.transfers.active().await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let subject = if row.destination.is_default() {
@@ -56,7 +58,12 @@ pub async fn list(ctx: &StorageContext) -> Result<Vec<DestinationDto>, AppError>
             SpaceSubject::Destination(row.destination.id())
         };
         let measure = space.iter().find(|p| p.subject == subject);
-        out.push(card(ctx, &row, measure));
+        let mut dto = card(ctx, &row, measure);
+        dto.transfer_id = transfers
+            .iter()
+            .find(|t| t.touches(row.destination.id()))
+            .map(|t| t.id().to_string());
+        out.push(dto);
     }
     Ok(out)
 }
@@ -89,7 +96,12 @@ fn card(
     dto.last_delivery_at = row.last_delivery_at.map(timestamp);
     dto.plans = row.plans;
     dto.primary_of = row.primary_of;
-    let level = measure.map_or(SpaceLevel::Unknown, |m| m.level);
+    // The disk, or the maximum space when it is tighter (SDD §6.11.3): `low` from its
+    // warning, `critical` once full.
+    let level = worst(
+        measure.map_or(SpaceLevel::Unknown, |m| m.level),
+        quota_level(d, ByteSize::new(row.used_bytes)),
+    );
     dto.space_level = level.as_str().to_owned();
     if let Some(reading) = measure.and_then(|m| m.reading.as_ref()) {
         dto.total_bytes = reading.total().map(|t| t.bytes());
@@ -100,6 +112,30 @@ fn card(
     }
     dto.line_state = line_state(row, mounted, level);
     dto
+}
+
+/// The level the maximum space of a destination gives (`Unknown` without one).
+#[must_use]
+pub fn quota_level(d: &arka_domain::storage::Destination, used: ByteSize) -> SpaceLevel {
+    match d.quota() {
+        None => SpaceLevel::Unknown,
+        Some(q) if used >= q.max() || d.is_quota_exceeded() => SpaceLevel::Critical,
+        Some(q) if used >= q.warn_at() => SpaceLevel::Low,
+        Some(_) => SpaceLevel::Ok,
+    }
+}
+
+const fn rank(l: SpaceLevel) -> u8 {
+    match l {
+        SpaceLevel::Unknown => 0,
+        SpaceLevel::Ok => 1,
+        SpaceLevel::Low => 2,
+        SpaceLevel::Critical => 3,
+    }
+}
+
+fn worst(a: SpaceLevel, b: SpaceLevel) -> SpaceLevel {
+    if rank(b) > rank(a) { b } else { a }
 }
 
 /// The state of the line Mac → destination (SDD §14.3; *Copiando* comes live from

@@ -10,6 +10,7 @@ import type {
   DestinationLocationDraft,
   DestinationsBackend,
   RemoteAccessDraft,
+  TransferProgressDto,
 } from '@/lib/contracts-destinations';
 import { dropNulls } from './mappers/common';
 import { toBackendError } from './mappers';
@@ -79,6 +80,34 @@ export function createTauriDestinations(): DestinationsBackend {
     ejectVolume: async (target) =>
       dropNulls(await call(commands.ejectVolume('volumeUuid' in target ? target.volumeUuid : null, 'planId' in target ? target.planId : null))),
     deliverPendingCopies: (id) => call(commands.deliverPendingCopies(id ?? null)),
+    previewDestinationTransfer: async (r) => dropNulls(await call(commands.previewDestinationTransfer(r.fromId, r.toId, r.mode, r.planIds ?? null))),
+    transferDestination: (r) => call(commands.transferDestination(r.fromId, r.toId, r.mode, r.planIds ?? null, r.retargetPlans, r.removeSource)),
+    resumeDestinationTransfer: async (id) => {
+      await call(commands.resumeDestinationTransfer(id));
+    },
+    cancelDestinationTransfer: async (id) => {
+      await call(commands.cancelDestinationTransfer(id));
+    },
+    getDestinationTransfer: async (id) => dropNulls(await call(commands.getDestinationTransfer(id))),
+    listDestinationTransfers: async (openOnly) => (await call(commands.listDestinationTransfers(openOnly))).map((t) => dropNulls(t)),
+    setDestinationQuota: async (id, quota) => {
+      await call(commands.setDestinationQuota(id, quota ?? null));
+    },
+    previewDestinationQuota: async (id, quota) => dropNulls(await call(commands.previewDestinationQuota(id, quota))),
+    onTransferProgress: (listener) => {
+      let unlisten: (() => void) | null = null;
+      let stopped = false;
+      void events.transferProgress
+        .listen((e) => listener(e.payload.map((p) => dropNulls(p)) as TransferProgressDto[]))
+        .then((u) => {
+          if (stopped) u();
+          else unlisten = u;
+        });
+      return () => {
+        stopped = true;
+        unlisten?.();
+      };
+    },
     onDestinationProgress: (listener) => {
       let unlisten: (() => void) | null = null;
       let stopped = false;

@@ -114,6 +114,11 @@ uuid_id!(
     "destination_id"
 );
 uuid_id!(
+    /// Identifier of a [`crate::storage::DestinationTransfer`] (SDD §6.11.2).
+    TransferId,
+    "transfer_id"
+);
+uuid_id!(
     /// Identifier of an [`crate::ops::Alert`] of the notification centre (SDD §10.10).
     AlertId,
     "alert_id"

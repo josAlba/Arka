@@ -21,6 +21,8 @@ import { errorText } from '@/lib/errors';
 import { progressFraction, useLiveStore } from '@/lib/live-store';
 import { RestoreDockRow } from '@/features/restore/components/RestoreDockRows';
 import { useActiveRestores } from '@/features/restore/hooks/useActiveRestores';
+import { TransferRow } from '@/features/destinations/components/TransferRow';
+import { useOpenTransfers } from '@/lib/ipc-destinations';
 import { useToasts } from './toasts';
 
 const MAX_ROWS = 3;
@@ -38,9 +40,11 @@ export function RunDock() {
   const runs = Object.values(progress);
   // Restores (SDD §14.9) come first: a job with a sub-bar per item.
   const restores = useActiveRestores();
+  // Transfers between destinations (SDD §6.11.2): running or paused.
+  const transfers = useOpenTransfers().data ?? [];
   const next = data ? nextRunOf(data, now) : undefined;
   const nextSoon = next?.nextRunAt ? Date.parse(next.nextRunAt) - now < NEXT_WINDOW_MS : false;
-  const visible = runs.length > 0 || restores.length > 0 || nextSoon;
+  const visible = runs.length > 0 || restores.length > 0 || transfers.length > 0 || nextSoon;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -87,6 +91,20 @@ export function RunDock() {
               ))}
             </AnimatePresence>
             <AnimatePresence initial={false}>
+              {transfers.map((tr) => (
+                <motion.li
+                  key={tr.id}
+                  layout={!reduced}
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={reduced ? reducedPreset : smooth}
+                >
+                  <TransferRow transfer={tr} compact />
+                </motion.li>
+              ))}
+            </AnimatePresence>
+            <AnimatePresence initial={false}>
               {runs.slice(0, MAX_ROWS).map((p) => (
                 <motion.li
                   key={p.runId}
@@ -103,7 +121,7 @@ export function RunDock() {
             {runs.length > MAX_ROWS && (
               <li className="px-4 pb-1 text-xs text-fg-3">{t('dock.more', { count: runs.length - MAX_ROWS })}</li>
             )}
-            {runs.length === 0 && restores.length === 0 && next && (
+            {runs.length === 0 && restores.length === 0 && transfers.length === 0 && next && (
               <li className="flex h-11 items-center gap-2 px-4 text-sm">
                 <CalendarClock size={15} className="text-fg-3" aria-hidden />
                 <span className="text-fg-3">{t('dock.next')}</span>
@@ -112,7 +130,7 @@ export function RunDock() {
               </li>
             )}
           </ul>
-          {next && runs.length + restores.length > 0 && (
+          {next && runs.length + restores.length + transfers.length > 0 && (
             <div className="flex w-56 shrink-0 flex-col justify-center gap-0.5 border-l border-border-1 px-4 text-xs">
               <span className="flex items-center gap-1.5 text-fg-3">
                 <CalendarClock size={13} aria-hidden />

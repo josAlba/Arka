@@ -7,7 +7,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { DeliveryProgressDto, DestinationDraft, DestinationKindDto, DestinationLocationDraft } from './contracts-destinations';
+import type {
+  DeliveryProgressDto,
+  DestinationDraft,
+  DestinationKindDto,
+  DestinationLocationDraft,
+  DestinationQuotaDto,
+  TransferProgressDto,
+  TransferRequest,
+} from './contracts-destinations';
 import { getBackend } from './ipc';
 
 export const destinationKeys = {
@@ -17,6 +25,11 @@ export const destinationKeys = {
   volumes: ['volumes'] as const,
   browse: (key: string, path: string) => ['destinationBrowse', key, path] as const,
   locate: (path: string) => ['locateVolume', path] as const,
+  transfers: ['transfers'] as const,
+  openTransfers: ['transfers', 'open'] as const,
+  transfer: (id: string) => ['transfers', 'one', id] as const,
+  transferPreview: (key: string) => ['transfers', 'preview', key] as const,
+  quotaPreview: (id: string, key: string) => ['destination', id, 'quotaPreview', key] as const,
 };
 
 export function useDestinations() {
@@ -129,25 +142,124 @@ export function useTrustDestinationHostKey() {
   });
 }
 
+// --- Transfers between destinations (SDD §6.11.2) -----------------------------------------
+
+/** The summary of the transfer wizard (refetched while its inputs change). */
+export function useTransferPreview(request: Omit<TransferRequest, 'retargetPlans' | 'removeSource'> | null) {
+  const key = request === null ? '' : JSON.stringify(request);
+  return useQuery({
+    queryKey: destinationKeys.transferPreview(key),
+    queryFn: () => getBackend().previewDestinationTransfer(request ?? { fromId: '', toId: '', mode: 'move' }),
+    enabled: request !== null && request.toId !== '',
+    retry: false,
+    staleTime: 5_000,
+  });
+}
+
+/** The transfers queued, running or paused (the dock and the panel of a destination). */
+export function useOpenTransfers() {
+  return useQuery({
+    queryKey: destinationKeys.openTransfers,
+    queryFn: () => getBackend().listDestinationTransfers(true),
+    staleTime: 10_000,
+  });
+}
+
+export function useTransfer(id: string | null) {
+  return useQuery({
+    queryKey: destinationKeys.transfer(id ?? ''),
+    queryFn: () => getBackend().getDestinationTransfer(id ?? ''),
+    enabled: id !== null,
+    staleTime: 2_000,
+  });
+}
+
+function useInvalidateTransfers() {
+  const queryClient = useQueryClient();
+  const destinations = useInvalidateDestinations();
+  return () => Promise.all([queryClient.invalidateQueries({ queryKey: destinationKeys.transfers }), destinations()]);
+}
+
+export function useTransferDestination() {
+  const invalidate = useInvalidateTransfers();
+  return useMutation({ mutationFn: (request: TransferRequest) => getBackend().transferDestination(request), onSettled: invalidate });
+}
+
+export function useResumeTransfer() {
+  const invalidate = useInvalidateTransfers();
+  return useMutation({ mutationFn: (id: string) => getBackend().resumeDestinationTransfer(id), onSettled: invalidate });
+}
+
+export function useCancelTransfer() {
+  const invalidate = useInvalidateTransfers();
+  return useMutation({ mutationFn: (id: string) => getBackend().cancelDestinationTransfer(id), onSettled: invalidate });
+}
+
+// --- Maximum space (SDD §6.11.3) -------------------------------------------------------------
+
+/** The editor of the maximum space: what it would free or block (debounced by the caller). */
+export function useQuotaPreview(destinationId: string | null, quota: DestinationQuotaDto | null) {
+  const key = quota === null ? '' : JSON.stringify(quota);
+  return useQuery({
+    queryKey: destinationKeys.quotaPreview(destinationId ?? '', key),
+    queryFn: () => getBackend().previewDestinationQuota(destinationId ?? '', quota ?? { maxBytes: 0, whenFull: 'freeOldest', warnAtPercent: 90 }),
+    enabled: destinationId !== null && quota !== null,
+    retry: false,
+    staleTime: 5_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useSetDestinationQuota() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({
+    mutationFn: ({ id, quota }: { id: string; quota?: DestinationQuotaDto }) => getBackend().setDestinationQuota(id, quota),
+    onSettled: invalidate,
+  });
+}
+
 export function useDeliverPendingCopies() {
   const invalidate = useInvalidateDestinations();
   return useMutation({ mutationFn: (id?: string) => getBackend().deliverPendingCopies(id), onSettled: invalidate });
 }
 
-// --- Live deliveries (`destination://progress`) ------------------------------------------
+// --- Live deliveries (`destination://progress`) and transfers (`transfer://progress`) -----
 
 interface DeliveryLive {
   /** The delivery in flight of each destination. */
   byDestination: Record<string, DeliveryProgressDto>;
+  /** The transfers in flight, by id. */
+  transfers: Record<string, TransferProgressDto>;
+  /** Destinations that are the source of a transfer in flight: their particles go to the Mac. */
+  sources: Record<string, true>;
   apply: (progress: DeliveryProgressDto[]) => void;
+  applyTransfers: (progress: TransferProgressDto[]) => void;
 }
 
 export const useDeliveryLive = create<DeliveryLive>((set) => ({
   byDestination: {},
+  transfers: {},
+  sources: {},
   apply: (progress) => set({ byDestination: Object.fromEntries(progress.map((p) => [p.destinationId, p])) }),
+  applyTransfers: (progress) =>
+    set({
+      transfers: Object.fromEntries(progress.map((p) => [p.transferId, p])),
+      sources: Object.fromEntries(progress.map((p) => [p.fromId, true as const])),
+    }),
 }));
 
 /** Feeds `useDeliveryLive` (mounted once, at the root). */
 export function useDestinationEvents(): void {
+  const queryClient = useQueryClient();
   useEffect(() => getBackend().onDestinationProgress((progress) => useDeliveryLive.getState().apply(progress)), []);
+  useEffect(
+    () =>
+      getBackend().onTransferProgress((progress) => {
+        const before = Object.keys(useDeliveryLive.getState().transfers).length;
+        useDeliveryLive.getState().applyTransfers(progress);
+        // One ended: the dock and the panels read its final state.
+        if (progress.length < before) void queryClient.invalidateQueries({ queryKey: destinationKeys.transfers });
+      }),
+    [queryClient],
+  );
 }

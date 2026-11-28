@@ -475,6 +475,7 @@ impl Backend {
         space.ctx.storage = Some(arka_application::space::SpaceDestinations {
             destinations: p.destinations.clone(),
             stores: storage_parts.registry.clone(),
+            versions: p.versions.clone(),
         });
         space.measurer = Arc::new(arka_application::space::SpaceMeasurer::new(
             space.ctx.clone(),
