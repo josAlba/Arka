@@ -202,6 +202,7 @@ async fn explore_a_dump_while_backups_run() {
                 database: "shop".into(),
                 tables: None,
                 exclude_data: vec![],
+                container: None,
             },
         ))
         .await

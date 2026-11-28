@@ -159,6 +159,7 @@ mod tests {
                 access: arka_domain::inventory::AccessKind::Postgres,
                 database: DbName::new("crm").unwrap(),
                 selection: TableSelection::all(),
+                container: None,
             },
         );
         let version = env.seed_version(&plan, env.clock.now() - TimeDelta::hours(1), 10);

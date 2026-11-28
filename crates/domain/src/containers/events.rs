@@ -4,8 +4,8 @@
 use chrono::{DateTime, Utc};
 
 use super::{
-    ComposeProject, ContainerGroupId, ContainerGroupName, ContainerHealth, ContainerId,
-    ContainerName, ContainerState, ImageRef, UnreachableReason,
+    ActionOutcome, ComposeProject, ContainerAction, ContainerGroupId, ContainerGroupName,
+    ContainerHealth, ContainerId, ContainerName, ContainerState, ImageRef, UnreachableReason,
 };
 use crate::inventory::MonitoringMode;
 use crate::shared::{Appearance, IdentityColor, ServerId};
@@ -87,6 +87,15 @@ pub enum ContainerEvent {
         running: u32,
         occurred_at: DateTime<Utc>,
     },
+    /// A confirmed action of the user (restart, stop, start) or opened logs (audit, RF-32).
+    ContainerActionPerformed {
+        server_id: ServerId,
+        container_id: ContainerId,
+        name: ContainerName,
+        action: ContainerAction,
+        outcome: ActionOutcome,
+        occurred_at: DateTime<Utc>,
+    },
 
     // --- Server: `server.set_container_monitoring(mode)` ---------------------------------
     ContainerMonitoringChanged {
@@ -153,7 +162,8 @@ impl ContainerEvent {
             | Self::ContainerGroupAppearanceChanged { occurred_at, .. }
             | Self::ContainerGroupsReordered { occurred_at, .. }
             | Self::ContainerGroupSelectorsChanged { occurred_at, .. }
-            | Self::ContainerGroupDeleted { occurred_at, .. } => *occurred_at,
+            | Self::ContainerGroupDeleted { occurred_at, .. }
+            | Self::ContainerActionPerformed { occurred_at, .. } => *occurred_at,
         }
     }
 
@@ -177,6 +187,7 @@ impl ContainerEvent {
             Self::ContainerGroupsReordered { .. } => "ContainerGroupsReordered",
             Self::ContainerGroupSelectorsChanged { .. } => "ContainerGroupSelectorsChanged",
             Self::ContainerGroupDeleted { .. } => "ContainerGroupDeleted",
+            Self::ContainerActionPerformed { .. } => "ContainerActionPerformed",
         }
     }
 
@@ -193,7 +204,8 @@ impl ContainerEvent {
             | Self::DockerUnreachable { server_id, .. }
             | Self::DockerReachable { server_id, .. }
             | Self::ContainerInventoryObserved { server_id, .. }
-            | Self::ContainerMonitoringChanged { server_id, .. } => Some(*server_id),
+            | Self::ContainerMonitoringChanged { server_id, .. }
+            | Self::ContainerActionPerformed { server_id, .. } => Some(*server_id),
             _ => None,
         }
     }

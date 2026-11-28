@@ -34,6 +34,9 @@ pub struct ResolvedAccess {
     pub access: Access,
     pub connect_timeout: Duration,
     secrets: Vec<(SecretRef, SecretString)>,
+    /// A database inside a container of this Docker access (RF-33), with its password among
+    /// the secrets.
+    container: Option<arka_domain::tasks::DbContainer>,
 }
 
 impl ResolvedAccess {
@@ -51,7 +54,28 @@ impl ResolvedAccess {
             access,
             connect_timeout,
             secrets,
+            container: None,
         }
+    }
+
+    /// The database container a dump or a restore of this Docker access reaches, with the
+    /// password of its login (from the keychain, or typed in a test).
+    #[must_use]
+    pub fn with_container(
+        mut self,
+        container: arka_domain::tasks::DbContainer,
+        password: SecretString,
+    ) -> Self {
+        self.secrets.retain(|(r, _)| r != container.secret());
+        self.secrets.push((container.secret().clone(), password));
+        self.container = Some(container);
+        self
+    }
+
+    /// The database container (RF-33), if any.
+    #[must_use]
+    pub const fn container(&self) -> Option<&arka_domain::tasks::DbContainer> {
+        self.container.as_ref()
     }
 
     #[must_use]

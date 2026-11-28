@@ -12,7 +12,8 @@ use super::{container_dto, is_live};
 use crate::bus::{Query, QueryHandler};
 use crate::containers::ContainersContext;
 use crate::containers::dto::{
-    ContainerDetailDto, ContainerTransitionDto, HealthcheckDto, LabelDto, LiveDetailDto, MountDto,
+    ContainerBackupPlanRefDto, ContainerDetailDto, ContainerTransitionDto, HealthcheckDto,
+    LabelDto, LiveDetailDto, MountDto,
 };
 use crate::containers::ports::{
     ContainerGroupRepository, ContainerInspector, ContainerMapReader, ContainerMonitoringSwitch,
@@ -54,6 +55,7 @@ pub struct GetContainerDetailHandler {
     schematic: Arc<dyn SchematicReader>,
     switch: Arc<dyn ContainerMonitoringSwitch>,
     inspector: Arc<dyn ContainerInspector>,
+    plans: Arc<dyn crate::ports::PlanRepository>,
 }
 
 impl GetContainerDetailHandler {
@@ -65,6 +67,7 @@ impl GetContainerDetailHandler {
             schematic: ctx.schematic.clone(),
             switch: ctx.switch.clone(),
             inspector: ctx.inspector.clone(),
+            plans: ctx.plans.clone(),
         }
     }
 }
@@ -148,11 +151,31 @@ impl QueryHandler<GetContainerDetail> for GetContainerDetailHandler {
         } else {
             (None, None)
         };
+        // The backup tasks of databases of this container (RF-33): stopping it warns.
+        let backup_plans = self
+            .plans
+            .list_by_server(server_id)
+            .await?
+            .into_iter()
+            .filter(|p| !p.is_deleted())
+            .filter_map(|p| {
+                let c = p.source().container()?;
+                (c.name() == &container.name).then(|| ContainerBackupPlanRefDto {
+                    plan_id: p.id().to_string(),
+                    name: p.name().to_string(),
+                    database: p.source().title().to_owned(),
+                })
+            })
+            .collect();
         Ok(ContainerDetailDto {
+            db_engine: arka_domain::tasks::ContainerDbEngine::of_image(container.image.as_str())
+                .map(Into::into),
             container: container_dto(server_id, &container, live, membership),
             live: live_detail,
             live_error,
             history,
+            backup_plans,
+            actions_available: row.monitoring.is_active() && !paused,
         })
     }
 }

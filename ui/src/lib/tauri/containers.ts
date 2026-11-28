@@ -3,12 +3,18 @@
  * the backend have the shapes of `contracts-containers.ts`; the only difference is that
  * absent optional fields come as `null`, which [`withoutNulls`] removes.
  */
-import { commands, events, type ContainerMetricsDto as BindingsMetrics } from '@/bindings';
+import { Channel } from '@tauri-apps/api/core';
+import { commands, events, type ContainerMetricsDto as BindingsMetrics, type ContainerLogsEndDto as BindingsLogsEnd } from '@/bindings';
 import type { IconRef, IdentityColor } from '@/lib/contracts';
 import type {
   ContainerMetricsDto,
   ContainerConnectionEvent,
+  ContainerActionResultDto,
+  ContainerDatabaseDto,
   ContainerDetailDto,
+  ContainerLogChunk,
+  ContainerLogsHandle,
+  MetricsHistoryDto,
   ContainerMapDto,
   ContainerMetricsEvent,
   ContainersBackend,
@@ -96,6 +102,49 @@ export function createTauriContainers(subscribe: (listen: () => Promise<() => vo
       ),
     onContainerConnection: (listener: (event: ContainerConnectionEvent) => void) =>
       subscribe(() => events.containersConnection.listen((e) => listener(withoutNulls(e.payload)))),
+    runContainerAction: async (serverId, containerId, action, confirmation): Promise<ContainerActionResultDto> =>
+      call(commands.runContainerAction(serverId, containerId, action, confirmation)),
+    openContainerLogs: async (serverId, containerId, options, onChunk, onEnd): Promise<ContainerLogsHandle> => {
+      const chunks = new Channel<ContainerLogChunk>();
+      chunks.onmessage = (chunk) => onChunk(chunk);
+      const ended = new Channel<BindingsLogsEnd>();
+      ended.onmessage = (end) => onEnd(withoutNulls(end));
+      const opened = await call(
+        commands.openContainerLogs(serverId, containerId, options.tail, options.follow, options.timestamps, chunks, ended),
+      );
+      return {
+        logsId: opened.logsId,
+        close: async () => {
+          await call(commands.closeContainerLogs(opened.logsId));
+        },
+      };
+    },
+    getContainerMetricsHistory: async (serverId, containerName, range): Promise<MetricsHistoryDto> => {
+      const history = await call(commands.getContainerMetricsHistory(serverId, containerName, range));
+      // A float is `number | null` in the bindings (NaN travels as null): read it as 0.
+      return {
+        range: history.range,
+        resolution: history.resolution,
+        points: history.points.map((p) => ({
+          at: p.at,
+          samples: p.samples,
+          cpuAvg: p.cpuAvg ?? 0,
+          cpuMax: p.cpuMax ?? 0,
+          memoryAvg: p.memoryAvg ?? 0,
+          memoryMax: p.memoryMax ?? 0,
+          ...(p.memoryLimit != null ? { memoryLimit: p.memoryLimit } : {}),
+          netRxBps: p.netRxBps ?? 0,
+          netTxBps: p.netTxBps ?? 0,
+          blockReadBps: p.blockReadBps ?? 0,
+          blockWriteBps: p.blockWriteBps ?? 0,
+        })),
+      };
+    },
+    listContainerDatabases: async (serverId, containerName, engine, user, password): Promise<ContainerDatabaseDto[]> =>
+      withoutNulls(await call(commands.listContainerDatabases(serverId, containerName, engine, user, password))),
+    setContainerDbCredentials: async (serverId, containerName, user, password) => {
+      await call(commands.setContainerDbCredentials(serverId, containerName, user, password));
+    },
   };
 }
 

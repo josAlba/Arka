@@ -169,6 +169,7 @@ fn db_plan(server: &Server, taken: &[arka_domain::tasks::RepoSubdir]) -> BackupP
             vec![TableName::new("logs").unwrap()],
         )
         .unwrap(),
+        container: None,
     };
     BackupPlan::create(
         NewPlan {

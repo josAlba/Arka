@@ -159,6 +159,7 @@ fn source_json(source: &Source) -> String {
             access,
             database,
             selection,
+            ..
         } => {
             o.push_str("\"kind\": \"database\", \"access\": ");
             string(&mut o, access.as_str());

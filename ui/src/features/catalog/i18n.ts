@@ -85,6 +85,7 @@ export const catalogEs = {
     terminal: 'Terminal',
     files: 'Ficheros',
     git: 'Git',
+    containers: 'Contenedores',
   },
   levels: {
     info: 'Información',
@@ -281,6 +282,7 @@ export const catalogEn: DeepString<typeof catalogEs> = {
     terminal: 'Terminal',
     files: 'Files',
     git: 'Git',
+    containers: 'Containers',
   },
   levels: {
     info: 'Info',

@@ -138,6 +138,7 @@ impl App {
                     database: "shop".into(),
                     tables: None,
                     exclude_data: vec![],
+                    container: None,
                 },
                 schedule: ScheduleInput::Cron {
                     expr: "15 3 * * *".into(),

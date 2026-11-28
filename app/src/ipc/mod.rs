@@ -259,6 +259,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             containers::set_container_monitoring_paused,
             containers::set_container_watch,
             containers::get_container_metrics,
+            containers::run_container_action,
+            containers::open_container_logs,
+            containers::close_container_logs,
+            containers::get_container_metrics_history,
+            containers::list_container_databases,
+            containers::set_container_db_credentials,
             // Git on the servers (SDD §6.14, §14.10).
             git::list_git_repositories,
             git::detect_git_repositories,

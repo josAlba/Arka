@@ -532,6 +532,7 @@ mod tests {
             access: AccessKind::MySql,
             database: DbName::new(name).unwrap(),
             selection: TableSelection::all(),
+            container: None,
         }
     }
 
@@ -615,6 +616,7 @@ mod tests {
             access: AccessKind::Postgres,
             database: DbName::new("crm").unwrap(),
             selection: TableSelection::all(),
+            container: None,
         };
         assert_eq!(
             BackupPlan::create(new_plan(postgres), &server, &[], now()).unwrap_err(),
@@ -624,6 +626,7 @@ mod tests {
             access: AccessKind::Sftp,
             database: DbName::new("crm").unwrap(),
             selection: TableSelection::all(),
+            container: None,
         };
         assert!(matches!(
             BackupPlan::create(new_plan(wrong), &server, &[], now()),
@@ -664,6 +667,7 @@ mod tests {
             access: AccessKind::MySql,
             database: DbName::new("shop").unwrap(),
             selection,
+            container: None,
         };
         plan.update_source(narrowed, &server, now()).unwrap();
         assert_eq!(plan.pull_events().len(), 1);

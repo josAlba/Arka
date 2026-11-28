@@ -28,6 +28,9 @@ pub enum ConflictKind {
     /// A backup or a restore holds the server: a measure of its space waits for it (code
     /// `server_busy`).
     ServerBusy,
+    /// Acting on a container needs the monitoring of its server on and not paused (code
+    /// `container_monitoring_off`, RF-32).
+    ContainerMonitoringOff,
 }
 
 /// Every way a command or query can fail. Each variant has a stable [`AppError::code`] and an
@@ -116,6 +119,7 @@ impl AppError {
             Self::Conflict(ConflictKind::InsufficientSpace { .. }) => "insufficient_space",
             Self::Conflict(ConflictKind::GitBusy) => "git_busy",
             Self::Conflict(ConflictKind::ServerBusy) => "server_busy",
+            Self::Conflict(ConflictKind::ContainerMonitoringOff) => "container_monitoring_off",
             Self::Validation(_) => "validation",
             Self::Connector { .. } => "connector",
             Self::Repository(_) => "repository",
@@ -146,6 +150,9 @@ impl AppError {
             }
             Self::Conflict(ConflictKind::GitBusy) => "errors.conflict.gitBusy",
             Self::Conflict(ConflictKind::ServerBusy) => "errors.conflict.serverBusy",
+            Self::Conflict(ConflictKind::ContainerMonitoringOff) => {
+                "errors.conflict.containerMonitoringOff"
+            }
             Self::Validation(e) => domain_message_key(e),
             Self::Connector { .. } => "errors.connector",
             Self::Repository(_) => "errors.repository",
@@ -208,6 +215,10 @@ const fn domain_message_key(error: &DomainError) -> &'static str {
         DomainError::CopyNotFound => "errors.validation.copyNotFound",
         DomainError::WhenConnectedNeedsVolume => "errors.validation.whenConnectedNeedsVolume",
         DomainError::SourceVolumeIsDestination => "errors.validation.sourceVolumeIsDestination",
+        DomainError::ContainerActionNotConfirmed(_) => {
+            "errors.validation.containerActionNotConfirmed"
+        }
+        DomainError::ContainerNotDatabase(_) => "errors.validation.containerNotDatabase",
     }
 }
 

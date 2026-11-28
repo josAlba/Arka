@@ -33,6 +33,6 @@ pub use remote_path::RemotePath;
 pub use repo_subdir::RepoSubdir;
 pub use retention::{Gfs, RetentionPolicy};
 pub use schedule::{Schedule, ScheduleInterval};
-pub use source::{Source, SourceKind, VolumeRef};
+pub use source::{ContainerDbEngine, DbContainer, Source, SourceKind, VolumeRef};
 pub use table_selection::{TableFilter, TableSelection};
 pub use targets::{PlanTarget, PlanTargets, TargetRole};

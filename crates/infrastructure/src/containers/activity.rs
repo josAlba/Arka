@@ -2,7 +2,10 @@
 //! registry and the history of the side panel. The metrics are never written.
 
 use arka_application::dto::{ActivityCategory, ActivityLevel};
-use arka_domain::containers::{ContainerEvent, ContainerHealth, ContainerState, UnreachableKind};
+use arka_domain::containers::{
+    ActionOutcome, ContainerAction, ContainerEvent, ContainerHealth, ContainerState,
+    UnreachableKind,
+};
 use arka_domain::inventory::MonitoringMode;
 use arka_domain::shared::ServerId;
 use serde_json::{Value, json};
@@ -269,6 +272,45 @@ pub(crate) fn describe(event: &ContainerEvent, server: Option<&str>) -> Option<C
             ),
             None,
         ),
+        E::ContainerActionPerformed {
+            name,
+            action,
+            outcome,
+            ..
+        } => {
+            let verb = match action {
+                ContainerAction::Start => "arrancado",
+                ContainerAction::Stop => "parado",
+                ContainerAction::Restart => "reiniciado",
+                ContainerAction::ViewLogs => "logs abiertos",
+            };
+            let (level, message) = match (action, outcome) {
+                (ContainerAction::ViewLogs, _) => (
+                    Lvl::Info,
+                    format!("Logs de {name} ({host}) abiertos desde Arka"),
+                ),
+                (_, ActionOutcome::Done) => {
+                    (Lvl::Info, format!("{name} ({host}) {verb} desde Arka"))
+                }
+                (_, ActionOutcome::AlreadyInState) => (
+                    Lvl::Info,
+                    format!("{name} ({host}): ya estaba {verb}, no se hizo nada"),
+                ),
+                (_, ActionOutcome::Failed { message }) => (
+                    Lvl::Error,
+                    format!("No se pudo dejar {name} ({host}) {verb}: {message}"),
+                ),
+            };
+            entry(
+                Cat::Containers,
+                level,
+                sid,
+                "container.action",
+                json!({ "server": host, "container": name.as_str(), "action": action.as_str(), "outcome": outcome.as_str() }),
+                message,
+                Some(name.as_str()),
+            )
+        }
         E::ContainerGroupDeleted { name, .. } => entry(
             Cat::Config,
             Lvl::Info,

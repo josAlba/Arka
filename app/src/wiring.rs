@@ -517,7 +517,16 @@ impl Backend {
             })
             .await;
         // The Containers context (ADR-010): its repositories, read models and the pause.
-        let containers = crate::ipc::containers_runtime::prepare(&p, clock.clone()).await?;
+        let containers = crate::ipc::containers_runtime::prepare(
+            &p,
+            crate::ipc::containers_runtime::ContainersInputs {
+                clock: clock.clone(),
+                secrets: secrets.clone(),
+                slots: Arc::new(executor.clone()),
+                connectors: connectors.clone(),
+            },
+        )
+        .await?;
         // The terminal (SDD §14.11): PTYs over SSH and on this computer.
         let terminal = crate::ipc::terminal::context(&p, secrets.clone(), clock.clone());
         // Git on the servers (SDD §6.14): its operations take the slots of the executor.

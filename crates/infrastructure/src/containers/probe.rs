@@ -43,7 +43,7 @@ const TAG_FORWARDING: &str = "forwarding_forbidden";
 const TAG_STOPPED: &str = "docker_stopped";
 const TAG_SOCKET: &str = "socket_permission";
 
-fn engine_error(e: EngineError) -> ConnectorError {
+pub(crate) fn engine_error(e: EngineError) -> ConnectorError {
     let failure = docker::failure_of(&e);
     let mut error = map_engine_error(e);
     let tag = match failure {
@@ -95,12 +95,15 @@ fn expand_home(path: &str) -> PathBuf {
 
 /// Whether to accept a host key never confirmed (only the access test, for TOFU).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostKeys {
+pub(crate) enum HostKeys {
     RequireTrusted,
     TrustOnFirstUse,
 }
 
-fn target(conn: &ResolvedAccess, keys: HostKeys) -> Result<DockerTarget, ConnectorError> {
+pub(crate) fn target(
+    conn: &ResolvedAccess,
+    keys: HostKeys,
+) -> Result<DockerTarget, ConnectorError> {
     let Access::Docker { transport, .. } = &conn.access else {
         return Err(invalid(format!("not a Docker access: {}", conn.kind())));
     };

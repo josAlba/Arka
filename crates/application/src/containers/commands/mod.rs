@@ -3,12 +3,15 @@
 mod change_group_appearance;
 mod create_group;
 mod delete_group;
+mod logs;
 mod mark_unreachable;
 mod move_container;
 mod observe;
 mod pause;
 mod rename_group;
 mod reorder_groups;
+mod run_action;
+mod set_db_credentials;
 mod set_monitoring;
 mod set_selectors;
 
@@ -17,6 +20,10 @@ pub use change_group_appearance::{
 };
 pub use create_group::{CreateContainerGroup, CreateContainerGroupHandler};
 pub use delete_group::{DeleteContainerGroup, DeleteContainerGroupHandler};
+pub use logs::{
+    CloseContainerLogs, CloseContainerLogsHandler, MAX_TAIL, OpenContainerLogs,
+    OpenContainerLogsHandler,
+};
 pub use mark_unreachable::{MarkDockerUnreachable, MarkDockerUnreachableHandler};
 pub use move_container::{MoveContainerToGroup, MoveContainerToGroupHandler};
 pub use observe::{ObserveContainers, ObserveContainersHandler};
@@ -25,6 +32,8 @@ pub use pause::{
 };
 pub use rename_group::{RenameContainerGroup, RenameContainerGroupHandler};
 pub use reorder_groups::{ReorderContainerGroups, ReorderContainerGroupsHandler};
+pub use run_action::{RunContainerAction, RunContainerActionHandler};
+pub use set_db_credentials::{SetContainerDbCredentials, SetContainerDbCredentialsHandler};
 pub use set_monitoring::{SetContainerMonitoring, SetContainerMonitoringHandler};
 pub use set_selectors::{SetContainerGroupSelectors, SetContainerGroupSelectorsHandler};
 

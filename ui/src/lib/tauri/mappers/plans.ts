@@ -91,11 +91,14 @@ export function sameRetention(a: RetentionPolicyDto, b: RetentionPolicyDto): boo
 export function sourceFromBackend(s: SourceInput): SourceDto {
   if (s.kind === 'database') {
     const tables = s.tables ?? null;
+    const container = s.container ?? null;
     return {
       kind: 'database',
-      access: s.access === 'postgres' ? 'postgres' : 'mysql',
+      access: s.access === 'postgres' || s.access === 'docker' ? s.access : 'mysql',
       database: s.database,
       selection: { all: tables === null, tables: tables ?? [], structureOnly: s.excludeData ?? [] },
+      // A database inside a container (RF-33).
+      ...(container ? { container: { name: container.name, engine: container.engine, user: container.user } } : {}),
     };
   }
   return {
@@ -118,6 +121,7 @@ export function sourceToBackend(s: SourceDto): SourceInput {
       database: s.database,
       tables: s.selection.all ? null : [...s.selection.tables],
       excludeData: [...s.selection.structureOnly],
+      ...(s.container ? { container: { ...s.container } } : {}),
     };
   }
   return {

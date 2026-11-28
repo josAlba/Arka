@@ -301,6 +301,7 @@ fn task(plan: &BackupPlan) -> TaskNode {
             access,
             database,
             selection,
+            ..
         } => {
             let (mode, tables) = match selection.tables() {
                 TableFilter::All => ("all", Vec::new()),

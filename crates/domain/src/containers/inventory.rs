@@ -4,9 +4,9 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{
-    ComposeProject, ComposeService, ContainerEvent, ContainerHealth, ContainerId, ContainerName,
-    ContainerState, ContainerStatus, DockerReachability, ImageRef, PublishedPort,
-    UnreachableReason,
+    ActionOutcome, ComposeProject, ComposeService, ContainerAction, ContainerEvent,
+    ContainerHealth, ContainerId, ContainerName, ContainerState, ContainerStatus,
+    DockerReachability, ImageRef, PublishedPort, UnreachableReason,
 };
 use crate::shared::{DomainError, DomainEvent, ServerId};
 
@@ -422,6 +422,31 @@ impl ContainerInventory {
         self.push(ContainerEvent::DockerUnreachable {
             server_id: self.server,
             reason,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// Records a confirmed action of the user on one of its containers (or its opened logs),
+    /// whatever its outcome: the audit of RF-32. The state itself changes with the next
+    /// observation, never here.
+    pub fn record_action(
+        &mut self,
+        container: &ContainerId,
+        action: ContainerAction,
+        outcome: ActionOutcome,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        let name = self
+            .container(container)
+            .map(|c| c.name.clone())
+            .ok_or_else(|| DomainError::invalid("container", "is not in the inventory"))?;
+        self.push(ContainerEvent::ContainerActionPerformed {
+            server_id: self.server,
+            container_id: container.clone(),
+            name,
+            action,
+            outcome,
             occurred_at: now,
         });
         Ok(())

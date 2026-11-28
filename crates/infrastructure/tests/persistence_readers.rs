@@ -60,6 +60,7 @@ fn db_source(name: &str) -> Source {
         access: AccessKind::MySql,
         database: DbName::new(name).unwrap(),
         selection: TableSelection::all(),
+        container: None,
     }
 }
 

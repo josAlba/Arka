@@ -99,6 +99,7 @@ mod tests {
             access: AccessKind::MySql,
             database: DbName::new(name).unwrap(),
             selection: TableSelection::all(),
+            container: None,
         }
     }
 

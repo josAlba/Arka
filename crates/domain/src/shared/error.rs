@@ -167,6 +167,14 @@ pub enum DomainError {
     /// The source volume of a plan cannot be the volume of one of its destinations.
     #[error("the source volume is also a destination of the plan")]
     SourceVolumeIsDestination,
+    /// Restarting, stopping or starting a container needs its name confirmed by the user
+    /// (RF-32).
+    #[error("type '{0}' to confirm the action on the container")]
+    ContainerActionNotConfirmed(String),
+
+    /// A database source in a container needs a database engine image (RF-33).
+    #[error("'{0}' is not a database container")]
+    ContainerNotDatabase(String),
 }
 
 impl DomainError {

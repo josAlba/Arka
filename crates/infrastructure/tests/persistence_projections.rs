@@ -130,6 +130,7 @@ async fn seed(w: &World) -> (Server, BackupPlan) {
                 access: AccessKind::MySql,
                 database: DbName::new("shop").unwrap(),
                 selection: TableSelection::all(),
+                container: None,
             },
             schedule: Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
             misfire: MisfirePolicy::RunOnce,

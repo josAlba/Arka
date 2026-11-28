@@ -1,13 +1,13 @@
 /**
  * The side panel of a container (SDD §14.8): 10 minutes of CPU, memory, network and I/O,
  * ports, mounts, networks, labels, the last healthcheck and its history of transitions.
- * **No environment variables.** The actions (restart, stop, logs) come in phase 3.
+ * **No environment variables.** Phase 3: the actions (restart, stop, start, logs) with their
+ * confirmation, the 24 h / 7 d / 30 d history and the backup tasks of a database container.
  */
 import { Activity, HardDrive, History, Network, Tag, X } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, IconButton, Tooltip } from '@/design-system/primitives';
+import { Badge, IconButton } from '@/design-system/primitives';
 import { SidePanel } from '@/features/schematic/components/panel/SidePanel';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
@@ -16,22 +16,15 @@ import { memory, percent, rate } from '../model/format';
 import { effectiveStatus, metricsProblem } from '../model/status';
 import { useContainersUi } from '../store';
 import { useMoveContainer } from '../hooks/useMoveContainer';
+import { ActionsSection } from './panel/ActionsSection';
+import { BackupsSection } from './panel/BackupsSection';
+import { HistorySection } from './panel/HistorySection';
+import { Section } from './panel/Section';
 import { Sparkline } from './Sparkline';
 import { StatusLabel } from './StatusLabel';
 
 const EMPTY: never[] = [];
-
-function Section({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2 border-t border-border-1 px-5 py-4">
-      <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-fg-2 uppercase">
-        {icon}
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
+const EMPTY_PLANS: never[] = [];
 
 function Chart({ label, value, values, max, color }: { label: string; value: string; values: number[]; max?: number; color: string }) {
   return (
@@ -89,6 +82,15 @@ export function ContainerPanel() {
         <IconButton size="sm" variant="ghost" label={t('panel.close')} icon={<X size={15} />} onClick={() => select(null)} />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="container-panel">
+        {server && (
+          <ActionsSection
+            container={c}
+            serverName={server.name}
+            available={detail?.actionsAvailable ?? false}
+            paused={map?.paused ?? false}
+            backupPlans={detail?.backupPlans ?? EMPTY_PLANS}
+          />
+        )}
         <Section title={t('panel.metrics')} icon={<Activity size={12} aria-hidden />}>
           {live && last ? (
             <div className="grid grid-cols-2 gap-2">
@@ -101,6 +103,10 @@ export function ContainerPanel() {
             <p className="text-sm text-fg-3">{t('panel.noLive')}</p>
           )}
         </Section>
+        <HistorySection serverId={c.serverId} name={c.name} />
+        {detail && (detail.dbEngine || detail.backupPlans.length > 0) && (
+          <BackupsSection container={c} {...(detail.dbEngine ? { engine: detail.dbEngine } : {})} plans={detail.backupPlans} />
+        )}
         {map && map.groups.length > 0 && (
           <Section title={t('panel.group')}>
             <select
@@ -194,12 +200,6 @@ export function ContainerPanel() {
           ) : (
             <p className="text-sm text-fg-3">{t('panel.noHistory')}</p>
           )}
-        </Section>
-        <Section title={t('panel.comingSoon')}>
-          <Tooltip content={t('panel.comingSoon')}>
-            <p className="text-sm text-fg-3">{t('panel.actions')}</p>
-          </Tooltip>
-          <p className="text-xs text-fg-3">{t('panel.readOnly')}</p>
         </Section>
       </div>
     </SidePanel>

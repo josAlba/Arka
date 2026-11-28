@@ -294,6 +294,21 @@ export const commands = {
 	setContainerWatch: (serverIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_container_watch", { serverIds }, options),
 	/**  The last 10 minutes of the metrics of the containers of a server (telemetry in memory). */
 	getContainerMetrics: (serverId: string, options?: InvokeOptions) => __TAURI_INVOKE<MetricsSeriesDto[]>("get_container_metrics", { serverId }, options),
+	/**
+	 *  `RunContainerAction`: restart, stop or start (confirmed with the container name). Waits
+	 *  for a running backup or restore of the server.
+	 */
+	runContainerAction: (serverId: string, containerId: string, action: ContainerActionDto, confirmation: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ContainerActionResultDto>("run_container_action", { serverId, containerId, action, confirmation }, options),
+	/**  `OpenContainerLogs`: the chunks arrive on `chunks` and the end, once, on `ended`. */
+	openContainerLogs: (serverId: string, containerId: string, tail: number, follow: boolean, timestamps: boolean, chunks: Channel<ContainerLogChunkDto>, ended: Channel<ContainerLogsEndDto>, options?: InvokeOptions) => __TAURI_INVOKE<ContainerLogsOpenedDto>("open_container_logs", { serverId, containerId, tail, follow, timestamps, chunks, ended }, options),
+	/**  `CloseContainerLogs`: the viewer closed. */
+	closeContainerLogs: (logsId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("close_container_logs", { logsId }, options),
+	/**  `GetContainerMetricsHistory`: 24 h of minutes, 7 or 30 days of hours. */
+	getContainerMetricsHistory: (serverId: string, containerName: string, range: MetricsHistoryRangeDto, options?: InvokeOptions) => __TAURI_INVOKE<MetricsHistoryDto>("get_container_metrics_history", { serverId, containerName, range }, options),
+	/**  `ListContainerDatabases`: tests the login through `docker exec` (nothing is stored). */
+	listContainerDatabases: (serverId: string, containerName: string, engine: ContainerDbEngineDto, user: string, password: string, options?: InvokeOptions) => __TAURI_INVOKE<ContainerDatabaseDto[]>("list_container_databases", { serverId, containerName, engine, user, password }, options),
+	/**  `SetContainerDbCredentials`: the password to the keychain. */
+	setContainerDbCredentials: (serverId: string, containerName: string, user: string, password: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_container_db_credentials", { serverId, containerName, user, password }, options),
 	/**  `ListGitRepositories`: of a server, or of every server (`serverId` absent). */
 	listGitRepositories: (serverId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<GitRepositoriesDto>("list_git_repositories", { serverId }, options),
 	/**  `DetectGitRepositories`: walks the server (task roots, `/var/www`, `/srv`, `/home`, `~`). */
@@ -508,6 +523,9 @@ export type AccessTestDto = {
 	hostKeyTrusted: boolean,
 };
 
+/**  `'done' | 'alreadyInState'`. */
+export type ActionOutcomeDto = "done" | "alreadyInState";
+
 /**  `'run' | 'retention' | 'health' | 'config' | 'system'`. */
 export type ActivityCategory = "run" | "retention" | "health" | "config" | "system" | 
 /**  Restores (SDD §6.12): "Restauración" in the registry. */
@@ -520,7 +538,9 @@ export type ActivityCategory = "run" | "retention" | "health" | "config" | "syst
  *  The file explorer of a server (SDD §14.12): uploads, deletions, renames and edits
  *  (path and size, never the content).
  */
-"files";
+"files" | 
+/**  Actions of the user on containers and opened logs (RF-32; never their content). */
+"containers";
 
 /**  One entry of the activity log. */
 export type ActivityDto = {
@@ -797,6 +817,21 @@ export type ConflictPolicyDto = "skip" | "overwrite" | "keepBoth";
 /**  `off | connecting | live | idle | unreachable` (SDD §15). */
 export type ConnectionStatusDto = "off" | "connecting" | "live" | "idle" | "unreachable";
 
+/**  `'start' | 'stop' | 'restart'`. */
+export type ContainerActionDto = "start" | "stop" | "restart";
+
+/**  `RunContainerAction`. */
+export type ContainerActionResultDto = {
+	outcome: ActionOutcomeDto,
+};
+
+/**  A backup task of a database of the container. */
+export type ContainerBackupPlanRefDto = {
+	planId: string,
+	name: string,
+	database: string,
+};
+
 /**  `containers://connection`: on every change. */
 export type ContainerConnectionEvent = {
 	serverId: string,
@@ -811,6 +846,15 @@ export type ContainerConnectionEvent = {
 /**  `containers://connection`: off | connecting | live | idle | unreachable. */
 export type ContainerConnectionPayload = ContainerConnectionEvent;
 
+/**  A database seen through `docker exec`. */
+export type ContainerDatabaseDto = {
+	name: string,
+	sizeBytes?: number | null,
+};
+
+/**  `'mysql' | 'postgres'` (MariaDB is `mysql`). */
+export type ContainerDbEngineDto = "mysql" | "postgres";
+
 /**  `GetContainerDetail`: the side panel. */
 export type ContainerDetailDto = {
 	container: ContainerDto,
@@ -821,6 +865,12 @@ export type ContainerDetailDto = {
 	live?: LiveDetailDto | null,
 	liveError?: string | null,
 	history: ContainerTransitionDto[],
+	/**  Backup tasks of databases of this container (stopping it warns). */
+	backupPlans: ContainerBackupPlanRefDto[],
+	/**  Engine guessed from the image ("Crear tarea de copia"). */
+	dbEngine?: ContainerDbEngineDto | null,
+	/**  Monitoring on and not paused: the actions are possible. */
+	actionsAvailable: boolean,
 };
 
 /**  A container of the Containers tab (last known state; metrics arrive as telemetry). */
@@ -869,6 +919,23 @@ export type ContainerGroupDto = {
 
 /**  `'none' | 'starting' | 'healthy' | 'unhealthy'`. */
 export type ContainerHealthDto = "none" | "starting" | "healthy" | "unhealthy";
+
+/**  One chunk of logs (lossy UTF-8). Never stored nor logged. */
+export type ContainerLogChunkDto = {
+	stream: LogStreamDto,
+	text: string,
+};
+
+/**  Sent once when a log stream ends. */
+export type ContainerLogsEndDto = {
+	reason: LogsEndReasonDto,
+	message?: string | null,
+};
+
+/**  `OpenContainerLogs`. */
+export type ContainerLogsOpenedDto = {
+	logsId: string,
+};
 
 /**  `GetContainerMap`: everything the tab draws. */
 export type ContainerMapDto = {
@@ -1002,6 +1069,13 @@ export type DatabaseEntryDto = {
 	name: string,
 	sizeBytes?: number | null,
 	tableCount?: number | null,
+};
+
+/**  The container of a database source (RF-33). */
+export type DbContainerInput = {
+	name: string,
+	engine: ContainerDbEngineDto,
+	user: string,
 };
 
 /**  `'mysql' | 'postgres' | 'sqlite'`. */
@@ -2064,6 +2138,9 @@ export type HealthcheckDto = {
 	lastCheckAt?: string | null,
 };
 
+/**  `'minute' | 'hour'`. */
+export type HistoryResolutionDto = "minute" | "hour";
+
 /**  What happens when a script fails. */
 export type HookFailureDto = "abortRun" | "warnAndContinue";
 
@@ -2343,6 +2420,12 @@ export type LocalNodeDto = {
 /**  `'debug' | 'info' | 'warn' | 'error'`. */
 export type LogLevelDto = "debug" | "info" | "warn" | "error";
 
+/**  `'stdout' | 'stderr'`. */
+export type LogStreamDto = "stdout" | "stderr";
+
+/**  `'finished' | 'closed' | 'error'`. */
+export type LogsEndReasonDto = "finished" | "closed" | "error";
+
 export type LostCommitDto = {
 	id: string,
 	summary: string,
@@ -2382,6 +2465,32 @@ export type MembershipPreviewDto = {
 
 /**  Why a container is in its group: dragged there (`exact`) or by a pattern. */
 export type MembershipReasonDto = "exact" | "pattern";
+
+/**  `GetContainerMetricsHistory`. */
+export type MetricsHistoryDto = {
+	range: MetricsHistoryRangeDto,
+	resolution: HistoryResolutionDto,
+	/**  Oldest first. */
+	points: MetricsPointDto[],
+};
+
+/**  `'24h' | '7d' | '30d'`. */
+export type MetricsHistoryRangeDto = "24h" | "7d" | "30d";
+
+/**  One aggregated point of the metrics history. */
+export type MetricsPointDto = {
+	at: string,
+	samples: number,
+	cpuAvg: number | null,
+	cpuMax: number | null,
+	memoryAvg: number | null,
+	memoryMax: number | null,
+	memoryLimit?: number | null,
+	netRxBps: number | null,
+	netTxBps: number | null,
+	blockReadBps: number | null,
+	blockWriteBps: number | null,
+};
 
 /**  The last 10 minutes of one container (side panel sparklines). */
 export type MetricsSeriesDto = {
@@ -3660,7 +3769,12 @@ export type SourceInput = { kind: "database"; access: AccessKindDto; database: s
 /**  `None`: every table. */
 tables?: string[] | null; 
 /**  Tables dumped without data. */
-excludeData?: string[] } | { kind: "files"; access: AccessKindDto; root: string; include?: string[]; exclude?: string[]; followSymlinks?: boolean; preserveMetadata?: boolean; 
+excludeData?: string[]; 
+/**
+ *  A database inside a Docker container (`access: docker`, RF-33). Its password is
+ *  set first with `SetContainerDbCredentials`.
+ */
+container?: DbContainerInput | null } | { kind: "files"; access: AccessKindDto; root: string; include?: string[]; exclude?: string[]; followSymlinks?: boolean; preserveMetadata?: boolean; 
 /**
  *  The removable volume of a `local` source (SDD §6.3.1), as `DetectVolumes` or
  *  `ResolveVolumePath` returned it.

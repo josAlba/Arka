@@ -196,6 +196,95 @@ export interface ContainerDetailDto {
   };
   liveError?: string;
   history: { ts: string; level: 'info' | 'warn' | 'error'; message: string }[];
+  /** Backup tasks that dump a database of this container (RF-33): stopping it warns. */
+  backupPlans: ContainerBackupPlanRefDto[];
+  /** Database engine guessed from the image (`mysql`, `mariadb`, `postgres`): "Crear tarea de copia". */
+  dbEngine?: ContainerDbEngine;
+  /** Actions (restart, stop, start, logs) are possible: monitoring on and not paused. */
+  actionsAvailable: boolean;
+}
+
+// --- Actions (phase 3, RF-32) --------------------------------------------------------------
+
+/** What an action does to a container. Always confirmed with the container name. */
+export type ContainerAction = 'start' | 'stop' | 'restart';
+export const CONTAINER_ACTIONS: readonly ContainerAction[] = ['start', 'stop', 'restart'];
+
+/** `RunContainerAction`: `alreadyInState` when the engine had nothing to do (HTTP 304). */
+export interface ContainerActionResultDto {
+  outcome: 'done' | 'alreadyInState';
+}
+
+/** A backup task of a database inside a container. */
+export interface ContainerBackupPlanRefDto {
+  planId: string;
+  name: string;
+  database: string;
+}
+
+/** Options of `OpenContainerLogs`. */
+export interface ContainerLogsOptions {
+  /** Last lines (1–5000). */
+  tail: number;
+  /** Keep streaming new lines until closed. */
+  follow: boolean;
+  timestamps: boolean;
+}
+
+/** One chunk of logs (lossy UTF-8; stdout or stderr). Never stored nor logged. */
+export interface ContainerLogChunk {
+  stream: 'stdout' | 'stderr';
+  text: string;
+}
+
+/** Sent once when the stream ends. */
+export interface ContainerLogsEndDto {
+  reason: 'finished' | 'closed' | 'error';
+  message?: string;
+}
+
+/** An open log stream. */
+export interface ContainerLogsHandle {
+  logsId: string;
+  close(): Promise<void>;
+}
+
+// --- Metrics history (phase 3) -----------------------------------------------------------
+
+/** 24 h of 1-minute points, or 7 / 30 days of 1-hour points. */
+export type MetricsHistoryRange = '24h' | '7d' | '30d';
+export const METRICS_HISTORY_RANGES: readonly MetricsHistoryRange[] = ['24h', '7d', '30d'];
+
+/** One aggregated point (averages and maxima of the samples of its minute or hour). */
+export interface MetricsPointDto {
+  at: string;
+  samples: number;
+  cpuAvg: number;
+  cpuMax: number;
+  memoryAvg: number;
+  memoryMax: number;
+  memoryLimit?: number;
+  netRxBps: number;
+  netTxBps: number;
+  blockReadBps: number;
+  blockWriteBps: number;
+}
+
+export interface MetricsHistoryDto {
+  range: MetricsHistoryRange;
+  resolution: 'minute' | 'hour';
+  /** Oldest first. Gaps (nobody watching, `onDemand`) have no points. */
+  points: MetricsPointDto[];
+}
+
+// --- Backups from database containers (phase 3, RF-33) -------------------------------------
+
+export type ContainerDbEngine = 'mysql' | 'postgres';
+
+/** A database seen through `docker exec` (`ListContainerDatabases`). */
+export interface ContainerDatabaseDto {
+  name: string;
+  sizeBytes?: number;
 }
 
 // --- Telemetry -----------------------------------------------------------------------------
@@ -262,4 +351,20 @@ export interface ContainersBackend {
   getContainerMetrics(serverId: string): Promise<MetricsSeriesDto[]>;
   onContainerMetrics(listener: (event: ContainerMetricsEvent) => void): Unsubscribe;
   onContainerConnection(listener: (event: ContainerConnectionEvent) => void): Unsubscribe;
+  /** `RunContainerAction` — `confirmation` is the container name the user confirmed. */
+  runContainerAction(serverId: string, containerId: string, action: ContainerAction, confirmation: string): Promise<ContainerActionResultDto>;
+  /** `OpenContainerLogs` — streams chunks until `follow` ends, the handle closes or it fails. */
+  openContainerLogs(
+    serverId: string,
+    containerId: string,
+    options: ContainerLogsOptions,
+    onChunk: (chunk: ContainerLogChunk) => void,
+    onEnd: (end: ContainerLogsEndDto) => void,
+  ): Promise<ContainerLogsHandle>;
+  /** `GetContainerMetricsHistory` — by container name (it survives recreations). */
+  getContainerMetricsHistory(serverId: string, containerName: string, range: MetricsHistoryRange): Promise<MetricsHistoryDto>;
+  /** `ListContainerDatabases` — tests the credentials through `docker exec` (nothing stored). */
+  listContainerDatabases(serverId: string, containerName: string, engine: ContainerDbEngine, user: string, password: string): Promise<ContainerDatabaseDto[]>;
+  /** `SetContainerDbCredentials` — the password goes to the keychain (never the container's env). */
+  setContainerDbCredentials(serverId: string, containerName: string, user: string, password: string): Promise<void>;
 }

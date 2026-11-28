@@ -27,6 +27,7 @@ export const CATEGORY_TONE: Record<ActivityCategory, Tone> = {
   terminal: 'neutral',
   files: 'info',
   git: 'neutral',
+  containers: 'info',
 };
 
 export const PHASE_COLOR = {

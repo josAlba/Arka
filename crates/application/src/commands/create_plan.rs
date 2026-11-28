@@ -80,7 +80,7 @@ impl CommandHandler<CreatePlan> for CreatePlanHandler {
         let new = NewPlan {
             id: PlanId::new(),
             name,
-            source: cmd.source.parse()?,
+            source: cmd.source.parse_on(server_id)?,
             schedule: cmd.schedule.parse()?,
             misfire: cmd.misfire.unwrap_or_default().into(),
             retention: cmd.retention.parse(settings.default_min_keep)?,
@@ -119,6 +119,7 @@ pub(crate) mod tests {
                 database: database.into(),
                 tables: None,
                 exclude_data: vec![],
+                container: None,
             },
             schedule: ScheduleInput::Cron {
                 expr: "15 3 * * *".into(),

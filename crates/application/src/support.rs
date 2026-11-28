@@ -196,3 +196,19 @@ pub async fn resolve_access(
         resolved,
     ))
 }
+
+/// Adds the database container of `source` (RF-33) to an access resolved for it: its
+/// password comes from the keychain. A source without a container is returned as it was.
+pub async fn with_source_container(
+    secrets: &dyn SecretStore,
+    conn: ResolvedAccess,
+    source: &arka_domain::tasks::Source,
+) -> Result<ResolvedAccess, SecretError> {
+    match source.container() {
+        Some(container) => {
+            let password = secrets.get(container.secret()).await?;
+            Ok(conn.with_container(container.clone(), password))
+        }
+        None => Ok(conn),
+    }
+}

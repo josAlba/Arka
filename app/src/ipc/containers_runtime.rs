@@ -7,16 +7,18 @@ use std::sync::{Arc, OnceLock};
 use arka_application::bus::CommandBus;
 use arka_application::containers::ContainersContext;
 use arka_application::containers::dto::{ContainerConnectionEvent, ContainerMetricsEvent};
+use arka_application::containers::logs::ContainerLogSessions;
 use arka_application::containers::ports::{ContainerDetail, ContainerInspector};
 use arka_application::ports::{
-    Clock, ConnectorError, ConnectorErrorKind, RepoError, SecretStore, ServerRepository,
+    Clock, ConnectorError, ConnectorErrorKind, ConnectorRegistry, RepoError, SecretStore,
+    ServerRepository, ServerSlots,
 };
 use arka_domain::containers::ContainerId;
 use arka_domain::shared::ServerId;
 use arka_infrastructure::containers::{
-    ContainerMonitor, ContainerTelemetry, DockerProbe, MonitorConfig, MonitorDeps,
+    ContainerMonitor, ContainerTelemetry, DockerActuator, DockerProbe, MonitorConfig, MonitorDeps,
     SqliteContainerGroupRepository, SqliteContainerInventoryRepository, SqliteContainerMapReader,
-    SqliteMonitoringSwitch,
+    SqliteMetricsHistory, SqliteMonitoringSwitch,
 };
 use arka_infrastructure::persistence::Persistence;
 use async_trait::async_trait;
@@ -65,16 +67,38 @@ pub struct ContainersParts {
     pub ctx: ContainersContext,
     switch: Arc<SqliteMonitoringSwitch>,
     inspector: Arc<DeferredInspector>,
+    history: Arc<SqliteMetricsHistory>,
 }
 
 /// The running Containers context.
 pub struct ContainersRuntime {
     pub monitor: Arc<ContainerMonitor>,
+    /// The open log streams (closed when the app quits).
+    pub logs: Arc<ContainerLogSessions>,
+}
+
+/// What the phase-3 handlers need besides the database (RF-32, RF-33).
+pub struct ContainersInputs {
+    pub clock: Arc<dyn Clock>,
+    pub secrets: Arc<dyn SecretStore>,
+    /// The slots of the executor: an action never overlaps a backup or a restore.
+    pub slots: Arc<dyn ServerSlots>,
+    pub connectors: Arc<ConnectorRegistry>,
 }
 
 /// Repositories, read models and the global pause over the database of `p`.
-pub async fn prepare(p: &Persistence, clock: Arc<dyn Clock>) -> Result<ContainersParts, RepoError> {
+pub async fn prepare(
+    p: &Persistence,
+    inputs: ContainersInputs,
+) -> Result<ContainersParts, RepoError> {
+    let ContainersInputs {
+        clock,
+        secrets,
+        slots,
+        connectors,
+    } = inputs;
     let db = p.db.clone();
+    let history = Arc::new(SqliteMetricsHistory::new(db.clone()));
     let switch = Arc::new(SqliteMonitoringSwitch::load(db.clone()).await?);
     let inspector = Arc::new(DeferredInspector::default());
     let ctx = ContainersContext {
@@ -87,11 +111,19 @@ pub async fn prepare(p: &Persistence, clock: Arc<dyn Clock>) -> Result<Container
         inspector: inspector.clone(),
         outbox: p.outbox.clone(),
         clock,
+        actuator: Arc::new(DockerActuator::new()),
+        slots,
+        secrets,
+        plans: p.plans.clone(),
+        history: history.clone(),
+        connectors,
+        logs: Arc::new(ContainerLogSessions::new()),
     };
     Ok(ContainersParts {
         ctx,
         switch,
         inspector,
+        history,
     })
 }
 
@@ -115,11 +147,21 @@ impl ContainersParts {
                 observer: bus,
                 telemetry: Arc::new(UiTelemetry(emitter)),
                 paused: self.switch.subscribe(),
+                history: Some(self.history),
+                clock: self.ctx.clock.clone(),
             },
             config,
         );
         let _ = self.inspector.0.set(monitor.clone());
+        let logs = self.ctx.logs.clone();
+        let closing = logs.clone();
+        let watch = cancel.clone();
         let task = monitor.spawn(cancel);
-        (ContainersRuntime { monitor }, task)
+        // The log streams end with the app.
+        tokio::spawn(async move {
+            watch.cancelled().await;
+            closing.close_all();
+        });
+        (ContainersRuntime { monitor, logs }, task)
     }
 }

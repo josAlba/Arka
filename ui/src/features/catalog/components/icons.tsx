@@ -19,6 +19,7 @@ import {
   SquareTerminal,
   FolderOpen,
   GitBranch,
+  Container,
 } from 'lucide-react';
 import { TONE_COLOR, TONE_TINT } from '@/design-system/tone';
 import type { ActivityCategory, ActivityLevel, LogLevel, VersionStatusFilter } from '@/lib/contracts';
@@ -47,6 +48,7 @@ const CATEGORY_ICON: Record<ActivityCategory, typeof Pin> = {
   terminal: SquareTerminal,
   files: FolderOpen,
   git: GitBranch,
+  containers: Container,
 };
 
 /** Category in a tinted circle; an error/warn level recolors it. */

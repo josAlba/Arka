@@ -8,7 +8,7 @@
 //! - Restores run in one transaction (`psql --single-transaction -v ON_ERROR_STOP=1`): a failed
 //!   restore leaves the database as it was. See [`restore`] and [`filter`].
 
-mod dump;
+pub(crate) mod dump;
 pub mod filter;
 mod restore;
 pub mod tools;

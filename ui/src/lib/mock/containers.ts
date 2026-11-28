@@ -9,6 +9,16 @@ import { hueOf, nextIdentityColor } from '@/design-system/identity';
 import type { IconRef, IdentityColor, IdentityDto } from '../contracts';
 import type {
   ConnectionStatus,
+  ContainerAction,
+  ContainerActionResultDto,
+  ContainerDatabaseDto,
+  ContainerDbEngine,
+  ContainerLogChunk,
+  ContainerLogsEndDto,
+  ContainerLogsHandle,
+  ContainerLogsOptions,
+  MetricsHistoryDto,
+  MetricsHistoryRange,
   ContainerConnectionEvent,
   ContainerDetailDto,
   ContainerDto,
@@ -31,7 +41,9 @@ import type {
   UnreachableKind,
 } from '../contracts-containers';
 import { STATUS_PRIORITY } from '../contracts-containers';
-import type { ReadModelInvalidatedEvent } from '../contracts';
+import type { ActivityDto, ReadModelInvalidatedEvent } from '../contracts';
+import { BackendError } from '../errors';
+import { databasesOf, dbEngineOf, logLine, metricsHistory, stamp } from './container-actions';
 import { Emitter } from './emitter';
 import { EngineError } from './engine';
 import { createRandom, type Random } from './random';
@@ -459,6 +471,7 @@ export class MockContainers {
     const entry = this.dockerServers().find((d) => d.server.id === serverId);
     if (!c || !entry) throw new EngineError('not_found');
     const live = this.live(entry.server, entry.access);
+    const dbEngine = dbEngineOf(c.image);
     const history = this.history
       .filter((h) => h.serverId === serverId && h.name === c.name)
       .sort((a, b) => b.ts - a.ts)
@@ -492,7 +505,19 @@ export class MockContainers {
           : { liveError: 'Docker no responde' }
         : {}),
       history,
+      backupPlans: this.backupPlansOf(serverId, c.name),
+      ...(dbEngine ? { dbEngine } : {}),
+      actionsAvailable: entry.access.monitoring !== 'off' && !this.paused,
     };
+  }
+
+  /** Tasks that dump a database of this container (`access: 'docker'`, RF-33). */
+  private backupPlansOf(serverId: string, name: string): ContainerDetailDto['backupPlans'] {
+    return this.world.plans.flatMap((p) =>
+      p.resource.serverId === serverId && p.source.kind === 'database' && p.source.access === 'docker' && p.source.container?.name === name
+        ? [{ planId: p.resource.id, name: p.name, database: p.source.database }]
+        : [],
+    );
   }
 
   preview(groupId: string | null, selectors: SelectorDto[]): MembershipPreviewDto {
@@ -734,5 +759,178 @@ export class MockContainers {
         this.series.set(c.id, list);
       }
     }
+  }
+
+  // --- Phase 3: actions, logs, history and database containers (RF-32, RF-33) --------------
+
+  /** A backup of the server is running (set by the backend): an action waits for it. */
+  serverBusy: (serverId: string) => boolean = () => false;
+  /** How long an action takes in the mock (a short "working" moment). */
+  actionDelayMs = 400;
+  /** The credentials of `SetContainerDbCredentials` (the keychain; never shown). */
+  private credentials = new Map<string, { user: string }>();
+
+  /** The activity log (category `containers`): actions and opened logs, never their content. */
+  private audit(serverId: string, message: string, now: number): void {
+    const entry: ActivityDto = { id: (this.world.activity.at(-1)?.id ?? 0) + 1, ts: new Date(now).toISOString(), category: 'containers', level: 'info', serverId, message };
+    this.world.activity.push(entry);
+  }
+
+  private located(serverId: string, containerId: string): { c: MockContainer; server: MockServer; access: DockerAccessConfigDto } {
+    const c = this.containers.find((x) => x.serverId === serverId && x.id === containerId);
+    const entry = this.dockerServers().find((d) => d.server.id === serverId);
+    if (!c || !entry) throw new EngineError('not_found');
+    return { c, ...entry };
+  }
+
+  private requireActions(access: DockerAccessConfigDto): void {
+    if (access.monitoring === 'off' || this.paused) throw new BackendError('container_monitoring_off', 'errors.conflict.containerMonitoringOff');
+  }
+
+  /** `RunContainerAction`: confirmed with the container name; waits for a running backup of the server. */
+  runAction(serverId: string, containerId: string, action: ContainerAction, confirmation: string): Promise<ContainerActionResultDto> {
+    return new Promise((resolve, reject) => {
+      try {
+        const { c, server, access } = this.located(serverId, containerId);
+        this.requireActions(access);
+        if (confirmation.trim() !== c.name) throw new BackendError('validation', 'errors.validation.containerActionNotConfirmed');
+        const wait = this.serverBusy(serverId) ? this.actionDelayMs + 2_600 : this.actionDelayMs;
+        setTimeout(() => {
+          try {
+            resolve(this.apply(c, server, action, Date.now()));
+          } catch (error) {
+            reject(error instanceof Error ? error : new Error(String(error)));
+          }
+        }, wait);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  private apply(c: MockContainer, server: MockServer, action: ContainerAction, now: number): ContainerActionResultDto {
+    const running = c.state === 'running' || c.state === 'restarting';
+    if ((action === 'start' && running) || (action === 'stop' && !running && c.state !== 'paused')) return { outcome: 'alreadyInState' };
+    if (action === 'stop') {
+      c.state = 'exited';
+      c.exitCode = 0;
+      c.oomKilled = false;
+      c.restartLoop = false;
+      delete c.startedAt;
+    } else {
+      c.state = 'running';
+      if (action === 'restart') c.restarts += 1;
+      delete c.exitCode;
+      c.oomKilled = false;
+      c.restartLoop = false;
+      c.startedAt = now;
+      if (c.health !== 'none') c.health = 'starting';
+    }
+    c.changedAt = now;
+    this.observedAt.set(server.id, now);
+    const verb = action === 'stop' ? 'detenido' : action === 'start' ? 'arrancado' : 'reiniciado';
+    const message = `\`${c.name}\` (${server.name}) ${verb} desde Arka`;
+    this.history.push({ serverId: server.id, name: c.name, ts: now, level: 'info', message });
+    this.audit(server.id, message, now);
+    this.changed();
+    return { outcome: 'done' };
+  }
+
+  /** `OpenContainerLogs`: the last `tail` lines, then (with `follow`) a new one every ~700 ms. */
+  openLogs(
+    serverId: string,
+    containerId: string,
+    options: ContainerLogsOptions,
+    onChunk: (chunk: ContainerLogChunk) => void,
+    onEnd: (end: ContainerLogsEndDto) => void,
+  ): Promise<ContainerLogsHandle> {
+    return new Promise((resolve, reject) => {
+      try {
+        const { c, server, access } = this.located(serverId, containerId);
+        this.requireActions(access);
+        this.audit(server.id, `Logs de \`${c.name}\` (${server.name}) abiertos desde Arka`, Date.now());
+        this.invalidated.emit({ keys: [['activity']] });
+        const tail = Math.max(1, Math.min(5_000, Math.round(options.tail)));
+        const now = Date.now();
+        const line = (seq: number, at: number): ContainerLogChunk => {
+          const l = logLine(c.image, c.name, seq);
+          return { stream: l.stream, text: `${options.timestamps ? stamp(at) : ''}${l.text}\n` };
+        };
+        let seq = 10_000;
+        let ended = false;
+        let timer: ReturnType<typeof setInterval> | null = null;
+        const end = (e: ContainerLogsEndDto) => {
+          if (ended) return;
+          ended = true;
+          if (timer) clearInterval(timer);
+          onEnd(e);
+        };
+        const logsId = `logs-${hexId(`${containerId}:${now}:${Math.random()}`).slice(0, 12)}`;
+        resolve({ logsId, close: () => Promise.resolve(end({ reason: 'closed' })) });
+        setTimeout(() => {
+          if (ended) return;
+          // The tail in a few chunks, grouped by stream (as Docker multiplexes them).
+          let batch: ContainerLogChunk | null = null;
+          for (let i = 0; i < tail; i++) {
+            const l = line(seq - tail + i, now - (tail - i) * 2_500);
+            if (batch && batch.stream === l.stream && batch.text.length < 4_096) batch.text += l.text;
+            else {
+              if (batch) onChunk(batch);
+              batch = { ...l };
+            }
+          }
+          if (batch) onChunk(batch);
+          if (!options.follow) {
+            end({ reason: 'finished' });
+            return;
+          }
+          timer = setInterval(() => onChunk(line(seq++, Date.now())), 700);
+        }, 60);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  /** `GetContainerMetricsHistory`: by name; only running containers of monitored servers have points. */
+  metricsHistory(serverId: string, name: string, range: MetricsHistoryRange, now = Date.now()): MetricsHistoryDto {
+    const entry = this.dockerServers().find((d) => d.server.id === serverId);
+    const c = this.containers.find((x) => x.serverId === serverId && x.name === name);
+    if (!entry || !c) throw new EngineError('not_found');
+    const running = c.state === 'running' || c.state === 'restarting';
+    if (!running || entry.access.monitoring === 'off') return { range, resolution: range === '24h' ? 'minute' : 'hour', points: [] };
+    return metricsHistory(
+      { name, cpu: c.cpu, memMiB: c.memMiB, ...(c.memLimitMiB ? { memLimitMiB: c.memLimitMiB } : {}), netKBps: c.netKBps, monitoring: entry.access.monitoring === 'always' ? 'always' : 'onDemand' },
+      range,
+      now,
+    );
+  }
+
+  /** `ListContainerDatabases`: tests the login through `docker exec` (nothing is stored). */
+  listDatabases(serverId: string, name: string, engine: ContainerDbEngine, user: string, password: string): ContainerDatabaseDto[] {
+    const c = this.containers.find((x) => x.serverId === serverId && x.name === name);
+    if (!c) throw new EngineError('not_found');
+    // The real backend: `validation` for a wrong engine, `connector` with the engine's message.
+    if (dbEngineOf(c.image) !== engine) throw new BackendError('validation', 'errors.validation.containerNotDatabase');
+    if (c.state !== 'running' && c.state !== 'restarting') {
+      throw new BackendError('connector', undefined, `Error response from daemon: container ${c.id.slice(0, 12)} is not running`);
+    }
+    if (!user.trim() || !password || password === 'wrong') {
+      throw new BackendError(
+        'connector',
+        undefined,
+        engine === 'postgres'
+          ? `psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  password authentication failed for user "${user.trim()}"`
+          : `ERROR 1045 (28000): Access denied for user '${user.trim()}'@'localhost' (using password: YES)`,
+      );
+    }
+    return databasesOf(name, engine);
+  }
+
+  /** `SetContainerDbCredentials`: the password goes to the keychain (here: forgotten). */
+  setDbCredentials(serverId: string, name: string, user: string, password: string): void {
+    if (!this.containers.some((x) => x.serverId === serverId && x.name === name)) throw new EngineError('not_found');
+    if (!user.trim() || !password) throw new EngineError('invalid_input');
+    this.credentials.set(`${serverId}/${name}`, { user: user.trim() });
   }
 }

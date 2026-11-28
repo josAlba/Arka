@@ -63,6 +63,7 @@ fn repo_subdir_is_deterministic() {
         access: AccessKind::MySql,
         database: DbName::new("shop").unwrap(),
         selection: TableSelection::all(),
+        container: None,
     };
     let files = Source::Files {
         access: AccessKind::Sftp,

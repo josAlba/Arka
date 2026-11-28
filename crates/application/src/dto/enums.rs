@@ -307,6 +307,8 @@ pub enum ActivityCategory {
     /// The file explorer of a server (SDD §14.12): uploads, deletions, renames and edits
     /// (path and size, never the content).
     Files,
+    /// Actions of the user on containers and opened logs (RF-32; never their content).
+    Containers,
 }
 
 /// `'info' | 'warn' | 'error'`.

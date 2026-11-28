@@ -87,7 +87,7 @@ impl CommandHandler<UpdatePlan> for UpdatePlanHandler {
         }
         if let Some(source) = &cmd.source {
             let server = load_server(&*self.servers, plan.server_id()).await?;
-            plan.update_source(source.parse()?, &server, now)?;
+            plan.update_source(source.parse_on(server.id())?, &server, now)?;
         }
         if cmd.schedule.is_some() || cmd.misfire.is_some() {
             let schedule = match &cmd.schedule {
@@ -165,6 +165,7 @@ mod tests {
             database: "other".into(),
             tables: None,
             exclude_data: vec![],
+            container: None,
         });
         let err = block_on(env.commands().dispatch(cmd)).unwrap_err();
         assert_eq!(
