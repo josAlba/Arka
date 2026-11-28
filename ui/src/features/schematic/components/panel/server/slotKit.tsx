@@ -3,7 +3,9 @@
  * receives and the section / action components that keep the panel consistent.
  */
 import { motion } from 'motion/react';
-import type { ComponentType, ReactNode } from 'react';
+import { useContext, type ComponentType, type ReactNode } from 'react';
+import { ServerSectionChrome } from './chrome';
+import { DetailSection } from '@/shell/DetailView';
 import { reduced as reducedPreset, smooth, stagger } from '@/design-system/motion';
 import { Button, Tooltip } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
@@ -34,6 +36,7 @@ export interface ServerPanelSlot {
   Component: ComponentType<ServerPanelSlotProps>;
 }
 
+
 /** A section of the panel, with the same entrance as the fixed ones. */
 export function ServerPanelSection({
   title,
@@ -50,6 +53,14 @@ export function ServerPanelSection({
   testId?: string;
 }) {
   const { reduced } = useMotionPreference();
+  const chrome = useContext(ServerSectionChrome);
+  if (chrome === 'card') {
+    return (
+      <DetailSection title={title} index={index} {...(aside ? { aside } : {})} {...(testId ? { testId } : {})}>
+        {children}
+      </DetailSection>
+    );
+  }
   return (
     <motion.section
       data-testid={testId}

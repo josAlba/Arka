@@ -1,5 +1,5 @@
 /**
- * A row or card of the Tasks screen opens the task detail (SDD §14.4), except when the click or
+ * A row or card (Tareas, Servidores) opens its detail view (SDD §14.4), except when the click or
  * the key belongs to one of its own controls (copy now / cancel, the switch, the ⋯ menu and its
  * items, a tooltip trigger) — those keep their behaviour.
  */

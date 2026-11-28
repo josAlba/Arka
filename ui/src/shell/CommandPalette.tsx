@@ -199,6 +199,16 @@ export function CommandPalette() {
                         ))}
                       </Group>
                     )}
+                    {(data?.servers.length ?? 0) > 0 && (
+                      <Group heading={t('palette.groups.viewServer')}>
+                        {data?.servers.map((s) => (
+                          <Item key={`view-server-${s.id}`} value={`ver servidor view server detalle ${s.name} ${s.host}`} icon={<Server size={15} />} onSelect={act(() => navigate('servers', s.id))}>
+                            {t('palette.viewServer', { name: s.name })}
+                            <span className="num ml-2 text-xs text-fg-3">{s.host}</span>
+                          </Item>
+                        ))}
+                      </Group>
+                    )}
                     {(data?.resources.length ?? 0) > 0 && (
                       <Group heading={t('palette.groups.tasks')}>
                         {data?.resources.map((r) => (

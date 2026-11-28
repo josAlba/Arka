@@ -14,7 +14,7 @@ import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule } from '@/lib/schedule';
 import type { useTaskActions } from '../hooks/useTaskActions';
 import { planContainer, planTitle } from '../model/list';
-import { opensDetail } from '../model/openRow';
+import { opensDetail } from '@/lib/openRow';
 import { navigate } from '@/app/router';
 import { KindIcon, LastRunCell, NextRunCell, StateCell, StateStripe, TaskActions } from './TaskParts';
 

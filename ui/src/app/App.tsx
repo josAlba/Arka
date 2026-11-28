@@ -36,6 +36,7 @@ import { Toaster } from '@/shell/Toaster';
 import { TopBar } from '@/shell/TopBar';
 import { useRoute, type Route } from './router';
 import TaskDetail from '@/features/tasks/detail/TaskDetail';
+import ServerDetail from '@/features/servers/detail/ServerDetail';
 
 const SCREENS: Record<Route, ComponentType> = {
   schematic: SchematicScreen,
@@ -52,6 +53,7 @@ const SCREENS: Record<Route, ComponentType> = {
 /** Detail views of a screen (`#/tasks/<id>`, SDD §14.4). */
 const DETAIL_SCREENS: Partial<Record<Route, ComponentType<{ id: string }>>> = {
   tasks: ({ id }) => <TaskDetail planId={id} />,
+  servers: ({ id }) => <ServerDetail serverId={id} />,
 };
 
 function Root() {

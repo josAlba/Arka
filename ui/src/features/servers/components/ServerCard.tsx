@@ -8,6 +8,7 @@ import { useOpsDialogs } from '@/features/settings/store/opsDialogs';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { navigate } from '@/app/router';
+import { opensDetail } from '@/lib/openRow';
 import { reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
 import { Badge, Button, CountUp, IconButton, Menu, Tooltip } from '@/design-system/primitives';
 import { OpenTerminalButton } from '@/features/terminal/entry';
@@ -59,7 +60,19 @@ export function ServerCard({ server: s, index, onTest, onEdit, onAppearance, onD
       animate={{ opacity: 1, y: 0 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
       transition={reduced ? reducedPreset : { ...spring.soft, delay: Math.min(index, stagger.listMax) * stagger.list }}
-      className="relative flex flex-col overflow-hidden rounded-node border border-border-1 bg-bg-2 shadow-node"
+      tabIndex={0}
+      data-testid="server-card"
+      data-server={s.id}
+      title={t('servers.detail.open', { name: s.name })}
+      // The card opens the server detail; its own controls keep their behaviour (SDD §14.4).
+      onClick={(e) => opensDetail(e.currentTarget, e.target) && navigate('servers', s.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) {
+          e.preventDefault();
+          navigate('servers', s.id);
+        }
+      }}
+      className="relative flex cursor-pointer flex-col overflow-hidden rounded-node border border-border-1 bg-bg-2 shadow-node transition-colors hover:border-border-2 focus-visible:outline-2 focus-visible:outline-accent"
     >
       <span
         aria-hidden
