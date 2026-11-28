@@ -140,14 +140,14 @@ pub(crate) enum AccessJson {
         user: String,
         secret: String,
         tls: String,
-        tunnel: Option<TunnelJson>,
+        tunnel: Option<Box<TunnelJson>>,
     },
     Postgres {
         port: u16,
         user: String,
         secret: String,
         tls: String,
-        tunnel: Option<TunnelJson>,
+        tunnel: Option<Box<TunnelJson>>,
     },
     Sftp {
         port: u16,
@@ -257,7 +257,7 @@ impl From<&Access> for AccessJson {
                 user: user.as_str().to_owned(),
                 secret: secret.as_str().to_owned(),
                 tls: tls.as_str().to_owned(),
-                tunnel: tunnel.as_ref().map(Into::into),
+                tunnel: tunnel.as_ref().map(|t| Box::new(t.into())),
             },
             Access::Postgres {
                 port,
@@ -270,7 +270,7 @@ impl From<&Access> for AccessJson {
                 user: user.as_str().to_owned(),
                 secret: secret.as_str().to_owned(),
                 tls: tls.as_str().to_owned(),
-                tunnel: tunnel.as_ref().map(Into::into),
+                tunnel: tunnel.as_ref().map(|t| Box::new(t.into())),
             },
             Access::Sftp {
                 port,
@@ -333,7 +333,7 @@ impl AccessJson {
                 user: valid(Username::new(user))?,
                 secret: valid(SecretRef::new(secret))?,
                 tls: enums::tls_mode(&tls)?,
-                tunnel: tunnel.map(TunnelJson::into_domain).transpose()?,
+                tunnel: tunnel.map(|t| t.into_domain()).transpose()?,
             },
             Self::Postgres {
                 port,
@@ -346,7 +346,7 @@ impl AccessJson {
                 user: valid(Username::new(user))?,
                 secret: valid(SecretRef::new(secret))?,
                 tls: enums::tls_mode(&tls)?,
-                tunnel: tunnel.map(TunnelJson::into_domain).transpose()?,
+                tunnel: tunnel.map(|t| t.into_domain()).transpose()?,
             },
             Self::Sftp {
                 port,

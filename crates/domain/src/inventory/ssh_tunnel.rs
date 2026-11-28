@@ -44,9 +44,13 @@ pub enum TunnelLogin {
     SftpCredentials,
 }
 
-/// An SSH jump used to reach a database port that is not exposed.
+/// An SSH jump used to reach a database port that is not exposed. Boxed: it is part of every
+/// `Access` and most accesses have none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SshTunnel {
+pub struct SshTunnel(Box<Parts>);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Parts {
     host: TunnelHost,
     login: TunnelLogin,
     /// The database host as seen from the SSH host (`None`: the default of `host`).
@@ -69,14 +73,14 @@ impl SshTunnel {
     /// A bastion with its own login, the database at the server's host as seen from it (the
     /// tunnels Arka created before "same server" existed).
     #[must_use]
-    pub const fn new(
+    pub fn new(
         host: Host,
         port: Port,
         user: Username,
         auth: SshAuth,
         host_key: Option<HostKeyFingerprint>,
     ) -> Self {
-        Self {
+        Self(Box::new(Parts {
             host: TunnelHost::Bastion(host),
             login: TunnelLogin::Own(SshLogin {
                 port,
@@ -85,7 +89,7 @@ impl SshTunnel {
                 host_key,
             }),
             db_host: None,
-        }
+        }))
     }
 
     /// Any combination but a bastion with the SFTP credentials (they log into the server).
@@ -103,39 +107,39 @@ impl SshTunnel {
                 "the SFTP credentials can only tunnel through the server itself",
             ));
         }
-        Ok(Self {
+        Ok(Self(Box::new(Parts {
             host,
             login,
             db_host,
-        })
+        })))
     }
 
     #[must_use]
-    pub const fn via(&self) -> &TunnelHost {
-        &self.host
+    pub fn via(&self) -> &TunnelHost {
+        &self.0.host
     }
 
     #[must_use]
-    pub const fn login(&self) -> &TunnelLogin {
-        &self.login
+    pub fn login(&self) -> &TunnelLogin {
+        &self.0.login
     }
 
     /// The database host as stored (`None`: the default).
     #[must_use]
-    pub const fn db_host(&self) -> Option<&Host> {
-        self.db_host.as_ref()
+    pub fn db_host(&self) -> Option<&Host> {
+        self.0.db_host.as_ref()
     }
 
     #[must_use]
-    pub const fn uses_sftp_credentials(&self) -> bool {
-        matches!(self.login, TunnelLogin::SftpCredentials)
+    pub fn uses_sftp_credentials(&self) -> bool {
+        matches!(self.0.login, TunnelLogin::SftpCredentials)
     }
 
     /// The host key trusted for its own login (`None` with the SFTP credentials: the SFTP
     /// access holds it).
     #[must_use]
-    pub const fn own_host_key(&self) -> Option<&HostKeyFingerprint> {
-        match &self.login {
+    pub fn own_host_key(&self) -> Option<&HostKeyFingerprint> {
+        match &self.0.login {
             TunnelLogin::Own(login) => login.host_key.as_ref(),
             TunnelLogin::SftpCredentials => None,
         }
@@ -145,7 +149,7 @@ impl SshTunnel {
     #[must_use]
     pub fn with_host_key(&self, key: Option<HostKeyFingerprint>) -> Self {
         let mut next = self.clone();
-        if let TunnelLogin::Own(login) = &mut next.login {
+        if let TunnelLogin::Own(login) = &mut next.0.login {
             login.host_key = key;
         }
         next
@@ -154,15 +158,15 @@ impl SshTunnel {
     /// The concrete form: `Some` only for a bastion with its own login (what
     /// [`SshTunnel::resolve`] returns).
     #[must_use]
-    pub const fn endpoint(&self) -> Option<TunnelEndpoint<'_>> {
-        match (&self.host, &self.login) {
+    pub fn endpoint(&self) -> Option<TunnelEndpoint<'_>> {
+        match (&self.0.host, &self.0.login) {
             (TunnelHost::Bastion(host), TunnelLogin::Own(login)) => Some(TunnelEndpoint {
                 host,
                 port: login.port,
                 user: &login.user,
                 auth: &login.auth,
                 host_key: login.host_key.as_ref(),
-                db_host: self.db_host.as_ref(),
+                db_host: self.0.db_host.as_ref(),
             }),
             _ => None,
         }
@@ -171,7 +175,7 @@ impl SshTunnel {
     /// The database host it reaches, as seen from the SSH host.
     #[must_use]
     pub fn effective_db_host(&self, server_host: &Host) -> Host {
-        match (&self.db_host, &self.host) {
+        match (&self.0.db_host, &self.0.host) {
             (Some(h), _) => h.clone(),
             (None, TunnelHost::SameServer) => Host::loopback(),
             (None, TunnelHost::Bastion(_)) => server_host.clone(),
@@ -183,11 +187,11 @@ impl SshTunnel {
     /// host filled in. `None` with the SFTP credentials and no SFTP access.
     #[must_use]
     pub fn resolve(&self, server_host: &Host, sftp: Option<&Access>) -> Option<Self> {
-        let host = match &self.host {
+        let host = match &self.0.host {
             TunnelHost::SameServer => server_host.clone(),
             TunnelHost::Bastion(h) => h.clone(),
         };
-        let login = match &self.login {
+        let login = match &self.0.login {
             TunnelLogin::Own(login) => login.clone(),
             TunnelLogin::SftpCredentials => match sftp? {
                 Access::Sftp {
@@ -204,11 +208,11 @@ impl SshTunnel {
                 _ => return None,
             },
         };
-        Some(Self {
+        Some(Self(Box::new(Parts {
             host: TunnelHost::Bastion(host),
             login: TunnelLogin::Own(login),
             db_host: Some(self.effective_db_host(server_host)),
-        })
+        })))
     }
 }
 
