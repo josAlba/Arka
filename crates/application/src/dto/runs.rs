@@ -380,6 +380,12 @@ pub struct FinishedRunDto {
     pub run_id: String,
     pub plan_id: String,
     pub server_id: String,
+    /// When it started (absent if it never left the queue).
+    pub started_at: Option<String>,
     pub ended_at: String,
+    /// `ended_at - started_at` (0 without a start).
+    pub duration_ms: u64,
     pub outcome: FinishedOutcomeDto,
+    /// What made it fail or stop, as the run recorded it.
+    pub error: Option<String>,
 }

@@ -1038,7 +1038,16 @@ export class MockEngine {
       if (filter.planIds?.length && !filter.planIds.includes(r.planId)) continue;
       const outcome = r.state === 'succeeded' ? (r.warnings > 0 ? 'warnings' : 'succeeded') : r.state === 'failed' ? 'failed' : r.state === 'cancelled' ? 'cancelled' : null;
       if (!outcome) continue;
-      out.push({ runId: r.runId, planId: r.planId, serverId: r.serverId, endedAt: iso(r.endedAt), outcome });
+      out.push({
+        runId: r.runId,
+        planId: r.planId,
+        serverId: r.serverId,
+        startedAt: iso(r.startedAt),
+        endedAt: iso(r.endedAt),
+        durationMs: Math.max(0, r.endedAt - r.startedAt),
+        outcome,
+        ...(r.error !== undefined ? { error: r.error } : {}),
+      });
     }
     return out;
   }

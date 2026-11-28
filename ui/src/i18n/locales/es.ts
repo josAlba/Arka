@@ -27,6 +27,8 @@ export const es = {
     settings: 'Ajustes',
     notifications: 'Notificaciones',
     search: 'Buscar o ejecutar…',
+    back: 'Volver',
+    backTo: 'Volver a {{label}}',
   },
   kpi: {
     label: 'Resumen',
@@ -271,6 +273,7 @@ export const es = {
     groups: {
       create: 'Crear',
       run: 'Copiar ahora',
+      tasks: 'Ver tarea',
       servers: 'Ir a servidor',
       navigation: 'Ir a',
       preferences: 'Preferencias',
@@ -278,6 +281,7 @@ export const es = {
     newTask: 'Nueva tarea',
     newServer: 'Nuevo servidor',
     runPlan: 'Copiar {{title}} de {{server}}',
+    viewTask: 'Ver tarea {{title}} de {{server}}',
     goServer: 'Mostrar {{name}} en el esquema',
     themeToLight: 'Cambiar a tema claro',
     themeToDark: 'Cambiar a tema oscuro',

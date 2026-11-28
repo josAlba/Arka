@@ -1902,8 +1902,14 @@ export type FinishedRunDto = {
 	runId: string,
 	planId: string,
 	serverId: string,
+	/**  When it started (absent if it never left the queue). */
+	startedAt: string | null,
 	endedAt: string,
+	/**  `ended_at - started_at` (0 without a start). */
+	durationMs: number,
 	outcome: FinishedOutcomeDto,
+	/**  What made it fail or stop, as the run recorded it. */
+	error: string | null,
 };
 
 /**  `'sftp' | 'ftp' | 'local'`: the accesses the explorer browses with. */

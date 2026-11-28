@@ -35,6 +35,7 @@ import { TerminalPanel } from '@/features/terminal/entry';
 import { Toaster } from '@/shell/Toaster';
 import { TopBar } from '@/shell/TopBar';
 import { useRoute, type Route } from './router';
+import TaskDetail from '@/features/tasks/detail/TaskDetail';
 
 const SCREENS: Record<Route, ComponentType> = {
   schematic: SchematicScreen,
@@ -48,6 +49,11 @@ const SCREENS: Record<Route, ComponentType> = {
   notifications: AlertsScreen,
 };
 
+/** Detail views of a screen (`#/tasks/<id>`, SDD §14.4). */
+const DETAIL_SCREENS: Partial<Record<Route, ComponentType<{ id: string }>>> = {
+  tasks: ({ id }) => <TaskDetail planId={id} />,
+};
+
 function Root() {
   useBackendEvents();
   useDestinationEvents();
@@ -55,6 +61,8 @@ function Root() {
   const { theme } = useTheme();
   const { reduced } = useMotionPreference();
   const route = useRoute((s) => s.route);
+  const param = useRoute((s) => s.param);
+  const Detail = param ? DETAIL_SCREENS[route] : undefined;
   const Screen = SCREENS[route];
 
   useEffect(() => {
@@ -89,14 +97,14 @@ function Root() {
         <main className="relative min-h-0 flex-1">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              key={route}
+              key={Detail ? `${route}/${param}` : route}
               className="absolute inset-0"
               initial={{ opacity: 0, y: reduced ? 0 : 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
               transition={reduced ? reducedPreset : smooth}
             >
-              <Screen />
+              {Detail && param ? <Detail id={param} /> : <Screen />}
             </motion.div>
           </AnimatePresence>
         </main>

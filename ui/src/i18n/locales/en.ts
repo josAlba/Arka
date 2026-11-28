@@ -31,6 +31,8 @@ export const en: Translation = {
     settings: 'Settings',
     notifications: 'Notifications',
     search: 'Search or run…',
+    back: 'Back',
+    backTo: 'Back to {{label}}',
   },
   kpi: {
     label: 'Summary',
@@ -274,6 +276,7 @@ export const en: Translation = {
     groups: {
       create: 'Create',
       run: 'Copy now',
+      tasks: 'Open task',
       servers: 'Go to server',
       navigation: 'Go to',
       preferences: 'Preferences',
@@ -281,6 +284,7 @@ export const en: Translation = {
     newTask: 'New task',
     newServer: 'New server',
     runPlan: 'Copy {{title}} from {{server}}',
+    viewTask: 'Open task {{title}} from {{server}}',
     goServer: 'Show {{name}} on the schematic',
     themeToLight: 'Switch to light theme',
     themeToDark: 'Switch to dark theme',

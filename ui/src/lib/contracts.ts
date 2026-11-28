@@ -535,10 +535,15 @@ export interface ActivityFilterDto {
   from?: string; to?: string; search?: string;
 }
 
-/** Outcome of a finished run (`ListRunOutcomes`, proposed): feeds the 12-week heatmap. */
+/** Outcome of a finished run (`ListRunOutcomes`): feeds the 12-week heatmap and the recent runs of a task. */
 export interface RunOutcomeDto {
   runId: string; planId: string; serverId: string; endedAt: string;
   outcome: 'succeeded' | 'failed' | 'warnings' | 'cancelled';
+  /** When it started (absent if it never left the queue) and how long it took. */
+  startedAt?: string;
+  durationMs?: number;
+  /** What made it fail or stop. */
+  error?: string;
 }
 export interface RunOutcomeFilterDto { from: string; serverIds?: string[]; planIds?: string[] }
 

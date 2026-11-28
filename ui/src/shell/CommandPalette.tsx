@@ -2,7 +2,7 @@
 import { guardRunNow } from '@/features/daily/copyGuard';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
-import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
+import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListChecks, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -195,6 +195,20 @@ export function CommandPalette() {
                             })}
                           >
                             {t('palette.runPlan', { title: r.title, server: serverName(r.serverId) })}
+                          </Item>
+                        ))}
+                      </Group>
+                    )}
+                    {(data?.resources.length ?? 0) > 0 && (
+                      <Group heading={t('palette.groups.tasks')}>
+                        {data?.resources.map((r) => (
+                          <Item
+                            key={`view-${r.id}`}
+                            value={`ver tarea view task detalle ${r.title} ${serverName(r.serverId)}`}
+                            icon={<ListChecks size={15} />}
+                            onSelect={act(() => navigate('tasks', r.id))}
+                          >
+                            {t('palette.viewTask', { title: r.title, server: serverName(r.serverId) })}
                           </Item>
                         ))}
                       </Group>

@@ -14,7 +14,8 @@ use sqlx::{QueryBuilder, Sqlite};
 
 use super::{like_pattern, page_of};
 use crate::persistence::Database;
-use crate::persistence::codec::{corrupt, db_err, parse_ts, ts, u32_of, uint};
+use crate::persistence::codec::{corrupt, db_err, from_json, parse_ts, ts, u32_of, uint};
+use crate::persistence::model::execution::RunErrorJson;
 use crate::persistence::tx::read;
 
 #[derive(sqlx::FromRow)]
@@ -283,9 +284,10 @@ impl CatalogReader for SqliteCatalogReader {
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
                 let mut q = QueryBuilder::<Sqlite>::new(
-                    "SELECT r.id, r.plan_id, r.server_id, r.state, r.finished_at,
+                    "SELECT r.id, r.plan_id, r.server_id, r.state, r.started_at, r.finished_at,
                             COALESCE((SELECT MAX(v.warnings) FROM versions v
-                                      WHERE v.run_id = r.id), 0)
+                                      WHERE v.run_id = r.id), 0) AS warnings,
+                            r.error_json
                      FROM runs r
                      WHERE r.state IN ('succeeded', 'failed', 'cancelled')
                        AND r.finished_at IS NOT NULL AND r.finished_at >= ",
@@ -308,7 +310,7 @@ impl CatalogReader for SqliteCatalogReader {
                     q.push(")");
                 }
                 q.push(" ORDER BY r.finished_at, r.id");
-                q.build_query_as::<(String, String, String, String, String, i64)>()
+                q.build_query_as::<FinishedRunRow>()
                     .fetch_all(&mut *c)
                     .await
                     .map_err(db_err)
@@ -316,24 +318,49 @@ impl CatalogReader for SqliteCatalogReader {
         })
         .await?;
         rows.into_iter()
-            .map(
-                |(run_id, plan_id, server_id, state, finished_at, warnings)| {
-                    let outcome = match state.as_str() {
-                        "succeeded" if warnings > 0 => FinishedOutcomeDto::Warnings,
-                        "succeeded" => FinishedOutcomeDto::Succeeded,
-                        "failed" => FinishedOutcomeDto::Failed,
-                        "cancelled" => FinishedOutcomeDto::Cancelled,
-                        other => return Err(corrupt(format!("unknown run state '{other}'"))),
-                    };
-                    Ok(FinishedRunDto {
-                        run_id,
-                        plan_id,
-                        server_id,
-                        ended_at: timestamp(parse_ts(&finished_at)?),
-                        outcome,
-                    })
-                },
-            )
+            .map(|r| {
+                let outcome = match r.state.as_str() {
+                    "succeeded" if r.warnings > 0 => FinishedOutcomeDto::Warnings,
+                    "succeeded" => FinishedOutcomeDto::Succeeded,
+                    "failed" => FinishedOutcomeDto::Failed,
+                    "cancelled" => FinishedOutcomeDto::Cancelled,
+                    other => return Err(corrupt(format!("unknown run state '{other}'"))),
+                };
+                let ended = parse_ts(&r.finished_at)?;
+                let started = r.started_at.as_deref().map(parse_ts).transpose()?;
+                let duration_ms = started.map_or(0, |s| {
+                    u64::try_from((ended - s).num_milliseconds().max(0)).unwrap_or(0)
+                });
+                let error = r
+                    .error_json
+                    .as_deref()
+                    .map(from_json::<RunErrorJson>)
+                    .transpose()?
+                    .map(|e| e.message);
+                Ok(FinishedRunDto {
+                    run_id: r.id,
+                    plan_id: r.plan_id,
+                    server_id: r.server_id,
+                    started_at: started.map(timestamp),
+                    ended_at: timestamp(ended),
+                    duration_ms,
+                    outcome,
+                    error,
+                })
+            })
             .collect()
     }
+}
+
+/// A row of `finished_runs`.
+#[derive(sqlx::FromRow)]
+struct FinishedRunRow {
+    id: String,
+    plan_id: String,
+    server_id: String,
+    state: String,
+    started_at: Option<String>,
+    finished_at: String,
+    warnings: i64,
+    error_json: Option<String>,
 }

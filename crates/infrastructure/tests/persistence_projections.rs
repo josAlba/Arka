@@ -332,6 +332,16 @@ async fn a_realistic_sequence_projects_the_expected_read_models() {
     assert_eq!(finished.len(), 1);
     assert_eq!(finished[0].run_id, run_id.to_string());
     assert_eq!(finished[0].outcome, FinishedOutcomeDto::Succeeded);
+    assert!(
+        finished[0].started_at.is_some(),
+        "the task detail shows when it started"
+    );
+    assert!(
+        finished[0].duration_ms > 0,
+        "and how long it took ({} ms)",
+        finished[0].duration_ms
+    );
+    assert_eq!(finished[0].error, None);
     let later = FinishedRunFilter {
         from: t0() + TimeDelta::days(1),
         server_ids: vec![server.id()],

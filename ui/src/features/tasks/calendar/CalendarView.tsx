@@ -13,6 +13,7 @@ import { AlertTriangle, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, 
 import { animate, motion, useMotionValue } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { navigate } from '@/app/router';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
 import { Button, Dialog, IconButton, Segmented, Skeleton } from '@/design-system/primitives';
@@ -282,6 +283,8 @@ function BlockBox({ block, view, index, onDrop }: { block: PlacedBlock; view: Vi
   const { reduced } = useMotionPreference();
   const x = useMotionValue(0);
   const drag = useRef<{ x0: number; moved: boolean } | null>(null);
+  // A drag that moved the block is not a click: it must not open the task.
+  const dragged = useRef(false);
   const tones = useIdentityTones(block.plan.identity.hue);
   const draggable = !block.past && block.block.kind === 'scheduled';
   const Icon = OUTCOME_ICON[block.block.kind];
@@ -341,9 +344,23 @@ function BlockBox({ block, view, index, onDrop }: { block: PlacedBlock; view: Vi
         if (!d) return;
         const dx = e.clientX - d.x0;
         settle();
+        dragged.current = d.moved;
         if (d.moved) onDrop(block, dx);
       }}
+      onClick={() => {
+        if (dragged.current) {
+          dragged.current = false;
+          return;
+        }
+        // A click opens the detail of the task (SDD §14.4).
+        navigate('tasks', block.plan.planId);
+      }}
       onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          navigate('tasks', block.plan.planId);
+          return;
+        }
         if (!draggable) return;
         // Keyboard: ←/→ move the block by 15 minutes.
         const step = (15 / 60) * PX_PER_HOUR[view];

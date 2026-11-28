@@ -14,6 +14,8 @@ import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule } from '@/lib/schedule';
 import type { useTaskActions } from '../hooks/useTaskActions';
 import { planContainer, planTitle } from '../model/list';
+import { opensDetail } from '../model/openRow';
+import { navigate } from '@/app/router';
 import { KindIcon, LastRunCell, NextRunCell, StateCell, StateStripe, TaskActions } from './TaskParts';
 
 const GRID = 'grid grid-cols-[124px_minmax(250px,1.5fr)_minmax(140px,0.9fr)_minmax(190px,1.2fr)_minmax(140px,160px)_108px_124px] items-center gap-x-4';
@@ -66,7 +68,22 @@ function TaskRow({ plan, index, actions, onDelete }: { plan: PlanDto; index: num
       initial={{ opacity: 0, y: reduced ? 0 : 6 }}
       animate={{ opacity: plan.lineState === 'disabled' ? 0.62 : 1, y: 0 }}
       transition={reduced ? reducedPreset : { ...smooth, delay: Math.min(index, stagger.listMax) * stagger.list }}
-      className={cx(GRID, 'relative min-h-[68px] border-b border-border-1 px-5 py-3 transition-colors last:border-b-0 hover:bg-hover')}
+      tabIndex={0}
+      data-testid="task-row"
+      data-plan={plan.id}
+      title={t('tasks.detail.open', { name: plan.name })}
+      // The row opens the task detail; its own controls keep their behaviour (SDD §14.4).
+      onClick={(e) => opensDetail(e.currentTarget, e.target) && navigate('tasks', plan.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) {
+          e.preventDefault();
+          navigate('tasks', plan.id);
+        }
+      }}
+      className={cx(
+        GRID,
+        'relative min-h-[68px] cursor-pointer border-b border-border-1 px-5 py-3 transition-colors last:border-b-0 hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+      )}
     >
       <StateStripe plan={plan} />
       <div role="cell">
