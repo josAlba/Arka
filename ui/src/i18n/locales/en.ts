@@ -32,6 +32,7 @@ export const en: Translation = {
     notifications: 'Notifications',
     search: 'Search or run…',
     back: 'Back',
+    home: 'Go to the schematic',
     backTo: 'Back to {{label}}',
   },
   kpi: {

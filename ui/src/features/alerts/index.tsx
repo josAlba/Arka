@@ -112,6 +112,7 @@ export default function AlertsScreen() {
 
   return (
     <Screen
+      back="schematic"
       title={t('view.title')}
       summary={<span>{t('view.subtitle')}</span>}
       fixedBody

@@ -73,6 +73,7 @@ export default function SettingsScreen() {
 
   return (
     <Screen
+      back="schematic"
       title={t('settings.title')}
       summary={<span>{t('settings.summary')}</span>}
       actions={

@@ -28,6 +28,7 @@ export const es = {
     notifications: 'Notificaciones',
     search: 'Buscar o ejecutar…',
     back: 'Volver',
+    home: 'Ir al esquema',
     backTo: 'Volver a {{label}}',
   },
   kpi: {

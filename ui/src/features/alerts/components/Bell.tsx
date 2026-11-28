@@ -20,6 +20,8 @@ import { openAlerts } from '../entry';
 import { alertTexts, badgeCount, bellTone, groupByDay } from '../model/text';
 import { useAlertsUi } from '../store';
 import { AlertItem } from './AlertItem';
+import { useRoute } from '@/app/router';
+import { NavIndicator } from '@/shell/NavIndicator';
 
 /** How long the dropdown stays open before what it lists counts as read. */
 const READ_AFTER_MS = 1_500;
@@ -29,6 +31,7 @@ export function Bell() {
   const locale = useLocale();
   const now = useNow(60_000);
   const { reduced } = useMotionPreference();
+  const route = useRoute((s) => s.route);
   const open = useAlertsUi((s) => s.panelOpen);
   const setOpen = useAlertsUi((s) => s.setPanelOpen);
   const summary = useAlertSummary().data;
@@ -95,6 +98,8 @@ export function Bell() {
 
   return (
     <div ref={rootRef} className="relative">
+      {/* On the notifications centre, the bell wears the mark of the current section (SDD §14.2). */}
+      {route === 'notifications' && <NavIndicator icon />}
       <span className="sr-only" aria-live="polite" data-testid="alerts-live">
         {announce}
       </span>

@@ -10,7 +10,8 @@ import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useTheme } from '@/design-system/useTheme';
 import type { MotionSetting, ThemeSetting } from '@/design-system/preferences';
 import { LANGUAGES, type Language } from '@/i18n';
-import { navigate } from '@/app/router';
+import { navigate, useRoute } from '@/app/router';
+import { NavIndicator } from './NavIndicator';
 
 const THEMES: ThemeSetting[] = ['dark', 'light', 'system'];
 const MOTIONS: MotionSetting[] = ['full', 'reduced', 'system'];
@@ -20,12 +21,23 @@ export function SettingsMenu() {
   const theme = useTheme();
   const motionPref = useMotionPreference();
   const { reduced } = motionPref;
+  const route = useRoute((s) => s.route);
 
   return (
     <Menu.Root>
-      <Menu.Trigger asChild>
-        <IconButton label={t('settingsMenu.open')} icon={<Settings size={17} />} tooltip={false} />
-      </Menu.Trigger>
+      <span className="relative">
+        {/* On Ajustes, the gear wears the mark of the current section (SDD §14.2). */}
+        {route === 'settings' && <NavIndicator icon />}
+        <Menu.Trigger asChild>
+          <IconButton
+            label={t('settingsMenu.open')}
+            icon={<Settings size={17} />}
+            tooltip={false}
+            aria-current={route === 'settings' ? 'page' : undefined}
+            className={route === 'settings' ? 'relative text-fg-1' : 'relative'}
+          />
+        </Menu.Trigger>
+      </span>
       <Menu.Portal>
         <Menu.Content align="end" sideOffset={8} asChild>
           <motion.div

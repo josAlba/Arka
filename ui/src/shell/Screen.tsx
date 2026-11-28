@@ -5,7 +5,10 @@
  * the schematic; each screen states its own figures in the header.
  */
 import type { ReactNode } from 'react';
+import type { Route } from '@/app/router';
 import { cx } from '@/design-system/cx';
+import { BackButton } from './DetailView';
+import { useEscapeBack } from './useEscapeBack';
 
 export interface ScreenProps {
   title: string;
@@ -17,13 +20,20 @@ export interface ScreenProps {
   /** The body manages its own scroll (virtualized lists). */
   fixedBody?: boolean;
   className?: string;
+  /**
+   * A screen without a nav tab (Ajustes, Notificaciones): "← Volver" above the title and Escape
+   * go back to where the user came from, or to `back` when they landed here directly.
+   */
+  back?: Route;
 }
 
-export function Screen({ title, summary, actions, toolbar, children, fixedBody, className }: ScreenProps) {
+export function Screen({ title, summary, actions, toolbar, children, fixedBody, className, back }: ScreenProps) {
+  useEscapeBack(back ?? 'schematic', back !== undefined);
   return (
     <div className="flex h-full flex-col">
-      <header className="mx-auto flex w-full max-w-[1320px] shrink-0 items-end gap-6 px-8 pt-7 pb-4">
+      <header className={cx('mx-auto flex w-full max-w-[1320px] shrink-0 items-end gap-6 px-8 pb-4', back ? 'pt-5' : 'pt-7')}>
         <div className="min-w-0 flex-1">
+          {back && <BackButton fallback={back} className="mb-3 -ml-1" />}
           <h1 className="text-[28px] leading-none font-semibold tracking-[-0.03em] text-fg-1">{title}</h1>
           {summary && <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-2">{summary}</div>}
         </div>
