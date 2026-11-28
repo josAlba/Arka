@@ -559,6 +559,7 @@ impl TestEnv {
             follow_symlinks: false,
             preserve_metadata: true,
             volume: None,
+            selection: arka_domain::tasks::FileSelectionOptions::default(),
         };
         self.seed_plan(server, root, source, RetentionPolicy::basic())
     }

@@ -125,6 +125,27 @@ fn status_label(status: IndexFileStatus) -> &'static str {
     }
 }
 
+/// «1 240 ficheros (3,4 GB) y 2 carpetas excluidos por 3 ficheros de exclusión».
+pub(crate) fn ignore_summary(ignore: &crate::dto::ReportIgnoreDto) -> String {
+    let files = match ignore.ignored_files {
+        1 => "1 fichero".to_owned(),
+        n => format!("{n} ficheros"),
+    };
+    let dirs = match ignore.ignored_dirs {
+        0 => String::new(),
+        1 => " y 1 carpeta".to_owned(),
+        n => format!(" y {n} carpetas"),
+    };
+    let by = match ignore.files.len() {
+        1 => format!("1 fichero de exclusión ({})", ignore.files[0].path),
+        n => format!("{n} ficheros de exclusión"),
+    };
+    format!(
+        "{files} ({}){dirs} excluidos por {by}",
+        crate::format::bytes(arka_domain::shared::ByteSize::new(ignore.ignored_bytes))
+    )
+}
+
 /// Renders the report (`files`: the tree, already limited by the caller).
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -380,6 +401,26 @@ pub(crate) fn render_report(
             );
         }
         o.push_str("</tbody></table>");
+    }
+    if let Some(ignore) = &report.ignore {
+        let _ = write!(
+            o,
+            "<h2>Exclusiones</h2><p class=\"sub\">{}</p>",
+            e(&ignore_summary(ignore))
+        );
+        if !ignore.files.is_empty() {
+            o.push_str("<table><thead><tr><th>Fichero</th><th class=\"n\">Reglas</th><th>SHA-256</th></tr></thead><tbody>");
+            for f in &ignore.files {
+                let _ = write!(
+                    o,
+                    "<tr><td class=\"mono\">{}</td><td class=\"n\">{}</td><td class=\"mono\">{}</td></tr>",
+                    e(&f.path),
+                    f.rules.len(),
+                    opt(f.sha256.as_deref())
+                );
+            }
+            o.push_str("</tbody></table>");
+        }
     }
     if !report.warnings.is_empty() {
         o.push_str("<h2>Avisos</h2><table><thead><tr><th>Hora</th><th>Código</th><th>Ruta</th><th>Mensaje</th></tr></thead><tbody>");

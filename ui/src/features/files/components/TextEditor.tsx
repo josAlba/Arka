@@ -19,10 +19,11 @@ import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { html, xml } from '@codemirror/legacy-modes/mode/xml';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
+import { EditorState, RangeSetBuilder, type Extension } from '@codemirror/state';
+import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
+import { isCatchAll, parseIgnore } from '@/lib/ignore';
 import type { EditorLanguage } from '../model/languages';
 
 const highlight = HighlightStyle.define([
@@ -66,6 +67,9 @@ const theme = EditorView.theme({
   },
   '.cm-panel.cm-search label': { color: 'var(--fg-2)', marginRight: '8px' },
   '.cm-tooltip': { backgroundColor: 'var(--bg-1)', border: '1px solid var(--border-2)', borderRadius: '6px' },
+  // `.arkaignore`: an invalid rule is underlined in red, a rule that excludes everything in amber.
+  '.cm-ignore-invalid': { textDecoration: 'underline wavy var(--line-err)', textUnderlineOffset: '3px', textDecorationSkipInk: 'none' },
+  '.cm-ignore-catchall': { textDecoration: 'underline wavy var(--line-warn)', textUnderlineOffset: '3px', textDecorationSkipInk: 'none' },
 });
 
 /** A tiny Markdown highlighter (headings, code, emphasis, links). */
@@ -105,6 +109,51 @@ const apache: StreamParser<unknown> = {
     return null;
   },
 };
+
+/** `.arkaignore` / `.gitignore`: comments, `!`, anchors and glob characters (SDD §6.3.2). */
+const arkaignore: StreamParser<unknown> = {
+  name: 'arkaignore',
+  token(stream) {
+    if (stream.sol() && stream.match(/^\s*#.*/)) return 'comment';
+    if (stream.sol() && stream.match('!')) return 'keyword';
+    if (stream.match(/^\\./)) return 'string';
+    if (stream.match(/^\[[^\]/]*\]/)) return 'atom';
+    if (stream.match(/^\*\*|^\*|^\?/)) return 'operator';
+    if (stream.match('/')) return 'punctuation';
+    stream.next();
+    return null;
+  },
+};
+
+const invalidLine = Decoration.line({ class: 'cm-ignore-invalid', attributes: { 'data-ignore-issue': 'invalid' } });
+const catchAllLine = Decoration.line({ class: 'cm-ignore-catchall', attributes: { 'data-ignore-issue': 'catchAll' } });
+
+/** Underlines the rules that are not valid (and those that exclude everything), live. */
+function ignoreChecks(view: EditorView): DecorationSet {
+  const doc = view.state.doc;
+  const { issues } = parseIgnore(doc.toString());
+  const invalid = new Set(issues.map((i) => i.line));
+  const builder = new RangeSetBuilder<Decoration>();
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    if (invalid.has(n)) builder.add(line.from, line.from, invalidLine);
+    else if (isCatchAll(line.text)) builder.add(line.from, line.from, catchAllLine);
+  }
+  return builder.finish();
+}
+
+const ignoreLint = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = ignoreChecks(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged) this.decorations = ignoreChecks(u.view);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
 
 function stream(parser: StreamParser<unknown>): Extension {
   return StreamLanguage.define(parser);
@@ -146,6 +195,8 @@ function languageExtension(language: EditorLanguage): Extension | LanguageSuppor
       return stream(python);
     case 'dockerfile':
       return stream(dockerFile);
+    case 'arkaignore':
+      return [stream(arkaignore), ignoreLint];
     case 'plain':
       return [];
   }

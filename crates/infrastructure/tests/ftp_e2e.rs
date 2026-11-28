@@ -19,7 +19,7 @@ use std::time::Duration;
 use arka_application::commands::{RestoreItemInput, RestoreTargetInput};
 use arka_application::dto::{AccessKindDto, ConflictPolicyDto};
 use arka_application::ports::{
-    AccessTester, ConnectorError, ConnectorRegistry, EntryStream, FileFilter, FileSource,
+    AccessTester, ConnectorError, ConnectorRegistry, FileFilter, FileListing, FileSource,
     RemoteEntry, ResolvedAccess, RestoreRegistry,
 };
 use arka_domain::inventory::{Access, AccessKind, FtpSecurity, Host, Port, SecretRef, Username};
@@ -115,7 +115,7 @@ impl FileSource for Vanishing {
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
-    ) -> Result<EntryStream, ConnectorError> {
+    ) -> Result<FileListing, ConnectorError> {
         let listing = self.inner.list(conn, root, filter, cancel).await?;
         let status = tokio::process::Command::new("docker")
             .args([
@@ -194,6 +194,7 @@ async fn scenario(security: FtpSecurity, pasv: u16) {
             follow_symlinks: false,
             preserve_metadata: true,
             volume: None,
+            selection: arka_domain::tasks::FileSelectionOptions::default(),
         },
     );
 

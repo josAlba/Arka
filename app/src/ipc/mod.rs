@@ -234,6 +234,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::delete_remote_paths,
             files::open_text_file,
             files::save_text_file,
+            files::write_ignore_file,
             files::preview_upload,
             files::enqueue_upload,
             files::pick_download_folder,

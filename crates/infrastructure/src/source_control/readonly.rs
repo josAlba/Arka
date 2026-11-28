@@ -45,6 +45,8 @@ fn filter(include: &[&str], exclude: &[&str]) -> Result<FileFilter, ConnectorErr
         include: include.iter().map(|p| glob(p)).collect::<Result<_, _>>()?,
         exclude: exclude.iter().map(|p| glob(p)).collect::<Result<_, _>>()?,
         follow_symlinks: false,
+        // The mirror of a `.git` folder: every file, whatever the ignore files say.
+        ignore: arka_domain::tasks::FileSelectionOptions::none(),
     })
 }
 
@@ -143,7 +145,8 @@ impl ReadOnlyGitReader {
                 )?,
                 &ctx.cancel,
             )
-            .await?;
+            .await?
+            .entries;
         let mut remote = Vec::new();
         futures::pin_mut!(listing);
         while let Some(entry) = listing.next().await {
@@ -210,7 +213,8 @@ impl ReadOnlyGitReader {
         let listing = self
             .source(conn)?
             .list(conn, repo, &filter(&[], &[".git"])?, &ctx.cancel)
-            .await?;
+            .await?
+            .entries;
         futures::pin_mut!(listing);
         let mut files = Vec::new();
         while let Some(entry) = listing.next().await {
@@ -284,7 +288,7 @@ impl GitReader for ReadOnlyGitReader {
             let mut trees = Vec::new();
             for root in roots {
                 let listing = match source.list(conn, root, &rules, &ctx.cancel).await {
-                    Ok(l) => l,
+                    Ok(l) => l.entries,
                     // A typical root that does not exist on this server.
                     Err(e)
                         if matches!(

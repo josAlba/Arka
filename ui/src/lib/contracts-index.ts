@@ -117,6 +117,22 @@ export interface ReportLogLineDto { at: string; level: Exclude<LogLevel, 'debug'
 
 export interface ReportStatusCountDto { status: IndexFileStatus; count: number }
 
+/** An ignore file applied to the copy (`.arkaignore`, `.gitignore`, SDD §6.3.2). */
+export interface ReportIgnoreFileDto {
+  /** Relative to the root of the source. */
+  path: string;
+  sha256?: string;
+  rules: string[];
+}
+
+/** What the ignore files excluded (a folder counts once: it is not walked). */
+export interface ReportIgnoreDto {
+  files: ReportIgnoreFileDto[];
+  ignoredFiles: number;
+  ignoredBytes: number;
+  ignoredDirs: number;
+}
+
 export interface ReportTreeDto {
   files: number;
   directories: number;
@@ -145,6 +161,8 @@ export interface VersionReportDto {
   warnings: ReportWarningDto[];
   log: ReportLogLineDto[];
   tree?: ReportTreeDto;
+  /** The ignore files applied (absent: none, or an index of format 1). */
+  ignore?: ReportIgnoreDto;
 }
 
 // --- File tree --------------------------------------------------------------------------------

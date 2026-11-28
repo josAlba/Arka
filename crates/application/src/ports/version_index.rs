@@ -23,8 +23,9 @@ pub const INDEX_ZIP_ENTRY: &str = ".arka/index.sqlite";
 /// Name of the index file in the staging area.
 pub const INDEX_STAGING_NAME: &str = "index.sqlite";
 
-/// `PRAGMA user_version` of the indexes this version of Arka writes.
-pub const INDEX_FORMAT_VERSION: u32 = 1;
+/// `PRAGMA user_version` of the indexes this version of Arka writes. Version 2 adds the
+/// ignore files (`ignore_files`, `backup.ignored_*`, SDD §6.3.2); version 1 is still read.
+pub const INDEX_FORMAT_VERSION: u32 = 2;
 
 /// Name of the sidecar index of a version file: `2026-11-26_031500.zip` →
 /// `2026-11-26_031500.index.sqlite`. In an encrypted destination the sidecar is encrypted as
@@ -86,6 +87,11 @@ pub struct IndexBackup {
     /// `path\0sha256\n` of every stored file.
     pub sha256_of_content: Option<String>,
     pub warnings: u32,
+    /// Files and bytes the ignore files of the source excluded, and folders not descended
+    /// (0 in an index of format 1).
+    pub ignored_files: u64,
+    pub ignored_bytes: u64,
+    pub ignored_dirs: u64,
 }
 
 /// Table `host`: the computer that made the copy.
@@ -303,6 +309,16 @@ pub struct IndexWarning {
     pub message: String,
 }
 
+/// Table `ignore_files`: an ignore file applied to the copy (`.arkaignore`, `.gitignore`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexIgnoreFile {
+    /// Relative to the root of the source.
+    pub path: String,
+    pub sha256: Option<String>,
+    /// The rules that applied, one per line.
+    pub rules: String,
+}
+
 /// Table `log`: the log of the run, summarised.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexLogLine {
@@ -324,6 +340,7 @@ pub struct IndexMeta {
     pub objects: Vec<IndexObject>,
     pub warnings: Vec<IndexWarning>,
     pub log: Vec<IndexLogLine>,
+    pub ignore_files: Vec<IndexIgnoreFile>,
 }
 
 // --- Writing ----------------------------------------------------------------------------------

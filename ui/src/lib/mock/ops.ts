@@ -428,7 +428,17 @@ export class MockOps {
     if (s.attrs.kind === 'files') {
       if (access !== 'sftp' && access !== 'ftp' && access !== 'local') return `Acceso no válido para ficheros: ${access}`;
       if (!(s.attrs.root ?? '').startsWith('/')) return `Ruta no válida: ${s.attrs.root ?? ''}`;
-      return { kind: 'files', access, root: s.attrs.root ?? '/', include: s.include, exclude: s.exclude, followSymlinks: s.attrs['follow-symlinks'] === 'true', preserveMetadata: s.attrs['preserve-metadata'] !== 'false' };
+      return {
+        kind: 'files',
+        access,
+        root: s.attrs.root ?? '/',
+        include: s.include,
+        exclude: s.exclude,
+        followSymlinks: s.attrs['follow-symlinks'] === 'true',
+        preserveMetadata: s.attrs['preserve-metadata'] !== 'false',
+        respectArkaignore: s.attrs['respect-arkaignore'] !== 'false',
+        respectGitignore: s.attrs['respect-gitignore'] === 'true',
+      };
     }
     return `Tipo de recurso desconocido: ${s.attrs.kind ?? ''}`;
   }

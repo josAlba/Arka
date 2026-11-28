@@ -449,6 +449,10 @@ fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
             preserve_metadata: boolean("preserve-metadata", node.preserve_metadata.as_ref())?
                 .unwrap_or(true),
             volume: None,
+            selection: arka_domain::tasks::FileSelectionOptions::new(
+                boolean("respect-arkaignore", node.respect_arkaignore.as_ref())?.unwrap_or(true),
+                boolean("respect-gitignore", node.respect_gitignore.as_ref())?.unwrap_or(false),
+            ),
         },
         other => return Err(invalid("source", format!("unknown kind '{other}'"))),
     };

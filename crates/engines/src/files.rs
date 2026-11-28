@@ -86,6 +86,40 @@ impl Listing {
     }
 }
 
+/// What the walker read of an ignore file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IgnoreFileContent {
+    Bytes(Vec<u8>),
+    /// Larger than [`IgnoreHook::max_bytes`] (its size): not read.
+    TooLarge(u64),
+    /// It could not be read (why).
+    Unreadable(String),
+}
+
+/// Ignore files (`.arkaignore`, SDD §6.3.2) applied while listing. In each directory the
+/// walker reads the ignore files named [`Self::file_names`] **before** its entries, then asks
+/// for every entry the filters of the task let through: an ignored entry is skipped and an
+/// ignored directory is not descended. The engines know nothing of the rules (the hook does).
+pub trait IgnoreHook: Send + Sync {
+    /// Names of the ignore files, in load order.
+    fn file_names(&self) -> &[String];
+    /// Largest ignore file read (bytes).
+    fn max_bytes(&self) -> u64;
+    /// The ignore file `name` of `dir` (relative to the root, `""` = the root).
+    fn load(&self, dir: &str, name: &str, content: IgnoreFileContent);
+    /// `rel` (relative to the root) is ignored. `size` is that of a file (0 for a folder).
+    fn ignored(&self, rel: &str, is_dir: bool, size: u64) -> bool;
+}
+
+/// The ignore files among the names of a directory, in the order of the hook.
+pub(crate) fn ignore_files_in(hook: &dyn IgnoreHook, names: impl Fn(&str) -> bool) -> Vec<&str> {
+    hook.file_names()
+        .iter()
+        .map(String::as_str)
+        .filter(|n| names(n))
+        .collect()
+}
+
 /// Filtro de rutas relativas a la raíz.
 ///
 /// Semántica (al estilo `.gitignore`):

@@ -2,15 +2,18 @@
  * Files source: remote directory explorer (breadcrumb, "use this folder"),
  * include/exclude glob editors and a live preview of what the globs select.
  */
-import { ArrowUp, Check, CornerDownLeft, File, Folder, FolderCheck, Usb, X } from 'lucide-react';
+import { ArrowUp, Check, CornerDownLeft, File, FileX2, Folder, FolderCheck, ListPlus, TriangleAlert, Usb, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState, type KeyboardEvent } from 'react';
+import { IgnoreEditorDialog, type IgnoreEditorTarget } from '@/features/files/components/IgnoreEditorDialog';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { quick, reduced as reducedPreset } from '@/design-system/motion';
 import { Button, CountUp, Field, IconButton, Skeleton, Switch, TextInput } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { AccessKind, FileSelectionPreviewDto } from '@/lib/contracts';
+import type { FileAccessKind } from '@/lib/contracts-files';
+import { ARKAIGNORE } from '@/lib/ignore';
 import { errorText } from '@/lib/errors';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
@@ -33,9 +36,24 @@ export function FilesSource({
   preview: FileSelectionPreviewDto | undefined;
 }) {
   const { t } = useTranslation();
+  const [ignoreTarget, setIgnoreTarget] = useState<IgnoreEditorTarget | null>(null);
+  const fileAccess: FileAccessKind | null = access === 'sftp' || access === 'ftp' || access === 'local' ? access : null;
+  const editIgnore = (dir: string) => fileAccess && setIgnoreTarget({ serverId, access: fileAccess, dir });
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5">
-      <Explorer serverId={serverId} access={access} root={draft.root} onUse={(root) => dispatch({ type: 'root', root })} />
+      <Explorer
+        serverId={serverId}
+        access={access}
+        root={draft.root}
+        onUse={(root) => dispatch({ type: 'root', root })}
+        {...(fileAccess ? { onIgnore: editIgnore } : {})}
+      />
+      <IgnoreEditorDialog
+        target={ignoreTarget}
+        onClose={() => setIgnoreTarget(null)}
+        {...(draft.root.trim().startsWith('/') ? { root: draft.root.trim() } : {})}
+        removable={draft.volume !== null}
+      />
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1">
         <Field label={t('tasks.wizard.resource.root')}>
           {({ id, describedBy }) => (
@@ -71,8 +89,16 @@ export function FilesSource({
             <Switch checked={draft.preserveMetadata} onCheckedChange={(v) => dispatch({ type: 'files', preserveMetadata: v })} label={t('tasks.wizard.resource.preserveMetadata')} />
             {t('tasks.wizard.resource.preserveMetadata')}
           </label>
+          <label className="flex items-center gap-2 text-sm text-fg-2">
+            <Switch checked={draft.respectArkaignore} onCheckedChange={(v) => dispatch({ type: 'files', respectArkaignore: v })} label={t('tasks.wizard.resource.ignore.respectArkaignore')} />
+            {t('tasks.wizard.resource.ignore.respectArkaignore')}
+          </label>
+          <label className="flex items-center gap-2 text-sm text-fg-2">
+            <Switch checked={draft.respectGitignore} onCheckedChange={(v) => dispatch({ type: 'files', respectGitignore: v })} label={t('tasks.wizard.resource.ignore.respectGitignore')} />
+            {t('tasks.wizard.resource.ignore.respectGitignore')}
+          </label>
         </div>
-        <Preview root={draft.root} preview={preview} />
+        <Preview root={draft.root} preview={preview} {...(fileAccess ? { onEditIgnore: editIgnore } : {})} />
       </div>
     </div>
   );
@@ -98,7 +124,20 @@ function parentOf(path: string): string {
   return i <= 0 ? '/' : p.slice(0, i);
 }
 
-function Explorer({ serverId, access, root, onUse }: { serverId: string; access: AccessKind; root: string; onUse: (path: string) => void }) {
+function Explorer({
+  serverId,
+  access,
+  root,
+  onUse,
+  onIgnore,
+}: {
+  serverId: string;
+  access: AccessKind;
+  root: string;
+  onUse: (path: string) => void;
+  /** Create or edit the `.arkaignore` of a folder (SDD §6.3.2). */
+  onIgnore?: (dir: string) => void;
+}) {
   const { t } = useTranslation();
   const locale = useLocale();
   const [cwd, setCwd] = useState(() => (root.trim().startsWith('/') ? parentOf(root.trim()) : '/'));
@@ -106,6 +145,7 @@ function Explorer({ serverId, access, root, onUse }: { serverId: string; access:
   const entries = listing.data?.kind === 'directory' ? listing.data.entries : [];
   const crumbs = cwd === '/' ? [] : cwd.split('/').filter(Boolean);
   const inUse = root.trim().replace(/\/+$/, '') === cwd;
+  const hasIgnore = entries.some((e) => !e.isDir && e.name === ARKAIGNORE);
 
   return (
     <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border-1 bg-bg-2/60">
@@ -131,6 +171,16 @@ function Explorer({ serverId, access, root, onUse }: { serverId: string; access:
             );
           })}
         </nav>
+        {onIgnore && (
+          <IconButton
+            size="sm"
+            label={hasIgnore ? t('tasks.wizard.resource.ignore.edit') : t('tasks.wizard.resource.ignore.create')}
+            icon={<ListPlus size={14} />}
+            disabled={!listing.isSuccess}
+            onClick={() => onIgnore(cwd)}
+            data-testid="ignore-here"
+          />
+        )}
         <Button
           size="sm"
           variant={inUse ? 'ghost' : 'primary'}
@@ -167,6 +217,17 @@ function Explorer({ serverId, access, root, onUse }: { serverId: string; access:
                 <span className="num min-w-0 flex-1 truncate text-[13px] text-fg-1">{e.name}</span>
                 <span className="num text-[11px] text-fg-3">{t('tasks.wizard.resource.folders', { count: e.fileCount ?? 0 })}</span>
                 <span className="num w-16 text-right text-xs text-fg-2">{formatBytes(e.sizeBytes, locale)}</span>
+              </button>
+            ) : e.name === ARKAIGNORE && onIgnore ? (
+              <button
+                type="button"
+                onClick={() => onIgnore(cwd)}
+                aria-label={t('tasks.wizard.resource.ignore.edit')}
+                className="flex h-8 w-full items-center gap-2.5 px-3 text-left text-fg-2 hover:bg-hover hover:text-fg-1"
+              >
+                <ListPlus size={14} className="shrink-0 text-accent" aria-hidden />
+                <span className="num min-w-0 flex-1 truncate text-[12.5px]">{e.name}</span>
+                <span className="num w-16 text-right text-xs">{formatBytes(e.sizeBytes, locale)}</span>
               </button>
             ) : (
               <div className="flex h-8 items-center gap-2.5 px-3 text-fg-3">
@@ -251,7 +312,15 @@ function GlobEditor({ label, hint, globs, onChange }: { label: string; hint: str
   );
 }
 
-function Preview({ root, preview }: { root: string; preview: FileSelectionPreviewDto | undefined }) {
+function Preview({
+  root,
+  preview,
+  onEditIgnore,
+}: {
+  root: string;
+  preview: FileSelectionPreviewDto | undefined;
+  onEditIgnore?: (dir: string) => void;
+}) {
   const { t } = useTranslation();
   const locale = useLocale();
   if (!root.trim()) {
@@ -284,6 +353,96 @@ function Preview({ root, preview }: { root: string; preview: FileSelectionPrevie
           </ul>
         </>
       )}
+      {preview && <IgnoreSummary root={root.trim()} preview={preview} {...(onEditIgnore ? { onEdit: onEditIgnore } : {})} />}
     </section>
+  );
+}
+
+/** Explanations shown at most (the rest: "y N más"). */
+const EXPLAINED = 6;
+
+/**
+ * What the ignore files of the source exclude (SDD §6.3.2): the total, the files found (each
+ * one editable) and, for the first levels, the rule that excluded each entry, like
+ * `git check-ignore -v` (`/var/www/.arkaignore:3 · cache/`).
+ */
+function IgnoreSummary({ root, preview, onEdit }: { root: string; preview: FileSelectionPreviewDto; onEdit?: (dir: string) => void }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const prefix = `${root.replace(/\/+$/, '')}/`;
+  const short = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
+  const files = preview.ignoreFiles ?? [];
+  const ignored = preview.ignored ?? [];
+  const warnings = preview.ignoreWarnings ?? [];
+  if (files.length === 0 && warnings.length === 0) return null;
+  const dirs = preview.ignoredDirs ?? 0;
+  return (
+    <div className="mt-4 flex flex-col gap-3 border-t border-border-1 pt-3 text-xs" data-testid="ignore-summary">
+      <div>
+        <p className="text-fg-3">{t('tasks.wizard.resource.ignore.excluded')}</p>
+        <p className="mt-0.5 text-fg-1" data-testid="ignore-excluded">
+          {(preview.ignoredFiles ?? 0) > 0 || dirs === 0 ? (
+            <span className="num font-medium">
+              {t('tasks.wizard.resource.ignore.summary', {
+                files: `${formatNumber(preview.ignoredFiles ?? 0, locale)} ${t('tasks.wizard.resource.filesUnit', { count: preview.ignoredFiles ?? 0 })}`,
+                size: formatBytes(preview.ignoredBytes ?? 0, locale),
+              })}
+            </span>
+          ) : null}
+          {(preview.ignoredFiles ?? 0) > 0 && dirs > 0 && <span className="text-fg-3"> · </span>}
+          {dirs > 0 && <span className="text-fg-2">{t('tasks.wizard.resource.ignore.summaryDirs', { count: dirs })}</span>}
+        </p>
+      </div>
+      <div>
+        <p className="text-fg-3">{t('tasks.wizard.resource.ignore.files')}</p>
+        <ul className="mt-1 flex flex-col gap-0.5">
+          {files.map((f) => (
+            <li key={f.path} className="flex items-center gap-2">
+              <ListPlus size={12} aria-hidden className="shrink-0 text-accent" />
+              {onEdit ? (
+                <button type="button" onClick={() => onEdit(f.dir)} className="num min-w-0 truncate text-left text-fg-1 underline-offset-2 hover:underline" title={t('tasks.wizard.resource.ignore.edit')}>
+                  {f.path}
+                </button>
+              ) : (
+                <span className="num min-w-0 truncate text-fg-1">{f.path}</span>
+              )}
+              <span className="shrink-0 text-fg-3">{t('tasks.wizard.resource.ignore.rules', { count: f.rules })}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {ignored.length > 0 && (
+        <div>
+          <p className="text-fg-3">{t('tasks.wizard.resource.ignore.why')}</p>
+          <ul className="mt-1 flex flex-col gap-0.5" data-testid="ignore-why">
+            {ignored.slice(0, EXPLAINED).map((e) => (
+              <li key={e.path} className="num grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 text-[11.5px]">
+                <span className="flex min-w-0 items-center gap-1.5 text-fg-2">
+                  {e.isDir ? <Folder size={12} aria-hidden className="shrink-0 text-fg-3" /> : <FileX2 size={12} aria-hidden className="shrink-0 text-fg-3" />}
+                  <span className="truncate">{e.isDir ? `${e.path}/` : e.path}</span>
+                </span>
+                <span className="truncate text-fg-3" title={`${e.file}:${e.line}`}>
+                  {short(e.file)}:{e.line} · <span className="text-fg-1">{e.pattern}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {ignored.length > EXPLAINED && <p className="mt-0.5 text-fg-3">{t('tasks.wizard.resource.ignore.more', { count: ignored.length - EXPLAINED })}</p>}
+        </div>
+      )}
+      {warnings.length > 0 && (
+        <div role="note">
+          <p className="text-fg-3">{t('tasks.wizard.resource.ignore.warnings')}</p>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {warnings.map((w) => (
+              <li key={`${w.file}:${w.line ?? 0}:${w.message}`} className="flex items-start gap-1.5 text-fg-1">
+                <TriangleAlert size={12} aria-hidden className="mt-px shrink-0 text-warn" />
+                <span>{w.message}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

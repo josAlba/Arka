@@ -8,8 +8,11 @@ import type {
   DatabaseEntryDto,
   FileEntryDto,
   FileSelectionPreviewDto,
+  IgnoredEntryDto,
+  IgnoreWarningDto,
   TableEntryDto,
 } from '../contracts';
+import { ARKAIGNORE, decide, parseIgnore, type IgnoreIssueCode, type IgnoreRule } from '../ignore';
 import { selectedByGlobs } from './glob';
 import { between, createRandom, pick, type Random } from './random';
 
@@ -243,6 +246,38 @@ function filesOf(serverId: string): FileRecord[] {
   return files;
 }
 
+// --- Ignore files written from the wizard or the explorer (SDD §6.3.2) ------------------------
+
+const ignoreStore = new Map<string, Map<string, { content: string; mtime: number }>>();
+
+/** A `.arkaignore` (or `.gitignore`) on a simulated server, seen by the browse and the preview. */
+export function setMockIgnoreFile(serverId: string, path: string, content: string, mtime: number): void {
+  let files = ignoreStore.get(serverId);
+  if (!files) {
+    files = new Map();
+    ignoreStore.set(serverId, files);
+  }
+  files.set(normalize(path), { content, mtime });
+}
+
+/** The generated tree plus the ignore files. */
+function allFiles(serverId: string): FileRecord[] {
+  const extra = [...(ignoreStore.get(serverId) ?? new Map<string, { content: string; mtime: number }>())].map(([path, f]) => ({
+    path,
+    bytes: new TextEncoder().encode(f.content).length,
+    mtime: f.mtime,
+  }));
+  return extra.length > 0 ? [...filesOf(serverId), ...extra] : filesOf(serverId);
+}
+
+const ISSUE_TEXT: Record<IgnoreIssueCode, string> = {
+  empty: 'la regla está vacía',
+  trailingBackslash: 'termina en una barra invertida',
+  unclosedClass: 'falta el «]» que cierra el «[»',
+  doubleSlash: 'tiene dos «/» seguidas',
+  tooMany: 'demasiadas reglas',
+};
+
 function normalize(path: string): string {
   const p = `/${path}`.replace(/\/+/g, '/');
   return p.length > 1 ? p.replace(/\/$/, '') : p;
@@ -252,7 +287,7 @@ export function listDirectory(serverId: string, rawPath: string): BrowseResultDt
   const path = normalize(rawPath || '/');
   const prefix = path === '/' ? '/' : `${path}/`;
   const children = new Map<string, FileEntryDto>();
-  for (const f of filesOf(serverId)) {
+  for (const f of allFiles(serverId)) {
     if (!f.path.startsWith(prefix)) continue;
     const rest = f.path.slice(prefix.length);
     const slash = rest.indexOf('/');
@@ -275,25 +310,112 @@ export function listDirectory(serverId: string, rawPath: string): BrowseResultDt
   return { kind: 'directory', path, entries };
 }
 
-export function previewFiles(serverId: string, rawRoot: string, include: string[], exclude: string[]): FileSelectionPreviewDto {
+export interface IgnoreOptions {
+  respectArkaignore?: boolean;
+  respectGitignore?: boolean;
+}
+
+const EXPLAINED_DEPTH = 3;
+const EXPLAINED_MAX = 200;
+
+export function previewFiles(
+  serverId: string,
+  rawRoot: string,
+  include: string[],
+  exclude: string[],
+  options: IgnoreOptions = {},
+): FileSelectionPreviewDto {
   const root = normalize(rawRoot || '/');
   const prefix = root === '/' ? '/' : `${root}/`;
+  const abs = (rel: string) => (rel ? `${prefix}${rel}` : root);
+  // The ignore files under the root: `.gitignore` first, `.arkaignore` wins in its folder.
+  const names = [...(options.respectGitignore ? ['.gitignore'] : []), ...(options.respectArkaignore === false ? [] : [ARKAIGNORE])];
+  const tree = new Map<string, IgnoreRule[]>();
+  const fileOf = new Map<IgnoreRule, string>();
+  const ignoreFiles: FileSelectionPreviewDto['ignoreFiles'] = [];
+  const ignoreWarnings: IgnoreWarningDto[] = [];
+  const stored = [...(ignoreStore.get(serverId) ?? new Map<string, { content: string; mtime: number }>())]
+    .filter(([path]) => path.startsWith(prefix))
+    .sort(([a], [b]) => a.localeCompare(b));
+  for (const name of names) {
+    for (const [path, f] of stored) {
+      const rel = path.slice(prefix.length);
+      const slash = rel.lastIndexOf('/');
+      if ((slash === -1 ? rel : rel.slice(slash + 1)) !== name) continue;
+      const dir = slash === -1 ? '' : rel.slice(0, slash);
+      const parsed = parseIgnore(f.content);
+      tree.set(dir, [...(tree.get(dir) ?? []), ...parsed.rules]);
+      for (const rule of parsed.rules) fileOf.set(rule, path);
+      ignoreFiles.push({ path, dir: abs(dir), rules: parsed.rules.length });
+      for (const issue of parsed.issues) {
+        ignoreWarnings.push({ file: path, line: issue.line, message: `«${rel}», línea ${issue.line}: regla inválida (${ISSUE_TEXT[issue.code]}); se ignora` });
+      }
+    }
+  }
+  ignoreFiles.sort((a, b) => a.path.localeCompare(b.path));
   let files = 0;
   let bytes = 0;
   let totalFiles = 0;
   let totalBytes = 0;
+  let ignoredFiles = 0;
+  let ignoredBytes = 0;
+  const ignoredDirs = new Set<string>();
+  const ignored: IgnoredEntryDto[] = [];
+  const explain = (path: string, isDir: boolean, sizeBytes: number, rule: IgnoreRule) => {
+    if (path.split('/').length <= EXPLAINED_DEPTH && ignored.length < EXPLAINED_MAX) {
+      ignored.push({ path, isDir, sizeBytes, file: fileOf.get(rule) ?? '', line: rule.line, pattern: rule.pattern });
+    }
+  };
   const sample: string[] = [];
-  for (const f of filesOf(serverId)) {
+  for (const f of allFiles(serverId)) {
     if (!f.path.startsWith(prefix)) continue;
     totalFiles++;
     totalBytes += f.bytes;
     const rel = f.path.slice(prefix.length);
     if (!selectedByGlobs(rel, include, exclude)) continue;
+    if (tree.size > 0) {
+      // A folder excluded on the way down: not descended (counted once).
+      const parts = rel.split('/');
+      let pruned = false;
+      for (let i = 1; i < parts.length && !pruned; i++) {
+        const dir = parts.slice(0, i).join('/');
+        if (ignoredDirs.has(dir)) pruned = true;
+        else {
+          const d = decide(tree, dir, true);
+          if (d && !d.rule.negated) {
+            ignoredDirs.add(dir);
+            explain(dir, true, 0, d.rule);
+            pruned = true;
+          }
+        }
+      }
+      if (pruned) continue;
+      const d = decide(tree, rel, false);
+      if (d && !d.rule.negated) {
+        ignoredFiles++;
+        ignoredBytes += f.bytes;
+        explain(rel, false, f.bytes, d.rule);
+        continue;
+      }
+    }
     files++;
     bytes += f.bytes;
     if (sample.length < 6 && files % 97 === 1) sample.push(rel);
   }
-  return { files, bytes, totalFiles, totalBytes, sample };
+  ignored.sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    files,
+    bytes,
+    totalFiles,
+    totalBytes,
+    sample,
+    ignoreFiles,
+    ignoredFiles,
+    ignoredBytes,
+    ignoredDirs: ignoredDirs.size,
+    ignored,
+    ignoreWarnings,
+  };
 }
 
 /** Breakdown by file type of a selection (side panel treemap). */

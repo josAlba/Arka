@@ -90,7 +90,15 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   const root = useDeferredValue(draft.root.trim());
   const filesReq =
     draft.kind === 'files' && server && access && root.startsWith('/')
-      ? { serverId: server.id, access, root, include: draft.include, exclude: draft.exclude }
+      ? {
+          serverId: server.id,
+          access,
+          root,
+          include: draft.include,
+          exclude: draft.exclude,
+          respectArkaignore: draft.respectArkaignore,
+          respectGitignore: draft.respectGitignore,
+        }
       : null;
   const filePreview = useFileSelectionPreview(filesReq);
   // A local root on a removable volume keeps its UUID (SDD §6.3.1).

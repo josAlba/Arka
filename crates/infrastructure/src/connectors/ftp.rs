@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use arka_application::ports::{
-    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, EntryMeta, EntryStream,
-    FileFilter, FileSource, FileWriter, RemoteEntry, RemoteStat, ResolvedAccess, Transfer,
+    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, EntryMeta, FileFilter,
+    FileListing, FileSource, FileWriter, RemoteEntry, RemoteStat, ResolvedAccess, Transfer,
     TransferContext,
 };
 use arka_domain::inventory::{Access, AccessKind, FtpSecurity, HostKeyFingerprint};
@@ -29,7 +29,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::compat::{FuturesRead, TokioRead};
 use super::errors::map_engine_error;
-use super::files::{cancellable, engine_filter, into_stream, one_level, to_port_entry};
+use super::files::{
+    IgnoreCollector, cancellable, engine_filter, into_listing, one_level, to_port_entry,
+};
 use super::mysql::with_timeout;
 use super::sftp::HostKeyPolicy;
 
@@ -277,19 +279,26 @@ impl FileSource for FtpConnector {
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
-    ) -> Result<EntryStream, ConnectorError> {
+    ) -> Result<FileListing, ConnectorError> {
         let (include, exclude, options) = engine_filter(filter);
+        let ignore = IgnoreCollector::for_filter(filter);
         let listing = cancellable(cancel, async {
             let (key, mut client) = self.take(conn).await?;
             let res = client
-                .list_detailed(root.as_str(), &include, &exclude, options)
+                .list_ignoring(
+                    root.as_str(),
+                    &include,
+                    &exclude,
+                    options,
+                    IgnoreCollector::hook(ignore.as_ref()),
+                )
                 .await
                 .map_err(map_engine_error);
             self.settle(key, client, &res);
             res
         })
         .await?;
-        Ok(into_stream(listing, root.as_str()))
+        Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
     }
 
     async fn read_dir(

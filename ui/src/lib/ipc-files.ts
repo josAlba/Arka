@@ -12,9 +12,13 @@ import type {
   EnqueueUploadRequestDto,
   FileAccessKind,
   FileRefDto,
+  FileStampDto,
   SaveTextFileRequestDto,
   TransferDto,
+  WriteIgnoreFileRequestDto,
 } from './contracts-files';
+import { BackendError } from './errors';
+import { ARKAIGNORE } from './ignore';
 import { getBackend } from './ipc';
 
 export const filesKeys = {
@@ -25,7 +29,25 @@ export const filesKeys = {
   versions: (serverId: string, path: string) => ['files', 'versions', serverId, path] as const,
   versionText: (versionId: string, path: string) => ['files', 'versionText', versionId, path] as const,
   deletePreview: (serverId: string, paths: readonly string[]) => ['files', 'deletePreview', serverId, ...paths] as const,
+  ignore: (serverId: string, access: FileAccessKind, dir: string) => ['files', 'ignore', serverId, access, dir] as const,
 };
+
+/** The `.arkaignore` of a folder as the editors see it: absent (a new one), or its text and stamp. */
+export type IgnoreFileState =
+  | { exists: false }
+  | { exists: true; content: string; stamp: FileStampDto }
+  /** There is one, but it cannot be edited here (binary or too large). */
+  | { exists: true; unreadable: true };
+
+/** `<dir>/.arkaignore`. */
+export function ignorePath(dir: string): string {
+  const d = dir.replace(/\/+$/, '');
+  return `${d}/${ARKAIGNORE}`;
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof BackendError && (error.code === 'not_found' || /\bNotFound\b/.test(error.details ?? ''));
+}
 
 // --- The queue ---------------------------------------------------------------------------------
 
@@ -101,6 +123,43 @@ export function useTextFile(ref: FileRefDto | null) {
   });
 }
 
+/** The `.arkaignore` of a folder (SDD §6.3.2): read through `OpenTextFile`, absent → a new one. */
+export function useIgnoreFile(req: { serverId: string; access: FileAccessKind; dir: string } | null) {
+  return useQuery({
+    queryKey: filesKeys.ignore(req?.serverId ?? '', req?.access ?? 'sftp', req?.dir ?? ''),
+    queryFn: async (): Promise<IgnoreFileState> => {
+      if (!req) return { exists: false };
+      try {
+        const file = await getBackend().openTextFile({ serverId: req.serverId, access: req.access, path: ignorePath(req.dir) });
+        return file.kind === 'text' ? { exists: true, content: file.content, stamp: file.stamp } : { exists: true, unreadable: true };
+      } catch (error) {
+        if (isNotFound(error)) return { exists: false };
+        throw error;
+      }
+    },
+    enabled: req !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+/** `WriteIgnoreFile`. A save refreshes the folder, the browse and the preview of the selection. */
+export function useWriteIgnoreFile() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (req: WriteIgnoreFileRequestDto) => getBackend().writeIgnoreFile(req),
+    onSuccess: (outcome, req) => {
+      if (outcome.outcome !== 'saved') return;
+      void queryClient.invalidateQueries({ queryKey: filesKeys.listOf(req.serverId) });
+      void queryClient.invalidateQueries({ queryKey: filesKeys.ignore(req.serverId, req.access, req.dir) });
+      void queryClient.invalidateQueries({ queryKey: ['fileSelection'] });
+      void queryClient.invalidateQueries({ queryKey: ['browse'] });
+      void queryClient.invalidateQueries({ queryKey: ['activity'] });
+    },
+  });
+}
+
 export function useDeletePreview(req: { serverId: string; access: FileAccessKind; paths: string[] } | null) {
   return useQuery({
     queryKey: filesKeys.deletePreview(req?.serverId ?? '', req?.paths ?? []),
@@ -165,10 +224,16 @@ export function useDeleteRemotePaths() {
 
 export function useSaveTextFile() {
   const refresh = useRefreshDir();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (req: SaveTextFileRequestDto) => getBackend().saveTextFile(req),
     onSuccess: (outcome, req) => {
-      if (outcome.outcome === 'saved') refresh(req.serverId);
+      if (outcome.outcome !== 'saved') return;
+      refresh(req.serverId);
+      // An ignore file changes what a files task selects (SDD §6.3.2).
+      if (req.path.endsWith(`/${ARKAIGNORE}`) || req.path.endsWith('/.gitignore')) {
+        void queryClient.invalidateQueries({ queryKey: ['fileSelection'] });
+      }
     },
   });
 }

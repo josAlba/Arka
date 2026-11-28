@@ -110,6 +110,8 @@ export function sourceFromBackend(s: SourceInput): SourceDto {
     followSymlinks: s.followSymlinks ?? false,
     preserveMetadata: s.preserveMetadata ?? false,
     ...(s.volume ? { volume: { uuid: s.volume.uuid, relativeRoot: s.volume.relativeRoot, label: s.volume.label } } : {}),
+    respectArkaignore: s.respectArkaignore ?? true,
+    respectGitignore: s.respectGitignore ?? false,
   };
 }
 
@@ -133,6 +135,8 @@ export function sourceToBackend(s: SourceDto): SourceInput {
     followSymlinks: s.followSymlinks,
     preserveMetadata: s.preserveMetadata,
     ...(s.volume ? { volume: { ...s.volume } } : {}),
+    respectArkaignore: s.respectArkaignore ?? true,
+    respectGitignore: s.respectGitignore ?? false,
   };
 }
 

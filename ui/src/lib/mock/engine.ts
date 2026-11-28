@@ -1088,7 +1088,10 @@ export class MockEngine {
 
   previewFileSelection(req: FileSelectionRequestDto): FileSelectionPreviewDto {
     const server = this.server(req.serverId);
-    return previewFiles(server.id, req.root, req.include, req.exclude);
+    return previewFiles(server.id, req.root, req.include, req.exclude, {
+      ...(req.respectArkaignore !== undefined ? { respectArkaignore: req.respectArkaignore } : {}),
+      ...(req.respectGitignore !== undefined ? { respectGitignore: req.respectGitignore } : {}),
+    });
   }
 
   previewSchedule(schedule: ScheduleDto, now: number, count = 5): string[] {
@@ -1530,7 +1533,10 @@ export class MockEngine {
         itemSamples: selected.slice(0, 6).map((t) => t.name),
       };
     }
-    const preview = previewFiles(server.id, source.root, source.include, source.exclude);
+    const preview = previewFiles(server.id, source.root, source.include, source.exclude, {
+      ...(source.respectArkaignore !== undefined ? { respectArkaignore: source.respectArkaignore } : {}),
+      ...(source.respectGitignore !== undefined ? { respectGitignore: source.respectGitignore } : {}),
+    });
     return {
       ...common,
       sizeBytes: Math.max(1e6, preview.bytes),

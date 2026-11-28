@@ -228,6 +228,9 @@
     <xs:attribute name="root" type="xs:string"/>
     <xs:attribute name="follow-symlinks" type="xs:boolean"/>
     <xs:attribute name="preserve-metadata" type="xs:boolean"/>
+    <!-- SDD §6.3.2: absent = respect the .arkaignore files and not the .gitignore ones. -->
+    <xs:attribute name="respect-arkaignore" type="xs:boolean"/>
+    <xs:attribute name="respect-gitignore" type="xs:boolean"/>
   </xs:complexType>
 
   <xs:complexType name="Schedule">

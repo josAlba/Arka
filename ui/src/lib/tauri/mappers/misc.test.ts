@@ -51,9 +51,28 @@ describe('browse', () => {
       include: ['**'],
       exclude: [],
       followSymlinks: false,
+      respectArkaignore: true,
+      respectGitignore: false,
     });
-    const p = { files: 1, bytes: 2, totalFiles: 3, totalBytes: 4, sample: ['a'], truncated: true };
-    expect(fileSelectionFromBackend(p)).toEqual(p);
+    const p = {
+      files: 1,
+      bytes: 2,
+      totalFiles: 3,
+      totalBytes: 4,
+      sample: ['a'],
+      truncated: true,
+      ignoreFiles: [{ path: '/r/.arkaignore', dir: '/r', rules: 2 }],
+      ignoredFiles: 5,
+      ignoredBytes: 6,
+      ignoredDirs: 1,
+      ignored: [{ path: 'cache', isDir: true, size: 0, file: '/r/.arkaignore', line: 1, pattern: 'cache/' }],
+      ignoreWarnings: [{ file: '/r/.arkaignore', line: null, message: 'm' }],
+    };
+    expect(fileSelectionFromBackend(p)).toEqual({
+      ...p,
+      ignored: [{ path: 'cache', isDir: true, sizeBytes: 0, file: '/r/.arkaignore', line: 1, pattern: 'cache/' }],
+      ignoreWarnings: [{ file: '/r/.arkaignore', message: 'm' }],
+    });
   });
 });
 

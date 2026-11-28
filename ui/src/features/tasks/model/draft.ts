@@ -37,6 +37,9 @@ export interface WizardDraft {
   exclude: string[];
   followSymlinks: boolean;
   preserveMetadata: boolean;
+  /** The ignore files of the source (SDD §6.3.2). */
+  respectArkaignore: boolean;
+  respectGitignore: boolean;
   /** The removable volume of a local root (SDD §6.3.1), from `LocateVolume`. */
   volume: VolumeRefDto | null;
   // Rest of the plan
@@ -66,6 +69,8 @@ export function initialDraft(serverId: string | null = null): WizardDraft {
     exclude: ['node_modules/', '*.log'],
     followSymlinks: false,
     preserveMetadata: true,
+    respectArkaignore: true,
+    respectGitignore: false,
     volume: null,
     schedule: { mode: 'weekly', days: [1, 2, 3, 4, 5, 6, 7], hour: 3, minute: 15 },
     retention: { ...RETENTION_PRESETS.recommended },
@@ -126,6 +131,8 @@ export function draftToSource(draft: WizardDraft, accesses: readonly AccessKind[
     exclude: draft.exclude.filter((g) => g.trim() !== ''),
     followSymlinks: draft.followSymlinks,
     preserveMetadata: draft.preserveMetadata,
+    respectArkaignore: draft.respectArkaignore,
+    respectGitignore: draft.respectGitignore,
     ...(access === 'local' && draft.volume ? { volume: { ...draft.volume } } : {}),
   };
 }
@@ -171,6 +178,8 @@ export function draftFromPlan(plan: PlanDto): WizardDraft {
           exclude: [...src.exclude],
           followSymlinks: src.followSymlinks,
           preserveMetadata: src.preserveMetadata,
+          respectArkaignore: src.respectArkaignore ?? true,
+          respectGitignore: src.respectGitignore ?? false,
           volume: src.volume ? { ...src.volume } : null,
         }),
     schedule: scheduleToDraft(plan.schedule),

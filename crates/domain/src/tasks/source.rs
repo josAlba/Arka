@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::{DbName, Glob, RemotePath, TableSelection};
+use super::{DbName, FileSelectionOptions, Glob, RemotePath, TableSelection};
 use crate::containers::ContainerName;
 use crate::inventory::{AccessKind, SecretRef, Username};
 use crate::shared::DomainError;
@@ -170,10 +170,21 @@ pub enum Source {
         /// The removable volume of a `Local` source (`root` is where it was mounted when the
         /// plan was created; each run resolves the current mount point).
         volume: Option<VolumeRef>,
+        /// Which ignore files of the source are respected (`.arkaignore`, `.gitignore`).
+        selection: FileSelectionOptions,
     },
 }
 
 impl Source {
+    /// The ignore files a files source respects (`none` for a database).
+    #[must_use]
+    pub const fn file_selection(&self) -> FileSelectionOptions {
+        match self {
+            Self::Files { selection, .. } => *selection,
+            Self::Database { .. } => FileSelectionOptions::none(),
+        }
+    }
+
     /// The removable volume of the source, if any.
     #[must_use]
     pub const fn volume(&self) -> Option<&VolumeRef> {
@@ -305,6 +316,7 @@ mod tests {
             follow_symlinks: false,
             preserve_metadata: true,
             volume: None,
+            selection: FileSelectionOptions::default(),
         };
         assert!(db(AccessKind::MySql).check_access_compatibility().is_ok());
         assert!(

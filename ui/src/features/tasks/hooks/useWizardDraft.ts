@@ -16,7 +16,7 @@ export type DraftAction =
   | { type: 'structureOnly'; table: string; on: boolean }
   | { type: 'root'; root: string }
   | { type: 'globs'; include?: string[]; exclude?: string[] }
-  | { type: 'files'; followSymlinks?: boolean; preserveMetadata?: boolean }
+  | { type: 'files'; followSymlinks?: boolean; preserveMetadata?: boolean; respectArkaignore?: boolean; respectGitignore?: boolean }
   | { type: 'schedule'; schedule: ScheduleDraft }
   | { type: 'retention'; retention: RetentionPolicyDto }
   | { type: 'options'; options: Partial<BackupOptionsDto> }
@@ -65,6 +65,8 @@ export function draftReducer(draft: WizardDraft, action: DraftAction): WizardDra
         ...draft,
         followSymlinks: action.followSymlinks ?? draft.followSymlinks,
         preserveMetadata: action.preserveMetadata ?? draft.preserveMetadata,
+        respectArkaignore: action.respectArkaignore ?? draft.respectArkaignore,
+        respectGitignore: action.respectGitignore ?? draft.respectGitignore,
       };
     case 'schedule':
       return { ...draft, schedule: action.schedule };

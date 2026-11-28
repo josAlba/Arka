@@ -45,6 +45,8 @@ describe('draft → contract', () => {
       exclude: ['*.log'],
       followSymlinks: false,
       preserveMetadata: true,
+      respectArkaignore: true,
+      respectGitignore: false,
     });
   });
   it('returns null without a usable source', () => {

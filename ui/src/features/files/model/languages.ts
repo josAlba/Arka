@@ -2,7 +2,10 @@
 
 export type EditorLanguage =
   | 'php' | 'javascript' | 'typescript' | 'json' | 'yaml' | 'toml' | 'env' | 'nginx' | 'apache'
-  | 'sql' | 'markdown' | 'shell' | 'css' | 'html' | 'xml' | 'python' | 'dockerfile' | 'plain';
+  | 'sql' | 'markdown' | 'shell' | 'css' | 'html' | 'xml' | 'python' | 'dockerfile'
+  /** `.arkaignore` / `.gitignore` (SDD §6.3.2): rules highlighted and checked live. */
+  | 'arkaignore'
+  | 'plain';
 
 const BY_EXTENSION: Record<string, EditorLanguage> = {
   php: 'php', phtml: 'php', inc: 'php',
@@ -25,7 +28,8 @@ const BY_NAME: Record<string, EditorLanguage> = {
   '.htaccess': 'apache', 'httpd.conf': 'apache', 'apache2.conf': 'apache',
   'nginx.conf': 'nginx',
   '.bashrc': 'shell', '.zshrc': 'shell', '.profile': 'shell', '.bash_profile': 'shell',
-  dockerfile: 'dockerfile', 'composer.lock': 'json', '.env': 'env', '.editorconfig': 'env', '.gitignore': 'shell',
+  dockerfile: 'dockerfile', 'composer.lock': 'json', '.env': 'env', '.editorconfig': 'env',
+  '.arkaignore': 'arkaignore', '.gitignore': 'arkaignore',
 };
 
 export function languageOf(name: string): EditorLanguage {

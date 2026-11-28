@@ -7,10 +7,10 @@ use chrono::{DateTime, Utc};
 
 use crate::dto::{
     BreakdownItemDto, FileChangeDto, IndexEntryDto, IndexFileDto, IndexFileKindDto,
-    IndexFileStatusDto, ReportHostDto, ReportLogLineDto, ReportObjectDto, ReportPhaseDto,
-    ReportPlanDto, ReportServerDto, ReportStatusCountDto, ReportSummaryDto, ReportTableDto,
-    ReportTreeDto, ReportWarningDto, SourceKindDto, TriggerDto, VersionReportDto, VersionStatusDto,
-    timestamp,
+    IndexFileStatusDto, ReportHostDto, ReportIgnoreDto, ReportIgnoreFileDto, ReportLogLineDto,
+    ReportObjectDto, ReportPhaseDto, ReportPlanDto, ReportServerDto, ReportStatusCountDto,
+    ReportSummaryDto, ReportTableDto, ReportTreeDto, ReportWarningDto, SourceKindDto, TriggerDto,
+    VersionReportDto, VersionStatusDto, timestamp,
 };
 use crate::error::AppError;
 use crate::ports::{
@@ -230,6 +230,7 @@ pub(crate) async fn build_report(
             warnings: Vec::new(),
             log: Vec::new(),
             tree: None,
+            ignore: None,
         });
     };
     let m = &report.meta;
@@ -249,10 +250,29 @@ pub(crate) async fn build_report(
     if summary.server_name.is_empty() {
         summary.server_name.clone_from(&m.server.name);
     }
+    let b = &m.backup;
+    let ignore =
+        (!m.ignore_files.is_empty() || b.ignored_files > 0 || b.ignored_dirs > 0).then(|| {
+            ReportIgnoreDto {
+                files: m
+                    .ignore_files
+                    .iter()
+                    .map(|f| ReportIgnoreFileDto {
+                        path: f.path.clone(),
+                        sha256: f.sha256.clone(),
+                        rules: f.rules.lines().map(str::to_owned).collect(),
+                    })
+                    .collect(),
+                ignored_files: b.ignored_files,
+                ignored_bytes: b.ignored_bytes,
+                ignored_dirs: b.ignored_dirs,
+            }
+        });
     Ok(VersionReportDto {
         has_index: true,
         format_version: Some(report.format_version),
         tree: tree_dto(&report),
+        ignore,
         summary,
         host: Some(ReportHostDto {
             name: m.host.name.clone(),

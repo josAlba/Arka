@@ -85,15 +85,7 @@ impl CommandHandler<SaveTextFile> for SaveTextFileHandler {
     async fn handle(&self, cmd: SaveTextFile) -> Result<FsSaveOutcomeDto, AppError> {
         let path = parse_path(&cmd.path)?;
         let bytes = encode_text(&cmd.content, cmd.encoding, cmd.line_ending, cmd.bom)?;
-        let expect = match (&cmd.expected, cmd.force) {
-            (_, true) => Precondition::Any,
-            (None, false) => Precondition::NotExists,
-            (Some(stamp), false) => Precondition::Unchanged {
-                size: stamp.size,
-                modified: parse_time("modifiedAt", stamp.modified_at.as_deref())?,
-                sha256: Some(stamp.sha256.clone()),
-            },
-        };
+        let expect = precondition(cmd.expected.as_ref(), cmd.force)?;
         let (server, access, conn) = connect(
             &*self.ctx.servers,
             &*self.ctx.secrets,
@@ -137,22 +129,47 @@ impl CommandHandler<SaveTextFile> for SaveTextFileHandler {
                     stamp: stamp_of(&stat, sha256),
                 })
             }
-            Err(e) if e.kind == ConnectorErrorKind::Conflict => {
-                let current = match fs.stat(&conn, &path).await? {
-                    Some(stat) if !stat.is_dir && stat.size <= MAX_TEXT_BYTES => {
-                        let mut reader = fs.read(&conn, &path, None).await?;
-                        let mut now = Vec::new();
-                        reader
-                            .read_to_end(&mut now)
-                            .await
-                            .map_err(|e| AppError::Internal(e.to_string()))?;
-                        Some(stamp_of(&stat, self.ctx.hasher.sha256(&now)))
-                    }
-                    _ => None,
-                };
-                Ok(FsSaveOutcomeDto::Conflict { current })
-            }
+            Err(e) if e.kind == ConnectorErrorKind::Conflict => Ok(FsSaveOutcomeDto::Conflict {
+                current: current_stamp(&self.ctx, &*fs, &conn, &path).await?,
+            }),
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// The stamp of what is at `path` now (after a conflict), if it is a text file.
+pub(crate) async fn current_stamp(
+    ctx: &FilesContext,
+    fs: &dyn crate::files::ports::RemoteFs,
+    conn: &crate::ports::ResolvedAccess,
+    path: &arka_domain::tasks::RemotePath,
+) -> Result<Option<FsStampDto>, AppError> {
+    Ok(match fs.stat(conn, path).await? {
+        Some(stat) if !stat.is_dir && stat.size <= MAX_TEXT_BYTES => {
+            let mut reader = fs.read(conn, path, None).await?;
+            let mut now = Vec::new();
+            reader
+                .read_to_end(&mut now)
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            Some(stamp_of(&stat, ctx.hasher.sha256(&now)))
+        }
+        _ => None,
+    })
+}
+
+/// The precondition of a save: overwrite (`force`), a new file, or the one that was read.
+pub(crate) fn precondition(
+    expected: Option<&FsStampDto>,
+    force: bool,
+) -> Result<Precondition, AppError> {
+    Ok(match (expected, force) {
+        (_, true) => Precondition::Any,
+        (None, false) => Precondition::NotExists,
+        (Some(stamp), false) => Precondition::Unchanged {
+            size: stamp.size,
+            modified: parse_time("modifiedAt", stamp.modified_at.as_deref())?,
+            sha256: Some(stamp.sha256.clone()),
+        },
+    })
 }

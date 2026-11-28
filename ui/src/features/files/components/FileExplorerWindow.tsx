@@ -20,6 +20,7 @@ import {
   House,
   LayoutGrid,
   List,
+  ListPlus,
   Lock,
   LockOpen,
   PencilLine,
@@ -38,7 +39,8 @@ import { Button, IconButton, Segmented, TextInput, Tooltip, type MenuItem } from
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { FileAccessKind, FileEntryDto, FilePlaceDto, TextFileDto, UploadItemDto } from '@/lib/contracts-files';
 import { getBackend, useSchematic } from '@/lib/ipc';
-import { useCreateRemoteFolder, useDeleteRemotePaths, useDownload, useFileExplorer, useRemoteDir, useRenameRemotePath, useTransfersLive, useUpload } from '@/lib/ipc-files';
+import { ARKAIGNORE } from '@/lib/ignore';
+import { ignorePath, useCreateRemoteFolder, useDeleteRemotePaths, useDownload, useFileExplorer, useRemoteDir, useRenameRemotePath, useTransfersLive, useUpload, useWriteIgnoreFile } from '@/lib/ipc-files';
 import { IdentityMark } from '@/shell/IdentityMark';
 import { useToasts } from '@/shell/toasts';
 import { useCatalogUi } from '@/features/catalog/store';
@@ -183,7 +185,25 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
   const remove = useDeleteRemotePaths();
   const upload = useUpload();
   const download = useDownload();
+  const writeIgnore = useWriteIgnoreFile();
   const fail = (e: unknown) => toast({ tone: 'err', text: t('toast.failed', { message: fileErrorText(tt, t, e) }) });
+
+  /** "Nuevo .arkaignore" (SDD §6.3.2): creates it (never over an existing one) and opens it. */
+  const newIgnore = (dir: string) => {
+    if (!effectiveAccess || writeIgnore.isPending) return;
+    const access = effectiveAccess;
+    writeIgnore.mutate(
+      { serverId, access, dir, content: t('ignore.starter') },
+      {
+        onSuccess: (outcome) => {
+          if (outcome.outcome === 'saved') toast({ tone: 'ok', text: t('ignore.created', { dir }) });
+          openTab({ serverId, access, path: ignorePath(dir), name: ARKAIGNORE });
+        },
+        onError: fail,
+      },
+    );
+  };
+  const hasIgnore = (listing.data?.entries ?? []).some((e) => e.kind === 'file' && e.name === ARKAIGNORE);
 
   const submitUpload = (dir: string, items: { localPath: string; conflict: 'overwrite' | 'skip' | 'keepBoth' }[]) => {
     if (!effectiveAccess) return;
@@ -269,6 +289,7 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
       { key: 'open', label: entry.kind === 'directory' ? t('menu.open') : looksTextual(entry.name) ? t('menu.edit') : t('menu.open'), icon: <PencilLine size={14} />, onSelect: () => open(entry) },
       ...(entry.kind === 'file' ? [{ key: 'look', label: t('menu.quickLook'), icon: <Eye size={14} />, onSelect: () => void quickLook(entry) }] : []),
       { key: 'download', label: t('menu.download'), icon: <Download size={14} />, onSelect: () => doDownload(many.map((e) => e.path)) },
+      ...(entry.kind === 'directory' ? [{ key: 'ignore', label: t('ignore.newFile'), icon: <ListPlus size={14} />, onSelect: () => newIgnore(entry.path) }] : []),
       ...(entry.kind === 'file' ? [{ key: 'versions', label: t('menu.versions'), icon: <History size={14} />, onSelect: () => setDialog({ kind: 'versions', entry }) }] : []),
       { key: 'rename', label: t('menu.rename'), icon: <PencilLine size={14} />, onSelect: () => setDialog({ kind: 'rename', entry }), separatorBefore: true },
       {
@@ -383,6 +404,17 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
             </div>
             <TextInput leading={<Search size={13} />} aria-label={t('toolbar.filter')} placeholder={t('toolbar.filter')} value={filter} onChange={(e) => setFilter(e.target.value)} className="h-7 w-44 text-xs" />
             <IconButton size="sm" label={t('toolbar.newFolder')} icon={<FolderPlus size={14} />} disabled={!path} onClick={() => setDialog({ kind: 'folder' })} />
+            <IconButton
+              size="sm"
+              label={hasIgnore ? t('ignore.editFile') : t('ignore.newFile')}
+              icon={<ListPlus size={14} />}
+              disabled={!path || !effectiveAccess}
+              onClick={() => {
+                if (!path || !effectiveAccess) return;
+                if (hasIgnore) openTab({ serverId, access: effectiveAccess, path: ignorePath(path), name: ARKAIGNORE });
+                else newIgnore(path);
+              }}
+            />
             <Button
               size="sm"
               icon={<Upload size={14} />}

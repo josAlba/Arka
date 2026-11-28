@@ -18,7 +18,7 @@ use super::lock;
 use crate::dto::{DbEngine, EntryKind, TableKind};
 use crate::ports::{
     AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, DatabaseDumper,
-    DatabaseInfo, DbCatalog, DumpStats, EntryStream, FileFilter, FileSource, RemoteEntry,
+    DatabaseInfo, DbCatalog, DumpStats, FileFilter, FileListing, FileSource, RemoteEntry,
     ResolvedAccess, TableDumpStats, TableInfo, Transfer, TransferContext,
 };
 
@@ -317,16 +317,38 @@ impl FileSource for FakeFileSource {
         root: &RemotePath,
         filter: &FileFilter,
         _cancel: &CancellationToken,
-    ) -> Result<EntryStream, ConnectorError> {
+    ) -> Result<FileListing, ConnectorError> {
         let state = lock(&self.state);
         let prefix = if root.is_root() {
             "/".to_owned()
         } else {
             format!("{root}/")
         };
+        // The ignore files first (like a walker reading each folder before its entries).
+        let mut tracker = crate::ignore::IgnoreTracker::new(filter.ignore);
+        let names = tracker.file_names().to_vec();
+        for name in &names {
+            for (path, bytes) in &state.files {
+                let Some(relative) = path.strip_prefix(&prefix) else {
+                    continue;
+                };
+                let (dir, file) = relative.rsplit_once('/').unwrap_or(("", relative));
+                if file == name {
+                    tracker.load(
+                        dir,
+                        name,
+                        crate::ignore::IgnoreFileLoad::Read {
+                            bytes: bytes.clone(),
+                            sha256: None,
+                        },
+                    );
+                }
+            }
+        }
         let mut dirs = BTreeSet::new();
+        let mut pruned: BTreeSet<String> = BTreeSet::new();
         let mut entries = Vec::new();
-        for (path, bytes) in &state.files {
+        'files: for (path, bytes) in &state.files {
             let Some(relative) = path.strip_prefix(&prefix) else {
                 continue;
             };
@@ -337,20 +359,22 @@ impl FileSource for FakeFileSource {
                 continue;
             }
             let mut dir = String::new();
-            for segment in relative
-                .split('/')
-                .rev()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-            {
+            let segments: Vec<&str> = relative.split('/').collect();
+            for segment in &segments[..segments.len() - 1] {
                 dir = if dir.is_empty() {
-                    segment.to_owned()
+                    (*segment).to_owned()
                 } else {
                     format!("{dir}/{segment}")
                 };
-                if dirs.insert(dir.clone()) {
+                if pruned.contains(&dir) {
+                    continue 'files;
+                }
+                if !dirs.contains(&dir) {
+                    if tracker.check(&dir, true, 0) {
+                        pruned.insert(dir.clone());
+                        continue 'files;
+                    }
+                    dirs.insert(dir.clone());
                     entries.push(entry(
                         root.as_str(),
                         &format!("{prefix}{dir}"),
@@ -359,20 +383,22 @@ impl FileSource for FakeFileSource {
                     ));
                 }
             }
-            entries.push(entry(
-                root.as_str(),
-                path,
-                EntryKind::File,
-                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            ));
+            let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            if tracker.check(relative, false, size) {
+                continue;
+            }
+            entries.push(entry(root.as_str(), path, EntryKind::File, size));
         }
         let errors = state.listing_errors.clone();
-        Ok(Box::pin(stream::iter(
-            entries
-                .into_iter()
-                .map(Ok)
-                .chain(errors.into_iter().map(Err)),
-        )))
+        Ok(FileListing {
+            entries: Box::pin(stream::iter(
+                entries
+                    .into_iter()
+                    .map(Ok)
+                    .chain(errors.into_iter().map(Err)),
+            )),
+            ignore: tracker.into_report(),
+        })
     }
 
     async fn read_dir(

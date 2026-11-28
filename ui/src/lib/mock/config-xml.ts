@@ -251,7 +251,16 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
       }
       w.close('source');
     } else {
-      w.open('source', { kind: 'files', access: src.access, root: src.root, 'follow-symlinks': src.followSymlinks, 'preserve-metadata': src.preserveMetadata });
+      w.open('source', {
+        kind: 'files',
+        access: src.access,
+        root: src.root,
+        'follow-symlinks': src.followSymlinks,
+        'preserve-metadata': src.preserveMetadata,
+        // SDD §6.3.2: only when they differ from the defaults, like the backend.
+        ...(src.respectArkaignore === false ? { 'respect-arkaignore': false } : {}),
+        ...(src.respectGitignore === true ? { 'respect-gitignore': true } : {}),
+      });
       for (const [tag, list] of [['include', src.include], ['exclude', src.exclude]] as const) {
         if (list.length === 0) continue;
         w.open(tag);

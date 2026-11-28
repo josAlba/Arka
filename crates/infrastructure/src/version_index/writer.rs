@@ -167,7 +167,8 @@ pub(crate) async fn write_meta(
     sqlx::query(
         "INSERT INTO backup (version_id, run_id, created_at, finished_at, kind, \"trigger\", \
          app_version, format_version, compression, encryption, original_bytes, stored_bytes, \
-         sha256_of_content, warnings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         sha256_of_content, warnings, ignored_files, ignored_bytes, ignored_dirs) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&b.version_id)
     .bind(&b.run_id)
@@ -183,6 +184,9 @@ pub(crate) async fn write_meta(
     .bind(b.stored_bytes.map(to_i64))
     .bind(b.sha256_of_content.as_deref())
     .bind(i64::from(b.warnings))
+    .bind(to_i64(b.ignored_files))
+    .bind(to_i64(b.ignored_bytes))
+    .bind(to_i64(b.ignored_dirs))
     .execute(&mut *tx)
     .await
     .map_err(e)?;
@@ -279,6 +283,15 @@ pub(crate) async fn write_meta(
             .bind(&w.code)
             .bind(w.path.as_deref())
             .bind(&w.message)
+            .execute(&mut *tx)
+            .await
+            .map_err(e)?;
+    }
+    for f in &meta.ignore_files {
+        sqlx::query("INSERT INTO ignore_files (path, sha256, rules) VALUES (?, ?, ?)")
+            .bind(&f.path)
+            .bind(f.sha256.as_deref())
+            .bind(&f.rules)
             .execute(&mut *tx)
             .await
             .map_err(e)?;

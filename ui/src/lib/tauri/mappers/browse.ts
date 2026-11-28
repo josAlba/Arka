@@ -50,6 +50,8 @@ export function fileSelectionRequestToBackend(req: FileSelectionRequestDto): Pre
     include: [...req.include],
     exclude: [...req.exclude],
     followSymlinks: false,
+    respectArkaignore: req.respectArkaignore ?? true,
+    respectGitignore: req.respectGitignore ?? false,
   };
 }
 
@@ -61,5 +63,11 @@ export function fileSelectionFromBackend(p: BFileSelectionPreviewDto): FileSelec
     totalBytes: p.totalBytes,
     sample: [...p.sample],
     truncated: p.truncated,
+    ignoreFiles: p.ignoreFiles.map((f) => ({ path: f.path, dir: f.dir, rules: f.rules })),
+    ignoredFiles: p.ignoredFiles,
+    ignoredBytes: p.ignoredBytes,
+    ignoredDirs: p.ignoredDirs,
+    ignored: p.ignored.map((e) => ({ path: e.path, isDir: e.isDir, sizeBytes: e.size, file: e.file, line: e.line, pattern: e.pattern })),
+    ignoreWarnings: p.ignoreWarnings.map((w) => ({ file: w.file, ...some('line', w.line), message: w.message })),
   };
 }

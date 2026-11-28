@@ -220,6 +220,28 @@ ipc_struct! {
 }
 
 ipc_struct! {
+    /// An ignore file applied to the copy (`.arkaignore`, `.gitignore`, SDD §6.3.2).
+    pub struct ReportIgnoreFileDto {
+        /// Relative to the root of the source.
+        pub path: String,
+        #[cfg_attr(feature = "ipc", serde(default, skip_serializing_if = "Option::is_none"), specta(optional))]
+        pub sha256: Option<String>,
+        pub rules: Vec<String>,
+    }
+}
+
+ipc_struct! {
+    /// What the ignore files of the source excluded: «1 240 ficheros (3,4 GB) excluidos por
+    /// 3 .arkaignore». A folder counts once (it is not descended).
+    pub struct ReportIgnoreDto {
+        pub files: Vec<ReportIgnoreFileDto>,
+        pub ignored_files: u64,
+        pub ignored_bytes: u64,
+        pub ignored_dirs: u64,
+    }
+}
+
+ipc_struct! {
     pub struct ReportWarningDto {
         pub at: String,
         pub code: String,
@@ -284,6 +306,9 @@ ipc_struct! {
         pub log: Vec<ReportLogLineDto>,
         #[cfg_attr(feature = "ipc", serde(default, skip_serializing_if = "Option::is_none"), specta(optional))]
         pub tree: Option<ReportTreeDto>,
+        /// The ignore files applied (none: absent).
+        #[cfg_attr(feature = "ipc", serde(default, skip_serializing_if = "Option::is_none"), specta(optional))]
+        pub ignore: Option<ReportIgnoreDto>,
     }
 }
 

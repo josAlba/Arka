@@ -5,6 +5,7 @@ mod cron_expr;
 mod db_name;
 mod glob;
 mod hooks;
+mod ignore;
 mod misfire;
 mod options;
 mod plan;
@@ -24,6 +25,10 @@ pub use glob::Glob;
 pub use hooks::{
     HOOK_VARIABLES, HookCommand, HookFailurePolicy, HookOutcome, HookStage, HookVariables,
     PlanHooks, check_hooks_on_server, find_secret, hook_access, is_shell,
+};
+pub use ignore::{
+    ARKAIGNORE_FILE, FileSelectionOptions, GITIGNORE_FILE, IgnoreIssue, IgnoreIssueKind,
+    IgnoreMatch, IgnoreRule, IgnoreRules, IgnoreTree,
 };
 pub use misfire::MisfirePolicy;
 pub use options::{BackupOptions, CompressionLevel, CompressionMethod};

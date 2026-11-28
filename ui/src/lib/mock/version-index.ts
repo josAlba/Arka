@@ -48,7 +48,7 @@ import { listTables } from './sources';
 import { DAY, HOUR, INDEX_DAYS, MINUTE, markPreIndexVersions, type MockPlan, type MockWorld } from './world';
 
 export { INDEX_DAYS };
-export const INDEX_FORMAT_VERSION = 1;
+export const INDEX_FORMAT_VERSION = 2;
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 2_000;
 const MAX_TIMELINES = 20;
@@ -455,6 +455,17 @@ export class MockVersionIndex {
       warnings,
       log: [...log, ...warnings.map((w): ReportLogLineDto => ({ at: w.at, level: 'warn', message: w.message }))].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
       ...(plan.source.kind === 'files' ? { tree: this.treeStats(loc, files) } : {}),
+      // The web root keeps an `.arkaignore` (SDD §6.3.2).
+      ...(plan.source.kind === 'files' && plan.source.root === '/var/www'
+        ? {
+            ignore: {
+              files: [{ path: '.arkaignore', sha256: '3f1c9b0e7d2a54c8b6e9f01a2d3c4b5a6e7f8091a2b3c4d5e6f708192a3b4c5d', rules: ['vendor/', 'shop/storage/framework/', '*.tmp'] }],
+              ignoredFiles: 1240,
+              ignoredBytes: 3_400_000_000,
+              ignoredDirs: 3,
+            },
+          }
+        : {}),
     });
   }
 

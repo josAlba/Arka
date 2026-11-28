@@ -102,6 +102,18 @@ export interface SaveTextFileRequestDto {
   force: boolean;
 }
 
+/** `WriteIgnoreFile`: the `.arkaignore` of a folder (SDD §6.3.2), UTF-8 with `\n`. */
+export interface WriteIgnoreFileRequestDto {
+  serverId: string;
+  access: FileAccessKind;
+  /** The folder (absolute). */
+  dir: string;
+  content: string;
+  /** The stamp read when it was opened (absent: a new file, or with `force`). */
+  expected?: FileStampDto;
+  force?: boolean;
+}
+
 /** `SaveTextFile`: saved, or someone changed the file on the server since it was opened. */
 export type SaveOutcomeDto = { outcome: 'saved'; stamp: FileStampDto } | { outcome: 'conflict'; current?: FileStampDto };
 
@@ -227,6 +239,8 @@ export interface FilesBackend {
   deleteRemotePaths(req: { serverId: string; access: FileAccessKind; paths: string[] }): Promise<string>;
   openTextFile(req: FileRefDto): Promise<TextFileDto>;
   saveTextFile(req: SaveTextFileRequestDto): Promise<SaveOutcomeDto>;
+  /** Creates or replaces the `.arkaignore` of a folder (SDD §6.3.2). */
+  writeIgnoreFile(req: WriteIgnoreFileRequestDto): Promise<SaveOutcomeDto>;
   previewUpload(req: { serverId: string; access: FileAccessKind; remoteDir: string; localPaths: string[] }): Promise<UploadPreviewDto>;
   enqueueUpload(req: EnqueueUploadRequestDto): Promise<string[]>;
   /** "Subir…": the file dialog of the system (empty: cancelled). */

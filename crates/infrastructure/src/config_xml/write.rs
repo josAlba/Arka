@@ -178,6 +178,8 @@ impl Out {
             ("root", s.root.as_deref()),
             ("follow-symlinks", s.follow_symlinks.as_deref()),
             ("preserve-metadata", s.preserve_metadata.as_deref()),
+            ("respect-arkaignore", s.respect_arkaignore.as_deref()),
+            ("respect-gitignore", s.respect_gitignore.as_deref()),
         ];
         let has_children = s.tables_mode.is_some()
             || !s.exclude_data.is_empty()

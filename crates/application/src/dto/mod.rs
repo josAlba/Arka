@@ -41,11 +41,11 @@ pub use explorer::{
 pub use groups::{GroupRunDto, ServerGroupDto};
 pub use index::{
     CompareSideDto, ExportedReportDto, FileChangeDto, FileDiffDto, IndexEntryDto, IndexFileDto,
-    IndexFileKindDto, IndexFileStatusDto, ReportHostDto, ReportLogLineDto, ReportObjectDto,
-    ReportPhaseDto, ReportPlanDto, ReportServerDto, ReportStatusCountDto, ReportSummaryDto,
-    ReportTableDto, ReportTreeDto, ReportWarningDto, SearchFilesDto, SearchGroupDto,
-    SearchMatchDto, SearchTimelineDto, SearchTimelinePointDto, TableDiffDto, VersionComparisonDto,
-    VersionFilesDto, VersionReportDto,
+    IndexFileKindDto, IndexFileStatusDto, ReportHostDto, ReportIgnoreDto, ReportIgnoreFileDto,
+    ReportLogLineDto, ReportObjectDto, ReportPhaseDto, ReportPlanDto, ReportServerDto,
+    ReportStatusCountDto, ReportSummaryDto, ReportTableDto, ReportTreeDto, ReportWarningDto,
+    SearchFilesDto, SearchGroupDto, SearchMatchDto, SearchTimelineDto, SearchTimelinePointDto,
+    TableDiffDto, VersionComparisonDto, VersionFilesDto, VersionReportDto,
 };
 pub use restore::{
     ConflictPolicyDto, DbRestoreModeDto, RestoreDetailDto, RestoreItemDto, RestoreItemPreviewDto,
@@ -64,9 +64,9 @@ pub use schematic::{
 };
 pub use screens::{
     AccessDetailDto, AccessTestDto, BrowseDto, DatabaseEntryDto, DirEntryDto,
-    FileSelectionPreviewDto, PlanSummaryDto, RetentionPreviewDto, RetentionPreviewItemDto,
-    SchedulePreviewDto, ServerDetailDto, ServerSummaryDto, SettingsDto, TableEntryDto,
-    TunnelDetailDto,
+    FileSelectionPreviewDto, IgnoreFileDto, IgnoreWarningDto, IgnoredEntryDto, PlanSummaryDto,
+    RetentionPreviewDto, RetentionPreviewItemDto, SchedulePreviewDto, ServerDetailDto,
+    ServerSummaryDto, SettingsDto, TableEntryDto, TunnelDetailDto,
 };
 
 /// RFC 3339 in UTC with second precision (`2026-11-26T03:15:00Z`), the format of every date

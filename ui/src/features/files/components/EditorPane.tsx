@@ -18,6 +18,7 @@ import { fileErrorText } from '../model/errors';
 import { languageOf } from '../model/languages';
 import { useFilesUi, type EditorTab } from '../store';
 import { DiffView } from './DiffView';
+import { IgnoreChecks } from './IgnoreChecks';
 
 const TextEditor = lazy(() => import('./TextEditor'));
 
@@ -206,6 +207,11 @@ function EditorBody({ tab }: { tab: EditorTab }) {
           <TextEditor initial={doc.content} docKey={`${tab.key}#${doc.docKey}`} language={languageOf(tab.name)} label={t('editor.label', { name: tab.name })} onChange={onChange} onSave={() => doSave(false)} />
         </Suspense>
       </div>
+      {languageOf(tab.name) === 'arkaignore' && (
+        <div className="max-h-28 shrink-0 overflow-y-auto border-t border-border-1 bg-bg-1 px-4 py-2">
+          <IgnoreChecks text={doc.content} dir={tab.path.slice(0, tab.path.lastIndexOf('/')) || '/'} />
+        </div>
+      )}
       <footer className="num flex shrink-0 items-center gap-3 border-t border-border-1 bg-bg-1 px-4 py-1.5 text-[11px] text-fg-3">
         <span>{t(`editor.encoding.${doc.encoding}`)}{doc.bom ? ` · ${t('editor.bom')}` : ''}</span>
         <span>{t(`editor.lineEnding.${doc.lineEnding}`)}</span>

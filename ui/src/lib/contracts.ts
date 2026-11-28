@@ -263,6 +263,10 @@ export type SourceDto =
       include: string[]; exclude: string[]; followSymlinks: boolean; preserveMetadata: boolean;
       /** The removable volume of a local source (SDD §6.3.1). */
       volume?: VolumeRefDto;
+      /** Respect the `.arkaignore` files of the source (SDD §6.3.2). Absent = yes. */
+      respectArkaignore?: boolean;
+      /** Respect its `.gitignore` files too. Absent = no. */
+      respectGitignore?: boolean;
     };
 
 /** A folder of a removable volume: its UUID, the path relative to its root and its name. */
@@ -445,12 +449,36 @@ export type BrowseResultDto =
 /** Preview of a files source with its globs (`PreviewFileSelection`, proposed). */
 export interface FileSelectionRequestDto {
   serverId: string; access: AccessKind; root: string; include: string[]; exclude: string[];
+  /** The ignore files of the source (SDD §6.3.2). Absent: `.arkaignore` yes, `.gitignore` no. */
+  respectArkaignore?: boolean;
+  respectGitignore?: boolean;
 }
 export interface FileSelectionPreviewDto {
   files: number; bytes: number; totalFiles: number; totalBytes: number; sample: string[];
   /** The listing stopped before the end (huge trees): the numbers are a lower bound. */
   truncated?: boolean;
+  /** The ignore files found under the root, by path (SDD §6.3.2). */
+  ignoreFiles?: IgnoreFileInfoDto[];
+  /** What they excluded: files and bytes, and folders (not descended: their files are not counted). */
+  ignoredFiles?: number;
+  ignoredBytes?: number;
+  ignoredDirs?: number;
+  /** The excluded entries of the first levels, with the rule of each (`git check-ignore -v`). */
+  ignored?: IgnoredEntryDto[];
+  /** A rule or a whole ignore file that was skipped (the copy goes on). */
+  ignoreWarnings?: IgnoreWarningDto[];
 }
+
+/** An ignore file of a source: its absolute path, its folder and its rules. */
+export interface IgnoreFileInfoDto { path: string; dir: string; rules: number }
+/** An entry an ignore file excluded: `/var/www/.arkaignore:3 · cache/`. */
+export interface IgnoredEntryDto {
+  /** Relative to the root. */
+  path: string; isDir: boolean; sizeBytes: number;
+  /** The ignore file (absolute path), its line and the rule. */
+  file: string; line: number; pattern: string;
+}
+export interface IgnoreWarningDto { file: string; line?: number; message: string }
 
 // --- Previews (pure computations, SDD §9.3) ---
 

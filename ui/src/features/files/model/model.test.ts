@@ -51,6 +51,8 @@ describe('languages', () => {
     expect(languageOf('Dockerfile')).toBe('dockerfile');
     expect(languageOf('README.md')).toBe('markdown');
     expect(languageOf('photo.jpg')).toBe('plain');
+    expect(languageOf('.arkaignore')).toBe('arkaignore');
+    expect(languageOf('.gitignore')).toBe('arkaignore');
     expect(looksTextual('laravel.log')).toBe(true);
     expect(looksTextual('photo.jpg')).toBe(false);
   });

@@ -10,9 +10,10 @@ use arka_domain::inventory::{SecretRef, Username};
 use arka_domain::shared::ByteSize;
 use arka_domain::storage::{RelativePath, VolumeUuid};
 use arka_domain::tasks::{
-    BackupOptions, CompressionLevel, ContainerDbEngine, CronExpr, DbContainer, DbName, Gfs, Glob,
-    PlanTarget, PlanTargets, RemotePath, RetentionPolicy, Schedule, ScheduleInterval, Source,
-    TableFilter, TableName, TableSelection, TargetRole, VolumeRef,
+    BackupOptions, CompressionLevel, ContainerDbEngine, CronExpr, DbContainer, DbName,
+    FileSelectionOptions, Gfs, Glob, PlanTarget, PlanTargets, RemotePath, RetentionPolicy,
+    Schedule, ScheduleInterval, Source, TableFilter, TableName, TableSelection, TargetRole,
+    VolumeRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +43,17 @@ pub(crate) enum SourceJson {
         /// A removable volume (SDD §6.3.1); absent in rows written before 2B.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         volume: Option<VolumeRefJson>,
+        /// The ignore files respected (SDD §6.3.2); absent in rows written before 2B-ignore,
+        /// which take the defaults (`.arkaignore` yes, `.gitignore` no).
+        #[serde(default = "yes")]
+        respect_arkaignore: bool,
+        #[serde(default)]
+        respect_gitignore: bool,
     },
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// The container of a database source (the password is in the keychain: only its reference).
@@ -117,6 +128,7 @@ impl From<&Source> for SourceJson {
                 follow_symlinks,
                 preserve_metadata,
                 volume,
+                selection,
             } => Self::Files {
                 access: access.as_str().to_owned(),
                 root: root.as_str().to_owned(),
@@ -129,6 +141,8 @@ impl From<&Source> for SourceJson {
                     relative_root: v.relative_root().as_str().to_owned(),
                     label: v.label().to_owned(),
                 }),
+                respect_arkaignore: selection.respect_arkaignore(),
+                respect_gitignore: selection.respect_gitignore(),
             },
         }
     }
@@ -181,6 +195,8 @@ impl SourceJson {
                 follow_symlinks,
                 preserve_metadata,
                 volume,
+                respect_arkaignore,
+                respect_gitignore,
             } => Source::Files {
                 access: enums::access_kind(&access)?,
                 root: valid(RemotePath::new(root))?,
@@ -197,6 +213,7 @@ impl SourceJson {
                         ))
                     })
                     .transpose()?,
+                selection: FileSelectionOptions::new(respect_arkaignore, respect_gitignore),
             },
         })
     }

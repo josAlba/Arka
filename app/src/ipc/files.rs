@@ -5,7 +5,7 @@
 
 use arka_application::files::commands::{
     CancelTransfer, ClearTransfers, CreateRemoteFolder, DeleteRemotePaths, EnqueueDownload,
-    EnqueueUpload, RenameRemotePath, RetryTransfer, SaveTextFile,
+    EnqueueUpload, RenameRemotePath, RetryTransfer, SaveTextFile, WriteIgnoreFile,
 };
 use arka_application::files::dto::{
     FsDeletePreviewDto, FsExplorerDto, FsFileVersionsDto, FsListingDto, FsSaveOutcomeDto,
@@ -106,6 +106,16 @@ pub async fn open_text_file(
 pub async fn save_text_file(
     state: State<'_, AppState>,
     input: SaveTextFile,
+) -> Result<FsSaveOutcomeDto, IpcError> {
+    Ok(backend(&state).await?.dispatch(input).await?)
+}
+
+/// `WriteIgnoreFile`: the `.arkaignore` of a folder (SDD §6.3.2): saved, or a conflict.
+#[tauri::command]
+#[specta::specta]
+pub async fn write_ignore_file(
+    state: State<'_, AppState>,
+    input: WriteIgnoreFile,
 ) -> Result<FsSaveOutcomeDto, IpcError> {
     Ok(backend(&state).await?.dispatch(input).await?)
 }

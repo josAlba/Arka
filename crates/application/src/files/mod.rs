@@ -32,7 +32,7 @@ use self::commands::{
     CreateRemoteFolder, CreateRemoteFolderHandler, DeleteRemotePaths, DeleteRemotePathsHandler,
     EnqueueDownload, EnqueueDownloadHandler, EnqueueUpload, EnqueueUploadHandler, RenameRemotePath,
     RenameRemotePathHandler, RetryTransfer, RetryTransferHandler, SaveTextFile,
-    SaveTextFileHandler,
+    SaveTextFileHandler, WriteIgnoreFile, WriteIgnoreFileHandler,
 };
 use self::queries::{
     GetFileExplorer, GetFileExplorerHandler, GetFileVersions, GetFileVersionsHandler,
@@ -52,6 +52,7 @@ pub fn register_commands(builder: CommandBusBuilder, ctx: &FilesContext) -> Comm
         .handler::<RenameRemotePath>(Arc::new(RenameRemotePathHandler::new(ctx)))
         .handler::<DeleteRemotePaths>(Arc::new(DeleteRemotePathsHandler::new(ctx)))
         .handler::<SaveTextFile>(Arc::new(SaveTextFileHandler::new(ctx)))
+        .handler::<WriteIgnoreFile>(Arc::new(WriteIgnoreFileHandler::new(ctx)))
         .handler::<EnqueueUpload>(Arc::new(EnqueueUploadHandler::new(ctx)))
         .handler::<EnqueueDownload>(Arc::new(EnqueueDownloadHandler::new(ctx)))
         .handler::<CancelTransfer>(Arc::new(CancelTransferHandler::new(ctx)))

@@ -3,7 +3,7 @@
  * it (computer, server, task), the phases as one proportional bar and, for files, the tree
  * (by type, by status, the largest files); for databases, the largest tables.
  */
-import { CalendarClock, Database, FileArchive, Folder, Hand, History, Link2, Monitor, RotateCcw, Server, TriangleAlert } from 'lucide-react';
+import { CalendarClock, Database, FileArchive, Folder, Hand, History, Link2, ListX, Monitor, RotateCcw, Server, TriangleAlert } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +34,7 @@ export function ReportSummary({ report }: { report: VersionReportDto }) {
       {report.hasIndex ? <Origin report={report} /> : <Stored report={report} />}
       {report.phases.length > 0 && <Phases phases={report.phases} total={report.summary.durationMs} />}
       {report.tree && <Tree report={report} />}
+      {report.ignore && <Exclusions report={report} />}
       {report.tables.length > 0 && <LargestTables report={report} />}
     </div>
   );
@@ -258,6 +259,50 @@ function Bars({ items }: { items: { key: string; label: ReactNode; value: number
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What the `.arkaignore` files of the source left out of this copy (SDD §6.3.2). */
+function Exclusions({ report }: { report: VersionReportDto }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const ignore = report.ignore;
+  if (!ignore) return null;
+  return (
+    <section aria-label={t('catalog.index.report.ignore.title')} className="flex flex-col gap-3" data-testid="report-ignore">
+      <SectionTitle>{t('catalog.index.report.ignore.title')}</SectionTitle>
+      <div className="rounded-md border border-border-1 bg-bg-2 px-4 py-3 text-xs">
+        <p className="flex items-center gap-2 text-sm text-fg-1">
+          <ListX size={14} aria-hidden className="shrink-0 text-fg-3" />
+          <span>
+            {t('catalog.index.report.ignore.summary', {
+              files: t('catalog.index.report.ignore.files', { count: ignore.ignoredFiles }),
+              size: formatBytes(ignore.ignoredBytes, locale),
+              by: t('catalog.index.report.ignore.by', { count: ignore.files.length }),
+            })}
+            {ignore.ignoredDirs > 0 && t('catalog.index.report.ignore.dirs', { count: ignore.ignoredDirs })}
+          </span>
+        </p>
+        <ul className="mt-3 flex flex-col gap-2 border-t border-border-1 pt-3">
+          {ignore.files.map((f) => (
+            <li key={f.path} className="flex flex-col gap-1">
+              <span className="flex items-center gap-2">
+                <span className="num text-fg-1">{f.path}</span>
+                <span className="text-fg-3">{t('catalog.index.report.ignore.rules', { count: f.rules.length })}</span>
+                <HashChip sha={f.sha256} label={f.path} />
+              </span>
+              <span className="flex flex-wrap gap-1">
+                {f.rules.map((r, i) => (
+                  <code key={`${i}:${r}`} className="num rounded-[4px] bg-hover px-1.5 py-0.5 text-[11px] text-fg-2">
+                    {r}
+                  </code>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }
 

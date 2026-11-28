@@ -103,6 +103,8 @@ async fn files_plan(
                 follow_symlinks: false,
                 preserve_metadata: true,
                 volume,
+                respect_arkaignore: true,
+                respect_gitignore: false,
             },
             schedule,
             misfire: None,

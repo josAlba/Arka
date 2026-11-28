@@ -219,6 +219,8 @@ async fn explore_a_dump_while_backups_run() {
                 follow_symlinks: false,
                 preserve_metadata: false,
                 volume: None,
+                respect_arkaignore: true,
+                respect_gitignore: false,
             },
         ))
         .await

@@ -710,7 +710,18 @@ pub enum SourceInput {
         /// `ResolveVolumePath` returned it.
         #[cfg_attr(feature = "ipc", serde(default))]
         volume: Option<VolumeRefInput>,
+        /// Respect the `.arkaignore` files of the source (SDD §6.3.2). On by default.
+        #[cfg_attr(feature = "ipc", serde(default = "default_true"))]
+        respect_arkaignore: bool,
+        /// Respect its `.gitignore` files too. Off by default.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        respect_gitignore: bool,
     },
+}
+
+#[cfg(feature = "ipc")]
+const fn default_true() -> bool {
+    true
 }
 
 /// A folder of a removable volume: its UUID, the path relative to its root and its name.
@@ -814,6 +825,8 @@ impl SourceInput {
                 follow_symlinks,
                 preserve_metadata,
                 volume,
+                respect_arkaignore,
+                respect_gitignore,
             } => Source::Files {
                 access: (*access).into(),
                 root: RemotePath::new(root)?,
@@ -822,6 +835,10 @@ impl SourceInput {
                 follow_symlinks: *follow_symlinks,
                 preserve_metadata: *preserve_metadata,
                 volume: volume.as_ref().map(VolumeRefInput::parse).transpose()?,
+                selection: arka_domain::tasks::FileSelectionOptions::new(
+                    *respect_arkaignore,
+                    *respect_gitignore,
+                ),
             },
         };
         source.check_access_compatibility()?;
@@ -1140,6 +1157,7 @@ impl From<&Source> for SourceInput {
                 follow_symlinks,
                 preserve_metadata,
                 volume,
+                selection,
             } => Self::Files {
                 access: (*access).into(),
                 root: root.as_str().to_owned(),
@@ -1148,6 +1166,8 @@ impl From<&Source> for SourceInput {
                 follow_symlinks: *follow_symlinks,
                 preserve_metadata: *preserve_metadata,
                 volume: volume.as_ref().map(VolumeRefInput::from),
+                respect_arkaignore: selection.respect_arkaignore(),
+                respect_gitignore: selection.respect_gitignore(),
             },
         }
     }
@@ -1522,6 +1542,8 @@ mod tests {
             follow_symlinks: true,
             preserve_metadata: false,
             volume: None,
+            respect_arkaignore: true,
+            respect_gitignore: false,
         };
         assert_eq!(SourceInput::from(&files.parse().unwrap()), files);
         for schedule in [
@@ -1571,6 +1593,8 @@ mod tests {
             follow_symlinks: false,
             preserve_metadata: true,
             volume: None,
+            respect_arkaignore: true,
+            respect_gitignore: false,
         };
         assert!(matches!(s.parse().unwrap(), Source::Files { .. }));
     }

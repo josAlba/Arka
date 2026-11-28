@@ -248,6 +248,33 @@ fn listing_warnings_reach_the_version() {
 }
 
 /// Any other error in the middle of a listing still fails the attempt.
+/// SDD §6.3.2: the `.arkaignore` of the source is copied, what it excludes is not, and an
+/// invalid rule is a warning of the version, never a failure.
+#[test]
+fn ignore_files_exclude_and_invalid_rules_are_warnings() {
+    let (env, plan) = files_env();
+    env.files
+        .add_file("/var/www/.arkaignore", b"assets/\n*.log\nbad[\n");
+    env.files.add_file("/var/www/debug.log", b"0123456789");
+    let (_, outcome) = run_ok(&env, &plan);
+    let RunOutcome::Succeeded {
+        version, warnings, ..
+    } = outcome
+    else {
+        panic!("expected success, got {outcome:?}");
+    };
+    assert_eq!(warnings, 1, "the invalid rule");
+    let v = env.version(version);
+    let ContentsSummary::Files { files, .. } = v.contents() else {
+        panic!("files contents expected");
+    };
+    assert_eq!(*files, 2, "index.php and the .arkaignore itself");
+    let zip = String::from_utf8_lossy(&env.store.file(v.file().as_str()).unwrap()).into_owned();
+    assert!(zip.contains("files/.arkaignore") && zip.contains("files/index.php"));
+    assert!(!zip.contains("files/assets") && !zip.contains("debug.log"));
+    assert_clean(&env);
+}
+
 #[test]
 fn a_broken_listing_fails() {
     let (env, plan) = files_env();

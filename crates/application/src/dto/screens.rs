@@ -414,6 +414,64 @@ pub struct FileSelectionPreviewDto {
     pub sample: Vec<String>,
     /// The listing stopped at [`crate::queries::PreviewFileSelection::MAX_ENTRIES`].
     pub truncated: bool,
+    /// The ignore files found under the root (SDD §6.3.2), by path.
+    pub ignore_files: Vec<IgnoreFileDto>,
+    /// What they excluded from the selection: files and bytes, and folders not descended.
+    pub ignored_files: u64,
+    pub ignored_bytes: u64,
+    pub ignored_dirs: u64,
+    /// The excluded entries of the first levels, with the rule that excluded each one.
+    pub ignored: Vec<IgnoredEntryDto>,
+    /// Problems of the ignore files (a rule or a file skipped).
+    pub ignore_warnings: Vec<IgnoreWarningDto>,
+}
+
+/// An ignore file of the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct IgnoreFileDto {
+    /// Absolute path on the server.
+    pub path: String,
+    /// The folder it is in (absolute).
+    pub dir: String,
+    pub rules: u32,
+}
+
+/// An entry an ignore file excluded (`git check-ignore -v`): `/var/www/.arkaignore:3 · cache/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct IgnoredEntryDto {
+    /// Relative to the root.
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// The ignore file (absolute path), its line and the rule.
+    pub file: String,
+    pub line: u32,
+    pub pattern: String,
+}
+
+/// A problem of an ignore file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct IgnoreWarningDto {
+    /// The ignore file (absolute path).
+    pub file: String,
+    pub line: Option<u32>,
+    /// In Spanish.
+    pub message: String,
 }
 
 // --- Settings ------------------------------------------------------------------------------

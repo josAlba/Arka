@@ -48,6 +48,9 @@ async fn local_follows_the_file_contracts() {
     let local = LocalConnector::new();
     let root = root.to_str().unwrap().replace('\\', "/");
     contract::file_source(&local, &conn, &root).await;
+    let ignored = dir.path().join("ignore-site");
+    contract::write_ignore_tree(&ignored);
+    contract::ignore_files(&local, &conn, &ignored.to_str().unwrap().replace('\\', "/")).await;
     contract::file_writer(
         &local,
         &conn,
@@ -81,8 +84,11 @@ async fn start_ftp(pasv: u16, tls: bool) -> ContainerAsync<GenericImage> {
     phase2::wait_banner(pasv + 10, "220").await;
     exec_ok(
         &container,
-        "set -e; R=/home/arka/site; mkdir -p $R/src/app; printf '<?php echo 1;' > $R/index.php; \
-         printf 'a' > $R/src/app/a.php; chown -R 1000:1000 /home/arka",
+        &format!(
+            "set -e; R=/home/arka/site; mkdir -p $R/src/app; printf '<?php echo 1;' > $R/index.php; \
+             printf 'a' > $R/src/app/a.php; {} chown -R 1000:1000 /home/arka",
+            contract::ignore_tree_script("/home/arka/ignore-site")
+        ),
     )
     .await;
     container
@@ -140,6 +146,7 @@ async fn ftp_and_ftps_follow_the_file_contracts() {
     );
     contract::tester(&ftp, &conn).await;
     contract::file_source(&ftp, &conn, "/home/arka/site").await;
+    contract::ignore_files(&ftp, &conn, "/home/arka/ignore-site").await;
     contract::file_writer(&ftp, &conn, "/home/arka/out").await;
 
     // FTPS: TOFU of the self-signed certificate, then the same battery.
@@ -211,8 +218,11 @@ async fn sftp_follows_the_file_contracts() {
     let port = container.get_host_port_ipv4(22).await.unwrap();
     exec_ok(
         &container,
-        "set -e; R=/home/foo/upload/site; mkdir -p $R/src/app; printf '<?php echo 1;' > $R/index.php; \
-         printf 'a' > $R/src/app/a.php; chown -R 1001:100 /home/foo/upload",
+        &format!(
+            "set -e; R=/home/foo/upload/site; mkdir -p $R/src/app; printf '<?php echo 1;' > $R/index.php; \
+             printf 'a' > $R/src/app/a.php; {} chown -R 1001:100 /home/foo/upload",
+            contract::ignore_tree_script("/home/foo/upload/ignore-site")
+        ),
     )
     .await;
     let access = |host_key| Access::Sftp {
@@ -231,6 +241,7 @@ async fn sftp_follows_the_file_contracts() {
     let conn = resolved("127.0.0.1", access(key), secrets);
     contract::tester(&sftp, &conn).await;
     contract::file_source(&sftp, &conn, "/upload/site").await;
+    contract::ignore_files(&sftp, &conn, "/upload/ignore-site").await;
     contract::file_writer(&sftp, &conn, "/upload/out").await;
 }
 

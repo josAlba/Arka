@@ -640,6 +640,7 @@ mod tests {
             follow_symlinks: false,
             preserve_metadata: true,
             volume: None,
+            selection: crate::tasks::FileSelectionOptions::default(),
         };
         let plan = BackupPlan::create(new_plan(files), &server, &[], now()).unwrap();
         assert_eq!(plan.repo_subdir().as_str(), "web-01/files-var-www");

@@ -62,11 +62,11 @@ use crate::error::AppError;
 use crate::ports::{
     ArchiveError, ArchiveOptions, ArchiveWriter, Archiver, Clock, ConnectorErrorKind,
     ConnectorRegistry, Delivery, DestinationStore, DumpStats, EntryMeta, EntryStats, FileFilter,
-    INDEX_FORMAT_VERSION, INDEX_STAGING_NAME, INDEX_ZIP_ENTRY, IndexBackup, IndexFile,
-    IndexFileKind, IndexFileStatus, IndexHost, IndexMeta, IndexObject, IndexServer, IndexTable,
-    OutboxWriter, PowerGuard, ProgressRegistry, ProgressSink, ProgressUpdate, RemoteEntry,
-    ResolvedAccess, RunRepository, SecretStore, Sleeper, StagingArea, StoreError, Transfer,
-    TransferContext, VersionIndexWriter, VersionRepository,
+    FileListing, INDEX_FORMAT_VERSION, INDEX_STAGING_NAME, INDEX_ZIP_ENTRY, IgnoreReport,
+    IndexBackup, IndexFile, IndexFileKind, IndexFileStatus, IndexHost, IndexIgnoreFile, IndexMeta,
+    IndexObject, IndexServer, IndexTable, OutboxWriter, PowerGuard, ProgressRegistry, ProgressSink,
+    ProgressUpdate, RemoteEntry, ResolvedAccess, RunRepository, SecretStore, Sleeper, StagingArea,
+    StoreError, Transfer, TransferContext, VersionIndexWriter, VersionRepository,
 };
 use crate::storage::StorageContext;
 use crate::storage::ports::mounted_volume;
@@ -218,6 +218,8 @@ enum Work {
         total: u64,
         /// Paths the listing could not read (warnings of the version).
         skipped: u32,
+        /// What the ignore files of the source did (SDD §6.3.2).
+        ignore: IgnoreReport,
     },
 }
 
@@ -230,6 +232,8 @@ struct IndexContent {
     original: u64,
     /// SHA-256 of the `.sql` (database versions); files versions leave it to the writer.
     content_sha256: Option<String>,
+    /// The ignore files applied (files versions).
+    ignore: Option<IgnoreReport>,
 }
 
 /// Result of Extracting + Compressing.
@@ -665,6 +669,7 @@ impl BackupPipeline {
                 directories,
                 total,
                 skipped,
+                ignore,
             } => {
                 self.pack_files(
                     exec,
@@ -672,6 +677,7 @@ impl BackupPipeline {
                     &*source,
                     (&files, &others),
                     (directories, total, skipped),
+                    ignore,
                     &zip_path,
                     options,
                     (version_id, created_at),
@@ -791,6 +797,7 @@ impl BackupPipeline {
                 include,
                 exclude,
                 follow_symlinks,
+                selection,
                 ..
             } => {
                 let source = self.d.connectors.file_source(*access)?;
@@ -798,13 +805,20 @@ impl BackupPipeline {
                     include: include.clone(),
                     exclude: exclude.clone(),
                     follow_symlinks: *follow_symlinks,
+                    ignore: *selection,
                 };
                 // A removable source is read where its volume is mounted now.
                 let root = exec.source_root.clone().unwrap_or_else(|| root.clone());
-                let mut stream = source.list(conn, &root, &filter, &exec.cancel).await?;
+                let FileListing {
+                    entries: mut stream,
+                    ignore,
+                } = source.list(conn, &root, &filter, &exec.cancel).await?;
                 let (mut files, mut directories, mut total) = (Vec::new(), 0u64, 0u64);
                 let mut others = Vec::new();
                 let mut skipped = 0u32;
+                self.journal_ignore(exec, &ignore);
+                skipped = skipped
+                    .saturating_add(u32::try_from(ignore.warnings.len()).unwrap_or(u32::MAX));
                 while let Some(entry) = stream.next().await {
                     check(exec)?;
                     let entry = match entry {
@@ -850,6 +864,7 @@ impl BackupPipeline {
                     directories,
                     total,
                     skipped,
+                    ignore,
                 })
             }
         }
@@ -866,6 +881,7 @@ impl BackupPipeline {
         source: &dyn crate::ports::FileSource,
         entries_in: (&[RemoteEntry], &[RemoteEntry]),
         listed: (u64, u64, u32),
+        ignore: IgnoreReport,
         zip_path: &std::path::Path,
         options: ArchiveOptions,
         version: (VersionId, DateTime<Utc>),
@@ -1047,6 +1063,7 @@ impl BackupPipeline {
             server_version: None,
             original: done,
             content_sha256: None,
+            ignore: Some(ignore),
         };
         self.write_index(exec, &mut *writer, version_id, created_at, content)
             .await?;
@@ -1068,6 +1085,44 @@ impl BackupPipeline {
             },
             warnings,
         })
+    }
+
+    /// The ignore files of the listing in the log of the version, and their problems as
+    /// warnings (SDD §6.3.2).
+    fn journal_ignore(&self, exec: &mut Exec, ignore: &IgnoreReport) {
+        let now = self.now();
+        for warning in &ignore.warnings {
+            tracing::warn!(file = %warning.file, line = ?warning.line, code = warning.code, "ignore file problem");
+            exec.journal.warn(
+                now,
+                warning.code,
+                Some(&warning.file),
+                warning.message.clone(),
+            );
+        }
+        if ignore.files.is_empty() {
+            return;
+        }
+        tracing::info!(
+            files = ignore.files.len(),
+            ignored_files = ignore.ignored_files,
+            ignored_dirs = ignore.ignored_dirs,
+            ignored_bytes = ignore.ignored_bytes,
+            "ignore files applied"
+        );
+        let names: Vec<&str> = ignore.files.iter().map(|f| f.path.as_str()).collect();
+        exec.journal.log(
+            now,
+            "info",
+            format!(
+                "Ficheros de exclusión aplicados ({}): {}. Excluidos: {} ficheros ({}) y {} carpetas",
+                names.len(),
+                names.join(", "),
+                ignore.ignored_files,
+                crate::format::bytes(ByteSize::new(ignore.ignored_bytes)),
+                ignore.ignored_dirs
+            ),
+        );
     }
 
     /// Writes the index of the version in the staging area and adds it to the zip as its last
@@ -1112,6 +1167,7 @@ impl BackupPipeline {
             server_version,
             original,
             content_sha256,
+            ignore,
         } = content;
         let rows = files.len();
         let mut files = files.into_iter().peekable();
@@ -1140,6 +1196,9 @@ impl BackupPipeline {
                 stored_bytes,
                 sha256_of_content: content_sha256,
                 warnings: u32::try_from(exec.journal.warnings.len()).unwrap_or(u32::MAX),
+                ignored_files: ignore.as_ref().map_or(0, |i| i.ignored_files),
+                ignored_bytes: ignore.as_ref().map_or(0, |i| i.ignored_bytes),
+                ignored_dirs: ignore.as_ref().map_or(0, |i| i.ignored_dirs),
             },
             host: index.host.clone(),
             server: IndexServer {
@@ -1157,6 +1216,18 @@ impl BackupPipeline {
             objects,
             warnings: exec.journal.warnings.clone(),
             log: exec.journal.log.clone(),
+            ignore_files: ignore
+                .map(|i| {
+                    i.files
+                        .into_iter()
+                        .map(|f| IndexIgnoreFile {
+                            path: f.path,
+                            sha256: f.sha256,
+                            rules: f.rules.join("\n"),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         };
         let bytes = sink.finish(meta).await?;
         tracing::info!(rows, bytes, "version index written");
@@ -1948,6 +2019,7 @@ fn db_index_content(
     );
     IndexContent {
         content_sha256: sql.sha256.clone(),
+        ignore: None,
         files: vec![sql],
         tables,
         objects: stats

@@ -183,6 +183,7 @@ impl Harness {
                     follow_symlinks: false,
                     preserve_metadata: true,
                     volume: None,
+                    selection: arka_domain::tasks::FileSelectionOptions::default(),
                 },
                 schedule: Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
                 misfire: MisfirePolicy::RunOnce,
@@ -348,7 +349,10 @@ async fn local_files_get_a_full_index_inside_the_zip_and_next_to_it() {
         .fetch_one(&mut db)
         .await
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(
+        version,
+        i64::from(arka_application::ports::INDEX_FORMAT_VERSION)
+    );
     let (vid, kind, files_sha): (String, String, Option<String>) =
         sqlx::query_as("SELECT version_id, kind, sha256_of_content FROM backup")
             .fetch_one(&mut db)
@@ -661,6 +665,116 @@ async fn versions_without_index_still_work() {
     assert!(!files.has_index);
     // Nothing is extracted or regenerated.
     assert!(!h.sidecar(&v).exists());
+}
+
+/// SDD §6.3.2: the `.arkaignore` of the source is in the version (and the index records it
+/// with what it excluded), an invalid rule is a warning, the report sums it up, and an index
+/// of format 1 (without these tables) is still read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ignore_files_are_recorded_in_the_index_and_the_report() {
+    let src = tempfile::tempdir().unwrap();
+    tree(src.path());
+    std::fs::write(src.path().join(".arkaignore"), "cache/\n*.log\nbad[\n").unwrap();
+    std::fs::create_dir_all(src.path().join("cache/deep")).unwrap();
+    std::fs::write(src.path().join("cache/deep/big.bin"), vec![0u8; 5000]).unwrap();
+    std::fs::write(src.path().join("src/debug.log"), b"0123456789").unwrap();
+    let h = harness(true);
+    let server = h.server().await;
+    let plan = h.plan(&server, "web", src.path(), None).await;
+    let v = h.version_of(&h.run(&plan).await);
+    assert_eq!(v.warnings(), 1, "the invalid rule");
+    let names = zip_names(&h.zip(&v));
+    assert!(names.iter().any(|n| n == "files/.arkaignore"), "{names:?}");
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.contains("cache") || n.ends_with(".log")),
+        "{names:?}"
+    );
+
+    let sidecar = h.sidecar(&v);
+    let mut db = open_ro(&sidecar).await;
+    let (files, bytes, dirs): (i64, i64, i64) =
+        sqlx::query_as("SELECT ignored_files, ignored_bytes, ignored_dirs FROM backup")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    assert_eq!((files, bytes, dirs), (1, 10, 1));
+    let (path, sha, rules): (String, Option<String>, String) =
+        sqlx::query_as("SELECT path, sha256, rules FROM ignore_files")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(path, ".arkaignore");
+    assert_eq!(
+        sha.as_deref(),
+        Some(shasum(&src.path().join(".arkaignore")).as_str())
+    );
+    assert_eq!(rules, "cache/\n*.log");
+    let codes: Vec<String> = sqlx::query_scalar("SELECT code FROM warnings")
+        .fetch_all(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(codes, vec!["IgnoreRuleInvalid".to_owned()]);
+    db.close().await.unwrap();
+
+    let report = h
+        .queries
+        .ask(GetVersionReport {
+            version_id: v.id().to_string(),
+        })
+        .await
+        .unwrap();
+    let ignore = report.ignore.expect("the ignore files in the report");
+    assert_eq!(
+        (
+            ignore.ignored_files,
+            ignore.ignored_bytes,
+            ignore.ignored_dirs
+        ),
+        (1, 10, 1)
+    );
+    assert_eq!(ignore.files[0].rules, vec!["cache/", "*.log"]);
+    let html = h
+        .queries
+        .ask(ExportVersionReport {
+            version_id: v.id().to_string(),
+        })
+        .await
+        .unwrap()
+        .html;
+    assert!(html.contains("Exclusiones"), "the section of the report");
+    assert!(html.contains(
+        "1 fichero (10 B) y 1 carpeta excluidos por 1 fichero de exclusión (.arkaignore)"
+    ));
+
+    // The same index in format 1 (before 2B-ignore): read without exclusions.
+    {
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&sidecar);
+        let mut rw = sqlx::SqliteConnection::connect_with(&options)
+            .await
+            .unwrap();
+        for sql in [
+            "DROP TABLE ignore_files",
+            "ALTER TABLE backup DROP COLUMN ignored_files",
+            "ALTER TABLE backup DROP COLUMN ignored_bytes",
+            "ALTER TABLE backup DROP COLUMN ignored_dirs",
+            "PRAGMA user_version = 1",
+        ] {
+            sqlx::query(sql).execute(&mut rw).await.unwrap();
+        }
+        rw.close().await.unwrap();
+    }
+    let report = h
+        .queries
+        .ask(GetVersionReport {
+            version_id: v.id().to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(report.format_version, Some(1));
+    assert!(report.ignore.is_none());
+    assert_eq!(report.tree.unwrap().files, 4);
 }
 
 /// The comparison by SHA-256 and the search across versions.

@@ -328,6 +328,7 @@ fn task(plan: &BackupPlan) -> TaskNode {
             exclude,
             follow_symlinks,
             preserve_metadata,
+            selection,
             ..
         } => SourceNode {
             kind: source_kind(plan.source().kind()).to_owned(),
@@ -337,6 +338,11 @@ fn task(plan: &BackupPlan) -> TaskNode {
             exclude: exclude.iter().map(|g| g.as_str().to_owned()).collect(),
             follow_symlinks: Some(yes_no(*follow_symlinks).to_owned()),
             preserve_metadata: Some(yes_no(*preserve_metadata).to_owned()),
+            // Only when they differ from the defaults (older files stay identical).
+            respect_arkaignore: (!selection.respect_arkaignore()).then(|| yes_no(false).to_owned()),
+            respect_gitignore: selection
+                .respect_gitignore()
+                .then(|| yes_no(true).to_owned()),
             ..SourceNode::default()
         },
     };

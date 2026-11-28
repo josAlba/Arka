@@ -9,7 +9,10 @@ use tokio::io::BufReader;
 
 use super::{FtpClient, join, map_ftp_err, parse_ftp_time};
 use crate::common::{EngineError, Result};
-use crate::files::{EntryKind, FileStat, ListOptions, Listing, PathFilter, RemoteEntry};
+use crate::files::{
+    EntryKind, FileStat, IgnoreFileContent, IgnoreHook, ListOptions, Listing, PathFilter,
+    RemoteEntry, ignore_files_in,
+};
 
 /// Depth limit (also stops symbolic link loops the server resolves for us).
 const MAX_DEPTH: usize = 64;
@@ -255,13 +258,46 @@ fn entry(path: String, rel: String, e: &ListedEntry, kind: EntryKind) -> RemoteE
     }
 }
 
-/// Recursive listing (same semantics as SFTP: filters, pruning, warnings, sorted).
+/// The first bytes of a small remote file (an ignore file), on the listing connection.
+async fn read_small(client: &mut FtpClient, path: &str, max: u64) -> Result<IgnoreFileContent> {
+    use tokio::io::AsyncReadExt;
+    let mut transfer = match client.stream().retr_as_stream(path).await {
+        Ok(t) => t,
+        Err(e) => {
+            return match map_ftp_err(e, path) {
+                e if e.is_transient() => Err(e),
+                e => Ok(IgnoreFileContent::Unreadable(e.to_string())),
+            };
+        }
+    };
+    let mut bytes = Vec::new();
+    let read = (&mut transfer).take(max + 1).read_to_end(&mut bytes).await;
+    match read {
+        Ok(n) if n as u64 > max => {
+            client
+                .stream()
+                .abort(transfer)
+                .await
+                .map_err(|e| map_ftp_err(e, path))?;
+            Ok(IgnoreFileContent::TooLarge(n as u64))
+        }
+        Ok(_) => {
+            transfer.finish().await.map_err(|e| map_ftp_err(e, path))?;
+            Ok(IgnoreFileContent::Bytes(bytes))
+        }
+        Err(e) => Err(EngineError::Network(format!("{path}: {e}"))),
+    }
+}
+
+/// Recursive listing (same semantics as SFTP: filters, pruning, warnings, sorted), applying
+/// the ignore files of the tree when `ignore` is given (SDD §6.3.2).
 pub(super) async fn list(
     client: &mut FtpClient,
     root: &str,
     include: &[String],
     exclude: &[String],
     opts: ListOptions,
+    ignore: Option<&dyn IgnoreHook>,
 ) -> Result<Listing> {
     let filter = PathFilter::new(include, exclude)?;
     let mut listing = Listing::default();
@@ -301,6 +337,23 @@ pub(super) async fn list(
             }
             Err(e) => return Err(e),
         };
+        if let Some(hook) = ignore {
+            let found = |name: &str| {
+                items
+                    .iter()
+                    .find(|i| i.name == name && i.kind != EntryKind::Dir)
+                    .map(|i| i.size)
+            };
+            for name in ignore_files_in(hook, |n| found(n).is_some()) {
+                let size = found(name).unwrap_or(0);
+                let content = if size > hook.max_bytes() {
+                    IgnoreFileContent::TooLarge(size)
+                } else {
+                    read_small(client, &join(&dir, name), hook.max_bytes()).await?
+                };
+                hook.load(&rel_dir, name, content);
+            }
+        }
         for item in items {
             let path = join(&dir, &item.name);
             let rel = if rel_dir.is_empty() {
@@ -324,7 +377,7 @@ pub(super) async fn list(
                 }
             }
             if kind == EntryKind::Dir {
-                if filter.is_excluded(&rel) {
+                if filter.is_excluded(&rel) || ignore.is_some_and(|h| h.ignored(&rel, true, 0)) {
                     continue;
                 }
                 if !visited.insert(path.clone()) {
@@ -339,7 +392,10 @@ pub(super) async fn list(
                     listing.warnings.push(format!("{rel}: too deep, skipped"));
                 }
             }
-            if filter.matches(&rel) {
+            if filter.matches(&rel)
+                && !(kind != EntryKind::Dir
+                    && ignore.is_some_and(|h| h.ignored(&rel, false, resolved.size)))
+            {
                 listing.entries.push(entry(path, rel, &resolved, kind));
             }
         }

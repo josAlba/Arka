@@ -176,12 +176,14 @@ impl PreviewRestoreHandler {
             include: vec![],
             exclude: vec![],
             follow_symlinks: false,
+            // What is at the target, all of it: an ignore file there is not about the copy.
+            ignore: arka_domain::tasks::FileSelectionOptions::none(),
         };
         let mut stream = match source
             .list(conn, root, &filter, &CancellationToken::new())
             .await
         {
-            Ok(stream) => stream,
+            Ok(listing) => listing.entries,
             Err(e) if e.is_not_found() => return Ok(HashSet::new()),
             Err(e) => return Err(e.into()),
         };

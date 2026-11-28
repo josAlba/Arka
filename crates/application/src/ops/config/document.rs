@@ -117,6 +117,9 @@ pub struct SourceNode {
     pub exclude: Vec<String>,
     pub follow_symlinks: Option<String>,
     pub preserve_metadata: Option<String>,
+    /// `.arkaignore` / `.gitignore` of the source (SDD §6.3.2); absent = the defaults.
+    pub respect_arkaignore: Option<String>,
+    pub respect_gitignore: Option<String>,
 }
 
 /// `manual`, `cron` (`expression`) or `interval` (`every-secs`).

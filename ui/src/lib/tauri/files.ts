@@ -26,6 +26,19 @@ export function createTauriFiles(subscribe: (listen: () => Promise<() => void>) 
     deleteRemotePaths: (req) => call(commands.deleteRemotePaths(req)),
     openTextFile: async (req) => dropNulls(await call(commands.openTextFile(req))),
     saveTextFile: async (req) => dropNulls(await call(commands.saveTextFile({ ...req, expected: req.expected ? { ...req.expected, modifiedAt: req.expected.modifiedAt ?? null } : null }))),
+    writeIgnoreFile: async (req) =>
+      dropNulls(
+        await call(
+          commands.writeIgnoreFile({
+            serverId: req.serverId,
+            access: req.access,
+            dir: req.dir,
+            content: req.content,
+            expected: req.expected ? { ...req.expected, modifiedAt: req.expected.modifiedAt ?? null } : null,
+            force: req.force ?? false,
+          }),
+        ),
+      ),
     previewUpload: async (req) => dropNulls(await call(commands.previewUpload(req))),
     enqueueUpload: (req) => call(commands.enqueueUpload(req)),
     pickDownloadFolder: () => call(commands.pickDownloadFolder()),

@@ -342,6 +342,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     follow_symlinks: true,
                     preserve_metadata: false,
                     volume: None,
+                    selection: arka_domain::tasks::FileSelectionOptions::default(),
                 },
                 Schedule::Interval(ScheduleInterval::new(Duration::from_secs(6 * 3600)).unwrap()),
                 RetentionPolicy::new(
@@ -389,6 +390,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     follow_symlinks: false,
                     preserve_metadata: true,
                     volume: None,
+                    selection: arka_domain::tasks::FileSelectionOptions::default(),
                 },
                 Schedule::Cron(CronExpr::new("0 */6 * * *").unwrap()),
                 RetentionPolicy::basic(),
@@ -407,6 +409,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     follow_symlinks: false,
                     preserve_metadata: true,
                     volume: None,
+                    selection: arka_domain::tasks::FileSelectionOptions::default(),
                 },
                 Schedule::Manual,
                 RetentionPolicy::keep_last_n(std::num::NonZeroU32::new(3).unwrap()),

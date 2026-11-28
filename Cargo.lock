@@ -256,6 +256,7 @@ dependencies = [
  "globset",
  "pretty_assertions",
  "proptest",
+ "tempfile",
  "thiserror 2.0.21",
  "uuid",
 ]

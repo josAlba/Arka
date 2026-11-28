@@ -23,8 +23,11 @@ import type {
   TextFileDto,
   TransferDto,
   UploadPreviewDto,
+  WriteIgnoreFileRequestDto,
 } from '../contracts-files';
 import { BackendError } from '../errors';
+import { ARKAIGNORE, IGNORE_MAX_BYTES, parseIgnore } from '../ignore';
+import { setMockIgnoreFile } from './sources';
 import { Emitter } from './emitter';
 import type { MockServer, MockWorld } from './world';
 
@@ -359,7 +362,39 @@ export class MockFiles {
     const size = new TextEncoder().encode(req.content).length;
     const node: Node = { kind: 'file', size, modifiedAt: this.now(), mode: current?.mode ?? 0o644, content: req.content, encoding: req.encoding, lineEnding: req.lineEnding };
     tree.set(req.path, node);
+    if (nameOf(req.path) === ARKAIGNORE || nameOf(req.path) === '.gitignore') setMockIgnoreFile(req.serverId, req.path, req.content, this.now());
     this.audit(server, `Editado en ${server.name}: ${req.path} (${size} B)`);
+    return { outcome: 'saved', stamp: this.stamp(node) };
+  }
+
+  /** `WriteIgnoreFile`: the `.arkaignore` of a folder, with the conflict check of `save`. */
+  writeIgnore(req: WriteIgnoreFileRequestDto): SaveOutcomeDto {
+    const server = this.server(req.serverId);
+    const tree = this.tree(req.serverId);
+    const dir = req.dir.replace(/\/+$/, '') || '/';
+    if (dir.split('/').includes('..')) throw invalid('..');
+    const path = join(dir, ARKAIGNORE);
+    const current = tree.get(path);
+    if (!req.force) {
+      const changed = req.expected ? !current || current.kind !== 'file' || this.stamp(current).sha256 !== req.expected.sha256 || current.size !== req.expected.size : current !== undefined;
+      if (changed) return current?.kind === 'file' ? { outcome: 'conflict', current: this.stamp(current) } : { outcome: 'conflict' };
+    }
+    let content = req.content.replace(/\r\n/g, '\n');
+    if (content && !content.endsWith('\n')) content += '\n';
+    const size = new TextEncoder().encode(content).length;
+    if (size > IGNORE_MAX_BYTES) throw invalid('larger than 256 KB');
+    // The wizard browses folders the explorer has not seen yet.
+    let folder = '';
+    for (const part of dir.split('/').filter(Boolean)) {
+      folder += `/${part}`;
+      if (!tree.has(folder)) tree.set(folder, { kind: 'directory', size: 0, modifiedAt: this.now(), mode: 0o755 });
+    }
+    const node: Node = { kind: 'file', size, modifiedAt: this.now(), mode: current?.mode ?? 0o644, content, encoding: 'utf8', lineEnding: 'lf' };
+    tree.set(path, node);
+    setMockIgnoreFile(req.serverId, path, content, this.now());
+    const rules = parseIgnore(content).rules.length;
+    this.audit(server, `Guardado en ${server.name}: ${path} (${rules} ${rules === 1 ? 'regla' : 'reglas'})`);
+    this.invalidate([['fileSelection'], ['browse']]);
     return { outcome: 'saved', stamp: this.stamp(node) };
   }
 

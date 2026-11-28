@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use arka_application::dto::EntryKind;
 use arka_application::ports::{
-    AccessTestReport, AccessTester, ConnectorError, EntryStream, FileFilter, FileSource,
+    AccessTestReport, AccessTester, ConnectorError, FileFilter, FileListing, FileSource,
     RemoteEntry, ResolvedAccess,
 };
 use arka_domain::inventory::AccessKind;
@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::compat::TokioRead;
 use super::errors::{map_engine_error, map_io_error};
-use super::files::{cancellable, engine_filter, into_stream};
+use super::files::{IgnoreCollector, cancellable, engine_filter, into_listing};
 
 /// `FileSource` + `AccessTester` for [`AccessKind::Local`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -124,13 +124,20 @@ impl FileSource for LocalConnector {
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
-    ) -> Result<EntryStream, ConnectorError> {
+    ) -> Result<FileListing, ConnectorError> {
         let (include, exclude, options) = engine_filter(filter);
         let read_root = native_read_path(root.as_str());
+        let ignore = IgnoreCollector::for_filter(filter);
         let mut listing = cancellable(cancel, async {
-            local_fs::list_detailed(&read_root, &include, &exclude, options)
-                .await
-                .map_err(map_engine_error)
+            local_fs::list_ignoring(
+                &read_root,
+                &include,
+                &exclude,
+                options,
+                IgnoreCollector::hook(ignore.as_ref()),
+            )
+            .await
+            .map_err(map_engine_error)
         })
         .await?;
         // Read from a snapshot: the entries keep the paths of the source.
@@ -146,7 +153,7 @@ impl FileSource for LocalConnector {
                 }
             }
         }
-        Ok(into_stream(listing, root.as_str()))
+        Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
     }
 
     async fn read_dir(
@@ -258,11 +265,13 @@ mod tests {
             include: vec![],
             exclude: vec![arka_domain::tasks::Glob::new("*.log").unwrap()],
             follow_symlinks: false,
+            ignore: arka_domain::tasks::FileSelectionOptions::none(),
         };
         let entries: Vec<_> = LocalConnector
             .list(&conn(), &root, &filter, &CancellationToken::new())
             .await
             .unwrap()
+            .entries
             .map(Result::unwrap)
             .collect()
             .await;
@@ -329,11 +338,13 @@ mod tests {
             include: vec![],
             exclude: vec![],
             follow_symlinks: false,
+            ignore: arka_domain::tasks::FileSelectionOptions::none(),
         };
         let items: Vec<_> = LocalConnector
             .list(&conn(), &root, &filter, &CancellationToken::new())
             .await
             .unwrap()
+            .entries
             .collect()
             .await;
         std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -357,6 +368,7 @@ mod tests {
             include: vec![],
             exclude: vec![],
             follow_symlinks: false,
+            ignore: arka_domain::tasks::FileSelectionOptions::none(),
         };
         let err = LocalConnector
             .list(&conn(), &root, &filter, &token)

@@ -1,4 +1,5 @@
-//! Schema of `index.sqlite` (SDD §12.3), version 1 (`PRAGMA user_version`).
+//! Schema of `index.sqlite` (SDD §12.3), version 2 (`PRAGMA user_version`). Version 2 adds
+//! `backup.ignored_*` and `ignore_files` (SDD §6.3.2); an index of version 1 has neither.
 
 /// Every table of the index. `files` is keyed by path (range scans of a folder, joins of
 /// the comparison); dates are Unix seconds and fingerprints lowercase hex.
@@ -7,7 +8,9 @@ CREATE TABLE backup (
     version_id TEXT NOT NULL, run_id TEXT NOT NULL, created_at INTEGER, finished_at INTEGER,
     kind TEXT NOT NULL, "trigger" TEXT, app_version TEXT, format_version INTEGER NOT NULL,
     compression TEXT, encryption TEXT, original_bytes INTEGER, stored_bytes INTEGER,
-    sha256_of_content TEXT, warnings INTEGER NOT NULL DEFAULT 0
+    sha256_of_content TEXT, warnings INTEGER NOT NULL DEFAULT 0,
+    ignored_files INTEGER NOT NULL DEFAULT 0, ignored_bytes INTEGER NOT NULL DEFAULT 0,
+    ignored_dirs INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE host (name TEXT, os TEXT, os_version TEXT, model TEXT);
 CREATE TABLE server (
@@ -37,4 +40,5 @@ CREATE TABLE db_tables (
 CREATE TABLE db_objects (kind TEXT NOT NULL, name TEXT NOT NULL, definition_sha256 TEXT, definer TEXT);
 CREATE TABLE warnings (at INTEGER, code TEXT NOT NULL, path TEXT, message TEXT NOT NULL);
 CREATE TABLE log (at INTEGER, level TEXT NOT NULL, message TEXT NOT NULL);
+CREATE TABLE ignore_files (path TEXT NOT NULL, sha256 TEXT, rules TEXT NOT NULL);
 "#;

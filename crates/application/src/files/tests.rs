@@ -454,3 +454,69 @@ fn connector_errors_keep_their_kind() {
     .unwrap_err();
     assert!(err.to_string().contains("PermissionDenied"), "{err}");
 }
+
+/// SDD §6.3.2: `WriteIgnoreFile` creates `<dir>/.arkaignore` (never over one that appeared
+/// meanwhile), replaces it with the stamp that was read, and leaves only the path and the
+/// number of rules in the activity.
+#[test]
+fn ignore_files_are_written_with_the_conflict_check() {
+    use super::commands::WriteIgnoreFile;
+    let (t, server) = setup();
+    let write = |content: &str, expected, force| {
+        block_on(t.commands.dispatch(WriteIgnoreFile {
+            server_id: id(&server),
+            access: None,
+            dir: "/var/www".into(),
+            content: content.into(),
+            expected,
+            force,
+        }))
+        .unwrap()
+    };
+    let FsSaveOutcomeDto::Saved { stamp } = write("cache/\r\n*.log", None, false) else {
+        panic!("saved");
+    };
+    assert_eq!(
+        t.sftp.get("/var/www/.arkaignore").unwrap(),
+        b"cache/\n*.log\n"
+    );
+    // Again as new: it exists now, so it is a conflict and nothing changes.
+    let FsSaveOutcomeDto::Conflict { current } = write("*", None, false) else {
+        panic!("conflict");
+    };
+    assert_eq!(current.as_ref(), Some(&stamp));
+    assert_eq!(
+        t.sftp.get("/var/www/.arkaignore").unwrap(),
+        b"cache/\n*.log\n"
+    );
+    // With the stamp read: replaced.
+    assert!(matches!(
+        write("vendor/\n", Some(stamp), false),
+        FsSaveOutcomeDto::Saved { .. }
+    ));
+    assert_eq!(t.sftp.get("/var/www/.arkaignore").unwrap(), b"vendor/\n");
+    let messages = t.activity.messages();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("/var/www/.arkaignore (2 reglas)")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|m| m.contains("vendor/")),
+        "no content"
+    );
+    // Too large: refused before reaching the server.
+    let big = "a\n".repeat(140_000);
+    assert!(
+        block_on(t.commands.dispatch(WriteIgnoreFile {
+            server_id: id(&server),
+            access: None,
+            dir: "/var/www".into(),
+            content: big,
+            expected: None,
+            force: true,
+        }))
+        .is_err()
+    );
+}

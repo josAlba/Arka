@@ -24,7 +24,10 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 
 use crate::common::{EngineError, Result};
-use crate::files::{EntryKind, FileReader, ListOptions, Listing, PathFilter, RemoteEntry};
+use crate::files::{
+    EntryKind, FileReader, IgnoreFileContent, IgnoreHook, ListOptions, Listing, PathFilter,
+    RemoteEntry, ignore_files_in,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Profundidad máxima al seguir enlaces (protección extra frente a ciclos).
@@ -408,6 +411,35 @@ impl SftpClient {
         exclude: &[String],
         opts: ListOptions,
     ) -> Result<Listing> {
+        self.list_ignoring(root, include, exclude, opts, None).await
+    }
+
+    /// The first bytes of a small remote file (an ignore file).
+    async fn read_small(&self, path: &str, max: u64) -> IgnoreFileContent {
+        use tokio::io::AsyncReadExt;
+        let file = match self.conn.sftp.open(path).await {
+            Ok(file) => file,
+            Err(e) => return IgnoreFileContent::Unreadable(map_sftp_err(e, path).to_string()),
+        };
+        let mut bytes = Vec::new();
+        match file.take(max + 1).read_to_end(&mut bytes).await {
+            Ok(n) if n as u64 > max => IgnoreFileContent::TooLarge(n as u64),
+            Ok(_) => IgnoreFileContent::Bytes(bytes),
+            Err(e) => IgnoreFileContent::Unreadable(e.to_string()),
+        }
+    }
+
+    /// Like [`list_detailed`](Self::list_detailed), applying the ignore files of the tree
+    /// (SDD §6.3.2): those of each folder are read before its entries.
+    pub async fn list_ignoring(
+        &self,
+        root: &str,
+        include: &[String],
+        exclude: &[String],
+        opts: ListOptions,
+        ignore: Option<Arc<dyn IgnoreHook>>,
+    ) -> Result<Listing> {
+        let ignore = ignore.as_deref();
         let filter = PathFilter::new(include, exclude)?;
         let sftp = &self.conn.sftp;
         let root_md = sftp
@@ -447,6 +479,23 @@ impl SftpClient {
                 }
                 Err(e) => return Err(map_sftp_err(e, &dir)),
             };
+            let read: Vec<_> = read.collect();
+            if let Some(hook) = ignore {
+                let found = |name: &str| {
+                    read.iter()
+                        .find(|i| i.file_name() == name && !i.metadata().is_dir())
+                        .map(|i| i.metadata().len())
+                };
+                for name in ignore_files_in(hook, |n| found(n).is_some()) {
+                    let size = found(name).unwrap_or(0);
+                    let content = if size > hook.max_bytes() {
+                        IgnoreFileContent::TooLarge(size)
+                    } else {
+                        self.read_small(&join(&dir, name), hook.max_bytes()).await
+                    };
+                    hook.load(&rel_dir, name, content);
+                }
+            }
             for item in read {
                 let name = item.file_name();
                 let path = join(&dir, &name);
@@ -492,6 +541,9 @@ impl SftpClient {
                 if kind == EntryKind::Dir && filter.is_excluded(&rel) {
                     continue;
                 }
+                if kind == EntryKind::Dir && ignore.is_some_and(|h| h.ignored(&rel, true, 0)) {
+                    continue;
+                }
                 if kind == EntryKind::Dir {
                     let descend = if opts.follow_symlinks {
                         let canon = sftp
@@ -518,7 +570,10 @@ impl SftpClient {
                         listing.warnings.push(format!("{rel}: too deep, skipped"));
                     }
                 }
-                if filter.matches(&rel) {
+                if filter.matches(&rel)
+                    && !(kind != EntryKind::Dir
+                        && ignore.is_some_and(|h| h.ignored(&rel, false, md.len())))
+                {
                     listing
                         .entries
                         .push(entry_from(path, rel, &md, kind, link_target));

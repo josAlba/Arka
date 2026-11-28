@@ -23,7 +23,7 @@ use arka_application::execution::{
     BackoffPolicy, BackupPipeline, MemoryProgressRegistry, PipelineDeps,
 };
 use arka_application::ports::{
-    AccessTester, ConnectorError, ConnectorRegistry, EntryStream, FileFilter, FileSource,
+    AccessTester, ConnectorError, ConnectorRegistry, FileFilter, FileListing, FileSource,
     RemoteEntry, ResolvedAccess, ServerRepository,
 };
 use arka_application::testing::TestEnv;
@@ -689,7 +689,7 @@ impl FileSource for VanishingSource {
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
-    ) -> Result<EntryStream, ConnectorError> {
+    ) -> Result<FileListing, ConnectorError> {
         let stream = self.inner.list(conn, root, filter, cancel).await?;
         let status = tokio::process::Command::new("docker")
             .args(["exec", &self.container, "rm", &format!("{SITE}/vanish.txt")])
@@ -880,6 +880,7 @@ async fn local_files_plan(h: &Harness, root: &Path) -> BackupPlan {
                 follow_symlinks: false,
                 preserve_metadata: true,
                 volume: None,
+                selection: arka_domain::tasks::FileSelectionOptions::default(),
             },
             schedule: Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
             misfire: MisfirePolicy::RunOnce,

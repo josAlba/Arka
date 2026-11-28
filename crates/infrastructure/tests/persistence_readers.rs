@@ -139,6 +139,7 @@ async fn fixture() -> Fixture {
             follow_symlinks: false,
             preserve_metadata: true,
             volume: None,
+            selection: arka_domain::tasks::FileSelectionOptions::default(),
         },
     );
     let mut crm_db = plan(&crm, "crm", db_source("crm"));

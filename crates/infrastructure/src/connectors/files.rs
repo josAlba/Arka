@@ -1,13 +1,108 @@
-//! Helpers shared by the file connectors (SFTP and local).
+//! Helpers shared by the file connectors (SFTP, FTP and local).
+
+use std::sync::{Arc, Mutex, PoisonError};
 
 use arka_application::dto::EntryKind;
+use arka_application::ignore::{IgnoreFileLoad, IgnoreTracker};
 use arka_application::ports::{
-    ConnectorError, ConnectorErrorKind, EntryStream, FileFilter, FileStat, RemoteEntry,
+    ConnectorError, ConnectorErrorKind, EntryStream, FileFilter, FileListing, FileStat,
+    IgnoreReport, RemoteEntry,
 };
-use arka_engines::{EntryKind as EngineKind, ListOptions, Listing, RemoteEntry as EngineEntry};
+use arka_domain::tasks::{FileSelectionOptions, IgnoreRules};
+use arka_engines::{
+    EntryKind as EngineKind, IgnoreFileContent, IgnoreHook, ListOptions, Listing,
+    RemoteEntry as EngineEntry,
+};
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
+use sha2::Digest;
 use tokio_util::sync::CancellationToken;
+
+/// The ignore files of a listing (SDD §6.3.2): the hook the engines call while they walk,
+/// over the rules of the application ([`IgnoreTracker`]).
+pub(crate) struct IgnoreCollector {
+    options: FileSelectionOptions,
+    names: Vec<String>,
+    tracker: Mutex<IgnoreTracker>,
+}
+
+impl IgnoreCollector {
+    /// `None` when the filter reads no ignore file.
+    pub(crate) fn for_filter(filter: &FileFilter) -> Option<Arc<Self>> {
+        filter.ignore.any().then(|| {
+            let tracker = IgnoreTracker::new(filter.ignore);
+            Arc::new(Self {
+                options: filter.ignore,
+                names: tracker.file_names().to_vec(),
+                tracker: Mutex::new(tracker),
+            })
+        })
+    }
+
+    fn tracker(&self) -> std::sync::MutexGuard<'_, IgnoreTracker> {
+        self.tracker.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the ignore files did.
+    pub(crate) fn report(&self) -> IgnoreReport {
+        self.tracker().clone().into_report()
+    }
+
+    /// The hook for a (new) walk: what an earlier, interrupted walk found is forgotten.
+    pub(crate) fn restart(self: &Arc<Self>) -> Arc<dyn IgnoreHook> {
+        *self.tracker() = IgnoreTracker::new(self.options);
+        Arc::clone(self) as Arc<dyn IgnoreHook>
+    }
+
+    /// The hook for the engines.
+    pub(crate) fn hook(collector: Option<&Arc<Self>>) -> Option<Arc<dyn IgnoreHook>> {
+        collector.map(|c| Arc::clone(c) as Arc<dyn IgnoreHook>)
+    }
+}
+
+impl IgnoreHook for IgnoreCollector {
+    fn file_names(&self) -> &[String] {
+        &self.names
+    }
+
+    fn max_bytes(&self) -> u64 {
+        IgnoreRules::MAX_BYTES as u64
+    }
+
+    fn load(&self, dir: &str, name: &str, content: IgnoreFileContent) {
+        let load = match content {
+            IgnoreFileContent::Bytes(bytes) => {
+                let sha256 = sha2::Sha256::digest(&bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                IgnoreFileLoad::Read {
+                    bytes,
+                    sha256: Some(sha256),
+                }
+            }
+            IgnoreFileContent::TooLarge(size) => IgnoreFileLoad::TooLarge(size),
+            IgnoreFileContent::Unreadable(why) => IgnoreFileLoad::Unreadable(why),
+        };
+        self.tracker().load(dir, name, load);
+    }
+
+    fn ignored(&self, rel: &str, is_dir: bool, size: u64) -> bool {
+        self.tracker().check(rel, is_dir, size)
+    }
+}
+
+/// A listing of the engines as the port answers it, with what the ignore files did.
+pub(crate) fn into_listing(
+    listing: Listing,
+    root: &str,
+    ignore: Option<&Arc<IgnoreCollector>>,
+) -> FileListing {
+    FileListing {
+        entries: into_stream(listing, root),
+        ignore: ignore.map(|c| c.report()).unwrap_or_default(),
+    }
+}
 
 /// Glob patterns and options for the engines.
 pub(crate) fn engine_filter(filter: &FileFilter) -> (Vec<String>, Vec<String>, ListOptions) {
@@ -146,6 +241,7 @@ mod tests {
             include: vec![Glob::new("*.php").unwrap()],
             exclude: vec![Glob::new("cache/**").unwrap()],
             follow_symlinks: true,
+            ignore: arka_domain::tasks::FileSelectionOptions::none(),
         };
         let (inc, exc, opts) = engine_filter(&filter);
         assert_eq!(inc, vec!["*.php".to_owned()]);

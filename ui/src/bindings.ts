@@ -235,6 +235,8 @@ export const commands = {
 	openTextFile: (input: OpenTextFile, options?: InvokeOptions) => __TAURI_INVOKE<FsTextFileDto>("open_text_file", { input }, options),
 	/**  `SaveTextFile`: saved, or a conflict with what is there now. */
 	saveTextFile: (input: SaveTextFile, options?: InvokeOptions) => __TAURI_INVOKE<FsSaveOutcomeDto>("save_text_file", { input }, options),
+	/**  `WriteIgnoreFile`: the `.arkaignore` of a folder (SDD §6.3.2): saved, or a conflict. */
+	writeIgnoreFile: (input: WriteIgnoreFile, options?: InvokeOptions) => __TAURI_INVOKE<FsSaveOutcomeDto>("write_ignore_file", { input }, options),
 	/**  `PreviewUpload`: the dropped items and which names are taken. */
 	previewUpload: (input: PreviewUpload, options?: InvokeOptions) => __TAURI_INVOKE<FsUploadPreviewDto>("preview_upload", { input }, options),
 	/**  `EnqueueUpload`. Resolves with the job ids. */
@@ -1774,6 +1776,16 @@ export type FileSelectionPreviewDto = {
 	sample: string[],
 	/**  The listing stopped at [`crate::queries::PreviewFileSelection::MAX_ENTRIES`]. */
 	truncated: boolean,
+	/**  The ignore files found under the root (SDD §6.3.2), by path. */
+	ignoreFiles: IgnoreFileDto[],
+	/**  What they excluded from the selection: files and bytes, and folders not descended. */
+	ignoredFiles: number,
+	ignoredBytes: number,
+	ignoredDirs: number,
+	/**  The excluded entries of the first levels, with the rule that excluded each one. */
+	ignored: IgnoredEntryDto[],
+	/**  Problems of the ignore files (a rule or a file skipped). */
+	ignoreWarnings: IgnoreWarningDto[],
 };
 
 /**  `files://transfers`: the whole queue whenever it changes (≤ 5 Hz). */
@@ -2266,6 +2278,36 @@ export type IdentitySourceDto =
 "group" | 
 /**  Nobody chose one: the app accent. */
 "accent";
+
+/**  An ignore file of the source. */
+export type IgnoreFileDto = {
+	/**  Absolute path on the server. */
+	path: string,
+	/**  The folder it is in (absolute). */
+	dir: string,
+	rules: number,
+};
+
+/**  A problem of an ignore file. */
+export type IgnoreWarningDto = {
+	/**  The ignore file (absolute path). */
+	file: string,
+	line: number | null,
+	/**  In Spanish. */
+	message: string,
+};
+
+/**  An entry an ignore file excluded (`git check-ignore -v`): `/var/www/.arkaignore:3 · cache/`. */
+export type IgnoredEntryDto = {
+	/**  Relative to the root. */
+	path: string,
+	isDir: boolean,
+	size: number,
+	/**  The ignore file (absolute path), its line and the rule. */
+	file: string,
+	line: number,
+	pattern: string,
+};
 
 /**  What to do with an item that already exists. */
 export type ImportActionDto = "skip" | "replace" | "copy";
@@ -2793,6 +2835,10 @@ export type PreviewFileSelection = {
 	include?: string[],
 	exclude?: string[],
 	followSymlinks?: boolean,
+	/**  Apply the `.arkaignore` files of the source (on by default). */
+	respectArkaignore?: boolean,
+	/**  Apply its `.gitignore` files too. */
+	respectGitignore?: boolean,
 };
 
 export type PreviewImport = {
@@ -2952,6 +2998,25 @@ export type ReportHostDto = {
 	os: string,
 	osVersion?: string | null,
 	model?: string | null,
+};
+
+/**
+ *  What the ignore files of the source excluded: «1 240 ficheros (3,4 GB) excluidos por
+ *  3 .arkaignore». A folder counts once (it is not descended).
+ */
+export type ReportIgnoreDto = {
+	files: ReportIgnoreFileDto[],
+	ignoredFiles: number,
+	ignoredBytes: number,
+	ignoredDirs: number,
+};
+
+/**  An ignore file applied to the copy (`.arkaignore`, `.gitignore`, SDD §6.3.2). */
+export type ReportIgnoreFileDto = {
+	/**  Relative to the root of the source. */
+	path: string,
+	sha256?: string | null,
+	rules: string[],
 };
 
 export type ReportLogLineDto = {
@@ -3870,7 +3935,11 @@ container?: DbContainerInput | null } | { kind: "files"; access: AccessKindDto; 
  *  The removable volume of a `local` source (SDD §6.3.1), as `DetectVolumes` or
  *  `ResolveVolumePath` returned it.
  */
-volume?: VolumeRefInput | null };
+volume?: VolumeRefInput | null; 
+/**  Respect the `.arkaignore` files of the source (SDD §6.3.2). On by default. */
+respectArkaignore?: boolean; 
+/**  Respect its `.gitignore` files too. Off by default. */
+respectGitignore?: boolean };
 
 /**  `'database' | 'files'`. */
 export type SourceKindDto = "database" | "files";
@@ -4545,6 +4614,8 @@ export type VersionReportDto = {
 	warnings: ReportWarningDto[],
 	log: ReportLogLineDto[],
 	tree?: ReportTreeDto | null,
+	/**  The ignore files applied (none: absent). */
+	ignore?: ReportIgnoreDto | null,
 };
 
 /**  `'available' | 'missing' | 'corrupt' | 'deleted'`. */
@@ -4618,6 +4689,19 @@ export type WeeklyReportDto = {
 	lowSpace: ReportSpaceDto[],
 	alerts: ReportAlertDto[],
 	verification: ReportVerificationDto,
+};
+
+export type WriteIgnoreFile = {
+	serverId: string,
+	/**  The file access of the server (absent: the default one). */
+	access: FsAccessDto | null,
+	/**  The folder of the `.arkaignore` (absolute). */
+	dir: string,
+	content: string,
+	/**  The stamp of the file when it was read (absent: a new file, or with `force`). */
+	expected: FsStampDto | null,
+	/**  Overwrite whatever is there now. */
+	force: boolean,
 };
 
 /* Tauri Specta runtime */

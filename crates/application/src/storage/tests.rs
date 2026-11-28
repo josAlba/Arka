@@ -210,6 +210,7 @@ fn an_absent_source_volume_skips_the_run() {
             )
             .unwrap(),
         ),
+        selection: arka_domain::tasks::FileSelectionOptions::default(),
     };
     let plan = env.seed_source_plan(&server, "fotos", source);
     let (id, outcome) = run(&env, &fakes, &plan);
@@ -404,6 +405,7 @@ fn a_source_volume_cannot_be_a_destination_of_its_plan() {
             )
             .unwrap(),
         ),
+        selection: arka_domain::tasks::FileSelectionOptions::default(),
     };
     let plan = env.seed_source_plan(&server, "fotos", source);
     let err = block_on(fakes.commands(&env).dispatch(ChangePlanTargets {

@@ -1,13 +1,16 @@
 //! Fuente de ficheros local (este Mac): `walkdir` + `globset` y `tokio::fs`.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::io::AsyncRead;
 
 use crate::common::{EngineError, Result};
 use crate::files::{
-    EntryKind, FileReader, FileStat, ListOptions, Listing, PathFilter, RemoteEntry,
+    EntryKind, FileReader, FileStat, IgnoreFileContent, IgnoreHook, ListOptions, Listing,
+    PathFilter, RemoteEntry, ignore_files_in,
 };
 
 /// Lista `root` recursivamente con los filtros (ver [`PathFilter`]).
@@ -27,9 +30,46 @@ pub async fn list_detailed(
     exclude: &[String],
     opts: ListOptions,
 ) -> Result<Listing> {
+    list_ignoring(root, include, exclude, opts, None).await
+}
+
+/// Like [`list_detailed`], applying the ignore files of the tree (SDD §6.3.2).
+pub async fn list_ignoring(
+    root: &Path,
+    include: &[String],
+    exclude: &[String],
+    opts: ListOptions,
+    ignore: Option<Arc<dyn IgnoreHook>>,
+) -> Result<Listing> {
     let filter = PathFilter::new(include, exclude)?;
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || list_blocking(&root, &filter, opts)).await?
+    tokio::task::spawn_blocking(move || list_blocking(&root, &filter, opts, ignore.as_deref()))
+        .await?
+}
+
+/// Reads the ignore files of `dir` (relative path `rel_dir`) into the hook.
+fn load_ignore_files(hook: &dyn IgnoreHook, dir: &Path, rel_dir: &str) {
+    let names = ignore_files_in(hook, |name| {
+        std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file())
+    });
+    for name in names {
+        let path = dir.join(name);
+        let content = match std::fs::metadata(&path) {
+            Ok(md) if md.len() > hook.max_bytes() => IgnoreFileContent::TooLarge(md.len()),
+            Ok(_) => {
+                let mut bytes = Vec::new();
+                match std::fs::File::open(&path)
+                    .and_then(|f| f.take(hook.max_bytes() + 1).read_to_end(&mut bytes))
+                {
+                    Ok(n) if n as u64 > hook.max_bytes() => IgnoreFileContent::TooLarge(n as u64),
+                    Ok(_) => IgnoreFileContent::Bytes(bytes),
+                    Err(e) => IgnoreFileContent::Unreadable(e.to_string()),
+                }
+            }
+            Err(e) => IgnoreFileContent::Unreadable(e.to_string()),
+        };
+        hook.load(rel_dir, name, content);
+    }
 }
 
 fn unix_mode(md: &std::fs::Metadata) -> Option<u32> {
@@ -133,7 +173,12 @@ fn rel_string(root: &Path, path: &Path) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn list_blocking(root: &Path, filter: &PathFilter, opts: ListOptions) -> Result<Listing> {
+fn list_blocking(
+    root: &Path,
+    filter: &PathFilter,
+    opts: ListOptions,
+    ignore: Option<&dyn IgnoreHook>,
+) -> Result<Listing> {
     let ctx = root.display().to_string();
     let root_md = std::fs::metadata(root).map_err(|e| EngineError::from_io(&e, &ctx))?;
     let mut listing = Listing::default();
@@ -161,17 +206,32 @@ fn list_blocking(root: &Path, filter: &PathFilter, opts: ListOptions) -> Result<
         return Ok(listing);
     }
 
+    if let Some(hook) = ignore {
+        load_ignore_files(hook, root, "");
+    }
     let walker = walkdir::WalkDir::new(root)
         .follow_links(opts.follow_symlinks)
         .min_depth(1)
         .into_iter()
         .filter_entry(|e| {
-            // Poda de directorios excluidos.
-            if e.file_type().is_dir() {
-                rel_string(root, e.path()).is_none_or(|rel| !filter.is_excluded(&rel))
-            } else {
-                true
+            // Poda de directorios excluidos (por la tarea o por un `.arkaignore`); los
+            // `.arkaignore` de una carpeta se leen antes de recorrerla.
+            if !e.file_type().is_dir() {
+                return true;
             }
+            let Some(rel) = rel_string(root, e.path()) else {
+                return true;
+            };
+            if filter.is_excluded(&rel) {
+                return false;
+            }
+            if let Some(hook) = ignore {
+                if hook.ignored(&rel, true, 0) {
+                    return false;
+                }
+                load_ignore_files(hook, e.path(), &rel);
+            }
+            true
         });
 
     for item in walker {
@@ -200,6 +260,12 @@ fn list_blocking(root: &Path, filter: &PathFilter, opts: ListOptions) -> Result<
             continue;
         };
         if !filter.matches(&rel) {
+            continue;
+        }
+        if let Some(hook) = ignore
+            && !entry.file_type().is_dir()
+            && hook.ignored(&rel, false, entry.metadata().map_or(0, |m| m.len()))
+        {
             continue;
         }
         let Some(path) = entry.path().to_str().map(str::to_owned) else {
@@ -283,6 +349,113 @@ mod tests {
     use crate::archive::{ArchiveOptions, spawn_streaming_zip, verify};
     use crate::common::{CancellationToken, NoProgress};
     use crate::files::copy_files_to_zip;
+
+    /// A hook that ignores the names listed (one per line) in each `.arkaignore` of a folder
+    /// and records the order of the calls.
+    #[derive(Default)]
+    struct NamesHook {
+        names: Vec<String>,
+        rules: std::sync::Mutex<Vec<(String, String)>>,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl IgnoreHook for NamesHook {
+        fn file_names(&self) -> &[String] {
+            &self.names
+        }
+
+        fn max_bytes(&self) -> u64 {
+            16
+        }
+
+        fn load(&self, dir: &str, name: &str, content: IgnoreFileContent) {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("load {dir}/{name}"));
+            if let IgnoreFileContent::Bytes(bytes) = content {
+                for line in String::from_utf8_lossy(&bytes).lines() {
+                    self.rules
+                        .lock()
+                        .unwrap()
+                        .push((dir.to_owned(), line.to_owned()));
+                }
+            } else {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("skip {dir}/{name}"));
+            }
+        }
+
+        fn ignored(&self, rel: &str, _is_dir: bool, _size: u64) -> bool {
+            self.calls.lock().unwrap().push(format!("ask {rel}"));
+            let name = rel.rsplit('/').next().unwrap_or(rel);
+            self.rules.lock().unwrap().iter().any(|(dir, rule)| {
+                (dir.is_empty() || rel.starts_with(&format!("{dir}/"))) && rule == name
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn ignore_files_are_read_first_and_excluded_folders_not_descended() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("cache/deep")).unwrap();
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::write(root.join(".arkaignore"), "cache\nx.log\n").unwrap();
+        std::fs::write(root.join("x.log"), "x").unwrap();
+        std::fs::write(root.join("cache/deep/a"), "a").unwrap();
+        std::fs::write(root.join("web/.arkaignore"), "b.txt\nlong-line-over-16\n").unwrap();
+        std::fs::write(root.join("web/b.txt"), "b").unwrap();
+        std::fs::write(root.join("web/c.txt"), "c").unwrap();
+        let hook = Arc::new(NamesHook {
+            names: vec![".arkaignore".into()],
+            ..NamesHook::default()
+        });
+        let listing = list_ignoring(root, &[], &[], ListOptions::default(), Some(hook.clone()))
+            .await
+            .unwrap();
+        let rels: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|e| e.rel_path.as_str())
+            .collect();
+        // `web/.arkaignore` is too large for the hook (16 bytes): skipped, so `b.txt` stays.
+        assert_eq!(
+            rels,
+            vec![
+                ".arkaignore",
+                "web",
+                "web/.arkaignore",
+                "web/b.txt",
+                "web/c.txt"
+            ]
+        );
+        let calls = hook.calls.lock().unwrap().clone();
+        assert_eq!(calls.first().map(String::as_str), Some("load /.arkaignore"));
+        assert!(
+            calls.contains(&"skip web/.arkaignore".to_owned()),
+            "{calls:?}"
+        );
+        assert!(calls.contains(&"ask cache".to_owned()));
+        assert!(
+            !calls.iter().any(|c| c.contains("cache/")),
+            "an excluded folder is not descended: {calls:?}"
+        );
+        // The folder's ignore file is read before anything inside it is asked about.
+        let load = calls
+            .iter()
+            .position(|c| c == "load web/.arkaignore")
+            .unwrap();
+        let ask = calls.iter().position(|c| c == "ask web/b.txt").unwrap();
+        assert!(load < ask);
+        // Without a hook, everything.
+        let all = list_detailed(root, &[], &[], ListOptions::default())
+            .await
+            .unwrap();
+        assert!(all.entries.iter().any(|e| e.rel_path == "cache/deep/a"));
+    }
 
     fn tree() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

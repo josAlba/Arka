@@ -14,7 +14,9 @@ use arka_application::ports::{
     FileSource, FileWriter, ResolvedAccess, TransferContext,
 };
 use arka_domain::restore::DbRestoreMode;
-use arka_domain::tasks::{DbName, RemotePath, TableFilter, TableSelection};
+use arka_domain::tasks::{
+    DbName, FileSelectionOptions, Glob, RemotePath, TableFilter, TableSelection,
+};
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use futures::io::{AsyncReadExt, Cursor};
@@ -25,6 +27,7 @@ fn all() -> FileFilter {
         include: vec![],
         exclude: vec![],
         follow_symlinks: false,
+        ignore: FileSelectionOptions::none(),
     }
 }
 
@@ -48,6 +51,7 @@ pub async fn file_source(source: &dyn FileSource, conn: &ResolvedAccess, root: &
         .list(conn, &root_path, &all(), &CancellationToken::new())
         .await
         .unwrap()
+        .entries
         .collect()
         .await;
     let ok: Vec<_> = entries.into_iter().filter_map(Result::ok).collect();
@@ -71,6 +75,7 @@ pub async fn file_source(source: &dyn FileSource, conn: &ResolvedAccess, root: &
         .list(conn, &root_path, &all(), &CancellationToken::new())
         .await
         .unwrap()
+        .entries
         .filter_map(|e| async move { e.ok() })
         .map(|e| e.relative)
         .collect()
@@ -108,8 +113,7 @@ pub async fn file_source(source: &dyn FileSource, conn: &ResolvedAccess, root: &
             &CancellationToken::new(),
         )
         .await
-        .err()
-        .expect("missing root");
+        .expect_err("missing root");
     assert_eq!(err.kind, ConnectorErrorKind::NotFound, "{err:?}");
 
     let cancelled = CancellationToken::new();
@@ -343,4 +347,201 @@ pub async fn restorer(
     assert_eq!(err.kind, ConnectorErrorKind::InvalidInput, "{err:?}");
     restorer.drop_database(conn, &name).await.unwrap();
     assert!(!restorer.database_exists(conn, &name).await.unwrap());
+}
+
+// --- Ignore files (SDD §6.3.2) ------------------------------------------------------------
+
+/// Size of `big/.arkaignore`: larger than the 256 KB an ignore file may have.
+pub const BIG_IGNORE_BYTES: usize = 300_000;
+
+/// The tree of the ignore battery, relative to its root (`big/.arkaignore` is written apart:
+/// [`BIG_IGNORE_BYTES`] of `a`).
+pub const IGNORE_TREE: &[(&str, &str)] = &[
+    (
+        ".arkaignore",
+        "# Arka\n*.log\n!keep.log\ncache/\n/top.txt\nbad[\n",
+    ),
+    (".gitignore", "node_modules/\n"),
+    ("keep.log", "k"),
+    ("a.log", "aa"),
+    ("top.txt", "t"),
+    ("sub/top.txt", "t"),
+    ("cache/big.bin", "xxxx"),
+    ("src/main.c", "c"),
+    ("src/.arkaignore", "*.o\n!keep.o\n"),
+    ("src/x.o", "o"),
+    ("src/keep.o", "o"),
+    ("src/debug.log", "d"),
+    ("node_modules/pkg/index.js", "j"),
+    ("big/f.txt", "f"),
+];
+
+/// A shell script that writes [`IGNORE_TREE`] under `root` (for a container).
+#[must_use]
+pub fn ignore_tree_script(root: &str) -> String {
+    let mut script = format!("set -e; R='{root}'; mkdir -p \"$R\"; ");
+    for (path, content) in IGNORE_TREE {
+        let dir = path.rsplit_once('/').map_or("", |(d, _)| d);
+        if !dir.is_empty() {
+            script.push_str(&format!("mkdir -p \"$R/{dir}\"; "));
+        }
+        let escaped = content
+            .replace('\\', "\\\\")
+            .replace('\n', "\\n")
+            .replace('%', "%%");
+        script.push_str(&format!("printf '{escaped}' > \"$R/{path}\"; "));
+    }
+    script.push_str(&format!(
+        "mkdir -p \"$R/big\"; head -c {BIG_IGNORE_BYTES} /dev/zero | tr '\\0' a > \"$R/big/.arkaignore\"; "
+    ));
+    script
+}
+
+/// Writes [`IGNORE_TREE`] under `root` (this computer).
+pub fn write_ignore_tree(root: &std::path::Path) {
+    for (path, content) in IGNORE_TREE {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+    }
+    std::fs::write(root.join("big/.arkaignore"), vec![b'a'; BIG_IGNORE_BYTES]).unwrap();
+}
+
+async fn listed(
+    source: &dyn FileSource,
+    conn: &ResolvedAccess,
+    root: &RemotePath,
+    filter: &FileFilter,
+) -> (Vec<String>, arka_application::ports::IgnoreReport) {
+    let listing = source
+        .list(conn, root, filter, &CancellationToken::new())
+        .await
+        .unwrap();
+    let files: Vec<String> = listing
+        .entries
+        .filter_map(|e| async move { e.ok() })
+        .filter(|e| futures::future::ready(e.kind == EntryKind::File))
+        .map(|e| e.relative)
+        .collect()
+        .await;
+    (files, listing.ignore)
+}
+
+fn sorted(items: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = items.iter().map(|s| (*s).to_owned()).collect();
+    v.sort();
+    v
+}
+
+/// The ignore files of the tree written by [`ignore_tree_script`] / [`write_ignore_tree`]:
+/// read before the entries of their folder, excluded folders not descended, deeper files
+/// override, `.gitignore` only when asked, a `!` never undoes a task exclusion, and an
+/// oversized file or an invalid rule is a warning, never an error.
+pub async fn ignore_files(source: &dyn FileSource, conn: &ResolvedAccess, root: &str) {
+    let root = RemotePath::new(root).unwrap();
+    let filter = |ignore, exclude: &[&str]| FileFilter {
+        include: vec![],
+        exclude: exclude.iter().map(|g| Glob::new(g).unwrap()).collect(),
+        follow_symlinks: false,
+        ignore,
+    };
+
+    // `.arkaignore` only (the default).
+    let (mut files, report) = listed(
+        source,
+        conn,
+        &root,
+        &filter(FileSelectionOptions::default(), &[]),
+    )
+    .await;
+    files.sort();
+    assert_eq!(
+        files,
+        sorted(&[
+            ".arkaignore",
+            ".gitignore",
+            "big/.arkaignore",
+            "big/f.txt",
+            "keep.log",
+            "node_modules/pkg/index.js",
+            "src/.arkaignore",
+            "src/keep.o",
+            "src/main.c",
+            "sub/top.txt",
+        ])
+    );
+    // a.log (2) + top.txt (1) + src/x.o (1) + src/debug.log (1); `cache` is not descended.
+    assert_eq!(
+        (
+            report.ignored_files,
+            report.ignored_bytes,
+            report.ignored_dirs
+        ),
+        (4, 5, 1),
+        "{report:?}"
+    );
+    let found: Vec<_> = report
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.rules.len()))
+        .collect();
+    assert_eq!(found, vec![(".arkaignore", 4), ("src/.arkaignore", 2)]);
+    assert!(
+        report.files[0]
+            .sha256
+            .as_ref()
+            .is_some_and(|h| h.len() == 64)
+    );
+    let cache = report.excluded.iter().find(|e| e.path == "cache").unwrap();
+    assert!(cache.is_dir);
+    assert_eq!(
+        (cache.file.as_str(), cache.line, cache.pattern.as_str()),
+        (".arkaignore", 4, "cache/")
+    );
+    let codes: Vec<_> = report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.file.as_str(), w.line))
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            ("IgnoreRuleInvalid", ".arkaignore", Some(6)),
+            ("IgnoreFileSkipped", "big/.arkaignore", None),
+        ]
+    );
+
+    // `.gitignore` too: `node_modules` is not descended either.
+    let (files, report) = listed(
+        source,
+        conn,
+        &root,
+        &filter(FileSelectionOptions::new(true, true), &[]),
+    )
+    .await;
+    assert!(!files.iter().any(|f| f.starts_with("node_modules")));
+    assert_eq!(report.ignored_dirs, 2);
+    assert_eq!(report.files.len(), 3);
+
+    // The task wins: `*.o` excluded by the task is not rescued by `!keep.o`, nor counted.
+    let (files, report) = listed(
+        source,
+        conn,
+        &root,
+        &filter(FileSelectionOptions::default(), &["*.o"]),
+    )
+    .await;
+    assert!(!files.iter().any(|f| f.ends_with(".o")), "{files:?}");
+    assert_eq!((report.ignored_files, report.ignored_bytes), (3, 4));
+
+    // No ignore files: everything.
+    let (files, report) = listed(
+        source,
+        conn,
+        &root,
+        &filter(FileSelectionOptions::none(), &[]),
+    )
+    .await;
+    assert_eq!(files.len(), IGNORE_TREE.len() + 1);
+    assert_eq!(report, arka_application::ports::IgnoreReport::default());
 }

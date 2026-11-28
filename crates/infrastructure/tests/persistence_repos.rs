@@ -208,6 +208,7 @@ fn files_plan(server: &Server, name: &str, root: &str) -> BackupPlan {
                 follow_symlinks: true,
                 preserve_metadata: false,
                 volume: None,
+                selection: arka_domain::tasks::FileSelectionOptions::default(),
             },
             schedule: Schedule::Interval(
                 ScheduleInterval::new(Duration::from_secs(6 * 3600)).unwrap(),

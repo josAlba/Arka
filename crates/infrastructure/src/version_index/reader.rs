@@ -15,9 +15,9 @@ use std::sync::Arc;
 use arka_application::ports::{
     DestinationStore, DirScope, FileChange, FileDiff, FilePattern, INDEX_FORMAT_VERSION,
     INDEX_ZIP_ENTRY, IndexBackup, IndexComparison, IndexDirEntry, IndexError, IndexFile,
-    IndexFileKind, IndexFileStatus, IndexHost, IndexLogLine, IndexMeta, IndexObject, IndexPhase,
-    IndexPlan, IndexReport, IndexServer, IndexTable, IndexTreeStats, IndexWarning, PageRequest,
-    TableDiff, VersionIndexReader,
+    IndexFileKind, IndexFileStatus, IndexHost, IndexIgnoreFile, IndexLogLine, IndexMeta,
+    IndexObject, IndexPhase, IndexPlan, IndexReport, IndexServer, IndexTable, IndexTreeStats,
+    IndexWarning, PageRequest, TableDiff, VersionIndexReader,
 };
 use arka_domain::catalog::RepositoryPath;
 use arka_engines::PathFilter;
@@ -212,11 +212,21 @@ fn file_from_row(r: &SqliteRow) -> IndexFile {
 
 pub(crate) async fn read_meta(conn: &mut SqliteConnection) -> Result<IndexMeta, IndexError> {
     let e = |e: sqlx::Error| db_error(&e);
-    let backup = sqlx::query(
+    let format: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(e)?;
+    // Format 1 has no ignore files (SDD §6.3.2).
+    let ignored = if format >= 2 {
+        "ignored_files, ignored_bytes, ignored_dirs"
+    } else {
+        "0, 0, 0"
+    };
+    let backup = sqlx::query(&format!(
         "SELECT version_id, run_id, created_at, finished_at, kind, \"trigger\", app_version, \
          format_version, compression, encryption, original_bytes, stored_bytes, \
-         sha256_of_content, warnings FROM backup LIMIT 1",
-    )
+         sha256_of_content, warnings, {ignored} FROM backup LIMIT 1"
+    ))
     .fetch_optional(&mut *conn)
     .await
     .map_err(e)?
@@ -235,6 +245,9 @@ pub(crate) async fn read_meta(conn: &mut SqliteConnection) -> Result<IndexMeta, 
         stored_bytes: to_u64(r.get(11)),
         sha256_of_content: r.get(12),
         warnings: u32::try_from(r.get::<i64, _>(13)).unwrap_or(0),
+        ignored_files: to_u64(r.get(14)).unwrap_or(0),
+        ignored_bytes: to_u64(r.get(15)).unwrap_or(0),
+        ignored_dirs: to_u64(r.get(16)).unwrap_or(0),
     })
     .unwrap_or_default();
     let host = sqlx::query("SELECT name, os, os_version, model FROM host LIMIT 1")
@@ -348,6 +361,21 @@ pub(crate) async fn read_meta(conn: &mut SqliteConnection) -> Result<IndexMeta, 
             message: r.get(3),
         })
         .collect();
+    let ignore_files = if format >= 2 {
+        sqlx::query("SELECT path, sha256, rules FROM ignore_files ORDER BY path")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(e)?
+            .iter()
+            .map(|r| IndexIgnoreFile {
+                path: r.get(0),
+                sha256: r.get(1),
+                rules: r.get(2),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let log = sqlx::query("SELECT at, level, message FROM log ORDER BY rowid")
         .fetch_all(&mut *conn)
         .await
@@ -369,6 +397,7 @@ pub(crate) async fn read_meta(conn: &mut SqliteConnection) -> Result<IndexMeta, 
         objects,
         warnings,
         log,
+        ignore_files,
     })
 }
 

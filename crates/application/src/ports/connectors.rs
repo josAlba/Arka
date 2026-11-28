@@ -15,7 +15,7 @@ use arka_domain::inventory::{
     Access, AccessKind, Host, HostKeyFingerprint, SecretRef, Server, ServerHealth, SshAuth,
 };
 use arka_domain::shared::{ByteSize, ServerId};
-use arka_domain::tasks::{DbName, Glob, RemotePath, TableSelection};
+use arka_domain::tasks::{DbName, FileSelectionOptions, Glob, RemotePath, TableSelection};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncWrite};
@@ -309,6 +309,95 @@ pub struct FileFilter {
     /// Excluded files and directories (a matching directory is not descended).
     pub exclude: Vec<Glob>,
     pub follow_symlinks: bool,
+    /// The ignore files of the source that apply (`.arkaignore`, `.gitignore`, SDD §6.3.2).
+    pub ignore: FileSelectionOptions,
+}
+
+/// An ignore file found while listing (`.arkaignore` or `.gitignore`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreFileReport {
+    /// Relative to the listed root (`.arkaignore`, `web/.arkaignore`).
+    pub path: String,
+    /// SHA-256 (lowercase hex) of its bytes, when they were read.
+    pub sha256: Option<String>,
+    pub bytes: u64,
+    /// The rules that apply, as written (comments, blank and invalid lines left out).
+    pub rules: Vec<String>,
+}
+
+/// An entry an ignore file excluded, with the rule that did it (`git check-ignore -v`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoredEntry {
+    /// Relative to the listed root.
+    pub path: String,
+    pub is_dir: bool,
+    /// Bytes of a file (0 for a folder: it is not descended).
+    pub size: u64,
+    /// The ignore file (relative to the root), the line and the rule.
+    pub file: String,
+    pub line: u32,
+    pub pattern: String,
+}
+
+/// A problem of an ignore file. Never fatal: the rule or the file is skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoreWarning {
+    /// `IgnoreFileSkipped` (too large or unreadable) or `IgnoreRuleInvalid`.
+    pub code: &'static str,
+    /// The ignore file, relative to the root.
+    pub file: String,
+    pub line: Option<u32>,
+    /// In Spanish, for the log of the version.
+    pub message: String,
+}
+
+/// What the ignore files did during a listing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IgnoreReport {
+    pub files: Vec<IgnoreFileReport>,
+    /// Files the task would have copied and an ignore file excluded (the ones inside an
+    /// excluded folder are not counted: it is not descended).
+    pub ignored_files: u64,
+    pub ignored_bytes: u64,
+    /// Folders excluded (not descended).
+    pub ignored_dirs: u64,
+    /// The excluded entries of the first levels ([`IgnoreReport::EXPLAINED_DEPTH`]), at most
+    /// [`IgnoreReport::EXPLAINED_MAX`], in listing order.
+    pub excluded: Vec<IgnoredEntry>,
+    pub warnings: Vec<IgnoreWarning>,
+}
+
+impl IgnoreReport {
+    /// Levels below the root whose excluded entries are explained.
+    pub const EXPLAINED_DEPTH: usize = 3;
+    /// Explained entries at most.
+    pub const EXPLAINED_MAX: usize = 200;
+}
+
+/// A recursive listing: its entries and what the ignore files did. The report is complete
+/// when `list` returns (the connectors walk the tree before streaming the entries).
+pub struct FileListing {
+    pub entries: EntryStream,
+    pub ignore: IgnoreReport,
+}
+
+impl FileListing {
+    /// A listing without ignore files.
+    #[must_use]
+    pub fn new(entries: EntryStream) -> Self {
+        Self {
+            entries,
+            ignore: IgnoreReport::default(),
+        }
+    }
+}
+
+impl std::fmt::Debug for FileListing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileListing")
+            .field("ignore", &self.ignore)
+            .finish_non_exhaustive()
+    }
 }
 
 /// An entry of a remote (or local) tree.
@@ -357,13 +446,18 @@ pub trait FileSource: Send + Sync {
     /// entry that vanished, a name that is not UTF-8) is an `Err` item of kind
     /// `PermissionDenied`, `NotFound` or `InvalidInput` and the stream goes on: the pipeline
     /// counts it as a warning of the version. Any other `Err` item is fatal.
+    ///
+    /// With `filter.ignore`, the ignore files of each folder are read before its entries
+    /// (SDD §6.3.2): an entry they exclude is not listed and an excluded folder is not
+    /// descended; [`FileListing::ignore`] says what they did. A `!` never re-includes what
+    /// the globs of the task exclude.
     async fn list(
         &self,
         conn: &ResolvedAccess,
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
-    ) -> Result<EntryStream, ConnectorError>;
+    ) -> Result<FileListing, ConnectorError>;
     /// One level of a directory (`BrowseSource`).
     async fn read_dir(
         &self,

@@ -23,6 +23,7 @@ pub mod execution;
 pub mod explorer;
 pub mod files;
 pub mod format;
+pub mod ignore;
 pub mod ops;
 pub mod ports;
 pub mod projections;

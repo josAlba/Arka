@@ -82,8 +82,20 @@ describe('source', () => {
       exclude: [],
       followSymlinks: false,
       preserveMetadata: false,
+      respectArkaignore: true,
+      respectGitignore: false,
     });
-    const ui: SourceDto = { kind: 'files', access: 'local', root: '/Users/a/site', include: ['**/*'], exclude: ['*.tmp'], followSymlinks: true, preserveMetadata: true };
+    const ui: SourceDto = {
+      kind: 'files',
+      access: 'local',
+      root: '/Users/a/site',
+      include: ['**/*'],
+      exclude: ['*.tmp'],
+      followSymlinks: true,
+      preserveMetadata: true,
+      respectArkaignore: false,
+      respectGitignore: true,
+    };
     expect(sourceFromBackend(sourceToBackend(ui))).toEqual(ui);
   });
   it('treats database "tables" absent as every table', () => {

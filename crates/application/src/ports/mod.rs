@@ -14,9 +14,10 @@ mod version_index;
 
 pub use connectors::{
     AccessTestReport, AccessTester, ConnectorRegistry, DatabaseDumper, DatabaseInfo, DbCatalog,
-    DbObjectStats, DumpStats, EntryStream, FileFilter, FileSource, FileStat, HealthProbe,
-    HealthReport, RemoteEntry, ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo,
-    Transfer, TransferContext, secret_refs,
+    DbObjectStats, DumpStats, EntryStream, FileFilter, FileListing, FileSource, FileStat,
+    HealthProbe, HealthReport, IgnoreFileReport, IgnoreReport, IgnoreWarning, IgnoredEntry,
+    RemoteEntry, ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo, Transfer,
+    TransferContext, secret_refs,
 };
 pub use errors::{
     ArchiveError, ConnectorError, ConnectorErrorKind, RepoError, SecretError, StoreError,
@@ -55,7 +56,8 @@ pub use system::{
 pub use version_index::{
     DirScope, FileChange, FileDiff, FilePattern, INDEX_FORMAT_VERSION, INDEX_STAGING_NAME,
     INDEX_ZIP_ENTRY, IndexBackup, IndexComparison, IndexDirEntry, IndexError, IndexFile,
-    IndexFileKind, IndexFileStatus, IndexHost, IndexLogLine, IndexMeta, IndexObject, IndexPhase,
-    IndexPlan, IndexReport, IndexServer, IndexTable, IndexTreeStats, IndexWarning, TableDiff,
-    VersionIndexReader, VersionIndexSink, VersionIndexWriter, index_sidecar_name,
+    IndexFileKind, IndexFileStatus, IndexHost, IndexIgnoreFile, IndexLogLine, IndexMeta,
+    IndexObject, IndexPhase, IndexPlan, IndexReport, IndexServer, IndexTable, IndexTreeStats,
+    IndexWarning, TableDiff, VersionIndexReader, VersionIndexSink, VersionIndexWriter,
+    index_sidecar_name,
 };

@@ -341,6 +341,8 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
                 follow_symlinks: false,
                 preserve_metadata: true,
                 volume: None,
+                respect_arkaignore: true,
+                respect_gitignore: false,
             },
             schedule: ScheduleInput::Manual,
             misfire: None,
@@ -528,6 +530,8 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
             include: vec!["**/*.php".into()],
             exclude: vec![],
             follow_symlinks: false,
+            respect_arkaignore: true,
+            respect_gitignore: false,
         })
         .await
         .unwrap();

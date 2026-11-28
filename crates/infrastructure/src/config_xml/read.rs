@@ -254,6 +254,8 @@ fn task(el: &El) -> Result<TaskNode, ConfigFormatError> {
             exclude: source.texts("exclude", "glob"),
             follow_symlinks: source.attr("follow-symlinks"),
             preserve_metadata: source.attr("preserve-metadata"),
+            respect_arkaignore: source.attr("respect-arkaignore"),
+            respect_gitignore: source.attr("respect-gitignore"),
         },
         schedule: ScheduleNode {
             kind: schedule

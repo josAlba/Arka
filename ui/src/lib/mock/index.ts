@@ -356,6 +356,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     deleteRemotePaths: (req) => delay(latency, () => files.delete(req)),
     openTextFile: (req) => delay(latency, () => files.open(req)),
     saveTextFile: (req) => delay(latency, () => files.save(req)),
+    writeIgnoreFile: (req) => delay(latency, () => files.writeIgnore(req)),
     previewUpload: (req) => delay(latency, () => files.previewUpload(req)),
     enqueueUpload: (req) => delay(latency, () => files.enqueueUpload(req)),
     pickDownloadFolder: () => delay(latency, () => '/Users/demo/Descargas'),

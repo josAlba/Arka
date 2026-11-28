@@ -274,6 +274,37 @@ fn conflict_policies_skip_overwrite_and_keep_both() {
     }
 }
 
+/// SDD §6.3.2: a restore writes what the version has (its `.arkaignore` too) and never
+/// deletes at the target what an ignore file left out of the copy.
+#[test]
+fn restoring_keeps_what_an_ignore_file_left_out_of_the_copy() {
+    let fx = fixture();
+    let env = &fx.env;
+    env.restore.writer.put("/var/www/cache/big.bin", b"cached");
+    env.restore.writer.put("/var/www/a.log", b"log");
+    let v = fx.env.seed_restorable_version(
+        &fx.files_plan,
+        &[
+            FakeEntry::file("files/.arkaignore", b"cache/\n*.log\n"),
+            FakeEntry::file("files/index.php", b"<?php echo 1;"),
+        ],
+    );
+    let id = fx.start(
+        vec![fx.server_files(&v, ConflictPolicyDto::Overwrite)],
+        false,
+    );
+    assert_eq!(fx.run(id), RestoreState::Succeeded);
+    assert_eq!(
+        env.restore.writer.file("/var/www/.arkaignore").unwrap(),
+        b"cache/\n*.log\n"
+    );
+    assert_eq!(
+        env.restore.writer.file("/var/www/cache/big.bin").unwrap(),
+        b"cached"
+    );
+    assert_eq!(env.restore.writer.file("/var/www/a.log").unwrap(), b"log");
+}
+
 #[test]
 fn files_to_a_folder_of_this_computer_need_no_slot() {
     let fx = fixture();

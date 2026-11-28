@@ -13,7 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use arka_application::ports::{
-    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, EntryStream, FileFilter,
+    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, FileFilter, FileListing,
     FileSource, RemoteEntry, ResolvedAccess,
 };
 use arka_domain::inventory::{Access, AccessKind, HostKeyFingerprint, SshAuth};
@@ -26,7 +26,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::compat::TokioRead;
 use super::errors::map_engine_error;
-use super::files::{cancellable, engine_filter, into_stream, one_level, to_port_entry};
+use super::files::{
+    IgnoreCollector, cancellable, engine_filter, into_listing, one_level, to_port_entry,
+};
 use super::mysql::with_timeout;
 
 /// Whether an unknown host key is acceptable (only to test an access).
@@ -239,22 +241,25 @@ impl FileSource for SftpConnector {
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
-    ) -> Result<EntryStream, ConnectorError> {
+    ) -> Result<FileListing, ConnectorError> {
         let (include, exclude, options) = engine_filter(filter);
+        let ignore = IgnoreCollector::for_filter(filter);
         let listing = cancellable(
             cancel,
             self.with_client(conn, |client| {
                 let (include, exclude) = (include.clone(), exclude.clone());
+                // A retry after a broken session starts again with fresh rules.
+                let ignore = ignore.as_ref().map(|c| c.restart());
                 async move {
                     client
-                        .list_detailed(root.as_str(), &include, &exclude, options)
+                        .list_ignoring(root.as_str(), &include, &exclude, options, ignore)
                         .await
                         .map_err(map_engine_error)
                 }
             }),
         )
         .await?;
-        Ok(into_stream(listing, root.as_str()))
+        Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
     }
 
     async fn read_dir(

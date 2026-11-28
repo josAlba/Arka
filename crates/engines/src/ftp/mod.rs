@@ -330,7 +330,19 @@ impl FtpClient {
         exclude: &[String],
         opts: ListOptions,
     ) -> Result<Listing> {
-        listing::list(self, root, include, exclude, opts).await
+        listing::list(self, root, include, exclude, opts, None).await
+    }
+
+    /// Like [`Self::list_detailed`], applying the ignore files of the tree (SDD §6.3.2).
+    pub async fn list_ignoring(
+        &mut self,
+        root: &str,
+        include: &[String],
+        exclude: &[String],
+        opts: ListOptions,
+        ignore: Option<std::sync::Arc<dyn crate::files::IgnoreHook>>,
+    ) -> Result<Listing> {
+        listing::list(self, root, include, exclude, opts, ignore.as_deref()).await
     }
 
     /// Like [`Self::list_detailed`], entries only.
