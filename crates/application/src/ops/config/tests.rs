@@ -403,3 +403,40 @@ fn a_selection_brings_what_it_needs() {
     .unwrap_err();
     assert_eq!(err.code(), "validation");
 }
+
+#[test]
+fn a_tunnel_through_the_server_with_the_sftp_login_survives_the_roundtrip() {
+    let (a, b) = (TestEnv::new(), TestEnv::new());
+    let ops = OpsFakes::new();
+    let tunnel = SshTunnel::build(
+        arka_domain::inventory::TunnelHost::SameServer,
+        arka_domain::inventory::TunnelLogin::SftpCredentials,
+        Some(arka_domain::inventory::Host::parse("10.0.0.5").unwrap()),
+    )
+    .unwrap();
+    let mysql = Access::MySql {
+        port: Port::MYSQL,
+        user: Username::new("backup").unwrap(),
+        secret: SecretRef::new("k/mysql").unwrap(),
+        tls: TlsMode::Preferred,
+        tunnel: Some(tunnel.clone()),
+    };
+    a.seed_server("web-01", vec![mysql, crate::testing::sftp_access(None)]);
+    let xml = export(&a, &ops, SecretsModeInput::Exclude);
+    let doc = ops.codec.last().unwrap();
+    let node = doc.servers[0]
+        .accesses
+        .iter()
+        .find(|n| n.kind == "mysql")
+        .unwrap();
+    let t = node.tunnel.as_ref().unwrap();
+    assert_eq!(t.via.as_deref(), Some("server"));
+    assert_eq!(t.credentials.as_deref(), Some("sftp"));
+    assert_eq!((t.host.as_deref(), t.user.as_deref()), (None, None));
+    import(&b, &ops, &xml, None, ImportActionDto::Replace).unwrap();
+    let imported = b.servers.all();
+    let stored = imported[0]
+        .access(arka_domain::inventory::AccessKind::MySql)
+        .unwrap();
+    assert_eq!(stored.tunnel(), Some(&tunnel));
+}

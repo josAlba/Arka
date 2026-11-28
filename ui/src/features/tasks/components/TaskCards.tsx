@@ -3,7 +3,7 @@ import { ServerName } from '@/shell/IdentityMark';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
-import { reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
+import { quick, reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
 import { VersionBar } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { PlanDto } from '@/lib/contracts';
@@ -13,6 +13,8 @@ import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule } from '@/lib/schedule';
 import type { useTaskActions } from '../hooks/useTaskActions';
 import { planContainer, planTitle } from '../model/list';
+import { opensDetail } from '@/lib/openRow';
+import { navigate } from '@/app/router';
 import { KindIcon, LastRunCell, NextRunCell, StateCell, StateStripe, TaskActions } from './TaskParts';
 
 export function TaskCards({
@@ -50,8 +52,21 @@ function TaskCard({ plan, index, actions, onDelete }: { plan: PlanDto; index: nu
       initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={reduced ? reducedPreset : { ...spring.soft, delay: Math.min(index, stagger.listMax) * stagger.list }}
+      tabIndex={0}
+      data-testid="task-card"
+      data-plan={plan.id}
+      title={t('tasks.detail.open', { name: plan.name })}
+      // The card opens the task detail; its own controls keep their behaviour (SDD §14.4).
+      onClick={(e) => opensDetail(e.currentTarget, e.target) && navigate('tasks', plan.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) {
+          e.preventDefault();
+          navigate('tasks', plan.id);
+        }
+      }}
+      whileHover={reduced ? {} : { y: -2, transition: quick }}
       className={cx(
-        'relative flex flex-col gap-3 overflow-hidden rounded-node border border-border-1 bg-bg-2 py-4 pr-4 pl-5 shadow-node',
+        'relative flex cursor-pointer flex-col gap-3 overflow-hidden rounded-node border border-border-1 bg-bg-2 py-4 pr-4 pl-5 shadow-node transition-colors hover:border-border-2 focus-visible:outline-2 focus-visible:outline-accent',
         plan.lineState === 'copying' && 'border-ok/40',
       )}
     >

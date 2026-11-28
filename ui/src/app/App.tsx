@@ -8,6 +8,9 @@ import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useTheme } from '@/design-system/useTheme';
 import CatalogScreen from '@/features/catalog';
 import ContainersScreen from '@/features/containers';
+import GitScreen from '@/features/git/screen/GitScreen';
+import DatabasesScreen from '@/features/databases/screen/DatabasesScreen';
+import DatabaseDetail from '@/features/databases/detail/DatabaseDetail';
 import SchematicScreen from '@/features/schematic';
 import RestoreScreen from '@/features/restore';
 import ServersScreen from '@/features/servers';
@@ -35,10 +38,14 @@ import { TerminalPanel } from '@/features/terminal/entry';
 import { Toaster } from '@/shell/Toaster';
 import { TopBar } from '@/shell/TopBar';
 import { useRoute, type Route } from './router';
+import TaskDetail from '@/features/tasks/detail/TaskDetail';
+import ServerDetail from '@/features/servers/detail/ServerDetail';
 
 const SCREENS: Record<Route, ComponentType> = {
   schematic: SchematicScreen,
   containers: ContainersScreen,
+  git: GitScreen,
+  databases: DatabasesScreen,
   tasks: TasksScreen,
   catalog: CatalogScreen,
   servers: ServersScreen,
@@ -48,6 +55,13 @@ const SCREENS: Record<Route, ComponentType> = {
   notifications: AlertsScreen,
 };
 
+/** Detail views of a screen (`#/tasks/<id>`, SDD §14.4). */
+const DETAIL_SCREENS: Partial<Record<Route, ComponentType<{ id: string }>>> = {
+  tasks: ({ id }) => <TaskDetail planId={id} />,
+  servers: ({ id }) => <ServerDetail serverId={id} />,
+  databases: ({ id }) => <DatabaseDetail param={id} />,
+};
+
 function Root() {
   useBackendEvents();
   useDestinationEvents();
@@ -55,6 +69,8 @@ function Root() {
   const { theme } = useTheme();
   const { reduced } = useMotionPreference();
   const route = useRoute((s) => s.route);
+  const param = useRoute((s) => s.param);
+  const Detail = param ? DETAIL_SCREENS[route] : undefined;
   const Screen = SCREENS[route];
 
   useEffect(() => {
@@ -85,14 +101,14 @@ function Root() {
         <main className="relative min-h-0 flex-1">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              key={route}
+              key={Detail ? `${route}/${param}` : route}
               className="absolute inset-0"
               initial={{ opacity: 0, y: reduced ? 0 : 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
               transition={reduced ? reducedPreset : smooth}
             >
-              <Screen />
+              {Detail && param ? <Detail id={param} /> : <Screen />}
             </motion.div>
           </AnimatePresence>
         </main>

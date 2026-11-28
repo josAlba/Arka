@@ -54,6 +54,12 @@ pub struct SecretNode {
 /// The SSH tunnel of a database access.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TunnelNode {
+    /// `server` (the server itself) or `bastion`; absent: `bastion` (format 1 before it).
+    pub via: Option<String>,
+    /// `sftp`: the login of the SFTP access; absent: its own `user` and `auth`.
+    pub credentials: Option<String>,
+    /// The database host as seen from the SSH host; absent: the default.
+    pub db_host: Option<String>,
     pub host: Option<String>,
     pub port: Option<String>,
     pub user: Option<String>,

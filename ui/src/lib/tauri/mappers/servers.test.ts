@@ -58,7 +58,7 @@ describe('accesses', () => {
         port: null,
         user: 'p',
         tls: 'disabled',
-        tunnel: { host: 'bastion', port: 2222, user: 'jump', authMethod: 'privateKey', keyPath: '~/.ssh/id', hostKey: FP },
+        tunnel: { sameServer: false, sftpCredentials: false, host: 'bastion', port: 2222, user: 'jump', authMethod: 'privateKey', keyPath: '~/.ssh/id', hostKey: FP, dbHost: 'db' },
       }),
     ).toEqual({
       kind: 'postgres',
@@ -66,7 +66,7 @@ describe('accesses', () => {
       user: 'p',
       tls: 'disabled',
       hasSecret: true,
-      tunnel: { host: 'bastion', port: 2222, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/id', hostKey: FP },
+      tunnel: { via: 'bastion', credentials: 'own', host: 'bastion', port: 2222, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/id', hostKey: FP, dbHost: 'db' },
     });
     expect(accessConfigFromBackend({ kind: 'ftp', port: 990, user: 'web', ftpSecurity: 'implicit_tls', hostKey: FP })).toEqual({
       kind: 'ftp',
@@ -106,7 +106,7 @@ describe('accesses', () => {
           user: 'pg',
           tls: 'disabled',
           password: 'pw',
-          tunnel: { host: 'bastion', port: 22, user: 'jump', auth: 'password', password: 'jp' },
+          tunnel: { via: 'bastion', host: 'bastion', credentials: 'own', port: 22, user: 'jump', auth: 'password', password: 'jp' },
         },
         {
           kind: 'postgres',
@@ -114,7 +114,7 @@ describe('accesses', () => {
           user: 'pg',
           password: 'pw',
           tls: 'disabled',
-          tunnel: { host: 'bastion', port: 22, user: 'jump', auth: { method: 'password', password: 'jp' } },
+          tunnel: { sameServer: false, host: 'bastion', dbHost: null, useSftpCredentials: false, port: 22, user: 'jump', auth: { method: 'password', password: 'jp' } },
         },
       ],
       [
@@ -123,7 +123,7 @@ describe('accesses', () => {
           port: 3306,
           user: 'root',
           tls: 'preferred',
-          tunnel: { host: 'bastion', port: 22, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/id' },
+          tunnel: { via: 'bastion', host: 'bastion', credentials: 'own', port: 22, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/id' },
         },
         {
           kind: 'mysql',
@@ -131,7 +131,7 @@ describe('accesses', () => {
           user: 'root',
           password: null,
           tls: 'preferred',
-          tunnel: { host: 'bastion', port: 22, user: 'jump', auth: { method: 'privateKey', keyPath: '~/.ssh/id', passphrase: null } },
+          tunnel: { sameServer: false, host: 'bastion', dbHost: null, useSftpCredentials: false, port: 22, user: 'jump', auth: { method: 'privateKey', keyPath: '~/.ssh/id', passphrase: null } },
         },
       ],
       [
@@ -233,7 +233,7 @@ describe('servers', () => {
   it('finds the fingerprint an access already trusts', () => {
     expect(storedFingerprint({ kind: 'sftp', hostKey: FP })).toBe(FP);
     expect(storedFingerprint({ kind: 'ftp', hostKey: FP })).toBe(FP);
-    expect(storedFingerprint({ kind: 'mysql', tunnel: { host: 'b', port: 22, user: 'u', authMethod: 'password', hostKey: FP } })).toBe(FP);
+    expect(storedFingerprint({ kind: 'mysql', tunnel: { sameServer: false, sftpCredentials: false, host: 'b', port: 22, user: 'u', authMethod: 'password', hostKey: FP, dbHost: 'db' } })).toBe(FP);
     expect(storedFingerprint({ kind: 'postgres' })).toBeUndefined();
     expect(storedFingerprint(undefined)).toBeUndefined();
   });

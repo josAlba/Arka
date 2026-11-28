@@ -130,9 +130,11 @@ impl AccessHealthProbe {
 #[async_trait]
 impl HealthProbe for AccessHealthProbe {
     async fn probe(&self, server: &Server) -> HealthReport {
-        let Some(access) = server.access(self.kind) else {
+        // Resolved: a tunnel through the server itself or with the SFTP login made explicit.
+        let Some(access) = server.effective_access(self.kind) else {
             return report(ServerHealth::Unknown, None);
         };
+        let access = &access;
         if let Access::Sftp {
             host_key: None,
             port,
@@ -141,12 +143,10 @@ impl HealthProbe for AccessHealthProbe {
         {
             return self.tcp_only(server.host().to_string(), port.get()).await;
         }
-        if let Some(tunnel) = access.tunnel()
-            && tunnel.host_key().is_none()
+        if let Some(e) = access.tunnel().and_then(|t| t.endpoint())
+            && e.host_key.is_none()
         {
-            return self
-                .tcp_only(tunnel.host().to_string(), tunnel.port().get())
-                .await;
+            return self.tcp_only(e.host.to_string(), e.port.get()).await;
         }
         let conn = match resolve_access(
             &*self.secrets,

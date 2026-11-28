@@ -330,18 +330,40 @@ export type TlsMode = 'disabled' | 'preferred' | 'required';
 /** FTP security: plain FTP is allowed, with a warning (open lock). */
 export type FtpSecurity = 'plain' | 'explicitTls' | 'implicitTls';
 
-/** The SSH tunnel of a database access, as stored. */
+/**
+ * The SSH tunnel of a database access, as stored (SDD §6.2): where SSH goes (`server`, the
+ * server itself, or a `bastion`), with which login (`own`, or the `sftp` access of the server)
+ * and where the database is as seen from there (`dbHost`). `host`, `port`, `user` and `auth` are
+ * the SSH login actually used: the server's host with `via: 'server'`, the SFTP login with
+ * `credentials: 'sftp'`.
+ */
 export interface TunnelConfigDto {
+  via: TunnelVia;
+  credentials: TunnelCredentials;
   host: string; port: number; user: string; auth: 'password' | 'key';
   privateKeyPath?: string;
-  /** Trusted host key of the bastion (TOFU). Absent until trusted. */
+  /** Trusted host key of the SSH host (TOFU). Absent until trusted. */
   hostKey?: string;
+  /** The database host as seen from the SSH host (`127.0.0.1` through the server itself). */
+  dbHost: string;
+}
+
+export type TunnelVia = 'server' | 'bastion';
+export type TunnelCredentials = 'own' | 'sftp';
+
+interface TunnelInputBase {
+  via: TunnelVia;
+  /** The bastion (only with `via: 'bastion'`). */
+  host?: string;
+  /** Empty: `127.0.0.1` through the server itself, the server's host through a bastion. */
+  dbHost?: string;
 }
 
 /** The SSH tunnel as sent by the form. A missing secret keeps the stored one. */
 export type TunnelInputDto =
-  | { host: string; port: number; user: string; auth: 'password'; password?: string }
-  | { host: string; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string };
+  | (TunnelInputBase & { credentials: 'sftp' })
+  | (TunnelInputBase & { credentials: 'own'; port: number; user: string; auth: 'password'; password?: string })
+  | (TunnelInputBase & { credentials: 'own'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string });
 
 /** A database access as stored (MySQL or PostgreSQL). */
 export interface DbAccessConfigDto<K extends 'mysql' | 'postgres' = 'mysql' | 'postgres'> {
@@ -396,7 +418,16 @@ export interface ServerInputDto {
   groupId?: string | null;
 }
 
-export interface TestAccessInputDto { serverId?: string; host: string; access: AccessInputDto }
+export interface TestAccessInputDto {
+  serverId?: string; host: string; access: AccessInputDto;
+  /** "Probar SSH": only the SSH tunnel of a database access (`TestTunnel`). */
+  tunnelOnly?: boolean;
+  /** The SFTP access of the form, for a tunnel that borrows its login (the mock backend). */
+  sftp?: SftpLoginDto;
+}
+
+/** The SFTP login a tunnel borrows, as the form has it. */
+export interface SftpLoginDto { port: number; user: string; auth: 'password' | 'key'; password?: string; privateKeyPath?: string }
 
 export interface HostKeyDto {
   /** What the key identifies: the SSH server, the bastion of a tunnel or a TLS certificate. */
@@ -535,10 +566,15 @@ export interface ActivityFilterDto {
   from?: string; to?: string; search?: string;
 }
 
-/** Outcome of a finished run (`ListRunOutcomes`, proposed): feeds the 12-week heatmap. */
+/** Outcome of a finished run (`ListRunOutcomes`): feeds the 12-week heatmap and the recent runs of a task. */
 export interface RunOutcomeDto {
   runId: string; planId: string; serverId: string; endedAt: string;
   outcome: 'succeeded' | 'failed' | 'warnings' | 'cancelled';
+  /** When it started (absent if it never left the queue) and how long it took. */
+  startedAt?: string;
+  durationMs?: number;
+  /** What made it fail or stop. */
+  error?: string;
 }
 export interface RunOutcomeFilterDto { from: string; serverIds?: string[]; planIds?: string[] }
 

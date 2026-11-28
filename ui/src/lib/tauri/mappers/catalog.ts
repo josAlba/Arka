@@ -58,7 +58,16 @@ export function activityFromBackend(a: BActivityDto): ActivityDto {
 
 /** `FinishedRunDto` is the `RunOutcomeDto` of the heatmap. */
 export function runOutcomeFromBackend(r: FinishedRunDto): RunOutcomeDto {
-  return { runId: r.runId, planId: r.planId, serverId: r.serverId, endedAt: r.endedAt, outcome: r.outcome };
+  return {
+    runId: r.runId,
+    planId: r.planId,
+    serverId: r.serverId,
+    endedAt: r.endedAt,
+    outcome: r.outcome,
+    ...(r.startedAt != null ? { startedAt: r.startedAt } : {}),
+    durationMs: r.durationMs,
+    ...(r.error != null ? { error: r.error } : {}),
+  };
 }
 
 export function runOutcomeFilterToBackend(f: RunOutcomeFilterDto): ListRunOutcomes {

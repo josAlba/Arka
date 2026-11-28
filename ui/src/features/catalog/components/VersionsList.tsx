@@ -28,6 +28,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useDismissOnOutside } from '@/lib/useDismissOnOutside';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
@@ -74,6 +75,12 @@ export function VersionsList() {
     [items],
   );
   const [expanded, setExpanded] = useState<string | null>(null);
+  // A click outside the expanded row (or Escape) folds it; its own menu, dialogs and toasts do not.
+  useDismissOnOutside(
+    expanded !== null,
+    (target) => expanded !== null && target.closest(`[data-version-item="${CSS.escape(expanded)}"]`) !== null,
+    () => setExpanded(null),
+  );
   const [toDelete, setToDelete] = useState<VersionDto | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -196,7 +203,7 @@ function VersionRow({
   };
 
   return (
-    <div role="listitem" className="px-0">
+    <div role="listitem" className="px-0" data-version-item={v.id}>
       <div
         role="button"
         tabIndex={0}

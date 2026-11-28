@@ -17,7 +17,7 @@ import { Screen } from '@/shell/Screen';
 import { TaskCards } from './components/TaskCards';
 import { TaskTable } from './components/TaskTable';
 import { useTaskActions } from './hooks/useTaskActions';
-import { countByState, filterPlans, groupPlans } from './model/list';
+import { countByState, filterPlans, groupPlans, matchesStateFilter } from './model/list';
 import { useTasksUi } from './store';
 import { CalendarView } from './calendar/CalendarView';
 
@@ -41,6 +41,8 @@ export default function TasksScreen() {
   const servers = useServers();
   const serverFilter = useTasksUi((s) => s.serverFilter);
   const setServerFilter = useTasksUi((s) => s.setServerFilter);
+  const stateFilter = useTasksUi((s) => s.stateFilter);
+  const setStateFilter = useTasksUi((s) => s.setStateFilter);
   const groupFilter = useTasksUi((s) => s.groupFilter);
   const setGroupFilter = useTasksUi((s) => s.setGroupFilter);
   const groupBy = useTasksUi((s) => s.groupBy);
@@ -66,8 +68,11 @@ export default function TasksScreen() {
 
   const all = useMemo(() => plans.data ?? [], [plans.data]);
   const visible = useMemo(
-    () => filterPlans(all, search, serverFilter).filter((p) => groupFilter.length === 0 || groupFilter.includes(p.groupId ?? UNGROUPED)),
-    [all, search, serverFilter, groupFilter],
+    () =>
+      filterPlans(all, search, serverFilter).filter(
+        (p) => (groupFilter.length === 0 || groupFilter.includes(p.groupId ?? UNGROUPED)) && matchesStateFilter(p, stateFilter),
+      ),
+    [all, search, serverFilter, groupFilter, stateFilter],
   );
   const sections = useMemo(() => groupPlans(visible, groups.data ?? []), [visible, groups.data]);
   const counts = countByState(all);
@@ -130,6 +135,28 @@ export default function TasksScreen() {
                   type="button"
                   aria-label={t('tasks.clearServerFilter')}
                   onClick={() => setServerFilter(null)}
+                  className="grid size-5 place-items-center rounded-full hover:bg-hover"
+                >
+                  <X size={12} aria-hidden />
+                </button>
+              </motion.span>
+            )}
+          </AnimatePresence>
+          <AnimatePresence>
+            {stateFilter && (
+              <motion.span
+                initial={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
+                transition={reduced ? reducedPreset : quick}
+                data-testid="tasks-state-filter"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-info/40 bg-tint-info pr-1 pl-2.5 text-xs font-medium text-info"
+              >
+                {t('tasks.stateFilter', { state: t(`tasks.stateFilters.${stateFilter}`) })}
+                <button
+                  type="button"
+                  aria-label={t('tasks.clearStateFilter')}
+                  onClick={() => setStateFilter(null)}
                   className="grid size-5 place-items-center rounded-full hover:bg-hover"
                 >
                   <X size={12} aria-hidden />

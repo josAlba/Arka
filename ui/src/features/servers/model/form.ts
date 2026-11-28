@@ -8,6 +8,7 @@ import type {
   FtpSecurity,
   ServerDto,
   ServerInputDto,
+  SftpLoginDto,
   TlsMode,
   TunnelConfigDto,
   TunnelInputDto,
@@ -25,10 +26,18 @@ export interface DockerForm {
   monitoring: MonitoringMode;
 }
 
+/** How a database access is reached (SDD §6.2): directly, through the server itself or a bastion. */
+export type TunnelMode = 'none' | 'server' | 'bastion';
+
 /** The SSH tunnel of a database access (MySQL / PostgreSQL). */
 export interface TunnelForm {
-  enabled: boolean;
+  mode: TunnelMode;
+  /** The bastion (`mode: 'bastion'`). */
   host: string;
+  /** The database host as seen from the SSH host ('' = the default: 127.0.0.1 through the server). */
+  dbHost: string;
+  /** Log in with the SFTP access of the server (`mode: 'server'` only). */
+  useSftp: boolean;
   port: number;
   user: string;
   auth: 'password' | 'key';
@@ -37,8 +46,18 @@ export interface TunnelForm {
   passphrase: string;
   /** A tunnel secret is already stored (edit mode). */
   hasSecret: boolean;
-  /** Trusted host key of the bastion (TOFU), if any. */
+  /** Trusted host key of the SSH host (TOFU), if any. */
   hostKey?: string;
+}
+
+/** The tunnel is on (through the server itself or a bastion). */
+export function tunnelOn(t: TunnelForm): boolean {
+  return t.mode !== 'none';
+}
+
+/** Whether the tunnel borrows the SFTP login (only through the server itself). */
+export function usesSftpLogin(t: TunnelForm): boolean {
+  return t.mode === 'server' && t.useSftp;
 }
 
 export interface AccessForm {
@@ -84,7 +103,33 @@ export function ftpPortFor(security: FtpSecurity, current: number): number {
 }
 
 export function emptyTunnel(): TunnelForm {
-  return { enabled: false, host: '', port: 22, user: '', auth: 'key', password: '', privateKeyPath: '~/.ssh/id_ed25519', passphrase: '', hasSecret: false };
+  return {
+    mode: 'none',
+    host: '',
+    dbHost: '',
+    useSftp: true,
+    port: 22,
+    user: '',
+    auth: 'key',
+    password: '',
+    privateKeyPath: '~/.ssh/id_ed25519',
+    passphrase: '',
+    hasSecret: false,
+  };
+}
+
+/**
+ * Turning the tunnel on (SDD §14.4): through the server itself by default, borrowing the SFTP
+ * login when the server has one; its own login otherwise (port 22, `~/.ssh/id_ed25519`).
+ */
+export function withTunnelMode(t: TunnelForm, mode: TunnelMode, hasSftp: boolean): TunnelForm {
+  if (mode === t.mode) return t;
+  const firstTime = t.mode === 'none' && !t.user && !t.host;
+  return {
+    ...t,
+    mode,
+    useSftp: mode === 'server' ? (firstTime ? hasSftp : t.useSftp && hasSftp) : false,
+  };
 }
 
 export function emptyDocker(): DockerForm {
@@ -114,16 +159,26 @@ export function emptyServerForm(): ServerForm {
 
 function tunnelFromConfig(t: TunnelConfigDto | undefined): TunnelForm {
   if (!t) return emptyTunnel();
+  const sftp = t.credentials === 'sftp';
+  const server = t.via === 'server';
   return {
     ...emptyTunnel(),
-    enabled: true,
-    host: t.host,
-    port: t.port,
-    user: t.user,
-    auth: t.auth,
-    privateKeyPath: t.privateKeyPath ?? '',
-    // A password is mandatory; a key passphrase is optional (unknown).
-    hasSecret: t.auth === 'password',
+    mode: server ? 'server' : 'bastion',
+    host: server ? '' : t.host,
+    // The default is shown as a placeholder, not as a value.
+    dbHost: server && t.dbHost === '127.0.0.1' ? '' : t.dbHost,
+    useSftp: sftp,
+    // With the SFTP login, the fields keep their defaults: they are not the tunnel's own.
+    ...(sftp
+      ? {}
+      : {
+          port: t.port,
+          user: t.user,
+          auth: t.auth,
+          privateKeyPath: t.privateKeyPath ?? '',
+          // A password is mandatory; a key passphrase is optional (unknown).
+          hasSecret: t.auth === 'password',
+        }),
     ...(t.hostKey ? { hostKey: t.hostKey } : {}),
   };
 }
@@ -178,11 +233,17 @@ export function formFromServer(server: ServerDto): ServerForm {
   };
 }
 
-function toTunnelInput(t: TunnelForm): TunnelInputDto | undefined {
-  if (!t.enabled) return undefined;
-  const base = { host: t.host.trim(), port: t.port, user: t.user.trim() };
-  if (t.auth === 'password') return { ...base, auth: 'password', ...(t.password ? { password: t.password } : {}) };
-  return { ...base, auth: 'key', privateKeyPath: t.privateKeyPath.trim(), ...(t.passphrase ? { passphrase: t.passphrase } : {}) };
+export function toTunnelInput(t: TunnelForm): TunnelInputDto | undefined {
+  if (t.mode === 'none') return undefined;
+  const where = {
+    via: t.mode,
+    ...(t.mode === 'bastion' ? { host: t.host.trim() } : {}),
+    ...(t.dbHost.trim() ? { dbHost: t.dbHost.trim() } : {}),
+  };
+  if (usesSftpLogin(t)) return { ...where, credentials: 'sftp' };
+  const login = { ...where, credentials: 'own' as const, port: t.port, user: t.user.trim() };
+  if (t.auth === 'password') return { ...login, auth: 'password', ...(t.password ? { password: t.password } : {}) };
+  return { ...login, auth: 'key', privateKeyPath: t.privateKeyPath.trim(), ...(t.passphrase ? { passphrase: t.passphrase } : {}) };
 }
 
 /** Form → `AccessInputDto`. Empty secrets are omitted (keep the stored one). */
@@ -224,6 +285,19 @@ export function toServerInput(form: ServerForm): ServerInputDto {
   };
 }
 
+/** The SFTP login of the form, for a database tunnel that borrows it. */
+export function sftpLoginOf(form: ServerForm): SftpLoginDto | undefined {
+  const a = form.accesses.find((x) => x.kind === 'sftp');
+  if (!a) return undefined;
+  return {
+    port: a.port,
+    user: a.user.trim(),
+    auth: a.auth,
+    ...(a.password ? { password: a.password } : {}),
+    ...(a.auth === 'key' ? { privateKeyPath: a.privateKeyPath.trim() } : {}),
+  };
+}
+
 /** Kinds that can still be added (one access per protocol). */
 export function addableKinds(form: ServerForm): FormAccessKind[] {
   return FORM_ACCESS_KINDS.filter((k) => !form.accesses.some((a) => a.kind === k));
@@ -235,5 +309,6 @@ export function addableKinds(form: ServerForm): FormAccessKind[] {
  */
 export function withTrustedKey(a: AccessForm, fingerprint: string): Partial<AccessForm> {
   if (isDatabase(a.kind)) return { tunnel: { ...a.tunnel, hostKey: fingerprint } };
+  // (A tunnel with the SFTP login trusts the key of the SFTP access: the backend stores it there.)
   return { hostKey: fingerprint };
 }

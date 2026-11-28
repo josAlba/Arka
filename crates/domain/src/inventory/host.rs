@@ -39,6 +39,12 @@ impl Host {
         Self(HostKind::Localhost)
     }
 
+    /// `127.0.0.1`: where a database listens on the server itself, seen through an SSH tunnel.
+    #[must_use]
+    pub const fn loopback() -> Self {
+        Self(HostKind::Ip(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)))
+    }
+
     /// `true` for `localhost` and loopback addresses.
     #[must_use]
     pub fn is_local(&self) -> bool {

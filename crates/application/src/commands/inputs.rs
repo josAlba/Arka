@@ -6,7 +6,8 @@ use std::time::Duration;
 use arka_domain::DomainError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, FtpSecurity, Host, HostKeyFingerprint, KeyFilePath,
-    MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshTunnel, TlsMode, Username,
+    MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel, TlsMode, TunnelHost,
+    TunnelLogin, Username,
 };
 use arka_domain::shared::{ByteSize, ServerId};
 use arka_domain::storage::{RelativePath, VolumeUuid};
@@ -94,20 +95,36 @@ impl From<FtpSecurityInput> for FtpSecurity {
     }
 }
 
-/// The SSH tunnel of a database access (bastion). Its host key is trusted with
+/// The SSH tunnel of a database access (SDD §6.2). Its own host key is trusted with
 /// `TrustHostKey` after a `TestAccess`, like an SFTP one.
-#[derive(Debug, Clone)]
+///
+/// - `sameServer`: SSH goes to the server itself (`host` is ignored); otherwise to the bastion
+///   `host` (the only shape older clients send).
+/// - `useSftpCredentials` (only with `sameServer`): log in with the SFTP access of the server
+///   (`user` and `auth` are ignored); otherwise its own `user` and `auth`.
+/// - `dbHost`: the database host as seen from the SSH host (empty: `127.0.0.1` through the
+///   server itself, the server's host through a bastion).
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(
     feature = "ipc",
     derive(serde::Deserialize, specta::Type),
     serde(rename_all = "camelCase")
 )]
 pub struct SshTunnelInput {
-    pub host: String,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub same_server: bool,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub host: Option<String>,
     #[cfg_attr(feature = "ipc", serde(default))]
     pub port: Option<u16>,
-    pub user: String,
-    pub auth: SshAuthInput,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub use_sftp_credentials: bool,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub user: Option<String>,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub auth: Option<SshAuthInput>,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub db_host: Option<String>,
 }
 
 /// An access as typed in the server wizard. Secrets are only [`SecretString`]s: they go
@@ -295,15 +312,67 @@ fn check_ssh_auth(auth: &SshAuthInput) -> Result<(), AppError> {
 }
 
 impl SshTunnelInput {
+    fn missing(field: &'static str) -> AppError {
+        AppError::Validation(arka_domain::DomainError::InvalidValue {
+            field,
+            reason: "is required".to_owned(),
+        })
+    }
+
+    fn via(&self) -> Result<TunnelHost, AppError> {
+        if self.same_server {
+            return Ok(TunnelHost::SameServer);
+        }
+        let host = self
+            .host
+            .as_deref()
+            .filter(|h| !h.trim().is_empty())
+            .ok_or_else(|| Self::missing("tunnel.host"))?;
+        Ok(TunnelHost::Bastion(Host::parse(host)?))
+    }
+
+    fn db_host(&self) -> Result<Option<Host>, AppError> {
+        Ok(self
+            .db_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(Host::parse)
+            .transpose()?)
+    }
+
     fn check(&self) -> Result<(), AppError> {
-        Host::parse(&self.host)?;
+        let via = self.via()?;
+        self.db_host()?;
+        if self.use_sftp_credentials {
+            // Checked again by the domain (`SshTunnel::build`): a bastion has no SFTP login.
+            if via != TunnelHost::SameServer {
+                return Err(AppError::Validation(
+                    arka_domain::DomainError::InvalidValue {
+                        field: "tunnel",
+                        reason: "the SFTP credentials can only tunnel through the server itself"
+                            .to_owned(),
+                    },
+                ));
+            }
+            return Ok(());
+        }
         port(self.port, Port::SSH)?;
-        Username::new(&self.user)?;
-        check_ssh_auth(&self.auth)
+        Username::new(
+            self.user
+                .as_deref()
+                .ok_or_else(|| Self::missing("tunnel.user"))?,
+        )?;
+        check_ssh_auth(
+            self.auth
+                .as_ref()
+                .ok_or_else(|| Self::missing("tunnel.auth"))?,
+        )
     }
 
     /// The tunnel for `server`. `old` is the stored one: its secret references are kept, and
-    /// its trusted host key too while the bastion (host and port) does not change.
+    /// its trusted host key too while the SSH host (server itself or the same bastion) and port
+    /// do not change.
     fn build(
         &self,
         server: ServerId,
@@ -311,26 +380,42 @@ impl SshTunnelInput {
         old: Option<&SshTunnel>,
         secrets: &mut Vec<(SecretRef, SecretString)>,
     ) -> Result<SshTunnel, AppError> {
-        let host = Host::parse(&self.host)?;
-        let new_port = port(self.port, Port::SSH)?;
-        let host_key = old
-            .filter(|t| *t.host() == host && t.port() == new_port)
-            .and_then(|t| t.host_key().cloned());
-        let auth = ssh_auth(
-            &self.auth,
-            old.map(SshTunnel::auth),
-            server,
-            kind,
-            "tunnel-",
-            secrets,
-        )?;
-        Ok(SshTunnel::new(
-            host,
-            new_port,
-            Username::new(&self.user)?,
-            auth,
-            host_key,
-        ))
+        let via = self.via()?;
+        let login = if self.use_sftp_credentials {
+            TunnelLogin::SftpCredentials
+        } else {
+            let old_login = old.and_then(|t| match t.login() {
+                TunnelLogin::Own(l) => Some(l),
+                TunnelLogin::SftpCredentials => None,
+            });
+            let new_port = port(self.port, Port::SSH)?;
+            let host_key = old
+                .filter(|t| *t.via() == via)
+                .and(old_login)
+                .filter(|l| l.port == new_port)
+                .and_then(|l| l.host_key.clone());
+            let auth = ssh_auth(
+                self.auth
+                    .as_ref()
+                    .ok_or_else(|| Self::missing("tunnel.auth"))?,
+                old_login.map(|l| &l.auth),
+                server,
+                kind,
+                "tunnel-",
+                secrets,
+            )?;
+            TunnelLogin::Own(SshLogin {
+                port: new_port,
+                user: Username::new(
+                    self.user
+                        .as_deref()
+                        .ok_or_else(|| Self::missing("tunnel.user"))?,
+                )?,
+                auth,
+                host_key,
+            })
+        };
+        Ok(SshTunnel::build(via, login, self.db_host()?)?)
     }
 }
 
@@ -1279,13 +1364,73 @@ mod tests {
 
     fn tunnel(host: &str, password: Option<&str>) -> SshTunnelInput {
         SshTunnelInput {
-            host: host.into(),
-            port: None,
-            user: "jump".into(),
-            auth: SshAuthInput::Password {
+            host: Some(host.into()),
+            user: Some("jump".into()),
+            auth: Some(SshAuthInput::Password {
                 password: password.map(SecretString::from),
-            },
+            }),
+            ..SshTunnelInput::default()
         }
+    }
+
+    #[test]
+    fn a_tunnel_through_the_server_itself_with_the_sftp_login_needs_no_ssh_fields() {
+        let id = ServerId::new();
+        let input = AccessInput::Mysql {
+            port: None,
+            user: "backup".into(),
+            password: Some("pw".into()),
+            tls: None,
+            tunnel: Some(SshTunnelInput {
+                same_server: true,
+                use_sftp_credentials: true,
+                ..SshTunnelInput::default()
+            }),
+        };
+        input.check().unwrap();
+        let draft = input.build(id, None).unwrap();
+        assert_eq!(draft.secrets.len(), 1, "only the database password");
+        let t = draft.access.tunnel().unwrap();
+        assert_eq!(*t.via(), TunnelHost::SameServer);
+        assert!(t.uses_sftp_credentials());
+        assert_eq!(t.db_host(), None, "127.0.0.1 by default");
+        // Its own login on the server itself: user and auth are required.
+        let own = |user: Option<&str>| AccessInput::Mysql {
+            port: None,
+            user: "backup".into(),
+            password: Some("pw".into()),
+            tls: None,
+            tunnel: Some(SshTunnelInput {
+                same_server: true,
+                user: user.map(Into::into),
+                auth: Some(SshAuthInput::PrivateKey {
+                    key_path: "~/.ssh/id_ed25519".into(),
+                    passphrase: None,
+                }),
+                db_host: Some("db.local".into()),
+                ..SshTunnelInput::default()
+            }),
+        };
+        assert!(own(None).check().is_err());
+        let built = own(Some("deploy")).build(id, None).unwrap();
+        assert_eq!(
+            built
+                .access
+                .tunnel()
+                .unwrap()
+                .db_host()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("db.local")
+        );
+        // A bastion can not borrow the SFTP login, and needs its host.
+        let bastion = |host: Option<&str>| SshTunnelInput {
+            host: host.map(Into::into),
+            use_sftp_credentials: true,
+            ..SshTunnelInput::default()
+        };
+        assert!(bastion(Some("jump")).check().is_err());
+        assert!(bastion(None).check().is_err());
     }
 
     #[test]
@@ -1310,9 +1455,10 @@ mod tests {
             panic!("a tunnelled postgres access");
         };
         assert_eq!(port.get(), 5432);
-        assert_eq!(t.port(), Port::SSH);
+        let e = t.endpoint().unwrap();
+        assert_eq!(e.port, Port::SSH);
         assert!(
-            matches!(t.auth(), SshAuth::Password(r) if r.as_str().ends_with("/postgres/tunnel-password"))
+            matches!(e.auth, SshAuth::Password(r) if r.as_str().ends_with("/postgres/tunnel-password"))
         );
         // Trust the bastion, then edit without secrets: the key and the references stay.
         let trusted = Access::Postgres {
@@ -1320,13 +1466,9 @@ mod tests {
             user: Username::new("backup").unwrap(),
             secret: draft.secrets[0].0.clone(),
             tls: TlsMode::Disabled,
-            tunnel: Some(SshTunnel::new(
-                t.host().clone(),
-                t.port(),
-                t.user().clone(),
-                t.auth().clone(),
-                Some(HostKeyFingerprint::new(crate::testing::FINGERPRINT).unwrap()),
-            )),
+            tunnel: Some(t.with_host_key(Some(
+                HostKeyFingerprint::new(crate::testing::FINGERPRINT).unwrap(),
+            ))),
         };
         let edit = |host: &str| AccessInput::Postgres {
             port: None,
@@ -1339,10 +1481,10 @@ mod tests {
             .build(id, Some(&trusted))
             .unwrap();
         assert!(again.secrets.is_empty());
-        assert!(again.access.tunnel().unwrap().host_key().is_some());
+        assert!(again.access.tunnel().unwrap().own_host_key().is_some());
         let moved = edit("other.example.com").build(id, Some(&trusted)).unwrap();
         assert!(
-            moved.access.tunnel().unwrap().host_key().is_none(),
+            moved.access.tunnel().unwrap().own_host_key().is_none(),
             "a new bastion is unknown"
         );
         // Without a tunnel any more.

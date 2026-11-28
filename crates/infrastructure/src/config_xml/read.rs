@@ -187,6 +187,9 @@ fn access(el: &El) -> Result<AccessNode, ConfigFormatError> {
     let tunnel = el.child("tunnel").map(|t| {
         secrets.extend(self::secrets(t));
         TunnelNode {
+            via: t.attr("via"),
+            credentials: t.attr("credentials"),
+            db_host: t.attr("db-host"),
             host: t.attr("host"),
             port: t.attr("port"),
             user: t.attr("user"),

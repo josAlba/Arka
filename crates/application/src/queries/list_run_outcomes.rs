@@ -93,8 +93,11 @@ mod tests {
             run_id: RunId::new().to_string(),
             plan_id: plan.to_string(),
             server_id: ServerId::new().to_string(),
+            started_at: None,
             ended_at: ended_at.into(),
+            duration_ms: 0,
             outcome,
+            error: None,
         }
     }
 

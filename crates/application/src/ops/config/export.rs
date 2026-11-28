@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use arka_domain::inventory::{Access, DockerTransport, SecretRef, Server, ServerGroup, SshAuth};
+use arka_domain::inventory::{
+    Access, DockerTransport, SecretRef, Server, ServerGroup, SshAuth, TunnelHost, TunnelLogin,
+};
 use arka_domain::shared::{Appearance, IconRef, ImageId, PlanId, ServerGroupId, ServerId};
 use arka_domain::tasks::{BackupPlan, Schedule, Source, TableFilter};
 use secrecy::SecretString;
@@ -218,17 +220,36 @@ impl Writer<'_> {
                 node.tls = Some(tls(*mode).to_owned());
                 node.secrets.push(self.secret("password", secret).await?);
                 if let Some(t) = tunnel {
-                    let mut secrets = Vec::new();
-                    let (auth, key_path) = self.ssh_auth(t.auth(), "tunnel-", &mut secrets).await?;
-                    node.secrets.extend(secrets);
-                    node.tunnel = Some(TunnelNode {
-                        host: Some(t.host().to_string()),
-                        port: Some(t.port().get().to_string()),
-                        user: Some(t.user().as_str().to_owned()),
-                        auth: Some(auth),
-                        key_path,
-                        host_key: t.host_key().map(|k| k.as_str().to_owned()),
-                    });
+                    let mut out = TunnelNode {
+                        via: Some(
+                            match t.via() {
+                                TunnelHost::SameServer => "server",
+                                TunnelHost::Bastion(_) => "bastion",
+                            }
+                            .to_owned(),
+                        ),
+                        host: match t.via() {
+                            TunnelHost::Bastion(h) => Some(h.to_string()),
+                            TunnelHost::SameServer => None,
+                        },
+                        db_host: t.db_host().map(ToString::to_string),
+                        ..TunnelNode::default()
+                    };
+                    match t.login() {
+                        TunnelLogin::SftpCredentials => out.credentials = Some("sftp".to_owned()),
+                        TunnelLogin::Own(login) => {
+                            let mut secrets = Vec::new();
+                            let (auth, key_path) =
+                                self.ssh_auth(&login.auth, "tunnel-", &mut secrets).await?;
+                            node.secrets.extend(secrets);
+                            out.port = Some(login.port.get().to_string());
+                            out.user = Some(login.user.as_str().to_owned());
+                            out.auth = Some(auth);
+                            out.key_path = key_path;
+                            out.host_key = login.host_key.as_ref().map(|k| k.as_str().to_owned());
+                        }
+                    }
+                    node.tunnel = Some(out);
                 }
             }
             Access::Sftp {

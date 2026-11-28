@@ -2,7 +2,7 @@
 import { guardRunNow } from '@/features/daily/copyGuard';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
-import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
+import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, Database, History, ListChecks, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -63,6 +63,7 @@ export function CommandPalette() {
   const { t: tFiles } = useTranslation('files');
   // "Abrir repositorio…" (SDD §14.10): the repositories Arka knows.
   const { t: tGit } = useTranslation('git');
+  const { t: tDb } = useTranslation('databases');
   const gitRepos = useGitRepositories().data?.repositories ?? [];
   const fileServers = (data?.servers ?? []).filter((x) => explorerAccess(x.accesses) !== null);
   // "Transferir a otro destino…" (SDD §6.11.2): the destinations holding versions.
@@ -199,6 +200,35 @@ export function CommandPalette() {
                         ))}
                       </Group>
                     )}
+                    {(data?.servers.length ?? 0) > 0 && (
+                      <Group heading={t('palette.groups.viewServer')}>
+                        {data?.servers.map((s) => (
+                          <Item key={`view-server-${s.id}`} value={`ver servidor view server detalle ${s.name} ${s.host}`} icon={<Server size={15} />} onSelect={act(() => navigate('servers', s.id))}>
+                            {t('palette.viewServer', { name: s.name })}
+                            <span className="num ml-2 text-xs text-fg-3">{s.host}</span>
+                          </Item>
+                        ))}
+                      </Group>
+                    )}
+                    {(data?.resources.length ?? 0) > 0 && (
+                      <Group heading={t('palette.groups.tasks')}>
+                        {data?.resources.map((r) => (
+                          <Item
+                            key={`view-${r.id}`}
+                            value={`ver tarea view task detalle ${r.title} ${serverName(r.serverId)}`}
+                            icon={<ListChecks size={15} />}
+                            onSelect={act(() => navigate('tasks', r.id))}
+                          >
+                            {t('palette.viewTask', { title: r.title, server: serverName(r.serverId) })}
+                          </Item>
+                        ))}
+                      </Group>
+                    )}
+                    <Group heading={t('palette.groups.navigation')}>
+                      <Item value="ir a bases de datos databases go to" icon={<Database size={15} />} onSelect={act(() => navigate('databases'))}>
+                        {tDb('palette')}
+                      </Item>
+                    </Group>
                     <Group heading={t('restore.entry.paletteHeading')}>
                       <Item value="restore restaurar recuperar" icon={<RotateCcw size={15} />} onSelect={act(() => openRestore())}>
                         {t('restore.entry.palette')}
@@ -228,6 +258,9 @@ export function CommandPalette() {
                     )}
                     {gitRepos.length > 0 && (
                       <Group heading={tGit('palette.heading')}>
+                        <Item value="ir a git repositorios go to git" icon={<GitBranch size={15} />} onSelect={act(() => navigate('git'))}>
+                          {tGit('tab.palette')}
+                        </Item>
                         {gitRepos.map((r) => {
                           const server = data?.servers.find((x) => x.id === r.serverId)?.name ?? '';
                           return (

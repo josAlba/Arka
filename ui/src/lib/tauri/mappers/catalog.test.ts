@@ -110,6 +110,7 @@ describe('run outcomes', () => {
     expect(runOutcomeFilterToBackend({ from: 'f' })).toEqual({ from: 'f', serverIds: [], planIds: [] });
     expect(runOutcomeFilterToBackend({ from: 'f', serverIds: ['s'], planIds: ['p'] })).toEqual({ from: 'f', serverIds: ['s'], planIds: ['p'] });
     const row = { runId: 'r', planId: 'p', serverId: 's', endedAt: 'e', outcome: 'warnings' as const };
-    expect(runOutcomeFromBackend(row)).toEqual(row);
+    expect(runOutcomeFromBackend({ ...row, startedAt: 'b', durationMs: 1200, error: null })).toEqual({ ...row, startedAt: 'b', durationMs: 1200 });
+    expect(runOutcomeFromBackend({ ...row, startedAt: null, durationMs: 0, error: 'boom' })).toEqual({ ...row, durationMs: 0, error: 'boom' });
   });
 });

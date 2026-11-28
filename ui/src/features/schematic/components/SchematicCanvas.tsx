@@ -18,9 +18,9 @@ import {
   type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react';
-import { ChevronDown, Crosshair, Maximize, Minus, Plus, RotateCcw, Rows3 } from 'lucide-react';
+import { ChevronDown, Crosshair, HardDrive, Maximize, Minus, Plus, RotateCcw, Rows3 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { quick, reduced as reducedPreset, smooth } from '@/design-system/motion';
 import { IconButton, Menu, type MenuItem } from '@/design-system/primitives';
@@ -86,7 +86,7 @@ function rectOf(nodeId: string): OriginRect | null {
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }
 
-import { fitPadding } from './fit';
+import { countOutside, fitPadding } from './fit';
 
 const PANEL_SPACE = 420 + 16 + 24;
 
@@ -299,14 +299,37 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
     [flow, savePosition],
   );
 
+  // Destinations out of sight (SDD §14.3): a framing saved before a destination existed can leave
+  // the fourth column outside the canvas. Say so, with a button that shows them.
+  const [hiddenDestinations, setHiddenDestinations] = useState(0);
+  const destinationIds = useMemo(() => flow.nodes.filter((n) => n.type === 'destination').map((n) => n.id), [flow.nodes]);
+  const measureDestinations = useCallback(() => {
+    const canvas = document.querySelector('.react-flow')?.getBoundingClientRect();
+    if (!canvas) return;
+    const view = { x: canvas.left, y: canvas.top, width: canvas.width, height: canvas.height };
+    setHiddenDestinations(countOutside(destinationIds.map(rectOf), view));
+  }, [destinationIds]);
+  useEffect(() => {
+    if (!flow.ready) return;
+    // After the first framing (and its delayed fit) and after every layout change.
+    const id = setTimeout(measureDestinations, 800);
+    return () => clearTimeout(id);
+  }, [flow.ready, measureDestinations]);
   /** The user zoomed or panned (programmatic moves have no event: fits are not saved). */
   const onMoveEnd = useCallback<OnMoveEnd>(
     (event, viewport) => {
       if (event) saveViewport(viewport);
+      measureDestinations();
     },
-    [saveViewport],
+    [saveViewport, measureDestinations],
   );
   const keepViewport = () => saveViewport(rf.getViewport());
+
+  const showDestinations = () =>
+    void rf.fitView({ padding: fitPadding(false, flow.graph.grouped), maxZoom: 1, duration: reduced ? 0 : 500 }).then(() => {
+      keepViewport();
+      measureDestinations();
+    });
 
   const open = useCallback(
     (node: Node, fromHeader = false) => {
@@ -529,6 +552,32 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
           </div>
         </Panel>
         )}
+        <AnimatePresence>
+          {!empty && hiddenDestinations > 0 && (
+            <Panel position="top-right" style={{ marginTop: flow.graph.grouped ? 56 : 12 }}>
+              <motion.div
+                key="hidden-destinations"
+                role="status"
+                initial={{ opacity: 0, y: reduced ? 0 : -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={reduced ? reducedPreset : quick}
+                className="glass flex items-center gap-2 rounded-md border border-border-1 py-1 pr-1 pl-3 text-xs text-fg-2 shadow-float"
+                data-testid="hidden-destinations"
+              >
+                <HardDrive size={13} aria-hidden className="text-fg-3" />
+                {t('schematic.destinationsHidden', { count: hiddenDestinations })}
+                <button
+                  type="button"
+                  onClick={showDestinations}
+                  className="h-6 rounded-sm px-2 font-medium text-info transition-colors hover:bg-hover"
+                >
+                  {t('schematic.destinationsShow')}
+                </button>
+              </motion.div>
+            </Panel>
+          )}
+        </AnimatePresence>
         {!empty && !selection && (
         <MiniMap
           position="bottom-right"

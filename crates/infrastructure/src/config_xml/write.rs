@@ -138,6 +138,9 @@ impl Out {
         }
         if let Some(t) = &a.tunnel {
             let attrs = [
+                ("via", t.via.as_deref()),
+                ("credentials", t.credentials.as_deref()),
+                ("db-host", t.db_host.as_deref()),
                 ("host", t.host.as_deref()),
                 ("port", t.port.as_deref()),
                 ("user", t.user.as_deref()),

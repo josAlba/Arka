@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use arka_domain::inventory::{Access, SshAuth};
+use arka_domain::inventory::{Access, AccessKind, Server, SshAuth, TunnelHost};
 use arka_domain::shared::ServerId;
 use async_trait::async_trait;
 
@@ -33,7 +33,7 @@ impl Query for GetServer {
     }
 }
 
-pub(crate) fn access_detail(access: &Access) -> AccessDetailDto {
+pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto {
     let mut dto = AccessDetailDto {
         kind: access.kind().into(),
         port: access.port().map(|p| p.get()),
@@ -59,16 +59,25 @@ pub(crate) fn access_detail(access: &Access) -> AccessDetailDto {
         } => {
             dto.user = Some(user.to_string());
             dto.tls = Some(tls.as_str().to_owned());
-            dto.tunnel = tunnel.as_ref().map(|t| {
-                let (auth_method, key_path) = auth_of(t.auth());
-                TunnelDetailDto {
-                    host: t.host().to_string(),
-                    port: t.port().get(),
-                    user: t.user().to_string(),
+            // The resolved tunnel says where SSH goes and with which login (also the SFTP one
+            // it borrows); the stored one says how it was chosen.
+            dto.tunnel = tunnel.as_ref().and_then(|t| {
+                let resolved = t.resolve(server.host(), server.access(AccessKind::Sftp))?;
+                let e = resolved.endpoint()?;
+                let (auth_method, key_path) = auth_of(e.auth);
+                Some(TunnelDetailDto {
+                    same_server: *t.via() == TunnelHost::SameServer,
+                    sftp_credentials: t.uses_sftp_credentials(),
+                    host: e.host.to_string(),
+                    port: e.port.get(),
+                    user: e.user.to_string(),
                     auth_method,
                     key_path,
-                    host_key: t.host_key().map(ToString::to_string),
-                }
+                    host_key: e.host_key.map(ToString::to_string),
+                    db_host: e
+                        .db_host
+                        .map_or_else(|| server.host().to_string(), ToString::to_string),
+                })
             });
         }
         Access::Sftp {
@@ -191,7 +200,11 @@ impl QueryHandler<GetServer> for GetServerHandler {
         );
         Ok(ServerDetailDto {
             summary,
-            accesses: server.accesses().iter().map(access_detail).collect(),
+            accesses: server
+                .accesses()
+                .iter()
+                .map(|a| access_detail(&server, a))
+                .collect(),
             plans,
         })
     }

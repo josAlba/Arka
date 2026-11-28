@@ -27,25 +27,32 @@ test('servers · PostgreSQL through an SSH tunnel, with its access test and the 
   await expect(pg.getByLabel('Puerto', { exact: true })).toHaveValue('5432');
   await pg.getByLabel('Usuario', { exact: true }).fill('backup');
   await pg.getByLabel('Contraseña', { exact: true }).fill('s3cret');
-  await pg.getByRole('switch', { name: 'Conectar a través de un túnel SSH' }).click();
-  const tunnel = pg.getByRole('group', { name: 'Túnel SSH' });
-  await tunnel.getByLabel('Bastión SSH').fill('bastion.example.com');
-  await tunnel.getByLabel('Usuario SSH').fill('jump');
-  await expect(tunnel.getByText('Huella del bastión sin confirmar todavía.')).toBeVisible();
+  // Step 1: through another server (a bastion). Step 2 appears: its SSH login.
+  await pg.getByRole('radio', { name: 'Otro servidor (bastión)' }).click();
+  await expect(pg.getByTestId('db-steps').locator('[data-step]')).toHaveCount(4);
+  await pg.getByLabel('Bastión SSH').fill('bastion.example.com');
+  await pg.getByLabel('Usuario SSH').fill('jump');
+  await expect(pg.getByText('Huella SSH sin confirmar todavía: pulsa «Probar SSH».')).toBeVisible();
   await page.waitForTimeout(600);
   await pg.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${OUT}/7x-servers-postgres-tunnel.png` });
 
-  await pg.getByRole('button', { name: 'Probar acceso' }).click();
-  const tofu = page.getByRole('dialog', { name: 'Primera conexión con el bastión bastion.example.com' });
+  // "Probar SSH" confirms the key of the tunnel before the database is tried.
+  await pg.getByRole('button', { name: 'Probar SSH' }).click();
+  const tofu = page.getByRole('dialog', { name: 'Primera conexión SSH del túnel con bastion.example.com' });
   await expect(tofu).toBeVisible({ timeout: 6_000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/7x-servers-tunnel-tofu.png` });
   await tofu.getByRole('button', { name: 'Confiar' }).click();
   await expect(tofu).toHaveCount(0);
-  await expect(pg.getByText('PostgreSQL responde')).toBeVisible();
+  await expect(pg.getByText(/Huella SSH de confianza/)).toBeVisible();
+  await expect(pg.locator('[data-step="ssh"]')).toHaveAttribute('data-done', 'true');
+
+  // Step 4: the whole access.
+  await pg.getByRole('button', { name: 'Probar acceso' }).click();
+  await expect(pg.getByText('PostgreSQL responde')).toBeVisible({ timeout: 6_000 });
   await expect(pg.getByText(/PostgreSQL 16\.4 · pg_dump/)).toBeVisible();
-  await expect(pg.getByText(/Huella del bastión de confianza/)).toBeVisible();
+  await expect(pg.locator('[data-step="test"]')).toHaveAttribute('data-done', 'true');
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}/7x-servers-postgres-tunnel-ok.png` });
 
@@ -54,6 +61,39 @@ test('servers · PostgreSQL through an SSH tunnel, with its access test and the 
   const card = page.getByRole('article', { name: /pg-interna/ });
   await expect(card).toBeVisible({ timeout: 5_000 });
   await expect(card.getByText('por bastion.example.com', { exact: false })).toBeVisible();
+});
+
+test('servers · MySQL through this same server, with the SFTP login', async ({ page }) => {
+  await open(page, '#/servers');
+  await page.getByRole('button', { name: 'Nuevo servidor' }).click();
+  const editor = page.getByRole('dialog', { name: 'Nuevo servidor' });
+  await editor.getByLabel('Nombre').fill('tienda');
+  await editor.getByLabel('Host').fill('tienda.example.com');
+  await editor.getByRole('button', { name: /^SFTP/ }).click();
+  const sftp = editor.getByRole('region', { name: 'SFTP' });
+  await sftp.getByLabel('Usuario', { exact: true }).fill('deploy');
+  await editor.getByRole('button', { name: /^MySQL/ }).click();
+  const db = editor.getByRole('region', { name: 'MySQL' });
+  await db.getByLabel('Usuario', { exact: true }).fill('backup');
+  await db.getByLabel('Contraseña', { exact: true }).fill('s3cret');
+  await db.getByRole('radio', { name: 'Este mismo servidor' }).click();
+  // By default: the SFTP login, the database on the server's 127.0.0.1.
+  await expect(db.getByRole('switch', { name: 'Usar las credenciales SFTP' })).toBeChecked();
+  await expect(db.getByLabel('Host de la base de datos visto desde el servidor')).toHaveAttribute('placeholder', '127.0.0.1');
+  await expect(db.getByLabel('Usuario SSH')).toHaveCount(0);
+  await db.getByRole('button', { name: 'Probar SSH' }).click();
+  const tofu = page.getByRole('dialog', { name: 'Primera conexión SSH del túnel con tienda.example.com' });
+  await expect(tofu).toBeVisible({ timeout: 6_000 });
+  await tofu.getByRole('button', { name: 'Confiar' }).click();
+  await expect(tofu).toHaveCount(0);
+  await db.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/7x-servers-mysql-same-server.png` });
+  await db.getByRole('button', { name: 'Probar acceso' }).click();
+  await expect(db.getByText('MySQL responde')).toBeVisible({ timeout: 6_000 });
+  await editor.getByRole('button', { name: 'Añadir servidor' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByRole('article', { name: /tienda/ })).toBeVisible({ timeout: 5_000 });
 });
 
 test('servers · FTP without TLS warns, FTPS confirms its certificate', async ({ page }) => {

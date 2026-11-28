@@ -3,9 +3,10 @@
  * transit locks, tasks, and the sections and actions the features plug in (`slots.tsx`):
  * "Explorar ficheros", "Repositorios", "Abrir terminal", "Restaurar servidor a un momento…".
  */
-import { ChevronRight, Lock, LockOpen, PencilLine, X } from 'lucide-react';
+import { ChevronRight, Lock, LockOpen, PanelsTopLeft, PencilLine, X } from 'lucide-react';
+import { navigate } from '@/app/router';
 import { motion } from 'motion/react';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, smooth, stagger } from '@/design-system/motion';
 import { IconButton, Tooltip } from '@/design-system/primitives';
@@ -45,6 +46,7 @@ export function ServerPanel({ node, resources, onClose }: { node: ServerNodeDto;
           <h2 className="truncate text-xl font-semibold tracking-[-0.02em]">{node.name}</h2>
           <p className="num truncate text-xs text-fg-3">{node.host}</p>
         </div>
+        <IconButton label={t('servers.detail.open', { name: node.name })} icon={<PanelsTopLeft size={15} />} onClick={() => navigate('servers', node.id)} />
         <IconButton label={t('serverPanel.edit', { name: node.name })} icon={<PencilLine size={15} />} onClick={() => openEdit(node.id)} />
         <IconButton label={t('panel.close')} icon={<X size={16} />} onClick={onClose} tooltip={false} />
       </header>
@@ -65,7 +67,7 @@ export function ServerPanel({ node, resources, onClose }: { node: ServerNodeDto;
   );
 }
 
-function StatusSection({ node, resources, lastCheckedAt }: { node: ServerNodeDto; resources: ResourceNodeDto[]; lastCheckedAt: string | undefined }) {
+export function StatusSection({ node, resources, lastCheckedAt }: { node: ServerNodeDto; resources: ResourceNodeDto[]; lastCheckedAt: string | undefined }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
@@ -100,10 +102,21 @@ function StatusSection({ node, resources, lastCheckedAt }: { node: ServerNodeDto
   );
 }
 
-function AccessesSection({ configs, node }: { configs: AccessConfigDto[] | undefined; node: ServerNodeDto }) {
+export function AccessesSection({
+  configs,
+  node,
+  trailing,
+}: {
+  configs: AccessConfigDto[] | undefined;
+  node: ServerNodeDto;
+  /** Extra cells of each access (the detail view: its host-key state and "Probar"). */
+  trailing?: (access: AccessConfigDto) => ReactNode;
+}) {
   const { t } = useTranslation();
   // Until `GetServer` answers, the kinds of the schematic (without the locks).
-  const rows = configs ? sortAccesses(configs).map((c) => ({ kind: c.kind, endpoint: accessEndpoint(c), transit: accessTransit(c), local: c.kind === 'local' || (c.kind === 'docker' && c.via === 'local') })) : sortAccesses(node.accesses.map((kind) => ({ kind }))).map((a) => ({ kind: a.kind, endpoint: undefined, transit: undefined, local: a.kind === 'local' }));
+  const rows: { kind: AccessConfigDto['kind']; endpoint: string | undefined; transit: TransitDto | undefined; local: boolean; config?: AccessConfigDto }[] = configs
+    ? sortAccesses(configs).map((c) => ({ kind: c.kind, endpoint: accessEndpoint(c), transit: accessTransit(c), local: c.kind === 'local' || (c.kind === 'docker' && c.via === 'local'), config: c }))
+    : sortAccesses(node.accesses.map((kind) => ({ kind }))).map((a) => ({ kind: a.kind, endpoint: undefined, transit: undefined, local: a.kind === 'local' }));
   return (
     <ServerPanelSection title={t('serverPanel.accesses')} index={1}>
       <ul className="flex flex-col gap-1.5" data-testid="server-panel-accesses">
@@ -112,6 +125,7 @@ function AccessesSection({ configs, node }: { configs: AccessConfigDto[] | undef
             <span className="w-20 shrink-0 font-medium">{t(`access.${row.kind}`)}</span>
             <span className="num min-w-0 flex-1 truncate text-xs text-fg-3">{row.endpoint ?? (row.local ? t('serverPanel.thisComputer') : '')}</span>
             {row.transit ? <AccessLock transit={row.transit} /> : configs && row.local ? <span className="text-xs text-fg-3">{t('serverPanel.noTransit')}</span> : null}
+            {trailing && row.config && trailing(row.config)}
           </li>
         ))}
       </ul>
@@ -133,7 +147,7 @@ function AccessLock({ transit }: { transit: TransitDto }) {
   );
 }
 
-function TasksSection({ resources }: { resources: ResourceNodeDto[] }) {
+export function TasksSection({ resources, onOpen }: { resources: ResourceNodeDto[]; onOpen?: (planId: string) => void }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
@@ -154,7 +168,7 @@ function TasksSection({ resources }: { resources: ResourceNodeDto[] }) {
             >
               <button
                 type="button"
-                onClick={() => select({ kind: 'plan', planId: r.id, origin: null })}
+                onClick={() => (onOpen ? onOpen(r.id) : select({ kind: 'plan', planId: r.id, origin: null }))}
                 className="group flex w-full items-center gap-2.5 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
                 aria-label={t('serverPanel.openTask', { title: r.title, state: t(`lineState.${r.lineState}`) })}
               >
@@ -171,7 +185,7 @@ function TasksSection({ resources }: { resources: ResourceNodeDto[] }) {
   );
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-fg-3">{label}</dt>

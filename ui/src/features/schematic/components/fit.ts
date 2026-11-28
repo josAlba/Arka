@@ -6,3 +6,21 @@ export function fitPadding(empty = false, grouped = false) {
   // With groups, the chips bar sits on top of the canvas.
   return { top: grouped ? '68px' : '24px', bottom: `${Math.round(dock + 64)}px`, left: '56px', right: '56px' } as const;
 }
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * How many of `boxes` (the destination nodes, SDD §14.3) are entirely outside `view` (the
+ * canvas): a framing saved before a destination existed can leave the fourth column out of
+ * sight. A box that could not be measured does not count.
+ */
+export function countOutside(boxes: readonly (Box | null)[], view: Box): number {
+  return boxes.filter(
+    (b) => b !== null && (b.x + b.width <= view.x || b.x >= view.x + view.width || b.y + b.height <= view.y || b.y >= view.y + view.height),
+  ).length;
+}

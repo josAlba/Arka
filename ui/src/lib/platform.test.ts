@@ -2,7 +2,9 @@ import i18next from 'i18next';
 import { describe, expect, it } from 'vitest';
 import { en } from '@/i18n/locales/en';
 import { es } from '@/i18n/locales/es';
-import { WINDOWS_TEXTS, applyPlatformTexts, backgroundSystem, detectPlatform, isPc, resolvePlatform, titleBarInset, toWindowsWording } from './platform';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { TOP_BAR_HEIGHT, TRAFFIC_LIGHTS, WINDOWS_TEXTS, applyPlatformTexts, backgroundSystem, detectPlatform, isPc, resolvePlatform, titleBarInset, toWindowsWording } from './platform';
 
 const WEBVIEW2 =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
@@ -31,8 +33,8 @@ describe('platform', () => {
   });
 
   it('leaves room for the traffic lights only outside Windows', () => {
-    expect(titleBarInset('macos')).toBe(80);
-    expect(titleBarInset('other')).toBe(80);
+    expect(titleBarInset('macos')).toBe(88);
+    expect(titleBarInset('other')).toBe(88);
     expect(titleBarInset('windows')).toBe(16);
   });
 
@@ -91,5 +93,19 @@ describe('toWindowsWording', () => {
   });
   it('never touches model names', () => {
     expect(toWindowsWording('iMac · MacBook · Mac mini')).toBe('iMac · MacBook · Mac mini');
+  });
+});
+
+describe('traffic lights', () => {
+  it('the inset of the top bar follows the trafficLightPosition of the macOS window', () => {
+    const config = JSON.parse(readFileSync(resolve(process.cwd(), '../app/tauri.macos.conf.json'), 'utf8')) as {
+      app: { windows: { label: string; trafficLightPosition?: { x: number; y: number } }[] };
+    };
+    const main = config.app.windows.find((w) => w.label === 'main');
+    expect(main?.trafficLightPosition).toEqual({ x: TRAFFIC_LIGHTS.x, y: TRAFFIC_LIGHTS.y });
+    // The buttons (about 12 px) are centred on the bar.
+    expect(TRAFFIC_LIGHTS.y + 6).toBe(TOP_BAR_HEIGHT / 2);
+    // The logo starts after the third button and a 16 px gap.
+    expect(titleBarInset('macos')).toBe(TRAFFIC_LIGHTS.x + TRAFFIC_LIGHTS.width + 16);
   });
 });

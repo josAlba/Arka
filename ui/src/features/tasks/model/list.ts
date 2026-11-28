@@ -13,6 +13,27 @@ export function filterPlans(plans: readonly PlanDto[], search: string, serverId:
   });
 }
 
+/**
+ * The state filters the KPI strip opens (SDD §14.2): the same groups of line states the KPIs
+ * count (`computeKpis`), so the list shows exactly the tasks behind the figure.
+ */
+export type StateFilter = 'upToDate' | 'copying' | 'errors' | 'warnings';
+
+export function matchesStateFilter(p: Pick<PlanDto, 'lineState' | 'enabled'>, filter: StateFilter | null): boolean {
+  switch (filter) {
+    case null:
+      return true;
+    case 'upToDate':
+      return p.enabled && (p.lineState === 'healthy' || p.lineState === 'copying' || p.lineState === 'pending');
+    case 'copying':
+      return p.lineState === 'copying';
+    case 'errors':
+      return p.lineState === 'error' || p.lineState === 'offline';
+    case 'warnings':
+      return p.lineState === 'warning';
+  }
+}
+
 /** Display order of the summary (most urgent first). */
 export const STATE_ORDER: readonly LineState[] = ['copying', 'error', 'offline', 'warning', 'pending', 'healthy', 'disabled'];
 

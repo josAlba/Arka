@@ -5,7 +5,7 @@
  * read models stay coherent; an import is all or nothing (the world is restored if
  * any step fails).
  */
-import type { AccessInputDto, AccessKind, AppearanceDto, IconRef, RetentionPolicyDto, ScheduleDto, ServerInputDto, SourceDto, VersionDto } from '../contracts';
+import type { AccessInputDto, AccessKind, AppearanceDto, IconRef, RetentionPolicyDto, ScheduleDto, ServerInputDto, SourceDto, TunnelInputDto, VersionDto } from '../contracts';
 import type {
   ExportConfigRequestDto,
   ExportConfigResultDto,
@@ -491,11 +491,22 @@ export class MockOps {
       if (!pw) missing();
       const t = a.tunnel;
       const tls = a.attrs.tls === 'disabled' || a.attrs.tls === 'required' ? a.attrs.tls : 'preferred';
-      const tunnel = t
-        ? t.attrs.auth === 'privateKey'
-          ? { host: t.attrs.host ?? '', port: Number(t.attrs.port ?? 22), user: t.attrs.user ?? '', auth: 'key' as const, privateKeyPath: t.attrs['key-path'] ?? '', ...(secret(t.secrets, 'tunnel-passphrase') ? { passphrase: secret(t.secrets, 'tunnel-passphrase') ?? '' } : {}) }
-          : { host: t.attrs.host ?? '', port: Number(t.attrs.port ?? 22), user: t.attrs.user ?? '', auth: 'password' as const, ...(secret(t.secrets, 'tunnel-password') ? { password: secret(t.secrets, 'tunnel-password') ?? '' } : {}) }
+      // Format 1 before "same server": no `via` = a bastion with its own login.
+      const where = t
+        ? {
+            via: t.attrs.via === 'server' ? ('server' as const) : ('bastion' as const),
+            ...(t.attrs.via === 'server' ? {} : { host: t.attrs.host ?? '' }),
+            ...(t.attrs['db-host'] ? { dbHost: t.attrs['db-host'] } : {}),
+          }
         : undefined;
+      const tunnel: TunnelInputDto | undefined =
+        !t || !where
+          ? undefined
+          : t.attrs.credentials === 'sftp'
+            ? { ...where, credentials: 'sftp' }
+            : t.attrs.auth === 'privateKey'
+              ? { ...where, credentials: 'own', port: Number(t.attrs.port ?? 22), user: t.attrs.user ?? '', auth: 'key', privateKeyPath: t.attrs['key-path'] ?? '', ...(secret(t.secrets, 'tunnel-passphrase') ? { passphrase: secret(t.secrets, 'tunnel-passphrase') ?? '' } : {}) }
+              : { ...where, credentials: 'own', port: Number(t.attrs.port ?? 22), user: t.attrs.user ?? '', auth: 'password', ...(secret(t.secrets, 'tunnel-password') ? { password: secret(t.secrets, 'tunnel-password') ?? '' } : {}) };
       return { kind, port, user, tls, ...(pw ? { password: pw } : {}), ...(tunnel ? { tunnel } : {}) };
     }
     if (kind === 'sftp') {

@@ -137,6 +137,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             catalog::reveal_in_finder,
             // Tasks.
             tasks::list_plans,
+            tasks::list_databases,
             tasks::get_plan,
             tasks::get_plan_detail,
             tasks::create_plan,
@@ -162,6 +163,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             inventory::remove_access,
             inventory::remove_server,
             inventory::test_access,
+            inventory::test_tunnel,
             inventory::trust_host_key,
             inventory::browse_source,
             inventory::preview_file_selection,

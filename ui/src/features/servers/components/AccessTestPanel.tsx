@@ -10,7 +10,8 @@ import { useTranslation } from 'react-i18next';
 import { quick, reduced as reducedPreset } from '@/design-system/motion';
 import { Button } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
-import type { AccessInputDto, AccessTestResultDto } from '@/lib/contracts';
+import type { AccessInputDto, AccessTestResultDto, SftpLoginDto } from '@/lib/contracts';
+import { resolveTunnel } from '@/lib/tunnel';
 import { errorText } from '@/lib/errors';
 import { formatLatency } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
@@ -29,9 +30,15 @@ export interface AccessTestPanelProps {
   /** Each increment runs the test once (0 = not yet). */
   runKey: number;
   onTrusted?: (fingerprint: string) => void;
+  /** "Probar SSH": only the SSH tunnel of a database access. */
+  tunnelOnly?: boolean;
+  /** The SFTP login of the form, for a tunnel that borrows it. */
+  sftp?: SftpLoginDto;
+  /** The outcome of each run (the steps of a database access mark "Guardar y probar"). */
+  onResult?: (ok: boolean) => void;
 }
 
-export function AccessTestPanel({ serverId, host, serverName, access, kindLabel, runKey, onTrusted }: AccessTestPanelProps) {
+export function AccessTestPanel({ serverId, host, serverName, access, kindLabel, runKey, onTrusted, tunnelOnly, sftp, onResult }: AccessTestPanelProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const { reduced } = useMotionPreference();
@@ -51,13 +58,17 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
   const run = useCallback(() => {
     const key = runKey;
     test.mutate(
-      { ...(serverId ? { serverId } : {}), host, access },
+      { ...(serverId ? { serverId } : {}), host, access, ...(tunnelOnly ? { tunnelOnly } : {}), ...(sftp ? { sftp } : {}) },
       {
         onSuccess: (r) => {
           setOutcome({ key, result: r });
+          onResult?.(r.ok);
           if (r.ok && r.hostKey && !r.hostKey.trusted) setTofuOpen(true);
         },
-        onError: (e) => setOutcome({ key, result: { ok: false, error: { code: 'unknown', message: errorText(t, e) } } }),
+        onError: (e) => {
+          setOutcome({ key, result: { ok: false, error: { code: 'unknown', message: errorText(t, e) } } });
+          onResult?.(false);
+        },
       },
     );
     // `test.mutate` is stable; the inputs are read at the moment of the run.
@@ -73,8 +84,9 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
   if (runKey === 0) return null;
 
   const state: HandshakeState = test.isPending ? 'testing' : result ? (result.ok ? 'ok' : 'error') : 'idle';
-  // Whose key it is: the bastion of a database tunnel, or the server itself (SSH / FTPS).
-  const tunnel = (access.kind === 'mysql' || access.kind === 'postgres') && access.tunnel ? access.tunnel : undefined;
+  // Whose key it is: the SSH host of a database tunnel (the server itself or a bastion, with
+  // its own login or the SFTP one), or the server itself (SSH / FTPS).
+  const tunnel = (access.kind === 'mysql' || access.kind === 'postgres') && access.tunnel ? resolveTunnel(access.tunnel, host, sftp) : null;
   const keyHost = tunnel ? tunnel.host : host;
   const port = tunnel ? tunnel.port : access.kind === 'local' ? 0 : access.kind === 'docker' ? (access.via === 'ssh' ? access.port : 22) : access.port;
   const hostKey = result?.hostKey ?? null;

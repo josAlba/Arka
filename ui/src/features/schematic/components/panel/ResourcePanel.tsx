@@ -1,6 +1,6 @@
 /** Panel of a resource: status, live progress, facts, contents, versions and actions. */
 import { guardRunNow } from '@/features/daily/copyGuard';
-import { Database, FolderOpen, FolderSearch, Folder, PencilLine, Pause, Play, ScrollText, X } from 'lucide-react';
+import { Database, FolderOpen, FolderSearch, Folder, PanelsTopLeft, PencilLine, Pause, Play, ScrollText, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -207,6 +207,7 @@ function Actions({ resource: r, detail }: { resource: ResourceNodeDto; detail: P
           }}
         />
         {r.kind === 'files' && <ExploreHere resource={r} />}
+        <IconButton label={t('tasks.detail.open', { name: r.title })} icon={<PanelsTopLeft size={15} />} onClick={() => navigate('tasks', r.id)} />
         <IconButton label={t('panel.edit')} icon={<PencilLine size={15} />} onClick={() => openEdit(r.id)} />
         {caps.revealInFinder ? (
           <IconButton

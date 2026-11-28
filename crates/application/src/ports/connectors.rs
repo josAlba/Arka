@@ -110,8 +110,13 @@ pub fn secret_refs(access: &Access) -> Vec<SecretRef> {
     match access {
         Access::MySql { secret, tunnel, .. } | Access::Postgres { secret, tunnel, .. } => {
             out.push(secret.clone());
-            if let Some(t) = tunnel {
-                ssh(t.auth(), &mut out);
+            // A tunnel with the SFTP credentials is resolved (`Server::effective_access`) into
+            // its own login before it gets here.
+            if let Some(arka_domain::inventory::TunnelLogin::Own(login)) = tunnel
+                .as_ref()
+                .map(arka_domain::inventory::SshTunnel::login)
+            {
+                ssh(&login.auth, &mut out);
             }
         }
         Access::Sftp { auth, .. } => ssh(auth, &mut out),
@@ -501,6 +506,18 @@ pub trait AccessTester: Send + Sync {
     /// Connects and authenticates. Unlike the other connectors, an unknown host key is not an
     /// error: it is returned for the user to confirm. A changed one is `HostKeyMismatch`.
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError>;
+
+    /// Opens only the SSH tunnel of a database access ("Probar SSH"): its latency and host key
+    /// (an unknown one is returned, like `test`). Protocols without a tunnel do not support it.
+    async fn test_tunnel(
+        &self,
+        _conn: &ResolvedAccess,
+    ) -> Result<AccessTestReport, ConnectorError> {
+        Err(ConnectorError::new(
+            ConnectorErrorKind::InvalidInput,
+            "this access has no SSH tunnel",
+        ))
+    }
 }
 
 // --- Registry ------------------------------------------------------------------------------

@@ -132,6 +132,12 @@ pub struct AccessDetailDto {
     serde(rename_all = "camelCase")
 )]
 pub struct TunnelDetailDto {
+    /// SSH goes to the server itself (otherwise to the bastion `host`).
+    pub same_server: bool,
+    /// It logs in with the SFTP access of the server (`port`, `user`, auth and `hostKey` are
+    /// that access's).
+    pub sftp_credentials: bool,
+    /// The SSH host it connects to (the server's host when `sameServer`).
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -143,13 +149,16 @@ pub struct TunnelDetailDto {
         specta(optional)
     )]
     pub key_path: Option<String>,
-    /// Trusted SSH host key of the bastion.
+    /// Trusted SSH host key of the SSH host.
     #[cfg_attr(
         feature = "ipc",
         serde(default, skip_serializing_if = "Option::is_none"),
         specta(optional)
     )]
     pub host_key: Option<String>,
+    /// The database host as seen from the SSH host (`127.0.0.1` through the server itself by
+    /// default).
+    pub db_host: String,
 }
 
 /// Output of `GetServer`.

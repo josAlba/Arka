@@ -92,6 +92,7 @@ import { createTauriExplorer } from './explorer';
 import { createTauriContainers } from './containers';
 import { createTauriFiles } from './files';
 import { createTauriGit } from './git';
+import { createTauriDatabases } from './databases';
 import { createTauriAlerts } from './alerts';
 import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
@@ -189,6 +190,7 @@ export function createTauriBackend(): Backend {
     ...createTauriTerminal(),
     // Git on the servers (SDD §14.10).
     ...createTauriGit(),
+    ...createTauriDatabases(),
     // Space watch and notification centre (SDD §10.9, §10.10).
     ...createTauriAlerts(),
     ...createTauriTray(),
@@ -277,7 +279,7 @@ export function createTauriBackend(): Backend {
     removeServer: async (serverId) => {
       await call(commands.removeServer(serverId));
     },
-    testAccess: async ({ serverId, access }) => {
+    testAccess: async ({ serverId, access, tunnelOnly }) => {
       // The backend tests what is stored: the editor saves before testing.
       if (!serverId) throw new BackendError('access_not_saved');
       // The key it already trusts: SFTP, the tunnel of a database or an FTPS certificate.
@@ -286,7 +288,11 @@ export function createTauriBackend(): Backend {
           ? undefined
           : storedFingerprint((await call(commands.getServer(serverId))).accesses.find((a) => a.kind === access.kind));
       try {
-        return accessTestFromBackend(await commands.testAccess(serverId, access.kind), stored);
+        // "Probar SSH": only the tunnel of a database access (`TestTunnel`).
+        const tested = tunnelOnly && (access.kind === 'mysql' || access.kind === 'postgres')
+          ? await commands.testTunnel(serverId, access.kind)
+          : await commands.testAccess(serverId, access.kind);
+        return accessTestFromBackend(tested, stored);
       } catch (error) {
         if (isIpcError(error) && error.code === 'connector') return accessTestFailure(error as IpcError);
         throw toBackendError(error);

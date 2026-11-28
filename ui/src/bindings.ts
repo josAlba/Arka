@@ -28,6 +28,8 @@ export const commands = {
 	 *  `groupId: "ungrouped"` = the servers without a group).
 	 */
 	listPlans: (serverId: string | null, groupId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PlanSummaryDto[]>("list_plans", { serverId, groupId }, options),
+	/**  `ListDatabases`: the Bases de datos tab (the database accesses and what the tasks cover). */
+	listDatabases: (options?: InvokeOptions) => __TAURI_INVOKE<DatabaseListDto>("list_databases", undefined, options),
 	/**  `GetPlan`: the stored definition of a task (edit form). */
 	getPlan: (planId: string, options?: InvokeOptions) => __TAURI_INVOKE<PlanDefinitionDto>("get_plan", { planId }, options),
 	/**  `GetPlanDetail`: the side panel of a resource. */
@@ -77,6 +79,11 @@ export const commands = {
 	removeServer: (serverId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_server", { serverId }, options),
 	/**  `TestAccess`: latency, server version and (SFTP) the host key to confirm. */
 	testAccess: (serverId: string, kind: AccessKindDto, options?: InvokeOptions) => __TAURI_INVOKE<AccessTestDto>("test_access", { serverId, kind }, options),
+	/**
+	 *  `TestTunnel` ("Probar SSH"): only the SSH tunnel of a database access, its latency and
+	 *  the host key to confirm (SDD §14.4).
+	 */
+	testTunnel: (serverId: string, kind: AccessKindDto, options?: InvokeOptions) => __TAURI_INVOKE<AccessTestDto>("test_tunnel", { serverId, kind }, options),
 	/**
 	 *  `TrustHostKey` (TOFU): the SSH host key of an SFTP access (`kind` absent or `sftp`), of
 	 *  the tunnel of a database (`mysql`/`postgres`) or the certificate of FTPS (`ftp`).
@@ -1070,6 +1077,18 @@ export type ContainerTransitionDto = {
 	message: string,
 };
 
+/**  A database some task copies, with those tasks (their state, last and next copy). */
+export type CoveredDatabaseDto = {
+	serverId: string,
+	/**  `mysql` / `postgres`, or `docker` for a database inside a container. */
+	access: AccessKindDto,
+	engine: DbEngine,
+	database: string,
+	/**  The container (RF-33), with `access: docker`. */
+	container: string | null,
+	plans: PlanSummaryDto[],
+};
+
 export type CreatePlan = {
 	serverId: string,
 	name: string,
@@ -1107,11 +1126,27 @@ export type DailySettingsDto = {
 	lastReportAt: string | null,
 };
 
+/**  A database access of a server: where the live list of its databases comes from. */
+export type DatabaseAccessDto = {
+	serverId: string,
+	access: AccessKindDto,
+	engine: DbEngine,
+	/**  The version its tasks last saw (`rm_resources`), if any. */
+	engineVersion: string | null,
+	/**  Reached through an SSH tunnel. */
+	tunnel: boolean,
+};
+
 /**  A database of a database access. */
 export type DatabaseEntryDto = {
 	name: string,
 	sizeBytes?: number | null,
 	tableCount?: number | null,
+};
+
+export type DatabaseListDto = {
+	accesses: DatabaseAccessDto[],
+	covered: CoveredDatabaseDto[],
 };
 
 /**  The container of a database source (RF-33). */
@@ -1900,8 +1935,14 @@ export type FinishedRunDto = {
 	runId: string,
 	planId: string,
 	serverId: string,
+	/**  When it started (absent if it never left the queue). */
+	startedAt: string | null,
 	endedAt: string,
+	/**  `ended_at - started_at` (0 without a start). */
+	durationMs: number,
 	outcome: FinishedOutcomeDto,
+	/**  What made it fail or stop, as the run recorded it. */
+	error: string | null,
 };
 
 /**  `'sftp' | 'ftp' | 'local'`: the accesses the explorer browses with. */
@@ -4222,14 +4263,24 @@ export type SshSkippedDto = {
 };
 
 /**
- *  The SSH tunnel of a database access (bastion). Its host key is trusted with
+ *  The SSH tunnel of a database access (SDD §6.2). Its own host key is trusted with
  *  `TrustHostKey` after a `TestAccess`, like an SFTP one.
+ * 
+ *  - `sameServer`: SSH goes to the server itself (`host` is ignored); otherwise to the bastion
+ *    `host` (the only shape older clients send).
+ *  - `useSftpCredentials` (only with `sameServer`): log in with the SFTP access of the server
+ *    (`user` and `auth` are ignored); otherwise its own `user` and `auth`.
+ *  - `dbHost`: the database host as seen from the SSH host (empty: `127.0.0.1` through the
+ *    server itself, the server's host through a bastion).
  */
 export type SshTunnelInput = {
-	host: string,
+	sameServer?: boolean,
+	host?: string | null,
 	port?: number | null,
-	user: string,
-	auth: SshAuthInput,
+	useSftpCredentials?: boolean,
+	user?: string | null,
+	auth?: SshAuthInput | null,
+	dbHost?: string | null,
 };
 
 export type StartRestore = {
@@ -4507,14 +4558,27 @@ export type TriggerDto = "manual" | "scheduled" | "retry";
 
 /**  The SSH tunnel of a database access, without secrets. */
 export type TunnelDetailDto = {
+	/**  SSH goes to the server itself (otherwise to the bastion `host`). */
+	sameServer: boolean,
+	/**
+	 *  It logs in with the SFTP access of the server (`port`, `user`, auth and `hostKey` are
+	 *  that access's).
+	 */
+	sftpCredentials: boolean,
+	/**  The SSH host it connects to (the server's host when `sameServer`). */
 	host: string,
 	port: number,
 	user: string,
 	/**  `'password' | 'privateKey'`. */
 	authMethod: string,
 	keyPath?: string | null,
-	/**  Trusted SSH host key of the bastion. */
+	/**  Trusted SSH host key of the SSH host. */
 	hostKey?: string | null,
+	/**
+	 *  The database host as seen from the SSH host (`127.0.0.1` through the server itself by
+	 *  default).
+	 */
+	dbHost: string,
 };
 
 /**  A condition that is not met ("Esperando corriente", "Esperando otra red"). */

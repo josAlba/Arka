@@ -114,3 +114,28 @@ test('captures · Registro', async ({ page }) => {
   await page.waitForTimeout(1300);
   await page.screenshot({ path: `${OUT}/2x-catalog-run-failed.png` });
 });
+
+test('an expanded version folds on a click outside or Escape, not on its own menu', async ({ page }) => {
+  await openCatalog(page);
+  const row = page.locator('[data-version][data-status="available"]').first();
+  await row.click();
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+
+  // Its ⋯ menu belongs to the row: opening and closing it keeps the row open.
+  await row.hover();
+  await row.getByRole('button', { name: /^Acciones de / }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+
+  // A click elsewhere folds it.
+  await page.getByRole('heading', { name: 'Registro' }).click();
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+
+  // Escape folds it too.
+  await row.click();
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+});

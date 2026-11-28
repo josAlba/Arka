@@ -214,8 +214,13 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
         secretsOf(secretRefs(a));
         if (a.tunnel) {
           const t = a.tunnel;
-          w.open('tunnel', { host: t.host, port: t.port, user: t.user, auth: t.auth === 'key' ? 'privateKey' : 'password', 'key-path': t.privateKeyPath, 'host-key': t.hostKey });
-          secretsOf([t.auth === 'key' ? 'passphrase' : 'password'], 'tunnel-');
+          const where = { via: t.via, ...(t.via === 'bastion' ? { host: t.host } : {}), 'db-host': t.via === 'server' && t.dbHost === '127.0.0.1' ? undefined : t.dbHost };
+          if (t.credentials === 'sftp') {
+            w.open('tunnel', { ...where, credentials: 'sftp' });
+          } else {
+            w.open('tunnel', { ...where, port: t.port, user: t.user, auth: t.auth === 'key' ? 'privateKey' : 'password', 'key-path': t.privateKeyPath, 'host-key': t.hostKey });
+            secretsOf([t.auth === 'key' ? 'passphrase' : 'password'], 'tunnel-');
+          }
           w.close('tunnel');
         }
         w.close('access');
