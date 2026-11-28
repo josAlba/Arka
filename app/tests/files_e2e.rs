@@ -31,6 +31,7 @@ use arka_application::files::queries::{
 };
 use arka_application::ports::PageRequest;
 use arka_application::queries::{ActivityFilterInput, GetRunDetail, ListActivity};
+use arka_domain::tasks::RemotePath;
 use arka_infrastructure::secrets::MemorySecretStore;
 
 async fn eventually<T, F, Fut>(what: &str, secs: u64, mut check: F) -> T
@@ -145,7 +146,10 @@ async fn explore_edit_and_transfer_while_a_backup_of_the_same_server_runs() {
         .await
         .unwrap();
     assert_eq!(explorer.default_access, FsAccessDto::Local);
-    assert_eq!(explorer.start_path, s(&site));
+    assert_eq!(
+        explorer.start_path,
+        RemotePath::new(s(&site)).unwrap().as_str()
+    );
 
     // The explorer browses and edits…
     let listing = backend
