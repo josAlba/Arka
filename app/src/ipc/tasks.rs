@@ -8,7 +8,8 @@ use arka_application::dto::{
     PlanDetailDto, PlanSummaryDto, RetentionPreviewDto, SchedulePreviewDto,
 };
 use arka_application::queries::{
-    GetPlan, GetPlanDetail, ListPlans, PlanDefinitionDto, PreviewRetention, PreviewSchedule,
+    DatabaseListDto, GetPlan, GetPlanDetail, ListDatabases, ListPlans, PlanDefinitionDto,
+    PreviewRetention, PreviewSchedule,
 };
 use tauri::State;
 
@@ -30,6 +31,13 @@ pub async fn list_plans(
             group_id,
         })
         .await?)
+}
+
+/// `ListDatabases`: the Bases de datos tab (the database accesses and what the tasks cover).
+#[tauri::command]
+#[specta::specta]
+pub async fn list_databases(state: State<'_, AppState>) -> Result<DatabaseListDto, IpcError> {
+    Ok(backend(&state).await?.ask(ListDatabases {}).await?)
 }
 
 /// `GetPlanDetail`: the side panel of a resource.

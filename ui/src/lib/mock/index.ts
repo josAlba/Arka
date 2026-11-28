@@ -274,6 +274,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     revealInFinder: () => Promise.reject(new Error('unsupported')),
 
     listPlans: () => delay(latency, () => destinations.decoratePlans(engine.listPlans(Date.now()))),
+    listDatabases: () => delay(latency, () => engine.listDatabases(Date.now())),
     createPlan: (input) =>
       delay(latency * 3, () => {
         const id = engine.createPlan(input, Date.now());

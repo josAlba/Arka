@@ -28,6 +28,8 @@ export const commands = {
 	 *  `groupId: "ungrouped"` = the servers without a group).
 	 */
 	listPlans: (serverId: string | null, groupId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PlanSummaryDto[]>("list_plans", { serverId, groupId }, options),
+	/**  `ListDatabases`: the Bases de datos tab (the database accesses and what the tasks cover). */
+	listDatabases: (options?: InvokeOptions) => __TAURI_INVOKE<DatabaseListDto>("list_databases", undefined, options),
 	/**  `GetPlan`: the stored definition of a task (edit form). */
 	getPlan: (planId: string, options?: InvokeOptions) => __TAURI_INVOKE<PlanDefinitionDto>("get_plan", { planId }, options),
 	/**  `GetPlanDetail`: the side panel of a resource. */
@@ -1077,6 +1079,18 @@ export type ContainerTransitionDto = {
 	message: string,
 };
 
+/**  A database some task copies, with those tasks (their state, last and next copy). */
+export type CoveredDatabaseDto = {
+	serverId: string,
+	/**  `mysql` / `postgres`, or `docker` for a database inside a container. */
+	access: AccessKindDto,
+	engine: DbEngine,
+	database: string,
+	/**  The container (RF-33), with `access: docker`. */
+	container: string | null,
+	plans: PlanSummaryDto[],
+};
+
 export type CreatePlan = {
 	serverId: string,
 	name: string,
@@ -1114,11 +1128,27 @@ export type DailySettingsDto = {
 	lastReportAt: string | null,
 };
 
+/**  A database access of a server: where the live list of its databases comes from. */
+export type DatabaseAccessDto = {
+	serverId: string,
+	access: AccessKindDto,
+	engine: DbEngine,
+	/**  The version its tasks last saw (`rm_resources`), if any. */
+	engineVersion: string | null,
+	/**  Reached through an SSH tunnel. */
+	tunnel: boolean,
+};
+
 /**  A database of a database access. */
 export type DatabaseEntryDto = {
 	name: string,
 	sizeBytes?: number | null,
 	tableCount?: number | null,
+};
+
+export type DatabaseListDto = {
+	accesses: DatabaseAccessDto[],
+	covered: CoveredDatabaseDto[],
 };
 
 /**  The container of a database source (RF-33). */

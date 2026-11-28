@@ -88,6 +88,7 @@ import { between, createRandom, hex, type Random } from './random';
 import { evaluateRetention, simulateRetentionPreview } from '../retention';
 import { DEFAULT_OPTIONS, failureMessage, hostKeyOf, nextRunAt, planFromSeed } from './scenario';
 import { resolveTunnel } from '../tunnel';
+import type { CoveredDatabaseDto, CoveringPlanDto, DatabaseAccessDto, DatabaseListDto } from '../contracts-databases';
 import { filesBreakdown, listDatabases, listDirectory, listTables, previewFiles } from './sources';
 import {
   availableVersions,
@@ -991,6 +992,46 @@ export class MockEngine {
       versions,
       breakdown: plan.breakdown,
     });
+  }
+
+  /** `ListDatabases`: the database accesses and what the tasks cover (SDD §14.4). */
+  listDatabases(now: number): DatabaseListDto {
+    const plans = this.listPlans(now);
+    const accesses: DatabaseAccessDto[] = [];
+    for (const s of this.world.servers) {
+      for (const c of s.accessConfigs) {
+        if (c.kind !== 'mysql' && c.kind !== 'postgres') continue;
+        const version = plans.find((p) => p.serverId === s.id && p.source.kind === 'database' && p.source.access === c.kind);
+        const resource = version ? this.world.plans.find((p) => p.resource.id === version.id)?.resource : undefined;
+        accesses.push({
+          serverId: s.id,
+          access: c.kind,
+          engine: c.kind,
+          ...(resource?.engineVersion ? { engineVersion: resource.engineVersion } : {}),
+          tunnel: c.tunnel !== undefined,
+        });
+      }
+    }
+    const covered: CoveredDatabaseDto[] = [];
+    for (const p of plans) {
+      if (p.source.kind !== 'database') continue;
+      const src = p.source;
+      const engine = src.container ? src.container.engine : src.access === 'postgres' ? 'postgres' : 'mysql';
+      const plan: CoveringPlanDto = {
+        id: p.id,
+        name: p.name,
+        lineState: p.lineState,
+        enabled: p.enabled,
+        ...(p.lastRun ? { lastRun: p.lastRun } : {}),
+        ...(p.nextRunAt ? { nextRunAt: p.nextRunAt } : {}),
+        ...(p.activeRunId ? { activeRunId: p.activeRunId } : {}),
+      };
+      const container = src.container?.name;
+      const same = covered.find((c) => c.serverId === p.serverId && c.access === src.access && c.database === src.database && c.container === container);
+      if (same) same.plans.push(plan);
+      else covered.push({ serverId: p.serverId, access: src.access, engine, database: src.database, ...(container ? { container } : {}), plans: [plan] });
+    }
+    return { accesses, covered };
   }
 
   listPlans(now: number): PlanDto[] {

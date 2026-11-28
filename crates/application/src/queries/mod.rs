@@ -24,6 +24,7 @@ mod index_support;
 mod index_tests;
 pub mod line_state;
 mod list_activity;
+mod list_databases;
 mod list_plans;
 mod list_run_outcomes;
 mod list_server_groups;
@@ -68,6 +69,9 @@ pub use get_version_report::{GetVersionReport, GetVersionReportHandler};
 pub use groups::UNGROUPED;
 pub use line_state::{LineFacts, aggregate_line_state, line_state};
 pub use list_activity::{ActivityFilterInput, ListActivity, ListActivityHandler};
+pub use list_databases::{
+    CoveredDatabaseDto, DatabaseAccessDto, DatabaseListDto, ListDatabases, ListDatabasesHandler,
+};
 pub use list_plans::{ListPlans, ListPlansHandler};
 pub use list_run_outcomes::{ListRunOutcomes, ListRunOutcomesHandler};
 pub use list_server_groups::{ListServerGroups, ListServerGroupsHandler};
@@ -101,6 +105,7 @@ pub fn register_all(builder: QueryBusBuilder, ctx: &AppContext) -> QueryBusBuild
         .handler::<ListActivity>(Arc::new(ListActivityHandler::new(ctx)))
         .handler::<GetRunDetail>(Arc::new(GetRunDetailHandler::new(ctx)))
         .handler::<ListPlans>(Arc::new(ListPlansHandler::new(ctx)))
+        .handler::<ListDatabases>(Arc::new(ListDatabasesHandler::new(ctx)))
         .handler::<ListServers>(Arc::new(ListServersHandler::new(ctx)))
         .handler::<GetServer>(Arc::new(GetServerHandler::new(ctx)))
         .handler::<PreviewSchedule>(Arc::new(PreviewScheduleHandler::new(ctx)))

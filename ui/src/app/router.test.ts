@@ -16,6 +16,8 @@ describe('router', () => {
     expect(parseHash('#/')).toEqual({ route: 'schematic', param: null });
     expect(parseHash('#nope')).toEqual({ route: 'schematic', param: null });
     expect(hashOf('tasks', 'a b')).toBe('#/tasks/a%20b');
+    expect(hashOf('databases', 'srv/mysql/my db')).toBe('#/databases/srv/mysql/my%20db');
+    expect(parseHash('#/databases/srv/mysql/my%20db')).toEqual({ route: 'databases', param: 'srv/mysql/my db' });
     expect(parseHash(hashOf('tasks', 'a b'))).toEqual({ route: 'tasks', param: 'a b' });
   });
 

@@ -24,6 +24,7 @@ export const en: Translation = {
     schematic: 'Schematic',
     containers: 'Containers',
     git: 'Git',
+    databases: 'Databases',
     tasks: 'Tasks',
     catalog: 'Log',
     servers: 'Servers',

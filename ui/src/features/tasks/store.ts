@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import type { StateFilter } from './model/list';
 
-export type TaskWizardRequest = { mode: 'create'; serverId?: string } | { mode: 'edit'; planId: string };
+export type TaskWizardRequest = { mode: 'create'; serverId?: string; database?: string } | { mode: 'edit'; planId: string };
 
 interface TasksUiState {
   wizard: TaskWizardRequest | null;
@@ -18,7 +18,8 @@ interface TasksUiState {
   groupBy: boolean;
   setGroupFilter: (groups: string[]) => void;
   setGroupBy: (groupBy: boolean) => void;
-  openCreate: (serverId?: string) => void;
+  /** `database`: a database of that server already chosen (the Bases de datos tab). */
+  openCreate: (serverId?: string, database?: string) => void;
   openEdit: (planId: string) => void;
   closeWizard: () => void;
   setServerFilter: (serverId: string | null) => void;
@@ -53,7 +54,8 @@ export const useTasksUi = create<TasksUiState>()((set) => ({
     }
     set({ groupBy });
   },
-  openCreate: (serverId) => set({ wizard: serverId ? { mode: 'create', serverId } : { mode: 'create' } }),
+  openCreate: (serverId, database) =>
+    set({ wizard: serverId ? { mode: 'create', serverId, ...(database ? { database } : {}) } : { mode: 'create' } }),
   openEdit: (planId) => set({ wizard: { mode: 'edit', planId } }),
   closeWizard: () => set({ wizard: null }),
   setServerFilter: (serverFilter) => set({ serverFilter }),

@@ -1,6 +1,7 @@
 /**
  * Minimal hash router: `#/tasks`, plus one optional parameter for the detail views
- * (`#/tasks/<planId>`, `#/servers/<serverId>`).
+ * (`#/tasks/<planId>`, `#/servers/<serverId>`, `#/databases/<serverId>/<access>/<database>`: a
+ * parameter may span several segments, each one encoded on its own).
  *
  * Every navigation pushes an entry, so the system back/forward (and "← Volver") walk the
  * screens the user visited. Each entry carries its depth in `history.state`: "Volver" goes
@@ -8,14 +9,14 @@
  */
 import { create } from 'zustand';
 
-export const ROUTES = ['schematic', 'containers', 'git', 'tasks', 'catalog', 'servers', 'destinations', 'restore', 'settings', 'notifications'] as const;
+export const ROUTES = ['schematic', 'containers', 'git', 'databases', 'tasks', 'catalog', 'servers', 'destinations', 'restore', 'settings', 'notifications'] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** Sections in the top navigation (settings lives behind the gear). */
-export const NAV_ROUTES: readonly Route[] = ['schematic', 'containers', 'git', 'tasks', 'catalog', 'servers', 'destinations', 'restore'];
+export const NAV_ROUTES: readonly Route[] = ['schematic', 'containers', 'git', 'databases', 'tasks', 'catalog', 'servers', 'destinations', 'restore'];
 
 /** Routes that take a parameter (their detail view). */
-const WITH_PARAM: readonly Route[] = ['tasks', 'servers'];
+const WITH_PARAM: readonly Route[] = ['tasks', 'servers', 'databases'];
 
 export interface Location {
   route: Route;
@@ -27,13 +28,13 @@ export interface Location {
 export function parseHash(hash: string): Location {
   const [head = '', ...rest] = hash.replace(/^#\/?/, '').split('/');
   const route = ROUTES.find((r) => r === head) ?? 'schematic';
-  const raw = rest.join('/');
-  const param = WITH_PARAM.includes(route) && raw ? safeDecode(raw) : null;
+  const raw = rest.filter((x) => x !== '').map(safeDecode);
+  const param = WITH_PARAM.includes(route) && raw.length > 0 && !raw.includes(null) ? raw.join('/') : null;
   return { route, param };
 }
 
 export function hashOf(route: Route, param: string | null = null): string {
-  return param && WITH_PARAM.includes(route) ? `#/${route}/${encodeURIComponent(param)}` : `#/${route}`;
+  return param && WITH_PARAM.includes(route) ? `#/${route}/${param.split('/').map(encodeURIComponent).join('/')}` : `#/${route}`;
 }
 
 function safeDecode(raw: string): string | null {

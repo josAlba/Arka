@@ -9,6 +9,7 @@ import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { NAV_ROUTES, navigate, useRoute } from '@/app/router';
 import { useContainersVisible } from '@/features/containers/hooks/useContainersVisible';
 import { useGitVisible } from '@/features/git/useGitVisible';
+import { useDatabasesVisible } from '@/features/databases/hooks';
 import { TOP_BAR_HEIGHT, titleBarInset } from '@/lib/platform';
 import { ArkaMark } from './ArkaMark';
 import { NavIndicator } from './NavIndicator';
@@ -25,6 +26,7 @@ export function TopBar() {
   const containers = useContainersVisible();
   // Git only with an access that can hold repositories (SDD §14.2).
   const git = useGitVisible();
+  const databases = useDatabasesVisible();
 
   return (
     <header
@@ -50,7 +52,7 @@ export function TopBar() {
       </motion.button>
       <nav aria-label={t('nav.label')}>
         <ul className="flex items-center gap-0.5">
-          {NAV_ROUTES.filter((r) => (r !== 'containers' || containers || route === 'containers') && (r !== 'git' || git || route === 'git')).map((r) => {
+          {NAV_ROUTES.filter((r) => (r !== 'containers' || containers || route === 'containers') && (r !== 'git' || git || route === 'git') && (r !== 'databases' || databases || route === 'databases')).map((r) => {
             const active = r === route;
             return (
               <li key={r} className="relative">

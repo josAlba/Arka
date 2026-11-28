@@ -81,6 +81,7 @@ import type { ContainersBackend } from './contracts-containers';
 import type { TerminalBackend } from './contracts-terminal';
 /** Git on the servers (SDD §14.10): `contracts-git.ts`, hooks in `ipc-git.ts`. */
 import type { GitBackend } from './contracts-git';
+import type { DatabasesBackend } from './contracts-databases';
 /** The server file explorer (SDD §14.12): `contracts-files.ts`, hooks in `ipc-files.ts`. */
 import type { FilesBackend } from './contracts-files';
 /** Space watch and notification centre (SDD §10.9, §10.10): `contracts-alerts.ts`, hooks in `ipc-alerts.ts`. */
@@ -136,7 +137,7 @@ export interface BackendCapabilities {
 
 /** The data explorer of a dump (SDD §14.13): `contracts-explorer.ts`, hooks in `ipc-explorer.ts`. */
 export interface Backend
-  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend, DailyBackend, UiPrefsBackend {
+  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, DatabasesBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend, DailyBackend, UiPrefsBackend {
   /** What this backend supports. */
   readonly capabilities: BackendCapabilities;
   /** `GetSchematic` — the read model behind the main screen. */

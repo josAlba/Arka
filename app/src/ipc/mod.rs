@@ -137,6 +137,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             catalog::reveal_in_finder,
             // Tasks.
             tasks::list_plans,
+            tasks::list_databases,
             tasks::get_plan,
             tasks::get_plan_detail,
             tasks::create_plan,

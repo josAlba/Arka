@@ -9,6 +9,8 @@ import { useTheme } from '@/design-system/useTheme';
 import CatalogScreen from '@/features/catalog';
 import ContainersScreen from '@/features/containers';
 import GitScreen from '@/features/git/screen/GitScreen';
+import DatabasesScreen from '@/features/databases/screen/DatabasesScreen';
+import DatabaseDetail from '@/features/databases/detail/DatabaseDetail';
 import SchematicScreen from '@/features/schematic';
 import RestoreScreen from '@/features/restore';
 import ServersScreen from '@/features/servers';
@@ -43,6 +45,7 @@ const SCREENS: Record<Route, ComponentType> = {
   schematic: SchematicScreen,
   containers: ContainersScreen,
   git: GitScreen,
+  databases: DatabasesScreen,
   tasks: TasksScreen,
   catalog: CatalogScreen,
   servers: ServersScreen,
@@ -56,6 +59,7 @@ const SCREENS: Record<Route, ComponentType> = {
 const DETAIL_SCREENS: Partial<Record<Route, ComponentType<{ id: string }>>> = {
   tasks: ({ id }) => <TaskDetail planId={id} />,
   servers: ({ id }) => <ServerDetail serverId={id} />,
+  databases: ({ id }) => <DatabaseDetail param={id} />,
 };
 
 function Root() {

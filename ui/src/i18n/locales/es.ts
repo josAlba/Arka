@@ -20,6 +20,7 @@ export const es = {
     schematic: 'Esquema',
     containers: 'Contenedores',
     git: 'Git',
+    databases: 'Bases de datos',
     tasks: 'Tareas',
     catalog: 'Registro',
     servers: 'Servidores',

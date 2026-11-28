@@ -2,7 +2,7 @@
 import { guardRunNow } from '@/features/daily/copyGuard';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
-import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, History, ListChecks, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
+import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, Database, History, ListChecks, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -63,6 +63,7 @@ export function CommandPalette() {
   const { t: tFiles } = useTranslation('files');
   // "Abrir repositorio…" (SDD §14.10): the repositories Arka knows.
   const { t: tGit } = useTranslation('git');
+  const { t: tDb } = useTranslation('databases');
   const gitRepos = useGitRepositories().data?.repositories ?? [];
   const fileServers = (data?.servers ?? []).filter((x) => explorerAccess(x.accesses) !== null);
   // "Transferir a otro destino…" (SDD §6.11.2): the destinations holding versions.
@@ -223,6 +224,11 @@ export function CommandPalette() {
                         ))}
                       </Group>
                     )}
+                    <Group heading={t('palette.groups.navigation')}>
+                      <Item value="ir a bases de datos databases go to" icon={<Database size={15} />} onSelect={act(() => navigate('databases'))}>
+                        {tDb('palette')}
+                      </Item>
+                    </Group>
                     <Group heading={t('restore.entry.paletteHeading')}>
                       <Item value="restore restaurar recuperar" icon={<RotateCcw size={15} />} onSelect={act(() => openRestore())}>
                         {t('restore.entry.palette')}

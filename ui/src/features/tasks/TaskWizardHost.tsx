@@ -19,7 +19,13 @@ export function TaskWizardHost() {
       {show && plans.data && servers.data && (
         <TaskWizard
           key={request.mode === 'edit' ? `edit-${request.planId}` : 'create'}
-          initial={plan ? draftFromPlan(plan) : initialDraft(request.mode === 'create' ? (request.serverId ?? null) : null)}
+          initial={
+            plan
+              ? draftFromPlan(plan)
+              : request.mode === 'create' && request.database
+                ? { ...initialDraft(request.serverId ?? null), database: request.database }
+                : initialDraft(request.mode === 'create' ? (request.serverId ?? null) : null)
+          }
           initialStep={plan ? 'schedule' : request.mode === 'create' && request.serverId ? 'resource' : 'server'}
           servers={servers.data}
           plans={plans.data}

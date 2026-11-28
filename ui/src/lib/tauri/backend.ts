@@ -92,6 +92,7 @@ import { createTauriExplorer } from './explorer';
 import { createTauriContainers } from './containers';
 import { createTauriFiles } from './files';
 import { createTauriGit } from './git';
+import { createTauriDatabases } from './databases';
 import { createTauriAlerts } from './alerts';
 import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
@@ -189,6 +190,7 @@ export function createTauriBackend(): Backend {
     ...createTauriTerminal(),
     // Git on the servers (SDD §14.10).
     ...createTauriGit(),
+    ...createTauriDatabases(),
     // Space watch and notification centre (SDD §10.9, §10.10).
     ...createTauriAlerts(),
     ...createTauriTray(),
