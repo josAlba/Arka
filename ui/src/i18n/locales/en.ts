@@ -102,6 +102,9 @@ export const en: Translation = {
     other: 'Mac',
   },
   schematic: {
+    destinationsHidden_one: '{{count}} destination out of view',
+    destinationsHidden_other: '{{count}} destinations out of view',
+    destinationsShow: 'Show',
     title: 'Schematic',
     mac: {
       label: 'This Mac',
@@ -258,6 +261,16 @@ export const en: Translation = {
       versions: 'Stored versions',
       changeLocation: 'Change location',
       changeUnavailable: 'Changed from Settings in the desktop app',
+      destinations: 'Destinations',
+      destinationsHint: 'Where the versions are kept: this Mac and the copies on other destinations.',
+      openDestination: 'Open the destination {{name}}',
+      versionsSize: '{{count}} versions · {{size}}',
+      pending_one: '{{count}} pending copy',
+      pending_other: '{{count}} pending copies',
+      primaryOf: 'Primary of {{tasks}}',
+      copyOf: 'Copy of {{tasks}}',
+      noTasks: 'No task uses it',
+      allDestinations: 'See all destinations',
     },
   },
   dock: {

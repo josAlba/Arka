@@ -99,6 +99,9 @@ export const es = {
     other: 'Mac',
   },
   schematic: {
+    destinationsHidden_one: '{{count}} destino fuera de la vista',
+    destinationsHidden_other: '{{count}} destinos fuera de la vista',
+    destinationsShow: 'Mostrar',
     title: 'Esquema',
     mac: {
       label: 'Este Mac',
@@ -255,6 +258,16 @@ export const es = {
       versions: 'Versiones guardadas',
       changeLocation: 'Cambiar ubicación',
       changeUnavailable: 'Se cambia desde Ajustes en la app de escritorio',
+      destinations: 'Destinos',
+      destinationsHint: 'Dónde se guardan las versiones: este Mac y las copias en otros destinos.',
+      openDestination: 'Ver el destino {{name}}',
+      versionsSize: '{{count}} versiones · {{size}}',
+      pending_one: '{{count}} copia pendiente',
+      pending_other: '{{count}} copias pendientes',
+      primaryOf: 'Principal de {{tasks}}',
+      copyOf: 'Copia de {{tasks}}',
+      noTasks: 'Ninguna tarea lo usa',
+      allDestinations: 'Ver todos los destinos',
     },
   },
   dock: {
