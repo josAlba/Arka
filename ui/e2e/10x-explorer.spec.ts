@@ -20,7 +20,8 @@ async function openCatalog(page: Page, theme: 'dark' | 'light' = 'dark') {
     localStorage.setItem('arka.theme', t);
   }, theme);
   await page.goto('/#/catalog');
-  await expect(page.locator('[data-version]').first()).toBeVisible();
+  // The first spec of a cold worker waits for the dev server to compile the app.
+  await expect(page.locator('[data-version]').first()).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(500);
 }
 

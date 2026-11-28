@@ -30,7 +30,8 @@ test('keyboard: Tab reaches a node and Enter opens its panel', async ({ page }) 
 
 test('stress mode keeps the frame budget', async ({ page }) => {
   await page.goto('/?stress=1');
-  await expect(page.locator('.react-flow__node[data-id="mac"]')).toBeVisible();
+  // Building 30 servers on a cold, shared runner can take far longer than the default 5 s.
+  await expect(page.locator('.react-flow__node[data-id="mac"]')).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(3000);
   const frames = await page.evaluate(
     () =>

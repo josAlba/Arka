@@ -24,6 +24,7 @@ use arka_application::queries::GetRunDetail;
 use arka_application::space::commands::{CheckSpaceNow, SetSpaceWatch};
 use arka_application::space::dto::{SpaceLevelDto, SpaceSubjectKindDto, SpaceSubjectRefDto};
 use arka_application::space::queries::GetSpaceOverview;
+use arka_domain::tasks::RemotePath;
 use arka_infrastructure::secrets::MemorySecretStore;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -170,10 +171,9 @@ async fn measures_run_alongside_the_backups_of_the_same_server() {
                 measured += 1;
                 assert!(dto.paths.iter().all(|p| p.unavailable.is_none()), "{dto:?}");
                 let paths: Vec<_> = dto.paths.iter().map(|p| p.path.clone()).collect();
-                assert_eq!(
-                    paths,
-                    [site.path().to_string_lossy().into_owned(), "~".into()]
-                );
+                // Paths are reported in the stored form (`/C:/Users/…` on Windows).
+                let stored = RemotePath::new(site.path().to_string_lossy()).unwrap();
+                assert_eq!(paths, [stored.as_str().to_owned(), "~".into()]);
             }
             Err(e) => assert_eq!(e.code(), "server_busy", "{e}"),
         }

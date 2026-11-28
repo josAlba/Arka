@@ -236,11 +236,16 @@ test('Registro · the copies of a version and "Entregar ahora"', async ({ page }
   await open(page, '/#/catalog');
   // Only shop and /var/www copy elsewhere; right after midnight the newest rows are other tasks.
   await page.getByPlaceholder('Buscar tarea, fichero o SHA-256…').fill('shop');
+  // The search is debounced and refetches: clicking before the list settles expands a row that
+  // then disappears, so wait until nothing but shop rows is left.
+  await expect(page.locator('[data-version]').filter({ hasNotText: 'shop' })).toHaveCount(0);
   const row = page.locator('[data-version]').filter({ has: page.getByTestId('copies-strip') }).first();
-  await expect(row).toBeVisible();
-  await row.click();
   const copies = page.getByTestId('version-copies').first();
-  await expect(copies).toBeVisible();
+  // Retry the whole click: a refetch can still swap the row under the pointer on a slow runner.
+  await expect(async () => {
+    await row.click({ timeout: 2000 });
+    await expect(copies).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20_000 });
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}/16x-registry-copies.png` });
   const pending = copies.locator('[data-copy-state="pending"]').first();
