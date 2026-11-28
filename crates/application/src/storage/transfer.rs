@@ -23,8 +23,8 @@ use futures::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use super::StorageContext;
+use super::crypto::UnlockedIdentity;
 use super::dto::{DeliveryProgressDto, DestinationTransferDto, TransferProgressDto};
-use super::ports::reencrypt_for_transfer;
 use super::support::load_destination;
 use super::sync::DeliveryProgressSink;
 use crate::error::AppError;
@@ -83,6 +83,9 @@ struct Sides {
     to: Destination,
     from_store: Arc<dyn DestinationStore>,
     to_store: Arc<dyn DestinationStore>,
+    /// The identity of the source, when it is unlocked (its encrypted copies are decrypted
+    /// and encrypted again for the new destination, SDD §6.11.2).
+    from_identity: Option<UnlockedIdentity>,
 }
 
 impl DestinationTransferService {
@@ -252,11 +255,21 @@ impl DestinationTransferService {
         };
         let (from, from_store) = side(t.from()).await?;
         let (to, to_store) = side(t.to()).await?;
+        let from_identity = self
+            .ctx
+            .keys
+            .identity(&from, &*from_store)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::debug!(destination = %from.id(), error = %e, "transfer: keys not read");
+                None
+            });
         Ok(Sides {
             from,
             to,
             from_store,
             to_store,
+            from_identity,
         })
     }
 
@@ -332,13 +345,33 @@ impl DestinationTransferService {
             }
             self.publish(t, &version, 0, started);
             match self.copy_one(t, sides, &version, started, cancel).await {
-                Ok(Copied::Yes(stored)) => {
+                Ok(Copied::Yes {
+                    stored,
+                    key,
+                    resealed,
+                    elapsed_ms,
+                }) => {
                     let (from, to, now) = (t.from(), t.to(), self.ctx.clock.now());
                     let recorded = self
                         .update(version.id(), |v| {
-                            v.copy_transferred(from, to, stored.clone(), now)
+                            if resealed {
+                                v.copy_resealed(from, to, stored.clone(), key.clone(), now)
+                            } else {
+                                v.copy_transferred(from, to, stored.clone(), now)
+                            }
                         })
                         .await;
+                    super::support::record_speed(
+                        &*self.ctx.outbox,
+                        to,
+                        arka_domain::storage::SpeedDirection::Write,
+                        arka_domain::storage::SpeedOrigin::Transfer,
+                        stored.0,
+                        elapsed_ms,
+                        None,
+                        now,
+                    )
+                    .await;
                     match recorded {
                         Ok(()) => t.record_copied(size)?,
                         Err(e) => {
@@ -373,16 +406,34 @@ impl DestinationTransferService {
         started: chrono::DateTime<chrono::Utc>,
         cancel: &CancellationToken,
     ) -> Result<Copied, (DestinationId, String)> {
-        let path = version.file();
+        let path = version.copy_file(t.from());
+        let source_key = version.copy(t.from()).and_then(|c| c.key().cloned());
+        let target_key = sides.to.encryption().map(|e| e.key.clone());
         let expected = version
             .copy(t.from())
             .and_then(|c| c.sha256().cloned())
             .unwrap_or_else(|| version.sha256().clone());
+        // Same key (or both in clear): the file travels as it is. Otherwise it is decrypted
+        // (if it was encrypted) and encrypted again for the new destination (SDD §6.11.2).
+        let as_is = source_key == target_key;
+        let target = match &target_key {
+            Some(_) => version.file().sealed(),
+            None => version.file().clone(),
+        };
+        if !as_is && source_key.is_some() && sides.from_identity.is_none() {
+            return Err((
+                t.from(),
+                format!(
+                    "Desbloquea «{}» para pasar sus copias cifradas",
+                    sides.from.name()
+                ),
+            ));
+        }
         // A leftover of an interrupted transfer at the same path (never recorded): it is
         // ours, and the source still holds the version.
-        match sides.to_store.exists(path).await {
+        match sides.to_store.exists(&target).await {
             Ok(true) => {
-                if let Err(e) = sides.to_store.delete(path).await {
+                if let Err(e) = sides.to_store.delete(&target).await {
                     return Err(store_failure(&sides.to, &e));
                 }
             }
@@ -390,34 +441,37 @@ impl DestinationTransferService {
             Err(e) if e.is_transient() => return Err(store_failure(&sides.to, &e)),
             Err(_) => {}
         }
-        let origin = match self.read(&*sides.from_store, path).await {
+        let origin = match self.read(&*sides.from_store, &path).await {
             Ok(origin) => origin,
             Err(e) if is_destination_gone(&e) => return Err(store_failure(&sides.from, &e)),
             Err(e) => return Ok(Copied::Skipped(format!("ilegible en el origen: {e}"))),
         };
-        // 2B-crypt: re-encryption hook (decrypt from the source, encrypt for the new one).
-        let sealed = match reencrypt_for_transfer(&sides.from, &sides.to, origin.path()).await {
-            Ok(sealed) => sealed,
-            Err(e) => {
+        let prepared = if as_is {
+            Ok((origin.path().to_path_buf(), expected.clone(), None))
+        } else {
+            self.reseal(version, sides, &origin, source_key.is_some())
+                .await
+        };
+        let (file, sha, scratch) = match prepared {
+            Ok(prepared) => prepared,
+            Err(why) => {
                 self.cleanup(&origin).await;
-                return Ok(Copied::Skipped(e.to_string()));
+                return Ok(Copied::Skipped(why));
             }
         };
-        let (file, target, sha) = match &sealed {
-            None => (origin.path().to_path_buf(), path.clone(), expected.clone()),
-            Some(s) => (
-                s.path.clone(),
-                RepositoryPath::new(format!("{}{}", path.as_str(), s.suffix))
-                    .map_err(|e| (t.to(), e.to_string()))?,
-                s.sha256.clone(),
-            ),
-        };
         let ctx = self.transfer_context(t, version, started, cancel);
+        let write_started = std::time::Instant::now();
         let stored = sides
             .to_store
             .store(&file, &target, &sha, Delivery::Copy, &ctx)
             .await;
+        let elapsed_ms = super::support::elapsed_ms(write_started);
         self.cleanup(&origin).await;
+        if let Some(run) = scratch
+            && let Err(e) = self.ctx.staging.cleanup(run).await
+        {
+            tracing::warn!(error = %e, "transfer: re-encrypted file not removed");
+        }
         let stored = match stored {
             Ok(stored) => stored,
             Err(_) if cancel.is_cancelled() => return Ok(Copied::Cancelled),
@@ -445,7 +499,80 @@ impl DestinationTransferService {
             }
             Err(e) => return Ok(Copied::Skipped(e.to_string())),
         }
-        Ok(Copied::Yes((stored.size, sha)))
+        Ok(Copied::Yes {
+            stored: (stored.size, sha),
+            key: target_key,
+            resealed: !as_is,
+            elapsed_ms,
+        })
+    }
+
+    /// Prepares the file for a new destination with another key: decrypts the copy of the
+    /// source (when it is encrypted), checks the clear file against the SHA-256 of the
+    /// version and encrypts it for the new destination (when it encrypts). Returns the file
+    /// to store, its SHA-256 and the scratch folder to remove afterwards.
+    async fn reseal(
+        &self,
+        version: &BackupVersion,
+        sides: &Sides,
+        origin: &Origin,
+        sealed: bool,
+    ) -> Result<(PathBuf, arka_domain::shared::Sha256, Option<RunId>), String> {
+        let run = RunId::new();
+        let result = self.reseal_into(run, version, sides, origin, sealed).await;
+        if result.is_err() {
+            let _ = self.ctx.staging.cleanup(run).await;
+        }
+        result.map(|(file, sha)| (file, sha, Some(run)))
+    }
+
+    async fn reseal_into(
+        &self,
+        run: RunId,
+        version: &BackupVersion,
+        sides: &Sides,
+        origin: &Origin,
+        sealed: bool,
+    ) -> Result<(PathBuf, arka_domain::shared::Sha256), String> {
+        let encryptor = self.ctx.keys.encryptor().clone();
+        let clear = if sealed {
+            let identity = sides
+                .from_identity
+                .as_ref()
+                .ok_or_else(|| "origen bloqueado".to_owned())?;
+            let clear = self
+                .ctx
+                .staging
+                .path(run, version.file().file_name())
+                .await
+                .map_err(|e| e.to_string())?;
+            let sha = encryptor
+                .decrypt_file(identity, origin.path(), &clear)
+                .await
+                .map_err(|e| format!("no se pudo descifrar: {e}"))?;
+            if sha != *version.sha256() {
+                return Err("el contenido descifrado no coincide con su huella".into());
+            }
+            clear
+        } else {
+            origin.path().to_path_buf()
+        };
+        match sides.to.encryption() {
+            None => Ok((clear, version.sha256().clone())),
+            Some(encryption) => {
+                let out = self
+                    .ctx
+                    .staging
+                    .path(run, version.file().sealed().file_name())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let sha = encryptor
+                    .encrypt_file(&encryption.recipient, &clear, &out)
+                    .await
+                    .map_err(|e| format!("no se pudo cifrar: {e}"))?;
+                Ok((out, sha))
+            }
+        }
     }
 
     /// The source copy of `path`: in place on a volume, else downloaded to the staging area.
@@ -649,7 +776,7 @@ impl DestinationTransferService {
                 tracing::info!(version_id = %version.id(), error = %e, "transfer: copy kept in the source");
                 continue;
             }
-            match sides.from_store.delete(fresh.file()).await {
+            match sides.from_store.delete(&fresh.copy_file(from)).await {
                 Ok(()) | Err(StoreError::NotFound(_)) => {}
                 Err(e) if is_destination_gone(&e) || e.is_transient() => {
                     self.fail(t, from, true, store_failure(&sides.from, &e).1)
@@ -705,7 +832,12 @@ struct Stop<'a> {
 }
 
 enum Copied {
-    Yes((ByteSize, arka_domain::shared::Sha256)),
+    Yes {
+        stored: (ByteSize, arka_domain::shared::Sha256),
+        key: Option<arka_domain::storage::KeyId>,
+        resealed: bool,
+        elapsed_ms: u64,
+    },
     /// A problem of this version: skipped, kept in the source.
     Skipped(String),
     TooLarge,

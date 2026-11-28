@@ -82,6 +82,7 @@ pub struct OpenDataExplorerHandler {
     index: Arc<dyn VersionIndexReader>,
     clock: Arc<dyn Clock>,
     explorer: ExplorerContext,
+    storage: Option<crate::storage::StorageContext>,
 }
 
 impl OpenDataExplorerHandler {
@@ -95,7 +96,15 @@ impl OpenDataExplorerHandler {
             index: restore.index.clone(),
             clock: ctx.clock.clone(),
             explorer: explorer.clone(),
+            storage: None,
         }
+    }
+
+    /// An encrypted copy needs its destination unlocked (SDD §16.1).
+    #[must_use]
+    pub fn with_storage(mut self, storage: crate::storage::StorageContext) -> Self {
+        self.storage = Some(storage);
+        self
     }
 }
 
@@ -150,6 +159,9 @@ pub(crate) fn needed_bytes(
 impl CommandHandler<OpenDataExplorer> for OpenDataExplorerHandler {
     async fn handle(&self, cmd: OpenDataExplorer) -> Result<String, AppError> {
         let version = load_version(&*self.versions, parse_id(&cmd.version_id)?).await?;
+        if let Some(storage) = &self.storage {
+            crate::storage::support::ensure_readable(storage, &version).await?;
+        }
         if version.kind() != SourceKind::Database {
             return Err(ConnectorError::new(
                 ConnectorErrorKind::Unsupported,

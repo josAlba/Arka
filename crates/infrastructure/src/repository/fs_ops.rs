@@ -349,3 +349,54 @@ pub(crate) fn rename_root(from: &Path, to: &Path) -> Result<bool, StoreError> {
         }
     }
 }
+
+/// The file `name` of the own folder of the repository (`<root>/.arka/<name>`), when the name
+/// is valid ([`arka_application::ports::valid_meta_name`]).
+pub(crate) fn meta_path(root: &Path, name: &str) -> Result<PathBuf, StoreError> {
+    if !arka_application::ports::valid_meta_name(name) {
+        return Err(StoreError::Io(format!("invalid file name .arka/{name}")));
+    }
+    let mut path = root.join(arka_application::ports::META_DIR);
+    for part in name.split('/') {
+        path.push(part);
+    }
+    Ok(path)
+}
+
+/// Reads `<root>/.arka/<name>` (`None`: it does not exist). Blocking.
+pub(crate) fn read_meta(root: &Path, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+    let path = meta_path(root, name)?;
+    match fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io_error(&e, &path)),
+    }
+}
+
+/// Writes `<root>/.arka/<name>` atomically (a temporary name, synced, renamed), private to
+/// the user. Blocking.
+pub(crate) fn write_meta(root: &Path, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+    let path = meta_path(root, name)?;
+    if let Some(dir) = path.parent() {
+        create_private_dirs(dir)?;
+    }
+    let tmp = with_suffix(&path, &format!(".{}.tmp", uuid::Uuid::now_v7().simple()));
+    let result = (|| {
+        fs::write(&tmp, bytes).map_err(|e| io_error(&e, &tmp))?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&tmp)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| io_error(&e, &tmp))?;
+        rename(&tmp, &path).map_err(|e| io_error(&e, &path))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Removes `<root>/.arka/<name>` (absent is fine). Blocking.
+pub(crate) fn remove_meta(root: &Path, name: &str) -> Result<(), StoreError> {
+    remove_if_exists(&meta_path(root, name)?)
+}

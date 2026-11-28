@@ -49,6 +49,9 @@ sha2 = "0.11"
 quick-xml = "0.42"
 # Secrets of an exported configuration, sealed with a password (scrypt) + X25519 (age).
 age = { version = "0.11", default-features = false }
+# 2B-crypt · the recovery key (24 BIP-39 words, 256 random bits) and random secrets. Already
+# in the tree through `age` (rand 0.8).
+getrandom = "0.2"
 base64 = "0.22"
 # The webhook: a tiny HTTP/1.1 POST over the same rustls (ring) stack the engines use.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }

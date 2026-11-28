@@ -122,6 +122,7 @@ const fn source(origin: ScanOrigin) -> RebuildSourceDto {
     match origin {
         ScanOrigin::Index => RebuildSourceDto::Index,
         ScanOrigin::Manifest => RebuildSourceDto::Manifest,
+        ScanOrigin::Catalog => RebuildSourceDto::Catalog,
     }
 }
 

@@ -68,9 +68,9 @@ export function createTauriDestinations(): DestinationsBackend {
     removeDestination: async (id) => {
       await call(commands.removeDestination(id));
     },
-    testDestination: async (target) => {
+    testDestination: async (target, measure) => {
       const [id, draft] = targetArgs(target);
-      return dropNulls(await call(commands.testDestination(id, draft)));
+      return dropNulls(await call(commands.testDestination(id, draft, measure ?? null)));
     },
     trustDestinationHostKey: async (id, fingerprint) => {
       await call(commands.trustDestinationHostKey(id, fingerprint));
@@ -81,7 +81,8 @@ export function createTauriDestinations(): DestinationsBackend {
       dropNulls(await call(commands.ejectVolume('volumeUuid' in target ? target.volumeUuid : null, 'planId' in target ? target.planId : null))),
     deliverPendingCopies: (id) => call(commands.deliverPendingCopies(id ?? null)),
     previewDestinationTransfer: async (r) => dropNulls(await call(commands.previewDestinationTransfer(r.fromId, r.toId, r.mode, r.planIds ?? null))),
-    transferDestination: (r) => call(commands.transferDestination(r.fromId, r.toId, r.mode, r.planIds ?? null, r.retargetPlans, r.removeSource)),
+    transferDestination: (r) =>
+      call(commands.transferDestination(r.fromId, r.toId, r.mode, r.planIds ?? null, r.retargetPlans, r.removeSource, r.allowDecrypt ?? null)),
     resumeDestinationTransfer: async (id) => {
       await call(commands.resumeDestinationTransfer(id));
     },
@@ -94,6 +95,55 @@ export function createTauriDestinations(): DestinationsBackend {
       await call(commands.setDestinationQuota(id, quota ?? null));
     },
     previewDestinationQuota: async (id, quota) => dropNulls(await call(commands.previewDestinationQuota(id, quota))),
+    prepareDestinationEncryption: async () => dropNulls(await call(commands.prepareDestinationEncryption())),
+    enableDestinationEncryption: async (id, password, recoveryKey, remember, previousPassword) => {
+      await call(commands.enableDestinationEncryption(id, password, recoveryKey, remember, previousPassword ?? null));
+    },
+    changeDestinationPassword: async (id, current, newPassword, remember) => {
+      await call(
+        commands.changeDestinationPassword(
+          id,
+          'password' in current ? current.password : null,
+          'recoveryKey' in current ? current.recoveryKey : null,
+          newPassword,
+          remember,
+        ),
+      );
+    },
+    rotateDestinationKey: async (id, password, recoveryKey) => {
+      await call(commands.rotateDestinationKey(id, password, recoveryKey));
+    },
+    disableDestinationEncryption: async (id) => {
+      await call(commands.disableDestinationEncryption(id));
+    },
+    unlockDestination: async (id, credential, remember) => {
+      await call(
+        commands.unlockDestination(
+          id,
+          'password' in credential ? credential.password : null,
+          'recoveryKey' in credential ? credential.recoveryKey : null,
+          remember,
+        ),
+      );
+    },
+    lockDestination: async (id) => {
+      await call(commands.lockDestination(id));
+    },
+    getDestinationAdvice: async (planId, sizeBytes) => dropNulls(await call(commands.getDestinationAdvice(planId ?? null, sizeBytes ?? null))),
+    detectRecoverySources: async () => (await call(commands.detectRecoverySources())).map((s) => dropNulls(s)),
+    openRecoverySource: (source, credential, remember) =>
+      call(
+        commands.openRecoverySource(
+          'destinationId' in source ? source.destinationId : null,
+          'volumeUuid' in source ? source.volumeUuid : null,
+          'volumeUuid' in source ? source.root : null,
+          'volumeUuid' in source ? (source.kind ?? null) : null,
+          credential && 'password' in credential ? credential.password : null,
+          credential && 'recoveryKey' in credential ? credential.recoveryKey : null,
+          remember,
+        ),
+      ),
+    getRecoverySnapshot: async (id) => dropNulls(await call(commands.getRecoverySnapshot(id))),
     onTransferProgress: (listener) => {
       let unlisten: (() => void) | null = null;
       let stopped = false;

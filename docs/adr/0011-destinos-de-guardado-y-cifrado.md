@@ -1,6 +1,6 @@
 # ADR-011 · Destinos de guardado múltiples y cifrado por contraseña
 
-- **Estado**: propuesto
+- **Estado**: aceptado (implementado en las oleadas 2B-dest, 2B-transfer, 2B-quota y 2B-crypt)
 - **Fecha**: 2026-11-26
 - **Sustituye**: RF-24 (cifrado AES-256 dentro del zip) y RF-26 (réplica SFTP/S3 en la fase 4)
 - **Afecta a**: SDD §1, §1.3, §2.3, §3.1, §4, §5.3, §6, §7, §8.1, §9, §10, §11, §12, §13, §14.3, §14.4, §14.5, §15, §16, §18, §19 y §20; AGENTS.md §1, §4.4 y §9
@@ -98,6 +98,14 @@ Cualquier destino, local o remoto, puede **cifrar sus copias con contraseña**. 
 8. El asistente **preselecciona el cifrado** en pendrives, discos externos y destinos en la nube, y lo deja opcional en *Este Mac* y en el NAS.
 
 El staging del Mac contiene la versión en claro durante la ejecución (con permisos `0700`) y se borra siempre en `Cleanup`.
+
+**Precisiones de la implementación (2B-crypt, SDD §6.11 y §16.1)**:
+
+- Los ficheros propios de Arka en un destino viven en `.arka/` (`.arka/keys/identity.age`, `.arka/keys/identity.recovery.age`, `.arka/keys/recipients.txt`, `.arka/config/…` y `.arka/catalog.json`), no en `.arka-keys/`; la clave pública va en `recipients.txt` (formato de destinatarios de `age`) y no en `.arka-repository.json`, que se escribe una sola vez.
+- La identidad de un destino es **un fichero de identidades con todas sus claves** (la más nueva primero): rotar añade una clave y la vuelve a sellar con la contraseña; la CLI abre cualquier copia antigua con ese fichero.
+- La **clave de recuperación** (24 palabras BIP-39) sella una segunda copia de la identidad con scrypt, como una contraseña; rotar la clave también la renueva.
+- Leer una copia cifrada (restaurar, explorar, transferir con otra clave, entregar una copia pendiente desde un principal cifrado) necesita el destino **desbloqueado**: la identidad abierta se guarda en memoria 30 minutos desde su último uso, o se abre con la contraseña si el usuario pidió recordarla en el llavero. Lo bloqueado responde `destination_locked` y la UI pide la contraseña.
+- Dependencias: solo `age` (ya estaba por la exportación de la configuración) y `getrandom` 0.2 (ya en el árbol a través de `age`) para la clave de recuperación.
 
 ### 8. Conexión y estado de los destinos
 

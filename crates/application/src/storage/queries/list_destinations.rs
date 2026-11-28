@@ -50,6 +50,8 @@ pub async fn list(ctx: &StorageContext) -> Result<Vec<DestinationDto>, AppError>
     let rows = ctx.reader.list().await?;
     let space = ctx.space.paths(None).await?;
     let transfers = ctx.transfers.active().await?;
+    let stats = ctx.stats.all().await?;
+    let now = ctx.clock.now();
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let subject = if row.destination.is_default() {
@@ -63,6 +65,15 @@ pub async fn list(ctx: &StorageContext) -> Result<Vec<DestinationDto>, AppError>
             .iter()
             .find(|t| t.touches(row.destination.id()))
             .map(|t| t.id().to_string());
+        dto.speed = crate::storage::speed::speed_of(
+            stats.iter().find(|r| r.destination == row.destination.id()),
+            now,
+        );
+        if let Some(encryption) = dto.encryption.as_mut() {
+            let id = row.destination.id();
+            encryption.unlocked = ctx.keys.is_unlocked(id);
+            encryption.remembered = ctx.keys.is_remembered(id).await;
+        }
         out.push(dto);
     }
     Ok(out)

@@ -81,7 +81,11 @@ impl Persistence {
             .with(Arc::new(crate::space::SpaceProjector::new(db.clone())))
             .with(Arc::new(crate::alerts::AlertsProjector::new(db.clone())))
             // 2B-dest · `rm_destinations` and the copies of `rm_versions` (after the catalog).
-            .with(Arc::new(crate::storage::StorageProjector::new(db.clone())));
+            .with(Arc::new(crate::storage::StorageProjector::new(db.clone())))
+            // 2B-speed · `rm_destination_stats`.
+            .with(Arc::new(crate::storage::DestinationStatsProjector::new(
+                db.clone(),
+            )));
         Self {
             servers: Arc::new(SqliteServerRepository::new(db.clone())),
             server_groups: Arc::new(SqliteServerGroupRepository::new(db.clone())),

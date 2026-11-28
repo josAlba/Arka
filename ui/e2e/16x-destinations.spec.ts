@@ -135,7 +135,8 @@ test('Destinos · the wizard adds a pen drive', async ({ page }) => {
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}/16x-wizard-2-location.png` });
   await footer.getByRole('button', { name: 'Siguiente' }).click();
-  await expect(wizard.getByText('Próximamente')).toBeVisible();
+  // Cifrado (2B-crypt, captured in 21x-*): off by default, so it goes on without a password.
+  await expect(wizard.getByTestId('encryption-form').getByRole('switch', { name: 'Cifrar las copias con contraseña' })).toHaveAttribute('aria-checked', 'false');
   await page.screenshot({ path: `${OUT}/16x-wizard-3-encryption.png` });
   await footer.getByRole('button', { name: 'Siguiente' }).click();
   await page.waitForTimeout(300);

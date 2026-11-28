@@ -80,7 +80,8 @@ pub(crate) async fn refresh_copies(
             SELECT json_group_array(json_object(
                 'destination', c.destination_id, 'role', c.role, 'state', c.state,
                 'storedSize', c.stored_size, 'storedAt', c.stored_at,
-                'pendingSince', c.pending_since, 'message', c.error_message))
+                'pendingSince', c.pending_since, 'message', c.error_message,
+                'sealed', c.key_id IS NOT NULL))
             FROM version_copies c WHERE c.version_id = rm_versions.id), '[]')
          WHERE id = ?",
     )

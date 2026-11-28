@@ -2,6 +2,8 @@
 import { DestinationDetail } from './components/DestinationDetail';
 import { DestinationWizard } from './components/DestinationWizard';
 import { TransferWizard } from './components/TransferWizard';
+import { UnlockDialog } from './components/UnlockDialog';
+import { RecoveryWizard } from './components/RecoveryWizard';
 
 export function DestinationsHost() {
   return (
@@ -9,6 +11,8 @@ export function DestinationsHost() {
       <DestinationDetail />
       <DestinationWizard />
       <TransferWizard />
+      <UnlockDialog />
+      <RecoveryWizard />
     </>
   );
 }

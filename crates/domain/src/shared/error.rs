@@ -185,6 +185,15 @@ pub enum DomainError {
     /// in the new destination (SDD §6.11.2).
     #[error("the copy is not verified in the new destination yet")]
     CopyNotTransferred,
+
+    /// The destination already encrypts its copies, or it does not (SDD §16.1).
+    #[error("encryption: {0}")]
+    EncryptionState(&'static str),
+
+    /// The encryption password is too weak (SDD §16.1.7): at least 12 characters and a
+    /// strength of 3 out of 4.
+    #[error("the password is too weak")]
+    WeakPassword,
 }
 
 impl DomainError {

@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::{
-    DestinationEncryption, DestinationKind, DestinationLocation, DestinationName, DestinationQuota,
-    DestinationStatus, StorageEvent,
+    AgeRecipient, DestinationEncryption, DestinationKind, DestinationLocation, DestinationName,
+    DestinationQuota, DestinationStatus, KeyId, StorageEvent,
 };
 use crate::shared::{ByteSize, DestinationId, DomainError, DomainEvent};
 
@@ -245,6 +245,102 @@ impl Destination {
             });
         }
         Ok(over)
+    }
+
+    /// The next copies are encrypted with `age` to `recipient` (SDD §16.1). The identity was
+    /// sealed with the password in the destination before; only **public** data is kept
+    /// here. `previous`: older keys of this destination (a re-activation keeps them).
+    /// Emits `DestinationEncryptionEnabled`.
+    pub fn enable_encryption(
+        &mut self,
+        recipient: AgeRecipient,
+        key: KeyId,
+        previous: Vec<(KeyId, AgeRecipient)>,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        if self.encryption.is_some() {
+            return Err(DomainError::EncryptionState("already encrypted"));
+        }
+        let previous = previous.into_iter().filter(|(k, _)| *k != key).collect();
+        self.encryption = Some(DestinationEncryption {
+            recipient,
+            key: key.clone(),
+            previous,
+            enabled_at: now,
+        });
+        self.push(StorageEvent::DestinationEncryptionEnabled {
+            destination_id: self.id,
+            name: self.name.clone(),
+            key,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// The next copies go in clear; the encrypted copies and the keys in the destination
+    /// stay (they are needed to open them). Emits `DestinationEncryptionDisabled`.
+    pub fn disable_encryption(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        if self.encryption.take().is_none() {
+            return Err(DomainError::EncryptionState("not encrypted"));
+        }
+        self.push(StorageEvent::DestinationEncryptionDisabled {
+            destination_id: self.id,
+            name: self.name.clone(),
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// The identity was sealed again with a new password; nothing else changes. Emits
+    /// `DestinationPasswordChanged`.
+    pub fn password_changed(
+        &mut self,
+        with_recovery_key: bool,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        if self.encryption.is_none() {
+            return Err(DomainError::EncryptionState("not encrypted"));
+        }
+        self.push(StorageEvent::DestinationPasswordChanged {
+            destination_id: self.id,
+            name: self.name.clone(),
+            with_recovery_key,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// A new identity encrypts the next copies; the current key goes to `previous` (the
+    /// copies already made keep theirs). Emits `DestinationKeyRotated`.
+    pub fn rotate_key(
+        &mut self,
+        recipient: AgeRecipient,
+        key: KeyId,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        let Some(current) = self.encryption.as_mut() else {
+            return Err(DomainError::EncryptionState("not encrypted"));
+        };
+        if current.key == key || current.recipient == recipient {
+            return Err(DomainError::EncryptionState(
+                "the new key is the current one",
+            ));
+        }
+        let from = std::mem::replace(&mut current.key, key.clone());
+        let old_recipient = std::mem::replace(&mut current.recipient, recipient);
+        current.previous.insert(0, (from.clone(), old_recipient));
+        self.push(StorageEvent::DestinationKeyRotated {
+            destination_id: self.id,
+            name: self.name.clone(),
+            from,
+            to: key,
+            occurred_at: now,
+        });
+        Ok(())
     }
 
     /// The volume was mounted, or the remote destination answered. Emits
@@ -531,6 +627,42 @@ mod tests {
                 "DestinationQuotaRestored",
                 "DestinationQuotaExceeded",
                 "DestinationQuotaChanged"
+            ]
+        );
+    }
+
+    #[test]
+    fn encryption_lifecycle() {
+        let mut d = usb();
+        d.pull_events();
+        let r1 = AgeRecipient::new(format!("age1{}", "q".repeat(58))).unwrap();
+        let r2 = AgeRecipient::new(format!("age1{}", "p".repeat(58))).unwrap();
+        let (k1, k2) = (KeyId::new("k1").unwrap(), KeyId::new("k2").unwrap());
+        assert!(d.password_changed(false, now()).is_err());
+        assert!(d.rotate_key(r2.clone(), k2.clone(), now()).is_err());
+        d.enable_encryption(r1.clone(), k1.clone(), vec![], now())
+            .unwrap();
+        assert!(
+            d.enable_encryption(r1.clone(), k1.clone(), vec![], now())
+                .is_err()
+        );
+        d.password_changed(true, now()).unwrap();
+        assert!(d.rotate_key(r1.clone(), k2.clone(), now()).is_err());
+        d.rotate_key(r2.clone(), k2.clone(), now()).unwrap();
+        let enc = d.encryption().unwrap();
+        assert_eq!(enc.key, k2);
+        assert_eq!(enc.previous, vec![(k1, r1)]);
+        d.disable_encryption(now()).unwrap();
+        assert!(d.encryption().is_none());
+        assert!(d.disable_encryption(now()).is_err());
+        let names: Vec<_> = d.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(
+            names,
+            [
+                "DestinationEncryptionEnabled",
+                "DestinationPasswordChanged",
+                "DestinationKeyRotated",
+                "DestinationEncryptionDisabled"
             ]
         );
     }

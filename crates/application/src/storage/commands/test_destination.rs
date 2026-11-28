@@ -28,6 +28,9 @@ pub struct TestDestination {
     pub destination_id: Option<String>,
     #[cfg_attr(feature = "ipc", serde(default))]
     pub draft: Option<DestinationDraftInput>,
+    /// Also measure the speed (64 MB, or 16 MB on a remote destination; SDD §6.11.1).
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub measure: bool,
 }
 
 /// The kind and location of a destination being created.
@@ -108,6 +111,9 @@ fn failed(code: &str, message: String) -> DestinationTestDto {
         max_file_bytes: None,
         latency_ms: None,
         host_key: None,
+        write_bps: None,
+        read_bps: None,
+        speed_tier: None,
     }
 }
 
@@ -167,6 +173,11 @@ impl CommandHandler<TestDestination> for TestDestinationHandler {
             .and_then(|v| mounted_volume(&*self.ctx.volumes, v));
         let report = match result {
             Ok((store, status)) if status.mounted => {
+                let measured = if cmd.measure && !volume.as_ref().is_some_and(|v| v.read_only) {
+                    self.measure(&destination, store.clone(), is_draft).await
+                } else {
+                    None
+                };
                 let file_system = store
                     .file_system()
                     .or_else(|| volume.as_ref().map(|v| v.file_system));
@@ -183,6 +194,13 @@ impl CommandHandler<TestDestination> for TestDestinationHandler {
                         max_file_bytes: file_system.and_then(|f| f.max_file_size()),
                         latency_ms: Some(latency),
                         host_key: None,
+                        write_bps: measured.map(|m| m.0),
+                        read_bps: measured.and_then(|m| m.1),
+                        speed_tier: measured.map(|m| {
+                            #[allow(clippy::cast_precision_loss)]
+                            let mbps = m.0 as f64 / 1_000_000.0;
+                            arka_domain::storage::SpeedTier::from_write_mbps(mbps).into()
+                        }),
                     }
                 }
             }
@@ -200,6 +218,58 @@ impl CommandHandler<TestDestination> for TestDestinationHandler {
 }
 
 impl TestDestinationHandler {
+    /// The quick measure: `(write bps, read bps)`. Recorded as the first samples of a stored
+    /// destination (not of a draft).
+    async fn measure(
+        &self,
+        destination: &Destination,
+        store: std::sync::Arc<dyn crate::ports::DestinationStore>,
+        is_draft: bool,
+    ) -> Option<(u64, Option<u64>)> {
+        let bytes = if destination.kind().is_remote() {
+            arka_domain::shared::ByteSize::new(16 * 1024 * 1024)
+        } else {
+            arka_domain::shared::ByteSize::new(64 * 1024 * 1024)
+        };
+        let m = match self.ctx.probe.measure(store, bytes).await {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::info!(destination = %destination.id(), error = %e, "speed not measured");
+                return None;
+            }
+        };
+        let rate = |ms: u64| m.bytes.bytes().saturating_mul(1000) / ms.max(1);
+        if !is_draft {
+            use arka_domain::storage::{SpeedDirection, SpeedOrigin};
+            let now = self.ctx.clock.now();
+            crate::storage::support::record_speed(
+                &*self.ctx.outbox,
+                destination.id(),
+                SpeedDirection::Write,
+                SpeedOrigin::Probe,
+                m.bytes,
+                m.write_ms,
+                None,
+                now,
+            )
+            .await;
+            if let Some(read_ms) = m.read_ms {
+                crate::storage::support::record_speed(
+                    &*self.ctx.outbox,
+                    destination.id(),
+                    SpeedDirection::Read,
+                    SpeedOrigin::Probe,
+                    m.bytes,
+                    read_ms,
+                    None,
+                    now,
+                )
+                .await;
+            }
+        }
+        Some((rate(m.write_ms), m.read_ms.map(rate)))
+    }
+
     /// `Some(report)` when the server presents a key nobody trusted yet, or cannot be reached.
     async fn probe_key(
         &self,

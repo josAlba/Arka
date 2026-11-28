@@ -38,5 +38,5 @@ pub mod terminal;
 pub mod testing;
 
 pub use context::{AppContext, FireCalendar};
-pub use error::{AppError, ConfigProblem, ConflictKind};
+pub use error::{AppError, ConfigProblem, ConflictKind, CryptoProblem};
 pub use support::resolve_access;

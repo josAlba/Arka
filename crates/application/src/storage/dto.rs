@@ -249,6 +249,22 @@ ipc_struct!(
 );
 
 impl DestinationLocationDto {
+    /// A short text of where it is (`sftp://host/root`, the folder of a volume).
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match (&self.host, self.access) {
+            (Some(host), Some(access)) => {
+                let scheme = match access {
+                    AccessKindDto::Ftp => "ftp",
+                    _ => "sftp",
+                };
+                format!("{scheme}://{host}{}", self.root)
+            }
+            _ if self.kind == "thisMac" => "~/ArkaBackups".to_owned(),
+            _ => self.root.clone(),
+        }
+    }
+
     #[must_use]
     pub fn of(location: &DestinationLocation) -> Self {
         use arka_domain::inventory::{Access, FtpSecurity};
@@ -347,6 +363,165 @@ ipc_struct!(
         pub quota_exceeded: bool,
         /// A transfer from or to this destination is queued or running (SDD §6.11.2).
         pub transfer_id: Option<String>,
+        /// Encryption of the copies (SDD §16.1): only public data and the state of this
+        /// session.
+        pub encryption: Option<DestinationEncryptionDto>,
+        /// Measured speed and reliability (SDD §6.11.1).
+        pub speed: DestinationSpeedDto,
+    }
+);
+
+ipc_struct!(
+    /// How a destination encrypts its copies (SDD §16.1).
+    pub struct DestinationEncryptionDto {
+        /// Id of the current key (`clave ab12…` in the panel).
+        pub key_id: String,
+        /// The public key (`age1…`, not a secret).
+        pub recipient: String,
+        pub enabled_at: String,
+        /// Older keys still kept for the older copies (rotations).
+        pub previous_keys: u32,
+        /// Unlocked in this session (encrypted copies can be opened now).
+        pub unlocked: bool,
+        /// The password is remembered in the keychain.
+        pub remembered: bool,
+    }
+);
+
+ipc_enum!(
+    /// Level of the measured write speed (SDD §6.11.1).
+    SpeedTierDto {
+        Turtle,
+        Slow,
+        Normal,
+        Fast,
+        Lightning
+    }
+);
+
+impl From<arka_domain::storage::SpeedTier> for SpeedTierDto {
+    fn from(t: arka_domain::storage::SpeedTier) -> Self {
+        use arka_domain::storage::SpeedTier as T;
+        match t {
+            T::Turtle => Self::Turtle,
+            T::Slow => Self::Slow,
+            T::Normal => Self::Normal,
+            T::Fast => Self::Fast,
+            T::Lightning => Self::Lightning,
+        }
+    }
+}
+
+ipc_struct!(
+    /// Speed and reliability of a destination (SDD §6.11.1). Rates in bytes per second,
+    /// shares in per mille. `tier: None`: "Sin medir".
+    pub struct DestinationSpeedDto {
+        pub tier: Option<SpeedTierDto>,
+        pub write_bps: Option<u64>,
+        pub read_bps: Option<u64>,
+        pub open_ms: Option<u64>,
+        /// Transfers behind the write median.
+        pub samples: u32,
+        pub measured_at: Option<String>,
+        /// Share of the last 30 days it was connected.
+        pub availability_permille: Option<u32>,
+        /// Share of the deliveries of the last 30 days that worked.
+        pub success_permille: Option<u32>,
+        /// "Más lento de lo habitual".
+        pub degraded: bool,
+    }
+);
+
+impl DestinationSpeedDto {
+    /// Not measured yet.
+    #[must_use]
+    pub const fn unmeasured() -> Self {
+        Self {
+            tier: None,
+            write_bps: None,
+            read_bps: None,
+            open_ms: None,
+            samples: 0,
+            measured_at: None,
+            availability_permille: None,
+            success_permille: None,
+            degraded: false,
+        }
+    }
+}
+
+ipc_struct!(
+    /// The estimate and recommendation of one destination (`GetDestinationAdvice`).
+    pub struct DestinationEstimateDto {
+        pub destination_id: String,
+        /// `0..=100` (availability, speed and room).
+        pub score: u32,
+        /// "~4 min por copia aquí" (`None` when the size of the next copy is unknown).
+        pub copy_seconds: Option<u64>,
+        /// Without measures the speed is a rough one by kind.
+        pub approximate: bool,
+        /// How long its pending copies take.
+        pub pending_seconds: Option<u64>,
+        /// "Tortuga": a primary here makes copies slow.
+        pub slow_primary: bool,
+        /// Connected less than 90 % of the time.
+        pub unreliable_primary: bool,
+    }
+);
+
+ipc_struct!(
+    /// What the wizards suggest (SDD §6.11.1).
+    pub struct DestinationAdviceDto {
+        pub next_copy_bytes: Option<u64>,
+        pub recommended_primary: Option<String>,
+        pub recommended_offsite: Option<String>,
+        pub destinations: Vec<DestinationEstimateDto>,
+    }
+);
+
+ipc_struct!(
+    /// Where the copies of an Arka are (`DetectRecoverySources`, SDD §16.2).
+    pub struct RecoverySourceDto {
+        /// Stable key of the row.
+        pub key: String,
+        /// Already a destination of this Arka.
+        pub destination_id: Option<String>,
+        /// A volume with a repository: its UUID and folder.
+        pub volume_uuid: Option<String>,
+        pub root: Option<String>,
+        pub name: String,
+        pub path: String,
+        pub kind: DestinationKindDto,
+        pub encrypted: bool,
+        pub has_config: bool,
+        pub connected: bool,
+    }
+);
+
+ipc_struct!(
+    /// What a source holds (`GetRecoverySnapshot`): the configuration to import (with the
+    /// passwords of the servers when the destination encrypts) and its versions.
+    pub struct RecoverySnapshotDto {
+        pub destination_id: String,
+        pub encrypted: bool,
+        /// The configuration snapshot (`None`: the destination has none).
+        pub xml: Option<String>,
+        /// The password of its secrets (`PreviewImport` / `ImportConfig`): random, only valid
+        /// for this file.
+        pub secrets_password: Option<String>,
+        /// Versions described by `.arka/catalog.json`.
+        pub versions: u32,
+        pub last_copy_at: Option<String>,
+    }
+);
+
+ipc_struct!(
+    /// A new recovery key for the recovery sheet (`PrepareDestinationEncryption`).
+    pub struct RecoveryKeyDto {
+        /// 24 words.
+        pub words: Vec<String>,
+        pub min_password_chars: u32,
+        pub min_password_strength: u8,
     }
 );
 
@@ -636,6 +811,11 @@ ipc_struct!(
         pub plans: Vec<TransferPlanChangeDto>,
         /// 2B-crypt: the copies would leave an encrypted destination in clear.
         pub decrypts: bool,
+        /// Some copies are decrypted and encrypted again (another key) or encrypted for the
+        /// first time.
+        pub reencrypts: bool,
+        /// The source must be unlocked first (`UnlockDestination`).
+        pub needs_unlock: bool,
     }
 );
 
@@ -695,6 +875,12 @@ ipc_struct!(
         /// The SSH host key (or FTPS certificate) presented and not trusted yet: confirm it
         /// with `TrustDestinationHostKey` (or send it as `hostKey` when adding a draft).
         pub host_key: Option<String>,
+        /// The quick measure (`measure: true`, SDD §6.11.1): write and read speed in bytes
+        /// per second of a temporary file (always deleted).
+        pub write_bps: Option<u64>,
+        pub read_bps: Option<u64>,
+        /// `None` without a measure.
+        pub speed_tier: Option<SpeedTierDto>,
     }
 );
 
@@ -834,6 +1020,15 @@ pub fn bare_destination(d: &Destination) -> DestinationDto {
         quota: d.quota().map(DestinationQuotaDto::of),
         quota_exceeded: d.is_quota_exceeded(),
         transfer_id: None,
+        encryption: d.encryption().map(|e| DestinationEncryptionDto {
+            key_id: e.key.as_str().to_owned(),
+            recipient: e.recipient.as_str().to_owned(),
+            enabled_at: timestamp(e.enabled_at),
+            previous_keys: u32::try_from(e.previous.len()).unwrap_or(u32::MAX),
+            unlocked: false,
+            remembered: false,
+        }),
+        speed: DestinationSpeedDto::unmeasured(),
     }
 }
 

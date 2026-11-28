@@ -196,6 +196,8 @@ pub struct BackendConfig {
     /// The volumes of this computer (`None`: polled from the OS; tests inject a
     /// `StaticVolumeWatcher` to plug and unplug pen drives).
     pub volumes: Option<Arc<dyn arka_application::storage::ports::VolumeWatcher>>,
+    /// When the snapshots of the destinations are written (SDD §16.2; tests shorten it).
+    pub snapshots: crate::snapshot_runtime::SnapshotTiming,
 }
 
 impl BackendConfig {
@@ -226,6 +228,7 @@ impl BackendConfig {
             notifications: None,
             space_monitor: arka_infrastructure::space::SpaceMonitorConfig::default(),
             volumes: None,
+            snapshots: crate::snapshot_runtime::SnapshotTiming::default(),
         }
     }
 
@@ -254,6 +257,7 @@ impl BackendConfig {
             volumes: Some(Arc::new(
                 arka_infrastructure::destinations::StaticVolumeWatcher::new(),
             )),
+            snapshots: crate::snapshot_runtime::SnapshotTiming::default(),
         }
     }
 }
@@ -571,104 +575,115 @@ impl Backend {
             },
         );
         let command_bus = Arc::new(
-            arka_application::storage::register_catalog_overrides(
-                arka_application::storage::register_commands(
-                    arka_application::daily::register_commands(
-                        arka_application::background::register_commands(
-                            arka_application::space::register_commands(
-                                arka_application::files::register_commands(
-                                    arka_application::source_control::register_commands(
-                                        arka_application::terminal::register_commands(
-                                            arka_application::ops::register_commands(
-                                                arka_application::containers::register_commands(
-                                                    commands::register_explorer(
-                                                        commands::register_restore(
-                                                            commands::register_all(
-                                                                CommandBus::builder(scope),
+            arka_application::storage::register_locked_overrides(
+                arka_application::storage::register_catalog_overrides(
+                    arka_application::storage::register_commands(
+                        arka_application::daily::register_commands(
+                            arka_application::background::register_commands(
+                                arka_application::space::register_commands(
+                                    arka_application::files::register_commands(
+                                        arka_application::source_control::register_commands(
+                                            arka_application::terminal::register_commands(
+                                                arka_application::ops::register_commands(
+                                                    arka_application::containers::register_commands(
+                                                        commands::register_explorer(
+                                                            commands::register_restore(
+                                                                commands::register_all(
+                                                                    CommandBus::builder(scope),
+                                                                    &ctx,
+                                                                ),
                                                                 &ctx,
+                                                                &restore_ctx,
                                                             ),
                                                             &ctx,
                                                             &restore_ctx,
+                                                            &explorer.ctx,
                                                         ),
-                                                        &ctx,
-                                                        &restore_ctx,
-                                                        &explorer.ctx,
+                                                        &containers.ctx,
                                                     ),
-                                                    &containers.ctx,
+                                                    &ctx,
+                                                    &ops.ctx,
                                                 ),
-                                                &ctx,
-                                                &ops.ctx,
+                                                &terminal,
                                             ),
-                                            &terminal,
+                                            &git.ctx,
                                         ),
-                                        &git.ctx,
+                                        &files.ctx,
                                     ),
-                                    &files.ctx,
+                                    &space.ctx,
                                 ),
-                                &space.ctx,
+                                &ctx,
+                                &background,
                             ),
                             &ctx,
-                            &background,
+                            &daily,
                         ),
-                        &ctx,
-                        &daily,
+                        &storage_parts.ctx,
+                        p.settings.clone(),
                     ),
+                    &ctx,
+                    &ops.ctx,
                     &storage_parts.ctx,
-                    p.settings.clone(),
                 ),
                 &ctx,
-                &ops.ctx,
+                &restore_ctx,
+                &explorer.ctx,
                 &storage_parts.ctx,
             )
             .build(),
         );
         let query_bus = Arc::new(
-            arka_application::storage::register_query_overrides(
-                arka_application::storage::register_queries(
-                    arka_application::daily::register_queries(
-                        arka_application::background::register_queries(
-                            arka_application::space::register_queries(
-                                arka_application::files::register_queries(
-                                    arka_application::source_control::register_queries(
-                                        arka_application::terminal::register_queries(
-                                            arka_application::ops::register_queries(
-                                                arka_application::containers::register_queries(
-                                                    queries::register_explorer(
-                                                        queries::register_restore(
-                                                            queries::register_all(
-                                                                QueryBus::builder(),
+            arka_application::storage::register_recovery_queries(
+                arka_application::storage::register_query_overrides(
+                    arka_application::storage::register_queries(
+                        arka_application::daily::register_queries(
+                            arka_application::background::register_queries(
+                                arka_application::space::register_queries(
+                                    arka_application::files::register_queries(
+                                        arka_application::source_control::register_queries(
+                                            arka_application::terminal::register_queries(
+                                                arka_application::ops::register_queries(
+                                                    arka_application::containers::register_queries(
+                                                        queries::register_explorer(
+                                                            queries::register_restore(
+                                                                queries::register_all(
+                                                                    QueryBus::builder(),
+                                                                    &ctx,
+                                                                ),
                                                                 &ctx,
+                                                                &restore_ctx,
                                                             ),
                                                             &ctx,
                                                             &restore_ctx,
+                                                            &explorer.ctx,
                                                         ),
-                                                        &ctx,
-                                                        &restore_ctx,
-                                                        &explorer.ctx,
+                                                        &containers.ctx,
                                                     ),
-                                                    &containers.ctx,
+                                                    &ctx,
+                                                    &ops.ctx,
                                                 ),
-                                                &ctx,
-                                                &ops.ctx,
+                                                &terminal,
                                             ),
-                                            &terminal,
+                                            &git.ctx,
                                         ),
-                                        &git.ctx,
+                                        &files.ctx,
                                     ),
-                                    &files.ctx,
+                                    &space.ctx,
                                 ),
-                                &space.ctx,
+                                &ctx,
+                                &background,
                             ),
                             &ctx,
-                            &background,
+                            &daily,
                         ),
-                        &ctx,
-                        &daily,
+                        &storage_parts.ctx,
                     ),
+                    &ctx,
                     &storage_parts.ctx,
                 ),
-                &ctx,
                 &storage_parts.ctx,
+                Arc::new(arka_infrastructure::destinations::FsRepositoryFinder),
+                Arc::new(arka_infrastructure::storage::JsonCatalogSnapshot),
             )
             .build(),
         );
@@ -736,6 +751,7 @@ impl Backend {
         let bridge_rx = events.subscribe();
         let ops_rx = events.subscribe();
         let daily_rx = events.subscribe();
+        let snapshot_rx = events.subscribe();
         let relay =
             OutboxRelay::new(db.clone(), events.clone()).with_projections(p.projections.clone());
         let relay_task = relay.clone().spawn(relay_cancel.clone());
@@ -875,6 +891,18 @@ impl Backend {
             command_bus.clone(),
             power,
             Some(ops.notifier.clone()),
+            &cancel,
+        ));
+        // The snapshots of the configuration and the catalog in every destination (§16.2).
+        tasks.push(crate::snapshot_runtime::start(
+            Arc::new(arka_application::storage::snapshot::ConfigSnapshots::new(
+                ctx.clone(),
+                ops.ctx.clone(),
+                storage_parts.ctx.clone(),
+                Arc::new(arka_infrastructure::storage::JsonCatalogSnapshot),
+            )),
+            snapshot_rx,
+            config.snapshots,
             &cancel,
         ));
         // The periodic report, the wake-up before the next copy and manual copies.

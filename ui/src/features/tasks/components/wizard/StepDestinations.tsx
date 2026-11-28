@@ -1,9 +1,11 @@
 /**
  * Step 5 — where the versions are kept (SDD §14.4 "Destinos"): the primary (Este Mac by
  * default) and the copies, each with the task's retention or its own preset, and a warning
- * when every copy stays on this Mac.
+ * when every copy stays on this Mac. Each destination shows its measured speed tier and how
+ * long a copy takes there; the best ones are marked as recommended (SDD §6.11.1: a
+ * suggestion, it never changes anything) and a slow or unreliable primary is warned about.
  */
-import { AlertTriangle, Check } from 'lucide-react';
+import { AlertTriangle, Check, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { Checkbox } from '@/design-system/primitives';
@@ -13,6 +15,10 @@ import { RETENTION_PRESETS, presetOf, type RetentionPresetId } from '@/lib/reten
 import { formatBytes } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { AtRestLock, DestinationIcon } from '@/features/destinations/components/DestinationIcon';
+import { SpeedTierIcon } from '@/features/destinations/components/SpeedTierIcon';
+import { estimateText } from '@/features/destinations/model/speed';
+import type { DestinationAdviceDto, DestinationEstimateDto } from '@/lib/contracts-destinations';
+import { useDestinationAdvice } from '@/lib/ipc-destinations';
 import { onlyThisMac, toggleCopy, withPrimary } from '@/features/destinations/model/destinations';
 import type { WizardIssue } from '../../model/validation';
 import { StepHeader } from './StepHeader';
@@ -29,13 +35,20 @@ export function StepDestinations({
   destinations,
   onChange,
   issues,
+  planId,
+  versionBytes,
 }: {
   targets: PlanTargetDto[];
   destinations: DestinationDto[];
   onChange: (targets: PlanTargetDto[]) => void;
   issues: WizardIssue[];
+  /** Editing: its last version gives the size of the next copy. */
+  planId?: string;
+  /** Creating: the estimated size of a version. */
+  versionBytes?: number;
 }) {
   const { t } = useTranslation('destinations');
+  const advice = useDestinationAdvice(planId, versionBytes === undefined ? undefined : Math.round(versionBytes)).data;
   const { t: tr } = useTranslation();
   const primary = targets.find((x) => x.role === 'primary')?.destinationId;
   const others = destinations.filter((d) => d.id !== primary);
@@ -94,8 +107,10 @@ export function StepDestinations({
                     <span className="flex items-center gap-1.5 truncate font-medium">
                       {d.name}
                       <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
+                      <SpeedTierIcon speed={d.speed} focusable={false} />
                     </span>
                     {status(d)}
+                    <Advice advice={advice} destinationId={d.id} primary />
                   </span>
                   {on && <Check size={16} className="text-info" aria-hidden />}
                 </button>
@@ -125,7 +140,12 @@ export function StepDestinations({
                       />
                       <DestinationIcon kind={d.kind} size={16} />
                       <span className="min-w-0 truncate text-sm font-medium text-fg-1">{d.name}</span>
+                      <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
+                      <SpeedTierIcon speed={d.speed} />
                       <span className="ml-auto shrink-0">{status(d)}</span>
+                    </div>
+                    <div className="pl-7">
+                      <Advice advice={advice} destinationId={d.id} />
                     </div>
                     {target && (
                       <label className="mt-2 flex items-center gap-2 pl-7 text-xs text-fg-2">
@@ -157,9 +177,46 @@ export function StepDestinations({
               {t('task.onlyThisMac')}
             </p>
           )}
+          <PrimaryWarning advice={advice} destinationId={primary} />
           {issues[0] && <p className="mt-3 text-sm text-err">{tr(`tasks.wizard.issues.${issues[0]}`)}</p>}
         </section>
       </div>
     </div>
+  );
+}
+
+/** "~4 min por copia aquí" and the recommendation of one destination. */
+function Advice({ advice, destinationId, primary = false }: { advice: DestinationAdviceDto | undefined; destinationId: string; primary?: boolean }) {
+  const { t } = useTranslation('destinations');
+  const estimate = advice?.destinations.find((e) => e.destinationId === destinationId);
+  if (!advice || !estimate) return null;
+  const recommended = primary ? advice.recommendedPrimary === destinationId : advice.recommendedOffsite === destinationId;
+  const time = estimate.copySeconds !== undefined ? estimateText(t, estimate.copySeconds, estimate.approximate) : undefined;
+  if (!time && !recommended) return null;
+  return (
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-fg-2" data-testid={`advice-${destinationId}`}>
+      {time && <span className="num">{t('speed.perCopy', { time })}</span>}
+      {recommended && (
+        <span className="inline-flex items-center gap-1 text-info" data-testid={primary ? 'recommended-primary' : 'recommended-offsite'}>
+          <Sparkles size={11} aria-hidden />
+          {t(primary ? 'speed.recommendedPrimary' : 'speed.recommendedOffsite')}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A slow or unreliable primary: "mejor como copia" (never changes anything by itself). */
+function PrimaryWarning({ advice, destinationId }: { advice: DestinationAdviceDto | undefined; destinationId: string | undefined }) {
+  const { t } = useTranslation('destinations');
+  const e: DestinationEstimateDto | undefined = advice?.destinations.find((x) => x.destinationId === destinationId);
+  if (!e || (!e.slowPrimary && !e.unreliablePrimary)) return null;
+  const time = e.copySeconds !== undefined ? estimateText(t, e.copySeconds, e.approximate) : '';
+  const text = e.slowPrimary && e.unreliablePrimary ? t('speed.warnBoth', { time }) : e.slowPrimary ? t('speed.warnSlow', { time }) : t('speed.warnUnreliable');
+  return (
+    <p role="note" className="mt-4 flex items-start gap-2 rounded-md border border-warn/40 bg-[var(--tint-warn)] px-3 py-2 text-sm text-fg-1" data-testid="primary-warning">
+      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+      {text}
+    </p>
   );
 }

@@ -86,7 +86,16 @@ impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
                         _ => VersionId::new(),
                     };
                     let found_in = s.destination;
-                    let stored = (s.stored_size, s.sha256.clone());
+                    let sealed = s.sealed.clone();
+                    // An encrypted copy: the version is the clear zip, the copy its `.age`.
+                    let stored = sealed.as_ref().map_or_else(
+                        || (s.stored_size, s.sha256.clone()),
+                        |sealed| (sealed.size, sealed.sha256.clone()),
+                    );
+                    let found_in = match (found_in, &sealed) {
+                        (None, Some(_)) => Some(arka_domain::storage::THIS_MAC_DESTINATION),
+                        (other, _) => other,
+                    };
                     let new = NewVersion {
                         id,
                         plan: addition.plan,
@@ -103,7 +112,12 @@ impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
                     };
                     let mut version = match found_in {
                         Some(destination) => {
-                            BackupVersion::record_delivered(new, destination, stored, now)
+                            let mut v =
+                                BackupVersion::record_delivered(new, destination, stored, now);
+                            if let Some(sealed) = sealed {
+                                v.seal_copy(destination, Some(sealed.key))?;
+                            }
+                            v
                         }
                         None => BackupVersion::record(new, now),
                     };

@@ -51,6 +51,9 @@ struct CopyJson {
     stored_at: Option<String>,
     pending_since: Option<String>,
     message: Option<String>,
+    /// Encrypted with `age` (2B-crypt): `1`/`0` from SQLite.
+    #[serde(default)]
+    sealed: Option<i64>,
 }
 
 /// `id → (name, kind)` of every destination (removed ones included: history).
@@ -85,7 +88,7 @@ fn copies(raw: &str, names: &DestinationNames) -> Result<Vec<VersionCopyDto>, Re
                     .transpose()?
                     .map(timestamp),
                 message: c.message,
-                encrypted: false,
+                encrypted: c.sealed.unwrap_or(0) != 0,
                 local_path: None,
             })
         })

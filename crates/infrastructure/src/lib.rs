@@ -10,6 +10,8 @@ pub mod connectors;
 /// Destinations of the versions (ADR-011): volumes, SFTP, FTP, the registry and the volumes
 /// of this computer.
 pub mod destinations;
+/// 2B-crypt · `age` per destination (SDD §16.1).
+pub mod encryption;
 pub mod execution;
 pub mod images;
 pub mod repository;

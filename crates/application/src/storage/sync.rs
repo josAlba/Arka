@@ -301,9 +301,24 @@ impl CopySynchronizer {
         let outcome = match result {
             Ok(stored) => {
                 self.update(version_id, |v| {
-                    v.copy_stored(destination.id(), TargetRole::Copy, stored.clone(), now)
+                    v.copy_stored(destination.id(), TargetRole::Copy, stored.stored(), now)?;
+                    if stored.key.is_some() {
+                        v.seal_copy(destination.id(), stored.key.clone())?;
+                    }
+                    Ok(())
                 })
                 .await?;
+                super::support::record_speed(
+                    &*self.ctx.outbox,
+                    destination.id(),
+                    arka_domain::storage::SpeedDirection::Write,
+                    arka_domain::storage::SpeedOrigin::Sync,
+                    stored.size,
+                    stored.elapsed_ms,
+                    None,
+                    now,
+                )
+                .await;
                 Delivered::Yes
             }
             Err(e) if e.is_transient() => {
@@ -349,30 +364,92 @@ impl CopySynchronizer {
             .await
             .ok()??;
         let store = self.ctx.stores.store(&primary).await.ok()?;
+        if primary_copy.is_sealed() {
+            return self.decrypted_origin(version, &primary, &*store).await;
+        }
         if let Some(local) = store.local_file(version.file()) {
             return Some(Origin::Local(local));
         }
-        let mut reader = store.open(version.file()).await.ok()?;
         let run = RunId::new();
-        let mut writer = self
-            .ctx
-            .staging
-            .writer(run, version.file().file_name())
-            .await
-            .ok()?;
+        let path = self
+            .download(&*store, version.file(), run, version.file().file_name())
+            .await?;
+        Some(Origin::Downloaded(run, path))
+    }
+
+    /// Copies a file of `store` to `staging/<run>/<name>`.
+    async fn download(
+        &self,
+        store: &dyn DestinationStore,
+        file: &arka_domain::catalog::RepositoryPath,
+        run: RunId,
+        name: &str,
+    ) -> Option<std::path::PathBuf> {
+        let mut reader = store.open(file).await.ok()?;
+        let mut writer = self.ctx.staging.writer(run, name).await.ok()?;
         let copied = futures::io::copy(&mut reader, &mut writer).await;
         let closed = writer.close().await;
         if copied.is_err() || closed.is_err() {
             let _ = self.ctx.staging.cleanup(run).await;
             return None;
         }
-        let path = self
+        self.ctx.staging.path(run, name).await.ok()
+    }
+
+    /// The copy of an encrypted primary, decrypted into the staging area (SDD §16.1): only
+    /// when its identity is unlocked (or its password remembered); otherwise the copy keeps
+    /// waiting. The clear file must have the SHA-256 of the version.
+    async fn decrypted_origin(
+        &self,
+        version: &BackupVersion,
+        primary: &arka_domain::storage::Destination,
+        store: &dyn DestinationStore,
+    ) -> Option<Origin> {
+        let identity = match self.ctx.keys.identity(primary, store).await {
+            Ok(Some(identity)) => identity,
+            Ok(None) => {
+                tracing::info!(version_id = %version.id(), destination = %primary.id(), "synchronizer: the primary is encrypted and locked; the copy keeps waiting");
+                return None;
+            }
+            Err(e) => {
+                tracing::warn!(version_id = %version.id(), error = %e, "synchronizer: keys not read");
+                return None;
+            }
+        };
+        let run = RunId::new();
+        let sealed_file = version.file().sealed();
+        let sealed = match store.local_file(&sealed_file) {
+            Some(local) => local,
+            None => {
+                self.download(store, &sealed_file, run, sealed_file.file_name())
+                    .await?
+            }
+        };
+        let clear = self
             .ctx
             .staging
             .path(run, version.file().file_name())
             .await
             .ok()?;
-        Some(Origin::Downloaded(run, path))
+        let decrypted = self
+            .ctx
+            .keys
+            .encryptor()
+            .decrypt_file(&identity, &sealed, &clear)
+            .await;
+        match decrypted {
+            Ok(sha) if sha == *version.sha256() => Some(Origin::Downloaded(run, clear)),
+            Ok(_) => {
+                tracing::warn!(version_id = %version.id(), "synchronizer: the decrypted copy does not match its SHA-256");
+                let _ = self.ctx.staging.cleanup(run).await;
+                None
+            }
+            Err(e) => {
+                tracing::warn!(version_id = %version.id(), error = %e, "synchronizer: copy not decrypted");
+                let _ = self.ctx.staging.cleanup(run).await;
+                None
+            }
+        }
     }
 
     /// Re-reads, mutates and saves a version (one retry on a concurrent change).
@@ -412,12 +489,11 @@ impl CopySynchronizer {
         let mut purged = 0;
         for v in versions {
             let deleted = v.copy(destination).is_some_and(|c| c.state().is_deleted());
-            if !deleted || !seen.insert(v.file().clone()) {
+            let file = v.copy_file(destination);
+            if !deleted || !seen.insert(file.clone()) {
                 continue;
             }
-            if matches!(store.exists(v.file()).await, Ok(true))
-                && store.delete(v.file()).await.is_ok()
-            {
+            if matches!(store.exists(&file).await, Ok(true)) && store.delete(&file).await.is_ok() {
                 purged += 1;
             }
         }

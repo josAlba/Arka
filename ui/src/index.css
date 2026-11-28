@@ -191,3 +191,25 @@
   transition-duration: var(--motion-reduced, 120ms) !important;
   transition-delay: 0s !important;
 }
+
+/* 2B-crypt · "Imprimir hoja": only the recovery sheet goes to paper (SDD §16.1.10). */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .recovery-sheet,
+  .recovery-sheet * {
+    visibility: visible;
+  }
+  .recovery-sheet {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    border: none;
+    color: black;
+    background: white;
+  }
+  .recovery-sheet-actions {
+    display: none;
+  }
+}

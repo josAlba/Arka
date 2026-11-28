@@ -13,6 +13,7 @@ import { errorCode, errorText } from '@/lib/errors';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { useExplorerPreview, useOpenExplorer } from '@/lib/ipc-explorer';
+import { askUnlockIfLocked } from '@/features/destinations/unlock';
 import { useToasts } from '@/shell/toasts';
 import { estimateBytes, lacksSpace, tableEstimate } from '../model/estimate';
 import { useExplorerUi } from '../store';
@@ -104,8 +105,11 @@ function PrepareForm({ preview, onDone }: { preview: ExplorerPreviewDto; onDone:
           openWindow(id);
           onDone();
         },
-        onError: (e) =>
-          toast({ tone: 'err', text: errorCode(e) === 'insufficient_space' ? t('explorer.prepare.insufficientSpace') : t('toast.commandFailed', { message: errorText(t, e) }) }),
+        onError: (e) => {
+          // An encrypted version: unlock its destination, then open it again.
+          if (askUnlockIfLocked(e, submit)) return;
+          toast({ tone: 'err', text: errorCode(e) === 'insufficient_space' ? t('explorer.prepare.insufficientSpace') : t('toast.commandFailed', { message: errorText(t, e) }) });
+        },
       },
     );
 

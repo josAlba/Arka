@@ -8,6 +8,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import type {
+  Credential,
+  RecoverySourceInput,
   DeliveryProgressDto,
   DestinationDraft,
   DestinationKindDto,
@@ -30,6 +32,9 @@ export const destinationKeys = {
   transfer: (id: string) => ['transfers', 'one', id] as const,
   transferPreview: (key: string) => ['transfers', 'preview', key] as const,
   quotaPreview: (id: string, key: string) => ['destination', id, 'quotaPreview', key] as const,
+  advice: (planId: string, size: number) => ['destinations', 'advice', planId, size] as const,
+  recoverySources: ['recoverySources'] as const,
+  recoverySnapshot: (id: string) => ['recoverySnapshot', id] as const,
 };
 
 export function useDestinations() {
@@ -108,7 +113,8 @@ export function useRemoveDestination() {
 export function useTestDestination() {
   const invalidate = useInvalidateDestinations();
   return useMutation({
-    mutationFn: (target: { destinationId: string } | { draft: DestinationDraft }) => getBackend().testDestination(target),
+    mutationFn: (target: ({ destinationId: string } | { draft: DestinationDraft }) & { measure?: boolean }) =>
+      getBackend().testDestination('destinationId' in target ? { destinationId: target.destinationId } : { draft: target.draft }, target.measure),
     onSettled: (_data, _error, target) => ('destinationId' in target ? invalidate() : undefined),
   });
 }
@@ -262,4 +268,98 @@ export function useDestinationEvents(): void {
       }),
     [queryClient],
   );
+}
+
+// --- Encryption (SDD §16.1) ----------------------------------------------------------------
+
+/** A new recovery sheet (24 words); not cached: every activation or rotation gets its own. */
+export function useRecoverySheet(enabled: boolean) {
+  return useQuery({
+    queryKey: ['recoverySheet'],
+    queryFn: () => getBackend().prepareDestinationEncryption(),
+    enabled,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
+export function useEnableEncryption() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({
+    mutationFn: (a: { id: string; password: string; recoveryKey: string; remember: boolean; previousPassword?: string }) =>
+      getBackend().enableDestinationEncryption(a.id, a.password, a.recoveryKey, a.remember, a.previousPassword),
+    onSettled: invalidate,
+  });
+}
+
+export function useChangeEncryptionPassword() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({
+    mutationFn: (a: { id: string; current: Credential; newPassword: string; remember: boolean }) =>
+      getBackend().changeDestinationPassword(a.id, a.current, a.newPassword, a.remember),
+    onSettled: invalidate,
+  });
+}
+
+export function useRotateEncryptionKey() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({
+    mutationFn: (a: { id: string; password: string; recoveryKey: string }) => getBackend().rotateDestinationKey(a.id, a.password, a.recoveryKey),
+    onSettled: invalidate,
+  });
+}
+
+export function useDisableEncryption() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({ mutationFn: (id: string) => getBackend().disableDestinationEncryption(id), onSettled: invalidate });
+}
+
+export function useUnlockDestination() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({
+    mutationFn: (a: { id: string; credential: Credential; remember: boolean }) => getBackend().unlockDestination(a.id, a.credential, a.remember),
+    onSettled: invalidate,
+  });
+}
+
+export function useLockDestination() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({ mutationFn: (id: string) => getBackend().lockDestination(id), onSettled: invalidate });
+}
+
+// --- Speed (SDD §6.11.1) -------------------------------------------------------------------
+
+/** Estimates and recommendation of the *Destinos* step (refetched with the destinations). */
+export function useDestinationAdvice(planId: string | undefined, sizeBytes: number | undefined, enabled = true) {
+  return useQuery({
+    queryKey: destinationKeys.advice(planId ?? '', sizeBytes ?? 0),
+    queryFn: () => getBackend().getDestinationAdvice(planId, sizeBytes),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+// --- Recovery from the copies (SDD §16.2) --------------------------------------------------
+
+export function useRecoverySources(enabled: boolean) {
+  return useQuery({ queryKey: destinationKeys.recoverySources, queryFn: () => getBackend().detectRecoverySources(), enabled, staleTime: 0 });
+}
+
+export function useOpenRecoverySource() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({
+    mutationFn: (a: { source: RecoverySourceInput; credential?: Credential; remember: boolean }) =>
+      getBackend().openRecoverySource(a.source, a.credential, a.remember),
+    onSettled: invalidate,
+  });
+}
+
+export function useRecoverySnapshot(id: string | null) {
+  return useQuery({
+    queryKey: destinationKeys.recoverySnapshot(id ?? ''),
+    queryFn: () => getBackend().getRecoverySnapshot(id ?? ''),
+    enabled: id !== null,
+    retry: false,
+    staleTime: Infinity,
+  });
 }

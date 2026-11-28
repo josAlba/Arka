@@ -3,7 +3,7 @@
  * encryption slot and the actions Probar, Entregar ahora, Expulsar (volumes), Editar, Mover
  * carpeta and Eliminar (with confirmation; "in use" explains why it cannot go).
  */
-import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Trash2, TrendingDown } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, ConfirmDialog, Dialog, TextInput } from '@/design-system/primitives';
@@ -36,6 +36,10 @@ import { spaceText, spaceTitle } from '../model/quota';
 import { QuotaDialog } from './QuotaDialog';
 import { SpaceRing } from './SpaceRing';
 import { TransferRow } from './TransferRow';
+import { EncryptionSection } from './EncryptionSection';
+import { SpeedTierIcon } from './SpeedTierIcon';
+import { UnencryptedWarning } from './UnencryptedWarning';
+import { mbps, percent } from '../model/speed';
 
 const VOLUME_KINDS: DestinationKindDto[] = ['externalDisk', 'usbStick', 'networkShare'];
 
@@ -86,7 +90,7 @@ export function DestinationDetail() {
   const runTest = (destinationId: string) => {
     setHandshake('testing');
     test.mutate(
-      { destinationId },
+      { destinationId, measure: true },
       {
         onSuccess: (r) => {
           // TOFU: a key not trusted yet is shown to be confirmed, then the test runs again.
@@ -97,9 +101,10 @@ export function DestinationDetail() {
             return;
           }
           setHandshake(r.ok ? 'ok' : 'error');
+          const speed = r.ok && r.speedTier ? ` · ${t('speed.measuredNow', { tier: t(`speed.tier.${r.speedTier}`), write: mbps(r.writeBps) ?? 0 })}` : '';
           toast(
             r.ok
-              ? { tone: 'ok', text: t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) }) }
+              ? { tone: 'ok', text: t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) }) + speed }
               : { tone: 'warn', text: t('test.fail', { message: r.message ?? r.code ?? '' }) },
           );
         },
@@ -140,6 +145,17 @@ export function DestinationDetail() {
                   {t(d.quota.whenFull === 'freeOldest' ? 'quota.freeOldest' : 'quota.stopAndWarn')}
                 </p>
               )}
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-2" data-testid="destination-detail-speed">
+                <SpeedTierIcon speed={d.speed} withLabel />
+                {percent(d.speed.availabilityPermille) !== undefined && <span>{t('speed.available', { percent: percent(d.speed.availabilityPermille) })}</span>}
+                {percent(d.speed.successPermille) !== undefined && <span>· {t('speed.success', { percent: percent(d.speed.successPermille) })}</span>}
+                {d.speed.degraded && (
+                  <span className="inline-flex items-center gap-1 text-fg-1" data-testid="speed-degraded">
+                    <TrendingDown size={12} aria-hidden />
+                    {t('speed.degraded')}
+                  </span>
+                )}
+              </p>
               <p className="mt-1 truncate font-mono text-xs text-fg-3">
                 {t('detail.location')}: {where(d)}
                 {detail.volume ? ` · ${detail.volume.name} (${detail.volume.fileSystem.toUpperCase()})` : ''}
@@ -257,13 +273,13 @@ export function DestinationDetail() {
             )}
           </section>
 
-          <section className="rounded-md border border-dashed border-border-2 p-3 text-sm text-fg-3">
-            <p className="flex items-center gap-2 font-medium text-fg-2">
+          <section className="flex flex-col gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-fg-1">
               {t('detail.encryption')}
               <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
-              <Badge tone="neutral">{tr('common.comingSoon')}</Badge>
-            </p>
-            <p className="mt-1">{t('detail.encryptionSoon')}</p>
+            </h3>
+            <UnencryptedWarning destination={d} />
+            <EncryptionSection destination={d} />
           </section>
         </div>
       )}

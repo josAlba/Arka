@@ -10,6 +10,6 @@ mod version;
 pub use contents::{ContentsItem, ContentsSummary};
 pub use copy::{CopyParts, CopyState, VersionCopy};
 pub use deletion_reason::{DeletionReason, RetentionRule};
-pub use repository_path::RepositoryPath;
+pub use repository_path::{RepositoryPath, SEALED_SUFFIX};
 pub use status::VersionStatus;
 pub use version::{BackupVersion, NewVersion, VersionParts};

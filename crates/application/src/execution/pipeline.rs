@@ -38,7 +38,7 @@ use arka_domain::catalog::{BackupVersion, ContentsSummary, NewVersion, Repositor
 use arka_domain::execution::{BackupRun, RunError, RunPhase, RunState, SkipReason};
 use arka_domain::services::VersionNamer;
 use arka_domain::shared::{ByteSize, DestinationId, RunId, Sha256, VersionId};
-use arka_domain::storage::Destination;
+use arka_domain::storage::{Destination, SpeedDirection, SpeedOrigin};
 use arka_domain::tasks::{
     HookFailurePolicy, HookOutcome, HookVariables, RemotePath, Source, TargetRole,
 };
@@ -71,8 +71,9 @@ use crate::ports::{
 use crate::storage::StorageContext;
 use crate::storage::ports::mounted_volume;
 use crate::storage::support::{
-    PlanRef, apply_retention, deliver, enforce_quota, next_version_estimate, observe_quota,
-    quota_fit, quota_reached_message, retention_paused,
+    Delivered, PlanRef, apply_retention, deliver, deliver_index, enforce_quota,
+    next_version_estimate, observe_quota, quota_fit, quota_reached_message, record_speed,
+    retention_paused,
 };
 use crate::storage::sync::copy_failure_message;
 use crate::support::{load_run, resolve_access};
@@ -154,7 +155,7 @@ pub enum RunOutcome {
 /// The delivery of a version to one copy destination.
 #[derive(Debug, Clone)]
 enum CopyOutcome {
-    Stored(DestinationId, (ByteSize, Sha256)),
+    Stored(DestinationId, Delivered),
     Pending(DestinationId),
     Failed(DestinationId, String, String),
 }
@@ -702,7 +703,8 @@ impl BackupPipeline {
         exec.meter.total = Some(exec.meter.base.saturating_add(verified.size.bytes()));
         check(exec)?; // Last cancellation point: after the delivery the version exists.
         exec.committing.store(true, Ordering::SeqCst);
-        let (primary_id, primary_stored, copies) = if let Some(storage) = &self.storage {
+        let (primary_id, primary_stored, primary_key, copies) = if let Some(storage) = &self.storage
+        {
             self.store_all(exec, storage, &zip_path, &target, &verified.sha256)
                 .await?
         } else {
@@ -716,7 +718,12 @@ impl BackupPipeline {
             exec.scratch
                 .committed
                 .push((self.d.destination.clone(), stored.path.clone()));
-            (None, (stored.size, verified.sha256.clone()), Vec::new())
+            (
+                None,
+                (stored.size, verified.sha256.clone()),
+                None,
+                Vec::new(),
+            )
         };
         let stored_size = primary_stored.0;
         exec.meter.base = exec.meter.total.unwrap_or(exec.meter.base);
@@ -751,14 +758,22 @@ impl BackupPipeline {
         };
         let mut version = match primary_id {
             Some(primary) => {
-                BackupVersion::record_delivered(new_version, primary, primary_stored, now)
+                let mut version =
+                    BackupVersion::record_delivered(new_version, primary, primary_stored, now);
+                if primary_key.is_some() {
+                    version.seal_copy(primary, primary_key)?;
+                }
+                version
             }
             None => BackupVersion::record(new_version, now),
         };
         for copy in copies {
             match copy {
-                CopyOutcome::Stored(dest, stored) => {
-                    version.copy_stored(dest, TargetRole::Copy, stored, now)?;
+                CopyOutcome::Stored(dest, delivered) => {
+                    version.copy_stored(dest, TargetRole::Copy, delivered.stored(), now)?;
+                    if delivered.key.is_some() {
+                        version.seal_copy(dest, delivered.key)?;
+                    }
                 }
                 CopyOutcome::Pending(dest) => version.copy_pending(dest, TargetRole::Copy, now)?,
                 CopyOutcome::Failed(dest, code, message) => {
@@ -1338,7 +1353,15 @@ impl BackupPipeline {
         zip: &std::path::Path,
         target: &RepositoryPath,
         sha256: &Sha256,
-    ) -> Result<(Option<DestinationId>, (ByteSize, Sha256), Vec<CopyOutcome>), Failure> {
+    ) -> Result<
+        (
+            Option<DestinationId>,
+            (ByteSize, Sha256),
+            Option<arka_domain::storage::KeyId>,
+            Vec<CopyOutcome>,
+        ),
+        Failure,
+    > {
         let Some((primary, store)) = exec.primary.clone() else {
             return Err(Failure::Internal(AppError::Internal(
                 "Storing without a prepared primary".into(),
@@ -1349,7 +1372,7 @@ impl BackupPipeline {
         let total = u64::try_from(copies.len() + 1).unwrap_or(u64::MAX);
         // The index first, next to the version, in every destination that receives it.
         if let Some(index) = &index {
-            self.deliver_index(&*store, index, target).await;
+            deliver_index(&*storage.ctx.encryptor, &primary, &*store, index, target).await;
         }
         let ctx = self.transfer(exec, RunPhase::Storing, 0, Some(total));
         let delivery = if copies.is_empty() {
@@ -1368,8 +1391,21 @@ impl BackupPipeline {
             &ctx,
         )
         .await?;
-        exec.scratch.committed.push((store.clone(), target.clone()));
+        exec.scratch
+            .committed
+            .push((store.clone(), stored.path.clone()));
         storage.ctx.observer.delivered(primary.id());
+        record_speed(
+            &*storage.ctx.outbox,
+            primary.id(),
+            SpeedDirection::Write,
+            SpeedOrigin::Storing,
+            stored.size,
+            stored.elapsed_ms,
+            None,
+            self.now(),
+        )
+        .await;
         let mut outcomes = Vec::with_capacity(copies.len());
         for (i, copy) in copies.iter().enumerate() {
             let id = copy.destination();
@@ -1408,7 +1444,7 @@ impl BackupPipeline {
             if destination
                 .quota()
                 .is_some_and(|q| q.when_full() == arka_domain::storage::QuotaPolicy::StopAndWarn)
-                && let Some(fit) = quota_fit(&storage.ctx, &destination, stored.0).await?
+                && let Some(fit) = quota_fit(&storage.ctx, &destination, stored.size).await?
                 && !fit.fits()
             {
                 observe_quota(&storage.ctx, id, None, true).await;
@@ -1420,7 +1456,14 @@ impl BackupPipeline {
                 continue;
             }
             if let Some(index) = &index {
-                self.deliver_index(&*store, index, target).await;
+                deliver_index(
+                    &*storage.ctx.encryptor,
+                    &destination,
+                    &*store,
+                    index,
+                    target,
+                )
+                .await;
             }
             let ctx = self.transfer(
                 exec,
@@ -1441,8 +1484,21 @@ impl BackupPipeline {
             .await
             {
                 Ok(stored) => {
-                    exec.scratch.committed.push((store.clone(), target.clone()));
+                    exec.scratch
+                        .committed
+                        .push((store.clone(), stored.path.clone()));
                     storage.ctx.observer.delivered(id);
+                    record_speed(
+                        &*storage.ctx.outbox,
+                        id,
+                        SpeedDirection::Write,
+                        SpeedOrigin::Storing,
+                        stored.size,
+                        stored.elapsed_ms,
+                        None,
+                        self.now(),
+                    )
+                    .await;
                     outcomes.push(CopyOutcome::Stored(id, stored));
                 }
                 Err(e) if e.is_transient() => {
@@ -1465,20 +1521,8 @@ impl BackupPipeline {
                 }
             }
         }
-        Ok((Some(primary.id()), stored, outcomes))
-    }
-
-    /// Delivers the index next to the version (a failure is only logged: it is regenerated
-    /// from the zip).
-    async fn deliver_index(
-        &self,
-        store: &dyn DestinationStore,
-        index: &std::path::Path,
-        target: &RepositoryPath,
-    ) {
-        if let Err(e) = store.store_index(index, target, Delivery::Copy).await {
-            tracing::warn!(version = %target, error = %e, "version index not delivered (it stays inside the zip)");
-        }
+        let key = stored.key.clone();
+        Ok((Some(primary.id()), stored.stored(), key, outcomes))
     }
 
     /// Retention of every connected destination of the plan (SDD §7.4); the disconnected

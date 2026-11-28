@@ -120,11 +120,13 @@ pub struct SealedFile {
     pub suffix: String,
     /// SHA-256 of the encrypted file (its `.sha256`, SDD §16.1.6).
     pub sha256: arka_domain::shared::Sha256,
+    /// The key it was encrypted with (recorded in the copy).
+    pub key: arka_domain::storage::KeyId,
 }
 
-/// Wave 2B-crypt: encrypts the copy of a destination with `age` before it is delivered
-/// (SDD §16.1). `None` when the destination keeps its copies in clear (every destination
-/// until 2B-crypt). The pipeline and the synchronizer call it for every delivery.
+/// Encrypts the copy of a destination with `age` before it is delivered (SDD §16.1).
+/// `None` when the destination keeps its copies in clear. The pipeline and the synchronizer
+/// call it for every delivery.
 #[async_trait]
 pub trait CopyEncryptor: Send + Sync {
     async fn seal(
@@ -134,24 +136,7 @@ pub trait CopyEncryptor: Send + Sync {
     ) -> Result<Option<SealedFile>, StoreError>;
 }
 
-/// Wave 2B-crypt hook of the transfers (SDD §6.11.2, §16.1): what to deliver to `to` from a
-/// file read from `from`. Until 2B-crypt no destination encrypts, so the file is copied as it
-/// is (`Ok(None)`); with encryption this is where a copy is decrypted from `from` and
-/// encrypted again for `to` in streaming (or copied as is when both use the same key).
-pub async fn reencrypt_for_transfer(
-    from: &Destination,
-    to: &Destination,
-    _file: &Path,
-) -> Result<Option<SealedFile>, StoreError> {
-    if from.encryption().is_some() || to.encryption().is_some() {
-        return Err(StoreError::Unavailable(
-            "las transferencias entre destinos cifrados llegan con el cifrado (2B-crypt)".into(),
-        ));
-    }
-    Ok(None)
-}
-
-/// No destination encrypts (wave 2B-dest).
+/// No destination encrypts (tests, and a build without encryption).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClearCopies;
 
@@ -163,6 +148,52 @@ impl CopyEncryptor for ClearCopies {
         _staged: &Path,
     ) -> Result<Option<SealedFile>, StoreError> {
         Ok(None)
+    }
+}
+
+/// [`CopyEncryptor`] over the [`super::crypto::Encryptor`] port: the staged file is
+/// encrypted with the **public** key of the destination next to it
+/// (`<file>.<destination>.age`), so no password is needed.
+pub struct SealingCopies {
+    encryptor: Arc<dyn super::crypto::Encryptor>,
+}
+
+impl SealingCopies {
+    #[must_use]
+    pub fn new(encryptor: Arc<dyn super::crypto::Encryptor>) -> Self {
+        Self { encryptor }
+    }
+}
+
+#[async_trait]
+impl CopyEncryptor for SealingCopies {
+    async fn seal(
+        &self,
+        destination: &Destination,
+        staged: &Path,
+    ) -> Result<Option<SealedFile>, StoreError> {
+        let Some(encryption) = destination.encryption() else {
+            return Ok(None);
+        };
+        let name = staged.file_name().map_or_else(
+            || "version".to_owned(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let output = staged.with_file_name(format!(
+            "{name}.{}{}",
+            destination.id(),
+            arka_domain::catalog::SEALED_SUFFIX
+        ));
+        let sha256 = self
+            .encryptor
+            .encrypt_file(&encryption.recipient, staged, &output)
+            .await?;
+        Ok(Some(SealedFile {
+            path: output,
+            suffix: arka_domain::catalog::SEALED_SUFFIX.to_owned(),
+            sha256,
+            key: encryption.key.clone(),
+        }))
     }
 }
 
@@ -260,6 +291,72 @@ pub struct CopyRow {
     pub message: Option<String>,
 }
 
+/// The speed statistics of a destination (`rm_destination_stats`, SDD §6.11.1): its last
+/// measured transfers, its connection changes and its deliveries of the last 30 days.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DestinationStatsRow {
+    pub destination: DestinationId,
+    /// Oldest first.
+    pub samples: Vec<arka_domain::storage::SpeedSample>,
+    /// `(when, connected)`, oldest first.
+    pub changes: Vec<(chrono::DateTime<chrono::Utc>, bool)>,
+    pub delivered: u32,
+    pub failed: u32,
+}
+
+/// Reads `rm_destination_stats`.
+#[async_trait]
+pub trait DestinationStatsReader: Send + Sync {
+    async fn all(&self) -> Result<Vec<DestinationStatsRow>, RepoError>;
+}
+
+/// No statistics (tests).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoStats;
+
+#[async_trait]
+impl DestinationStatsReader for NoStats {
+    async fn all(&self) -> Result<Vec<DestinationStatsRow>, RepoError> {
+        Ok(Vec::new())
+    }
+}
+
+/// What the quick measure of a destination gave (SDD §6.11.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProbeMeasure {
+    pub bytes: ByteSize,
+    pub write_ms: u64,
+    /// `None` when the file could not be read back in time.
+    pub read_ms: Option<u64>,
+}
+
+/// The quick measure of "Probar": writes a temporary file of `bytes` with the atomic write of
+/// the store, reads it back and deletes it (always, also when it is cancelled or takes more
+/// than 30 s).
+#[async_trait]
+pub trait SpeedProbe: Send + Sync {
+    async fn measure(
+        &self,
+        store: Arc<dyn DestinationStore>,
+        bytes: ByteSize,
+    ) -> Result<ProbeMeasure, StoreError>;
+}
+
+/// No measure (tests).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoProbe;
+
+#[async_trait]
+impl SpeedProbe for NoProbe {
+    async fn measure(
+        &self,
+        _store: Arc<dyn DestinationStore>,
+        _bytes: ByteSize,
+    ) -> Result<ProbeMeasure, StoreError> {
+        Err(StoreError::Unavailable("no speed probe".into()))
+    }
+}
+
 /// `rm_destinations` and the copies of `rm_versions`.
 #[async_trait]
 pub trait DestinationReader: Send + Sync {
@@ -267,4 +364,66 @@ pub trait DestinationReader: Send + Sync {
     async fn get(&self, id: DestinationId) -> Result<Option<DestinationRow>, RepoError>;
     /// The copies of the versions not deleted that live (or wait) in `destination`.
     async fn copies(&self, destination: DestinationId) -> Result<Vec<CopyRow>, RepoError>;
+}
+
+// --- Recovery from the copies (SDD §16.2) -------------------------------------------------
+
+/// One version as the catalog snapshot of a destination describes it
+/// (`.arka/catalog.json`): everything `RebuildCatalog` needs for an encrypted copy, whose
+/// manifest and index cannot be read without the password. Ids, sizes and hashes only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotEntry {
+    /// The clear name (`<server>/<plan>/<version>.zip`).
+    pub file: arka_domain::catalog::RepositoryPath,
+    pub version_id: arka_domain::shared::VersionId,
+    pub run_id: arka_domain::shared::RunId,
+    pub plan_id: arka_domain::shared::PlanId,
+    pub server_id: arka_domain::shared::ServerId,
+    pub kind: arka_domain::tasks::SourceKind,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub original_size: ByteSize,
+    /// Size and SHA-256 of the clear zip.
+    pub stored_size: ByteSize,
+    pub sha256: arka_domain::shared::Sha256,
+    pub warnings: u32,
+    /// The copy in this destination is encrypted with this key.
+    pub key: Option<arka_domain::storage::KeyId>,
+    /// Size and SHA-256 of the file in this destination (the encrypted one).
+    pub copy_size: ByteSize,
+    pub copy_sha256: arka_domain::shared::Sha256,
+}
+
+/// The format of `.arka/catalog.json`.
+pub trait CatalogSnapshotCodec: Send + Sync {
+    fn encode(&self, entries: &[SnapshotEntry]) -> Result<Vec<u8>, StoreError>;
+    fn decode(&self, bytes: &[u8]) -> Result<Vec<SnapshotEntry>, StoreError>;
+}
+
+/// A repository of Arka found on a volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundRepository {
+    /// Relative to the mount point (`""`: the volume root).
+    pub root: String,
+    /// It holds keys (`.arka/keys/identity.age`).
+    pub encrypted: bool,
+    /// It holds a configuration snapshot.
+    pub has_config: bool,
+}
+
+/// Looks for repositories of Arka (`.arka-repository.json`) on a mounted volume (its root
+/// and two levels below).
+#[async_trait]
+pub trait RepositoryFinder: Send + Sync {
+    async fn find(&self, mount_point: &Path) -> Vec<FoundRepository>;
+}
+
+/// Finds nothing (tests).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoFinder;
+
+#[async_trait]
+impl RepositoryFinder for NoFinder {
+    async fn find(&self, _mount_point: &Path) -> Vec<FoundRepository> {
+        Vec::new()
+    }
 }

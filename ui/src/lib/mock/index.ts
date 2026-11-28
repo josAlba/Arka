@@ -15,7 +15,8 @@ import { MockAlerts } from './alerts';
 import { MockFiles } from './files';
 import { MockTray } from './tray';
 import { BackendError } from '../errors';
-import { MockDestinations } from './destinations';
+import { MOCK_SNAPSHOT_SECRET, MockDestinations } from './destinations';
+import { buildConfigXml } from './config-xml';
 import { MockDaily } from './daily';
 import { MockTerminal } from './terminal';
 import { createRandom } from './random';
@@ -30,6 +31,8 @@ export interface MockBackendOptions {
   loginItemBlocked?: boolean;
   /** A laptop on battery: scheduled copies wait and "Copiar ahora" asks (4-ops). */
   battery?: boolean;
+  /** `?recovery=1`: a pen drive with an encrypted Arka repository is plugged in (SDD §16.2). */
+  recovery?: boolean;
   /** `?calm=1`: the base story with everything up to date (no copy running, no alerts). */
   calm?: boolean;
   /** `?paused=1`: the scheduled copies start paused for two hours. */
@@ -194,11 +197,33 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   const destinations = new MockDestinations((keys) => engine.invalidated.emit({ keys }), now, !options.empty && !options.stress);
   const daily = new MockDaily(engine, (keys) => engine.invalidated.emit({ keys }), options.battery === true, (plans) => destinations.decoratePlans(plans));
   const allVersions = () => [...world.plans, ...world.deletedPlans].flatMap((p) => p.versions);
+  // "Recuperar desde mis copias" (SDD §16.2): the snapshot of the KINGSTON pen drive is this
+  // story as an Arka exported it (encrypted secrets), lazily built.
+  destinations.snapshotXml = () => {
+    const base = buildBaseWorld(now, 7, 90, false);
+    return buildConfigXml(base, { all: true, groupIds: [], serverIds: [], planIds: [], settings: true }, { mode: 'encrypt', password: MOCK_SNAPSHOT_SECRET }, now).xml;
+  };
+  destinations.snapshotVersions = 12;
+  if (options.recovery) destinations.plugRecoveryVolume();
   // The e2e plug and unplug volumes like a person with a pen drive (mock only).
   if (typeof window !== 'undefined') {
     (window as unknown as { __arkaMockVolumes?: unknown }).__arkaMockVolumes = {
       plug: (uuid: string) => destinations.plug(uuid, Date.now()),
       unplug: (uuid: string) => destinations.unplug(uuid, Date.now()),
+    };
+    // 2B-crypt: a version kept only in the encrypted pen drive (its Este Mac copy is gone).
+    (window as unknown as { __arkaMockCrypto?: unknown }).__arkaMockCrypto = {
+      loseFromThisMac: (versionId: string) => destinations.loseFromThisMac(versionId),
+      /** The newest version of `planId` whose pen drive copy is delivered loses its Este Mac copy. */
+      loseDeliveredFromThisMac: (planId: string) => {
+        const all = allVersions();
+        const decorated = destinations.decorateVersions({ items: all.filter((v) => v.planId === planId), total: 0, offset: 0 }, all).items;
+        const v = decorated
+          .filter((x) => x.status === 'available' && x.copies?.some((c) => c.encrypted && c.state === 'available'))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        if (v) destinations.loseFromThisMac(v.id);
+        return v?.id ?? null;
+      },
     };
   }
   let lastTick = now;
@@ -308,7 +333,14 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     getRestorePlan: (serverId, at) => delay(latency, () => restores.plan(serverId, at, Date.now())),
     getVersionContents: (versionId, dir) => delay(latency * 3, () => restores.contents(versionId, dir)),
     previewRestore: (req) => delay(latency * 4, () => restores.preview(req)),
-    startRestore: (req) => delay(latency * 2, () => restores.start(req, Date.now())),
+    startRestore: (req) =>
+      delay(latency * 2, () => {
+        destinations.ensureReadable(
+          req.items.map((i) => i.versionId),
+          allVersions(),
+        );
+        return restores.start(req, Date.now());
+      }),
     cancelRestore: (restoreId) => delay(latency, () => restores.cancel(restoreId, Date.now())),
     listRestores: (filter, req) => delay(latency, () => restores.list(filter, req)),
     getRestoreDetail: (restoreId) => delay(latency, () => restores.detail(restoreId, Date.now())),
@@ -322,7 +354,11 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     exportVersionReport: (versionId) => delay(latency * 2, () => versionIndex.exportHtml(versionId, Date.now())),
 
     previewDataExplorer: (versionId) => delay(latency * 2, () => explorer.preview(versionId, Date.now())),
-    openDataExplorer: (req) => delay(latency * 2, () => explorer.open(req, Date.now())),
+    openDataExplorer: (req) =>
+      delay(latency * 2, () => {
+        destinations.ensureReadable([req.versionId], allVersions());
+        return explorer.open(req, Date.now());
+      }),
     getDataExplorer: (explorerId) => delay(latency, () => explorer.get(explorerId)),
     browseExplorerTable: (req) => delay(latency, () => explorer.browse(req)),
     getExplorerCell: (req) => delay(latency, () => explorer.cell(req)),
@@ -408,7 +444,17 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     verifyVersion: (versionId) => delay(latency * 10, () => ops.verifyVersion(versionId, Date.now())),
     startVerification: () => delay(latency, () => ops.startVerification(Date.now())),
     previewRebuildCatalog: () => delay(latency * 6, () => ops.previewRebuild()),
-    rebuildCatalog: () => delay(latency * 6, () => ops.rebuild(Date.now())),
+    rebuildCatalog: () =>
+      delay(latency * 6, () => {
+        // After "Recuperar desde mis copias": the versions its catalog describes come back.
+        if (destinations.recoveryPending) {
+          destinations.recoveryPending = false;
+          // As many as the snapshot said (its preview), spread over the recovered tasks.
+          const empty = world.plans.filter((p) => p.versions.length === 0);
+          if (empty.length > 0) ops.addOrphans(empty, Math.max(1, Math.round(destinations.snapshotVersions / empty.length)), Date.now());
+        }
+        return ops.rebuild(Date.now());
+      }),
     exportConfig: (req) => delay(latency * 3, () => ops.exportConfig(req, Date.now())),
     previewImport: (xml, password) => delay(latency * 3, () => ops.previewImport(xml, password)),
     importConfig: (req) => delay(latency * 4, () => ops.importConfig(req, Date.now())),
@@ -467,7 +513,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     addDestination: (name, draft) => delay(latency * 2, () => destinations.add(name, draft, Date.now())),
     updateDestination: (id, name, kind) => delay(latency, () => destinations.update(id, name, kind)),
     removeDestination: (id) => delay(latency, () => destinations.remove(id)),
-    testDestination: (target) => delay(latency * 6, () => destinations.test(target)),
+    testDestination: (target, measure) => delay(latency * 6, () => destinations.test(target, measure)),
     trustDestinationHostKey: (id, fingerprint) => delay(latency, () => destinations.trust(id, fingerprint)),
     moveDestinationRoot: (id, root) => delay(latency * 4, () => destinations.move(id, root)),
     ejectDestination: (id) => delay(latency * 3, () => destinations.eject(id)),
@@ -483,6 +529,19 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     setDestinationQuota: (id, quota) => delay(latency, () => destinations.setQuota(id, quota)),
     previewDestinationQuota: (id, quota) => delay(latency, () => destinations.previewQuota(id, quota, allVersions(), engine.listPlans(Date.now()))),
     onTransferProgress: (listener) => destinations.transferProgress.on(listener),
+    // Encryption, speed and recovery (2B-crypt, 2B-speed).
+    prepareDestinationEncryption: () => delay(latency, () => destinations.prepareEncryption()),
+    enableDestinationEncryption: (id, password, recoveryKey, remember, previousPassword) =>
+      delay(latency * 4, () => destinations.enableEncryption(id, password, recoveryKey, remember, previousPassword)),
+    changeDestinationPassword: (id, current, newPassword, remember) => delay(latency * 4, () => destinations.changePassword(id, current, newPassword, remember)),
+    rotateDestinationKey: (id, password, recoveryKey) => delay(latency * 4, () => destinations.rotateKey(id, password, recoveryKey)),
+    disableDestinationEncryption: (id) => delay(latency, () => destinations.disableEncryption(id)),
+    unlockDestination: (id, credential, remember) => delay(latency * 4, () => destinations.unlock(id, credential, remember)),
+    lockDestination: (id) => delay(latency, () => destinations.lock(id)),
+    getDestinationAdvice: (planId, sizeBytes) => delay(latency, () => destinations.advice(planId, sizeBytes, allVersions(), engine.listPlans(Date.now()))),
+    detectRecoverySources: () => delay(latency * 2, () => destinations.recoverySources()),
+    openRecoverySource: (source, credential, remember) => delay(latency * 4, () => destinations.openRecovery(source, credential, remember)),
+    getRecoverySnapshot: (id) => delay(latency * 2, () => destinations.recoverySnapshot(id)),
     // Daily operations (4-ops): scripts, conditions, report, e-mail, calendar, SSH import.
     getDailySettings: () => delay(latency, () => daily.getSettings(Date.now())),
     updateDailySettings: (input) => delay(latency, () => daily.update(input)),

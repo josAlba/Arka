@@ -11,7 +11,7 @@ use arka_domain::tasks::TargetRole;
 use async_trait::async_trait;
 use chrono::Utc;
 
-use super::model::{LocationJson, QuotaJson, StatusJson, kind};
+use super::model::{EncryptionJson, LocationJson, QuotaJson, StatusJson, kind};
 use crate::persistence::Database;
 use crate::persistence::codec::{
     conflict_or_backend, db_err, from_json, int, name_key, parse, parse_opt_ts, parse_ts, to_json,
@@ -21,7 +21,7 @@ use crate::persistence::repos::outbox::{encode_all, insert_events};
 use crate::persistence::tx::{read, write};
 
 const COLUMNS: &str = "id, name, kind, location_json, status_json, enabled, removed, version, \
-                       quota_json, quota_exceeded";
+                       quota_json, quota_exceeded, encryption_json";
 
 #[derive(sqlx::FromRow)]
 struct DestinationRecord {
@@ -35,6 +35,7 @@ struct DestinationRecord {
     version: i64,
     quota_json: Option<String>,
     quota_exceeded: bool,
+    encryption_json: Option<String>,
 }
 
 impl DestinationRecord {
@@ -44,7 +45,11 @@ impl DestinationRecord {
             name: valid(DestinationName::new(self.name))?,
             kind: kind(&self.kind)?,
             location: from_json::<LocationJson>(&self.location_json)?.into_domain()?,
-            encryption: None,
+            encryption: self
+                .encryption_json
+                .as_deref()
+                .map(|raw| from_json::<EncryptionJson>(raw)?.into_domain())
+                .transpose()?,
             quota: self
                 .quota_json
                 .as_deref()
@@ -123,6 +128,10 @@ impl DestinationRepository for SqliteDestinationRepository {
             .map(|q| to_json(&QuotaJson::from(q)))
             .transpose()?;
         let quota_exceeded = d.is_quota_exceeded();
+        let encryption = d
+            .encryption()
+            .map(|e| to_json(&EncryptionJson::from(e)))
+            .transpose()?;
         let (enabled, removed) = (d.is_enabled(), d.is_removed());
         let now = ts(Utc::now());
         write(&self.db, move |c| {
@@ -132,13 +141,14 @@ impl DestinationRepository for SqliteDestinationRepository {
                         "INSERT INTO destinations (id, name, name_key, kind, location_json,
                                 encryption_json, status_json, enabled, removed, created_at,
                                 updated_at, version, quota_json, quota_exceeded)
-                         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
                     .bind(&id)
                     .bind(&name)
                     .bind(&key)
                     .bind(kind)
                     .bind(&location)
+                    .bind(&encryption)
                     .bind(&status)
                     .bind(enabled)
                     .bind(removed)
@@ -154,7 +164,8 @@ impl DestinationRepository for SqliteDestinationRepository {
                     let done = sqlx::query(
                         "UPDATE destinations SET name = ?, name_key = ?, kind = ?,
                                 location_json = ?, status_json = ?, enabled = ?, removed = ?,
-                                updated_at = ?, version = ?, quota_json = ?, quota_exceeded = ?
+                                updated_at = ?, version = ?, quota_json = ?, quota_exceeded = ?,
+                                encryption_json = ?
                          WHERE id = ? AND version = ?",
                     )
                     .bind(&name)
@@ -168,6 +179,7 @@ impl DestinationRepository for SqliteDestinationRepository {
                     .bind(next)
                     .bind(&quota)
                     .bind(quota_exceeded)
+                    .bind(&encryption)
                     .bind(&id)
                     .bind(current)
                     .execute(&mut *c)

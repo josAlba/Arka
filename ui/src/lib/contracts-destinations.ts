@@ -38,6 +38,21 @@ export type DestinationTransferDto = NoNulls<B.DestinationTransferDto>;
 export type TransferProgressDto = NoNulls<B.TransferProgressDto>;
 export type TransferPlanChangeDto = NoNulls<B.TransferPlanChangeDto>;
 export type TransferPreviewDto = NoNulls<B.TransferPreviewDto>;
+// 2B-crypt + 2B-speed (SDD §6.11.1, §16.1, §16.2).
+export type DestinationEncryptionDto = NoNulls<B.DestinationEncryptionDto>;
+export type DestinationSpeedDto = NoNulls<B.DestinationSpeedDto>;
+export type SpeedTierDto = NoNulls<B.SpeedTierDto>;
+export type RecoveryKeyDto = NoNulls<B.RecoveryKeyDto>;
+export type DestinationAdviceDto = NoNulls<B.DestinationAdviceDto>;
+export type DestinationEstimateDto = NoNulls<B.DestinationEstimateDto>;
+export type RecoverySourceDto = NoNulls<B.RecoverySourceDto>;
+export type RecoverySnapshotDto = NoNulls<B.RecoverySnapshotDto>;
+
+/** What opens the keys of an encrypted destination: its password or the recovery key. */
+export type Credential = { password: string } | { recoveryKey: string };
+
+/** The source "Recuperar desde mis copias" opens (SDD §16.2). */
+export type RecoverySourceInput = { destinationId: string } | { volumeUuid: string; root: string; kind?: DestinationKindDto };
 
 /** What the transfer wizard sends (SDD §6.11.2). */
 export interface TransferRequest {
@@ -48,6 +63,8 @@ export interface TransferRequest {
   planIds?: string[];
   retargetPlans: boolean;
   removeSource: boolean;
+  /** Encrypted copies may be stored in clear in the new destination (explicit confirmation). */
+  allowDecrypt?: boolean;
 }
 
 /** The id of the default destination (*Este Mac*), fixed in the backend. */
@@ -89,8 +106,8 @@ export interface DestinationsBackend {
   updateDestination(destinationId: string, name: string, kind: DestinationKindDto, location?: DestinationLocationDraft): Promise<void>;
   /** `RemoveDestination`: fails while a task uses it. */
   removeDestination(destinationId: string): Promise<void>;
-  /** `TestDestination` ("Probar"). */
-  testDestination(target: { destinationId: string } | { draft: DestinationDraft }): Promise<DestinationTestDto>;
+  /** `TestDestination` ("Probar"); `measure`: the quick speed measure (SDD §6.11.1). */
+  testDestination(target: { destinationId: string } | { draft: DestinationDraft }, measure?: boolean): Promise<DestinationTestDto>;
   /** Trusts the host key (or certificate) a test of a saved destination presented (TOFU). */
   trustDestinationHostKey(destinationId: string, fingerprint: string): Promise<void>;
   /** `MoveDestinationRoot`. */
@@ -121,4 +138,29 @@ export interface DestinationsBackend {
   previewDestinationQuota(destinationId: string, quota: DestinationQuotaDto): Promise<QuotaPreviewDto>;
   /** `transfer://progress`: the transfers in flight. */
   onTransferProgress(listener: (progress: TransferProgressDto[]) => void): () => void;
+  // --- Encryption (SDD §16.1) --------------------------------------------------------------
+  /** `PrepareDestinationEncryption`: the 24 words of a new recovery sheet. */
+  prepareDestinationEncryption(): Promise<RecoveryKeyDto>;
+  /** `EnableDestinationEncryption`. */
+  enableDestinationEncryption(destinationId: string, password: string, recoveryKey: string, remember: boolean, previousPassword?: string): Promise<void>;
+  /** `ChangeDestinationPassword` with the current password or the recovery key. */
+  changeDestinationPassword(destinationId: string, current: Credential, newPassword: string, remember: boolean): Promise<void>;
+  /** `RotateDestinationKey`: a new key (and recovery sheet). */
+  rotateDestinationKey(destinationId: string, password: string, recoveryKey: string): Promise<void>;
+  /** `DisableDestinationEncryption`. */
+  disableDestinationEncryption(destinationId: string): Promise<void>;
+  /** `UnlockDestination`. */
+  unlockDestination(destinationId: string, credential: Credential, remember: boolean): Promise<void>;
+  /** `LockDestination` ("Bloquear"). */
+  lockDestination(destinationId: string): Promise<void>;
+  // --- Speed (SDD §6.11.1) -----------------------------------------------------------------
+  /** `GetDestinationAdvice`: estimates and recommendation of the wizards. */
+  getDestinationAdvice(planId?: string, sizeBytes?: number): Promise<DestinationAdviceDto>;
+  // --- Recovery from the copies (SDD §16.2) -----------------------------------------------
+  /** `DetectRecoverySources`. */
+  detectRecoverySources(): Promise<RecoverySourceDto[]>;
+  /** `OpenRecoverySource` → the id of the destination. */
+  openRecoverySource(source: RecoverySourceInput, credential: Credential | undefined, remember: boolean): Promise<string>;
+  /** `GetRecoverySnapshot`. */
+  getRecoverySnapshot(destinationId: string): Promise<RecoverySnapshotDto>;
 }

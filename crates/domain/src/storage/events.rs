@@ -3,7 +3,10 @@
 
 use chrono::{DateTime, Utc};
 
-use super::{DestinationKind, DestinationName, DestinationQuota, TransferMode};
+use super::{
+    DestinationKind, DestinationName, DestinationQuota, KeyId, SpeedDirection, SpeedOrigin,
+    TransferMode,
+};
 use crate::catalog::DeletionReason;
 use crate::shared::{ByteSize, DestinationId, PlanId, TransferId, VersionId};
 
@@ -75,6 +78,47 @@ pub enum StorageEvent {
         name: DestinationName,
         used: ByteSize,
         max: ByteSize,
+        occurred_at: DateTime<Utc>,
+    },
+    /// The destination encrypts its next copies with `age` (SDD §16.1).
+    DestinationEncryptionEnabled {
+        destination_id: DestinationId,
+        name: DestinationName,
+        key: KeyId,
+        occurred_at: DateTime<Utc>,
+    },
+    /// The next copies go in clear; the encrypted ones stay as they are.
+    DestinationEncryptionDisabled {
+        destination_id: DestinationId,
+        name: DestinationName,
+        occurred_at: DateTime<Utc>,
+    },
+    /// The identity was sealed again with a new password (the versions are not touched).
+    /// `with_recovery_key`: the old password was forgotten and the recovery key opened it.
+    DestinationPasswordChanged {
+        destination_id: DestinationId,
+        name: DestinationName,
+        with_recovery_key: bool,
+        occurred_at: DateTime<Utc>,
+    },
+    /// A new identity encrypts the next copies; the previous ones keep theirs.
+    DestinationKeyRotated {
+        destination_id: DestinationId,
+        name: DestinationName,
+        from: KeyId,
+        to: KeyId,
+        occurred_at: DateTime<Utc>,
+    },
+    /// A measured transfer to or from the destination (SDD §6.11.1): an entry of its speed
+    /// statistics (`rm_destination_stats`). Not an audit entry.
+    DestinationSpeedMeasured {
+        destination_id: DestinationId,
+        direction: SpeedDirection,
+        origin: SpeedOrigin,
+        bytes: ByteSize,
+        elapsed_ms: u64,
+        /// How long opening the write (or the read) took, when known.
+        open_ms: Option<u64>,
         occurred_at: DateTime<Utc>,
     },
     /// A transfer from `from` to `to` started (or was resumed) (SDD §6.11.2).
@@ -167,6 +211,11 @@ impl StorageEvent {
             | Self::DestinationQuotaChanged { occurred_at, .. }
             | Self::DestinationQuotaExceeded { occurred_at, .. }
             | Self::DestinationQuotaRestored { occurred_at, .. }
+            | Self::DestinationEncryptionEnabled { occurred_at, .. }
+            | Self::DestinationEncryptionDisabled { occurred_at, .. }
+            | Self::DestinationPasswordChanged { occurred_at, .. }
+            | Self::DestinationKeyRotated { occurred_at, .. }
+            | Self::DestinationSpeedMeasured { occurred_at, .. }
             | Self::DestinationTransferStarted { occurred_at, .. }
             | Self::DestinationTransferCompleted { occurred_at, .. }
             | Self::DestinationTransferFailed { occurred_at, .. }
@@ -190,6 +239,11 @@ impl StorageEvent {
             Self::DestinationQuotaChanged { .. } => "DestinationQuotaChanged",
             Self::DestinationQuotaExceeded { .. } => "DestinationQuotaExceeded",
             Self::DestinationQuotaRestored { .. } => "DestinationQuotaRestored",
+            Self::DestinationEncryptionEnabled { .. } => "DestinationEncryptionEnabled",
+            Self::DestinationEncryptionDisabled { .. } => "DestinationEncryptionDisabled",
+            Self::DestinationPasswordChanged { .. } => "DestinationPasswordChanged",
+            Self::DestinationKeyRotated { .. } => "DestinationKeyRotated",
+            Self::DestinationSpeedMeasured { .. } => "DestinationSpeedMeasured",
             Self::DestinationTransferStarted { .. } => "DestinationTransferStarted",
             Self::DestinationTransferCompleted { .. } => "DestinationTransferCompleted",
             Self::DestinationTransferFailed { .. } => "DestinationTransferFailed",
@@ -219,6 +273,11 @@ impl StorageEvent {
             | Self::DestinationQuotaChanged { destination_id, .. }
             | Self::DestinationQuotaExceeded { destination_id, .. }
             | Self::DestinationQuotaRestored { destination_id, .. }
+            | Self::DestinationEncryptionEnabled { destination_id, .. }
+            | Self::DestinationEncryptionDisabled { destination_id, .. }
+            | Self::DestinationPasswordChanged { destination_id, .. }
+            | Self::DestinationKeyRotated { destination_id, .. }
+            | Self::DestinationSpeedMeasured { destination_id, .. }
             | Self::VersionCopyStored { destination_id, .. }
             | Self::VersionCopyPending { destination_id, .. }
             | Self::VersionCopyFailed { destination_id, .. }

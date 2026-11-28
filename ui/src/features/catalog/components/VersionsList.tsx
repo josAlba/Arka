@@ -17,6 +17,7 @@ import {
   FolderOpen,
   GitCompareArrows,
   Hand,
+  Lock,
   MoreHorizontal,
   Pin,
   PinOff,
@@ -173,6 +174,7 @@ function VersionRow({
   onDelete: () => void;
 }) {
   const { t } = useTranslation();
+  const { t: td } = useTranslation('destinations');
   const locale = useLocale();
   const { reduced } = useMotionPreference();
   const status = statusOf(v);
@@ -225,6 +227,11 @@ function VersionRow({
         <span className={cx('flex min-w-0 flex-col gap-1', ghost && 'opacity-55')}>
           <span className={cx('num truncate text-xs text-fg-1', ghost && 'line-through decoration-fg-3/60')}>
             {formatBytes(v.originalSize, locale)} <span className="text-fg-3">→</span> {formatBytes(v.storedSize, locale)}
+            {v.copies?.some((c) => c.encrypted) && (
+              <span className="ml-1 inline-flex align-[-1px] text-fg-2" data-testid="version-encrypted" role="img" aria-label={td('card.encrypted')} title={td('card.encrypted')}>
+                <Lock size={11} aria-hidden />
+              </span>
+            )}
           </span>
           <span className="flex items-center gap-2">
             <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--ring-track)]" aria-hidden>

@@ -93,6 +93,12 @@ impl From<StoreError> for Failure {
                 "AccessDenied",
                 format!("El destino rechazó el acceso → Revisar el destino ({m})"),
             ),
+            StoreError::Locked(_) => permanent(
+                "DestinationLocked",
+                "La copia está cifrada y su destino está bloqueado → Desbloquéalo con su \
+                 contraseña"
+                    .to_owned(),
+            ),
         }
     }
 }

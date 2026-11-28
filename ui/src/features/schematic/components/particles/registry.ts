@@ -28,6 +28,8 @@ export interface FlowTrack {
   serverIds?: string[];
   /** Particle density factor (1 = "Normal"). */
   density?: number;
+  /** Mac → an encrypting destination: past the ring near the Mac particles are sealed capsules. */
+  sealed?: boolean;
   sim: TrackSim;
 }
 
@@ -50,6 +52,7 @@ export interface TrackInput {
   destinationId?: string;
   serverIds?: string[];
   density?: number;
+  sealed?: boolean;
 }
 
 export function upsertTrack(id: string, input: TrackInput): void {

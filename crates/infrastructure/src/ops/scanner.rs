@@ -59,11 +59,13 @@ fn walk(root: &Path) -> Vec<Found> {
                 .filter_map(|e| {
                     let name = e.file_name().into_string().ok()?;
                     let meta = e.metadata().ok()?;
+                    // `.zip`, and `.zip.age` (an encrypted copy, SDD §16.1).
                     (meta.is_file()
                         && !name.starts_with('.')
-                        && Path::new(&name)
+                        && (Path::new(&name)
                             .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip")))
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+                            || name.to_ascii_lowercase().ends_with(".zip.age")))
                     .then(|| (name, e.path(), meta.len()))
                 })
                 .collect();
@@ -158,6 +160,7 @@ async fn from_index(found: &Found, sidecar: &Path, sha256: Sha256) -> Option<Sca
         warnings: b.warnings,
         origin: ScanOrigin::Index,
         destination: None,
+        sealed: None,
     })
 }
 
@@ -198,6 +201,7 @@ fn from_manifest(found: &Found, sha256: Sha256) -> Result<ScannedVersion, String
         warnings,
         origin: ScanOrigin::Manifest,
         destination: None,
+        sealed: None,
     })
 }
 
@@ -236,7 +240,28 @@ pub async fn scan_root(root: PathBuf) -> Result<RepositoryScan, StoreError> {
             .await
             .map_err(|e| StoreError::Io(format!("scan failed: {e}")))?;
         let mut scan = RepositoryScan::default();
+        let catalog_file = root.join(".arka").join("catalog.json");
+        let catalog = crate::storage::catalog_json::entries_by_file(
+            tokio::fs::read(&catalog_file).await.ok().as_deref(),
+        );
         for f in found {
+            // An encrypted copy: described by the catalog of the destination.
+            if let Some(clear) = f.relative.strip_suffix(".age") {
+                match catalog.get(clear) {
+                    Some(entry) if entry.key.is_some() => {
+                        let mut version = crate::storage::catalog_json::scanned(entry);
+                        if let Some(sealed) = version.sealed.as_mut() {
+                            sealed.size = ByteSize::new(f.size);
+                        }
+                        scan.versions.push(version);
+                    }
+                    _ => scan.unreadable.push(UnreadableFile {
+                        file: f.relative,
+                        reason: "copia cifrada sin descripción en .arka/catalog.json".to_owned(),
+                    }),
+                }
+                continue;
+            }
             let path = f.path.clone();
             let hashed = tokio::task::spawn_blocking(move || sha256_of(&path))
                 .await

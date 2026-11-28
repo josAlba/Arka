@@ -13,6 +13,7 @@ pub mod ipc;
 pub mod logging;
 pub mod ops_runtime;
 pub mod power;
+pub mod snapshot_runtime;
 pub mod space_runtime;
 pub mod storage_runtime;
 pub mod tray;

@@ -5,6 +5,7 @@
  * group (plus "Sin grupo"); a folded group is one compact node with one aggregated line.
  * Pure: no React, no layout (positions come from ELK in layout.ts).
  */
+import { tierDensity, tierStroke } from '@/features/destinations/model/speed';
 import {
   UNGROUPED,
   type LineState,
@@ -329,6 +330,9 @@ function addDestinations(dto: SchematicDto, extras: GraphExtras, nodes: GraphNod
         serverIds,
         copy,
         encrypted: d.encrypted,
+        // The "autopista" of a fast destination: thickness and particles by tier (SDD §6.11.1).
+        strokeWidth: tierStroke(d.speed.tier),
+        particleDensity: tierDensity(d.speed.tier),
         ...(d.lineState === 'offline' && d.statusSince ? { offlineSince: d.statusSince } : {}),
         index,
         closing: false,

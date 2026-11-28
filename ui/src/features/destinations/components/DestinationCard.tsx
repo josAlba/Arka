@@ -3,7 +3,7 @@
  * text, never colour alone), space ring, versions, pending copies and the at-rest padlock
  * slot. A click opens its detail.
  */
-import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Gauge, PlugZap } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Gauge, LockOpen, PlugZap, TrendingDown } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
@@ -17,6 +17,8 @@ import { statusTone } from '../model/destinations';
 import { AtRestLock, DestinationIcon } from './DestinationIcon';
 import { spaceText, spaceTitle } from '../model/quota';
 import { SpaceRing } from './SpaceRing';
+import { SpeedTierIcon } from './SpeedTierIcon';
+import { warnsUnencrypted } from '../model/crypto';
 
 export function StatusLabel({ destination: d }: { destination: DestinationDto }) {
   const { t } = useTranslation('destinations');
@@ -72,6 +74,7 @@ export function DestinationCard({
           <p className="flex items-center gap-1.5 truncate font-semibold text-fg-1">
             {d.name}
             <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
+            <SpeedTierIcon speed={d.speed} focusable={false} />
           </p>
           <p className="truncate text-xs text-fg-3">
             {t(`kind.${d.kind}`)}
@@ -103,6 +106,18 @@ export function DestinationCard({
           </Badge>
         )}
         {d.location.plainFtp && <Badge tone="warn">{t('card.plainFtp')}</Badge>}
+        {warnsUnencrypted(d) && (
+          <span data-testid="card-unencrypted">
+            <Badge tone="neutral" icon={<LockOpen size={12} aria-hidden />}>
+              {t('crypto.state.off')}
+            </Badge>
+          </span>
+        )}
+        {d.speed.degraded && (
+          <Badge tone="neutral" icon={<TrendingDown size={12} aria-hidden />}>
+            {t('speed.degraded')}
+          </Badge>
+        )}
         {d.quota && (
           <Badge tone={d.quotaExceeded ? 'err' : 'neutral'} icon={<Gauge size={12} aria-hidden />}>
             {d.quotaExceeded ? t('quota.badgeExceeded') : t('quota.badge')}

@@ -14,6 +14,8 @@ export interface TransferDraft {
   retargetPlans: boolean;
   /** "Quitar el destino antiguo al terminar" (only when moving). */
   removeSource: boolean;
+  /** The user confirmed that encrypted copies are stored in clear (SDD §6.11.2). */
+  allowDecrypt?: boolean;
 }
 
 export const EMPTY_DRAFT: TransferDraft = { toId: '', mode: 'move', scope: 'all', planIds: [], retargetPlans: true, removeSource: false };
@@ -42,7 +44,13 @@ export function transferRequest(fromId: string, draft: TransferDraft): TransferR
     ...(planIds ? { planIds } : {}),
     retargetPlans: draft.retargetPlans,
     removeSource: draft.mode === 'move' && draft.removeSource,
+    ...(draft.allowDecrypt ? { allowDecrypt: true } : {}),
   };
+}
+
+/** Encrypted copies would go in clear and the user has not confirmed it yet. */
+export function needsDecryptConfirmation(preview: Pick<TransferPreviewDto, 'decrypts'>, draft: Pick<TransferDraft, 'allowDecrypt'>): boolean {
+  return preview.decrypts && draft.allowDecrypt !== true;
 }
 
 export type TransferIssue = 'sameLocation' | 'busy' | 'fromDisconnected' | 'toDisconnected' | 'doesNotFit' | 'noPlans';

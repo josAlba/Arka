@@ -342,6 +342,8 @@ pub enum ScanOrigin {
     Index,
     /// `manifest.json` inside the zip and the `.sha256` sidecar.
     Manifest,
+    /// `.arka/catalog.json` of the destination (an encrypted copy, SDD §16.2).
+    Catalog,
 }
 
 /// A version found in the repository.
@@ -366,6 +368,17 @@ pub struct ScannedVersion {
     pub origin: ScanOrigin,
     /// Where it was found (`None`: *Este Mac*), wave 2B.
     pub destination: Option<arka_domain::shared::DestinationId>,
+    /// The copy found is encrypted (`.zip.age`): its key, size and SHA-256 (the version keeps
+    /// those of the clear zip).
+    pub sealed: Option<SealedScan>,
+}
+
+/// An encrypted copy found by a scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedScan {
+    pub key: arka_domain::storage::KeyId,
+    pub size: ByteSize,
+    pub sha256: Sha256,
 }
 
 /// A file that looks like a version but cannot be read.

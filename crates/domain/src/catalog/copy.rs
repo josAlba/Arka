@@ -177,6 +177,10 @@ impl VersionCopy {
         self.state = state;
     }
 
+    pub(crate) fn set_key(&mut self, key: Option<KeyId>) {
+        self.key = key;
+    }
+
     pub(crate) fn set_role(&mut self, role: TargetRole) {
         self.role = role;
     }
@@ -208,6 +212,12 @@ impl VersionCopy {
     #[must_use]
     pub const fn key(&self) -> Option<&KeyId> {
         self.key.as_ref()
+    }
+
+    /// The file in the destination is encrypted with `age` (`.zip.age`, SDD §16.1).
+    #[must_use]
+    pub const fn is_sealed(&self) -> bool {
+        self.key.is_some()
     }
 
     #[must_use]

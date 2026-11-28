@@ -136,7 +136,7 @@ impl MemoryStorage {
     #[must_use]
     pub fn staging_is_empty(&self) -> bool {
         let state = lock(&self.state);
-        state.staging.is_empty() && state.staged.is_empty()
+        state.staging.is_empty() && state.staged.keys().all(|p| !p.starts_with(STAGING_ROOT))
     }
 
     fn mounted(&self) -> Result<(), StoreError> {
@@ -149,6 +149,11 @@ impl MemoryStorage {
 
     fn run_dir(run: RunId) -> PathBuf {
         Path::new(STAGING_ROOT).join(run.to_string())
+    }
+
+    /// Creates or replaces a file of the staging area (a fake encryptor's output).
+    pub fn insert_staged(&self, path: &Path, bytes: Vec<u8>) {
+        lock(&self.state).staged.insert(path.to_path_buf(), bytes);
     }
 
     pub(crate) fn write_staged(&self, path: &Path, bytes: Vec<u8>) -> Result<(), ArchiveError> {
@@ -375,6 +380,20 @@ impl DestinationStore for MemoryStorage {
         } else {
             Some(self.root.join(path.as_str()))
         }
+    }
+
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.mounted()?;
+        Ok(self.file(&format!("{}/{name}", crate::ports::META_DIR)))
+    }
+
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        self.mounted()?;
+        if !crate::ports::valid_meta_name(name) {
+            return Err(StoreError::Io(format!("invalid name {name}")));
+        }
+        self.put_file(&format!("{}/{name}", crate::ports::META_DIR), &bytes);
+        Ok(())
     }
 
     async fn open(

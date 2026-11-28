@@ -94,6 +94,23 @@ impl SqliteIndexReader {
         if let Some(path) = self.existing_sidecar(version).await? {
             return Ok(Some(path));
         }
+        // Kept only encrypted: its encrypted sidecar, decrypted (SDD §12.3, §16.1).
+        if self
+            .destination
+            .local_file(version)
+            .is_none_or(|zip| !zip.exists())
+        {
+            match self.destination.decrypted_index(version).await {
+                Ok(Some(path)) => return Ok(Some(path)),
+                Ok(None) => {}
+                Err(arka_application::ports::StoreError::Locked(id)) => {
+                    return Err(IndexError::Unavailable(format!("destination_locked:{id}")));
+                }
+                Err(e) => {
+                    tracing::debug!(version = %version, error = %e, "encrypted index not read")
+                }
+            }
+        }
         let Some(zip) = self.destination.local_file(version) else {
             return Err(IndexError::Unavailable(format!(
                 "{version} is not on this computer"

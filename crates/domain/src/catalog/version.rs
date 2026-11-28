@@ -8,7 +8,7 @@ use super::{
 use crate::shared::{
     ByteSize, DestinationId, DomainError, DomainEvent, PlanId, RunId, ServerId, Sha256, VersionId,
 };
-use crate::storage::{StorageEvent, THIS_MAC_DESTINATION};
+use crate::storage::{KeyId, StorageEvent, THIS_MAC_DESTINATION};
 use crate::tasks::{SourceKind, TargetRole};
 
 /// One entry of the registry of copies: a verified `.zip`, with one copy per destination of
@@ -369,19 +369,81 @@ impl BackupVersion {
         if stored.1 != expected {
             return Err(DomainError::CopyNotTransferred);
         }
+        // The file travels as it is: an encrypted copy keeps its key.
+        let key = self.copy(from).and_then(|c| c.key().cloned());
         let role = self.copy(to).map_or(TargetRole::Copy, VersionCopy::role);
-        self.copy_stored(to, role, stored, now)
+        self.copy_stored(to, role, stored, now)?;
+        self.seal_copy(to, key)
     }
 
-    /// `to` holds an available copy with the same SHA-256 as the copy of `from`: the copy of
-    /// `from` may be released by a transfer.
+    /// `to` holds an available copy with the same SHA-256 as the copy of `from` (or one
+    /// sealed with another key, recorded by [`Self::copy_resealed`] once its content was
+    /// checked): the copy of `from` may be released by a transfer.
     #[must_use]
     pub fn is_transferred(&self, from: DestinationId, to: DestinationId) -> bool {
         let (Some(source), Some(target)) = (self.copy(from), self.copy(to)) else {
             return false;
         };
+        if !target.state().is_available() {
+            return false;
+        }
+        if source.key() != target.key() {
+            return true;
+        }
         let expected = source.sha256().unwrap_or(&self.sha256);
-        target.state().is_available() && target.sha256() == Some(expected)
+        target.sha256() == Some(expected)
+    }
+
+    /// The copy of `destination` is encrypted with `key` (`None`: in clear), SDD §16.1. Its
+    /// file is [`Self::copy_file`] and its SHA-256 the one of the encrypted file.
+    pub fn seal_copy(
+        &mut self,
+        destination: DestinationId,
+        key: Option<KeyId>,
+    ) -> Result<(), DomainError> {
+        let copy = self
+            .copy_mut(destination)
+            .ok_or(DomainError::CopyNotFound)?;
+        copy.set_key(key);
+        Ok(())
+    }
+
+    /// The file of the copy of `destination`: the version file, or its `.age` sibling when
+    /// that copy is encrypted.
+    #[must_use]
+    pub fn copy_file(&self, destination: DestinationId) -> RepositoryPath {
+        if self.copy(destination).is_some_and(VersionCopy::is_sealed) {
+            self.file.sealed()
+        } else {
+            self.file.clone()
+        }
+    }
+
+    /// A transfer (SDD §6.11.2, §16.1) decrypted the copy of `from`, checked its content
+    /// against the SHA-256 of the version and encrypted it again for `to` with `key` (or
+    /// stored it in clear with `None`). The keys must differ (the same key copies the file
+    /// as it is: [`Self::copy_transferred`]). Emits `VersionCopyStored`.
+    pub fn copy_resealed(
+        &mut self,
+        from: DestinationId,
+        to: DestinationId,
+        stored: (ByteSize, Sha256),
+        key: Option<KeyId>,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        let source_key = self
+            .copy(from)
+            .filter(|c| c.state().is_available())
+            .ok_or(DomainError::CopyNotFound)?
+            .key()
+            .cloned();
+        if source_key == key {
+            return Err(DomainError::CopyNotTransferred);
+        }
+        let role = self.copy(to).map_or(TargetRole::Copy, VersionCopy::role);
+        self.copy_stored(to, role, stored, now)?;
+        self.seal_copy(to, key)
     }
 
     /// The plan moved its primary from `from` to `to` (a transfer): when `to` holds the same
@@ -871,6 +933,48 @@ mod tests {
         );
         assert_eq!(v.pull_events()[0].name(), "VersionRecorded");
         v
+    }
+
+    #[test]
+    fn sealed_copies_and_transfers() {
+        use crate::storage::THIS_MAC_DESTINATION as MAC;
+        let usb = DestinationId::new();
+        let nas = DestinationId::new();
+        let mut v = version();
+        let enc = Sha256::new("e".repeat(64)).unwrap();
+        v.copy_stored(
+            usb,
+            TargetRole::Copy,
+            (ByteSize::new(10), enc.clone()),
+            now(),
+        )
+        .unwrap();
+        assert_eq!(v.seal_copy(nas, None), Err(DomainError::CopyNotFound));
+        let k1 = KeyId::new("k1").unwrap();
+        v.seal_copy(usb, Some(k1.clone())).unwrap();
+        assert!(v.copy(usb).unwrap().is_sealed());
+        assert_eq!(
+            v.copy_file(usb).as_str(),
+            "web-01/db-shop/2026-11-26_031500.zip.age"
+        );
+        assert_eq!(v.copy_file(MAC), *v.file());
+        // As it is: the key travels with the file.
+        v.copy_transferred(usb, nas, (ByteSize::new(10), enc.clone()), now())
+            .unwrap();
+        assert_eq!(v.copy(nas).unwrap().key(), Some(&k1));
+        assert!(v.is_transferred(usb, nas));
+        // Re-sealed with the same key is refused; with another key (or in clear) it counts.
+        let other = DestinationId::new();
+        assert_eq!(
+            v.copy_resealed(usb, other, (ByteSize::new(9), enc.clone()), Some(k1), now()),
+            Err(DomainError::CopyNotTransferred)
+        );
+        let clear = Sha256::new("c".repeat(64)).unwrap();
+        v.copy_resealed(usb, other, (ByteSize::new(9), clear), None, now())
+            .unwrap();
+        assert!(!v.copy(other).unwrap().is_sealed());
+        assert!(v.is_transferred(usb, other));
+        v.release_transferred(usb, other, now()).unwrap();
     }
 
     #[test]

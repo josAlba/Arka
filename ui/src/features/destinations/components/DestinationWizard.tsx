@@ -1,23 +1,36 @@
 /**
  * The wizard of a new destination (SDD §14.4 Destinos): Tipo (the mounted volumes already
  * detected, with their file system and space; or a server) → Ubicación y acceso (a folder of
- * the volume, or the SFTP/FTP access, and "Probar" with the handshake) → Cifrado (a disabled
- * placeholder until wave 2B-crypt) → Resumen.
+ * the volume, or the SFTP/FTP access, and "Probar" with the handshake and the quick speed
+ * measure) → Cifrado (opt-in: password twice, strength, recovery sheet, SDD §16.1) → Resumen
+ * (the padlock closes when it encrypts).
  */
-import { ArrowLeft, ArrowRight, Check, FolderOpen, Lock, PlugZap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, FolderOpen, Lock, LockOpen, PlugZap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
-import { Badge, Button, Dialog, NumberField, Segmented, Switch, TextInput } from '@/design-system/primitives';
+import { Badge, Button, Dialog, NumberField, Segmented, TextInput } from '@/design-system/primitives';
 import { FormField } from './FormField';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { DestinationQuotaDto, VolumeDto } from '@/lib/contracts-destinations';
 import { errorText } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
-import { useAddDestination, useBrowseDestination, useSetDestinationQuota, useTestDestination, useVolumes } from '@/lib/ipc-destinations';
+import {
+  useAddDestination,
+  useBrowseDestination,
+  useEnableEncryption,
+  useRecoverySheet,
+  useSetDestinationQuota,
+  useTestDestination,
+  useVolumes,
+} from '@/lib/ipc-destinations';
+import { EncryptionForm } from './EncryptionForm';
+import { encryptionIssue, NO_ENCRYPTION, type EncryptionDraft } from '../model/crypto';
+import { LockGlyph } from './LockGlyph';
+import { mbps } from '../model/speed';
 import { HandshakeStrip, type HandshakeState } from '@/features/servers/components/HandshakeStrip';
 import { TofuDialog } from '@/features/servers/components/TofuDialog';
 import type { HostKeyDto } from '@/lib/contracts';
@@ -55,6 +68,10 @@ export function DestinationWizard() {
   /** The key the last test presented and the user has not confirmed yet (TOFU). */
   const [presented, setPresented] = useState<HostKeyDto | null>(null);
   const [tofuOpen, setTofuOpen] = useState(false);
+  /** The *Cifrado* step (SDD §16.1): off by default. */
+  const [encryption, setEncryption] = useState<EncryptionDraft>(NO_ENCRYPTION);
+  const sheet = useRecoverySheet(open && encryption.on);
+  const enable = useEnableEncryption();
 
   const pick = (v: VolumeDto) =>
     setForm((f) => ({ ...f, choice: { kind: 'volume', uuid: v.uuid }, kind: v.suggestedKind, name: f.name || v.name }));
@@ -72,6 +89,7 @@ export function DestinationWizard() {
       setPresented(null);
       setForm(EMPTY);
       setQuotaDraft(null);
+      setEncryption(NO_ENCRYPTION);
     }
   } else if (open && preset && session.preset !== preset) {
     const v = volumes.data?.find((x) => x.uuid === preset);
@@ -100,6 +118,10 @@ export function DestinationWizard() {
       setAttempted(true);
       return;
     }
+    if (step === 'encryption' && (encryptionIssue(encryption) !== null || (encryption.on && !sheet.data))) {
+      setAttempted(true);
+      return;
+    }
     setAttempted(false);
     const n = STEPS[index + 1];
     if (n) go(n);
@@ -110,7 +132,7 @@ export function DestinationWizard() {
     setHandshake('testing');
     setTestText(null);
     test.mutate(
-      { draft: target },
+      { draft: target, measure: true },
       {
         onSuccess: (r) => {
           const key = presentedHostKey(r, form.choice?.kind === 'ftp' ? 'ftp' : 'sftp');
@@ -123,13 +145,14 @@ export function DestinationWizard() {
             return;
           }
           setHandshake(r.ok ? 'ok' : 'error');
-          setTestText(
-            r.ok
-              ? r.latencyMs !== undefined
-                ? t('test.okLatency', { ms: r.latencyMs, free: formatBytes(r.freeBytes ?? 0, locale) })
-                : t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) })
-              : t('test.fail', { message: r.message ?? r.code ?? '' }),
-          );
+          const base = r.ok
+            ? r.latencyMs !== undefined
+              ? t('test.okLatency', { ms: r.latencyMs, free: formatBytes(r.freeBytes ?? 0, locale) })
+              : t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) })
+            : t('test.fail', { message: r.message ?? r.code ?? '' });
+          // The quick measure (SDD §6.11.1): only shown, it is recorded once it is saved.
+          const speed = r.ok && r.speedTier ? ` · ${t('speed.measuredNow', { tier: t(`speed.tier.${r.speedTier}`), write: mbps(r.writeBps) ?? 0 })}` : '';
+          setTestText(base + speed);
         },
         onError: (e) => {
           setHandshake('error');
@@ -147,6 +170,15 @@ export function DestinationWizard() {
         onSuccess: (id) => {
           toast({ tone: 'ok', text: t('toast.added', { name: form.name.trim() }) });
           if (quota) setQuota.mutate({ id, quota }, { onError: (e) => toast({ tone: 'err', text: tr('toast.commandFailed', { message: errorText(tr, e) }) }) });
+          if (encryption.on && sheet.data) {
+            enable.mutate(
+              { id, password: encryption.password, recoveryKey: sheet.data.words.join(' '), remember: encryption.remember },
+              {
+                onSuccess: () => toast({ tone: 'ok', text: t('crypto.enableDone', { name: form.name.trim() }) }),
+                onError: (e) => toast({ tone: 'err', text: tr('toast.commandFailed', { message: errorText(tr, e) }) }),
+              },
+            );
+          }
           close();
           openDetail(id);
         },
@@ -179,7 +211,7 @@ export function DestinationWizard() {
       modalLock
       footer={
         <div className="flex w-full items-center gap-2" data-testid="destination-wizard-footer">
-          {attempted && (step === 'type' ? !form.choice : issues.length > 0) && (
+          {attempted && step !== 'encryption' && (step === 'type' ? !form.choice : issues.length > 0) && (
             <p role="alert" className="text-sm text-err">
               {t(`wizard.issues.${step === 'type' ? 'volumeRequired' : (issues[0] ?? 'nameRequired')}`)}
             </p>
@@ -196,7 +228,7 @@ export function DestinationWizard() {
                 <ArrowRight size={14} aria-hidden />
               </Button>
             ) : (
-              <Button variant="primary" icon={<Check size={14} aria-hidden />} disabled={add.isPending} onClick={submit}>
+              <Button variant="primary" icon={<Check size={14} aria-hidden />} disabled={add.isPending || enable.isPending} onClick={submit}>
                 {t('wizard.create')}
               </Button>
             )}
@@ -407,17 +439,18 @@ export function DestinationWizard() {
             )}
 
             {step === 'encryption' && (
-              <div className="flex max-w-[60ch] flex-col gap-4">
+              <div className="flex max-w-[72ch] flex-col gap-4">
                 <h3 className="flex items-center gap-2 text-lg font-semibold">
                   <Lock size={18} aria-hidden />
                   {t('wizard.encryption.title')}
-                  <Badge tone="neutral">{t('wizard.encryption.soon')}</Badge>
                 </h3>
-                <p className="text-sm text-fg-2">{t('wizard.encryption.body')}</p>
-                <div className="flex items-center gap-3 opacity-60" aria-disabled>
-                  <Switch checked={false} onCheckedChange={() => undefined} label={t('wizard.encryption.toggle')} disabled />
-                  <span className="text-sm">{t('wizard.encryption.toggle')}</span>
-                </div>
+                <EncryptionForm
+                  name={form.name.trim() || t('crypto.sheet.destination')}
+                  value={encryption}
+                  onChange={setEncryption}
+                  words={sheet.data?.words}
+                  attempted={attempted}
+                />
               </div>
             )}
 
@@ -441,7 +474,16 @@ export function DestinationWizard() {
                         : ''}
                   </dd>
                   <dt className="text-fg-3">{t('wizard.summary.encryption')}</dt>
-                  <dd>{t('wizard.summary.none')}</dd>
+                  <dd className="flex items-center gap-2" data-testid="summary-encryption" data-encrypted={encryption.on ? 'true' : 'false'}>
+                    {encryption.on ? (
+                      <span className="text-ok">
+                        <LockGlyph open={false} size={18} flash closeIn />
+                      </span>
+                    ) : (
+                      <LockOpen size={15} aria-hidden className="text-fg-3" />
+                    )}
+                    {encryption.on ? t('crypto.summaryOn') : t('crypto.summaryOff')}
+                  </dd>
                 </dl>
                 <p className="text-sm text-fg-3">{t('wizard.summary.hint')}</p>
                 <QuotaEditor

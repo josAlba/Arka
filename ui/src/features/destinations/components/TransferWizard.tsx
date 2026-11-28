@@ -20,7 +20,18 @@ import { useLocale } from '@/lib/hooks';
 import { useDestinationDetail, useDestinations, useTransferDestination, useTransferPreview } from '@/lib/ipc-destinations';
 import { useToasts } from '@/shell/toasts';
 import { statusTone } from '../model/destinations';
-import { EMPTY_DRAFT, draftPlanIds, transferIssues, transferRequest, transferTargets, transferWarnings, withMode, type TransferDraft } from '../model/transfer';
+import {
+  EMPTY_DRAFT,
+  draftPlanIds,
+  needsDecryptConfirmation,
+  transferIssues,
+  transferRequest,
+  transferTargets,
+  transferWarnings,
+  withMode,
+  type TransferDraft,
+} from '../model/transfer';
+import { askUnlockIfLocked, useUnlockUi } from '../unlock';
 import { useDestinationsUi } from '../store';
 import { StatusLabel } from './DestinationCard';
 import { DestinationIcon } from './DestinationIcon';
@@ -38,6 +49,7 @@ export function TransferWizard() {
   const destinations = useDestinations();
   const detail = useDestinationDetail(fromId);
   const start = useTransferDestination();
+  const ask = useUnlockUi((s) => s.ask);
   const toast = useToasts((s) => s.push);
   const [step, setStep] = useState<Step>('target');
   const [draft, setDraft] = useState<TransferDraft>(EMPTY_DRAFT);
@@ -66,7 +78,11 @@ export function TransferWizard() {
         toast({ tone: 'info', text: t('transfer.started', { from: preview.data?.fromName ?? '', to: preview.data?.toName ?? '' }) });
         close(null);
       },
-      onError: (e) => toast({ tone: 'err', text: tr('toast.commandFailed', { message: errorText(tr, e) }) }),
+      onError: (e) => {
+        // The source is encrypted and locked: unlock it, then start again.
+        if (askUnlockIfLocked(e, () => void preview.refetch())) return;
+        toast({ tone: 'err', text: tr('toast.commandFailed', { message: errorText(tr, e) }) });
+      },
     });
   };
 
@@ -91,7 +107,7 @@ export function TransferWizard() {
             <Button
               variant="primary"
               icon={<Check size={14} aria-hidden />}
-              disabled={!preview.data || issues.length > 0 || start.isPending}
+              disabled={!preview.data || issues.length > 0 || start.isPending || needsDecryptConfirmation(preview.data, draft) || preview.data.needsUnlock}
               onClick={submit}
               data-testid="transfer-start"
             >
@@ -198,7 +214,7 @@ export function TransferWizard() {
               <div className="flex flex-col gap-4" data-testid="transfer-summary">
                 {preview.isPending && <p className="text-sm text-fg-3">{t('transfer.calculating')}</p>}
                 {preview.isError && <p className="text-sm text-err">{errorText(tr, preview.error)}</p>}
-                {preview.data && <Summary preview={preview.data} draft={draft} />}
+                {preview.data && <Summary preview={preview.data} draft={draft} onDraft={setDraft} onUnlock={() => fromId && ask(fromId, () => void preview.refetch())} />}
               </div>
             )}
           </motion.div>
@@ -239,7 +255,17 @@ function TargetOption({ destination: d, selected, onSelect }: { destination: Des
   );
 }
 
-function Summary({ preview: p, draft }: { preview: TransferPreviewDto; draft: TransferDraft }) {
+function Summary({
+  preview: p,
+  draft,
+  onDraft,
+  onUnlock,
+}: {
+  preview: TransferPreviewDto;
+  draft: TransferDraft;
+  onDraft: (draft: TransferDraft) => void;
+  onUnlock: () => void;
+}) {
   const { t } = useTranslation('destinations');
   const locale = useLocale();
   const bytes = (n: number) => formatBytes(n, locale);
@@ -293,6 +319,26 @@ function Summary({ preview: p, draft }: { preview: TransferPreviewDto; draft: Tr
               </li>
             ))}
           </ul>
+        </section>
+      )}
+      {/* Encryption (SDD §6.11.2): re-encrypted, needs the source unlocked, or left in clear. */}
+      {(p.reencrypts || p.needsUnlock || p.decrypts) && (
+        <section className="flex flex-col gap-2 rounded-md border border-border-1 p-3 text-sm" data-testid="transfer-encryption">
+          {p.reencrypts && !p.decrypts && <p className="text-fg-2">{t('crypto.transferReencrypts', { to: p.toName })}</p>}
+          {p.needsUnlock && (
+            <p className="flex items-center gap-2 text-fg-1">
+              <span className="min-w-0 flex-1">{t('crypto.transferNeedsUnlock', { from: p.fromName })}</span>
+              <Button size="sm" onClick={onUnlock} data-testid="transfer-unlock">
+                {t('crypto.actions.unlock')}
+              </Button>
+            </p>
+          )}
+          {p.decrypts && (
+            <label className="flex items-start gap-2 text-fg-1">
+              <Checkbox checked={draft.allowDecrypt === true} onChange={(allowDecrypt) => onDraft({ ...draft, allowDecrypt })} label={t('crypto.transferDecrypt', { to: p.toName })} />
+              <span>{t('crypto.transferDecrypt', { to: p.toName })}</span>
+            </label>
+          )}
         </section>
       )}
       {(issues.length > 0 || warnings.length > 0) && (

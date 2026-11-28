@@ -22,6 +22,8 @@ const preview = (patch: Partial<TransferPreviewDto> = {}): TransferPreviewDto =>
   estimateApproximate: true,
   plans: [],
   decrypts: false,
+  reencrypts: false,
+  needsUnlock: false,
   ...patch,
 });
 

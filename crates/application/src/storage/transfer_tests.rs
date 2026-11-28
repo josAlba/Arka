@@ -81,6 +81,7 @@ impl World {
                     // Moving switches the tasks to the new destination; copying keeps them.
                     retarget_plans: mode == TransferModeDto::Move,
                     remove_source: false,
+                    allow_decrypt: false,
                 }),
         )
         .unwrap();
@@ -388,6 +389,7 @@ fn a_second_transfer_on_the_same_destination_is_refused() {
         plan_ids: None,
         retarget_plans: false,
         remove_source: false,
+        allow_decrypt: false,
     }))
     .unwrap_err();
     assert_eq!(err.code(), "transfer_busy");
@@ -406,6 +408,7 @@ fn a_second_transfer_on_the_same_destination_is_refused() {
         plan_ids: None,
         retarget_plans: false,
         remove_source: false,
+        allow_decrypt: false,
     }))
     .unwrap_err();
     assert_eq!(err.code(), "validation");

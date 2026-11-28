@@ -136,9 +136,18 @@ fn verify(
             index: IndexIntegrity::Absent,
         });
     }
+    // An encrypted copy (`.zip.age`) is checked by the hash of the encrypted file only: its
+    // index travels inside it (SDD §16.1.6).
+    let sealed = zip
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("age"));
     Ok(IntegrityReport {
         outcome: IntegrityOutcome::Intact,
-        index: check_index(zip, sidecar, ctx),
+        index: if sealed {
+            IndexIntegrity::Absent
+        } else {
+            check_index(zip, sidecar, ctx)
+        },
     })
 }
 

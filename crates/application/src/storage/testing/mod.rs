@@ -20,9 +20,9 @@ use futures::stream::BoxStream;
 
 use super::StorageContext;
 use super::ports::{
-    ClearCopies, CopyRow, DeliveryObserver, DestinationReader, DestinationRepository,
-    DestinationRow, DestinationStores, SyncTrigger, TransferRepository, TransferRuntime,
-    VolumeEvent, VolumeInfo, VolumeKind, VolumeWatcher,
+    CopyRow, DeliveryObserver, DestinationReader, DestinationRepository, DestinationRow,
+    DestinationStores, SyncTrigger, TransferRepository, TransferRuntime, VolumeEvent, VolumeInfo,
+    VolumeKind, VolumeWatcher,
 };
 use crate::ports::{
     BrowseEntry, Delivery, DestinationStore, RepoError, RepositoryStatus, StoreError, StoredFile,
@@ -431,9 +431,14 @@ impl DestinationStore for FakeCopyStore {
         state
             .files
             .insert(format!("{target}.sha256"), recorded.into_bytes());
-        state.files.insert(target.to_string(), bytes);
+        state.files.insert(target.to_string(), bytes.clone());
         state.stores += 1;
         drop(state);
+        // Visible where `local_file` points (a fake encryptor reads it from there).
+        if self.local {
+            self.source
+                .insert_staged(&self.root.join(target.as_str()), bytes);
+        }
         ctx.report(Transfer {
             bytes: size,
             items: 1,
@@ -443,6 +448,22 @@ impl DestinationStore for FakeCopyStore {
             path: target.clone(),
             size: ByteSize::new(size),
         })
+    }
+
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.mounted()?;
+        Ok(lock(&self.state)
+            .files
+            .get(&format!("{}/{name}", crate::ports::META_DIR))
+            .cloned())
+    }
+
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        self.mounted()?;
+        lock(&self.state)
+            .files
+            .insert(format!("{}/{name}", crate::ports::META_DIR), bytes);
+        Ok(())
     }
 
     async fn delete(&self, path: &RepositoryPath) -> Result<(), StoreError> {
@@ -779,6 +800,8 @@ impl StorageFakes {
             env_versions: env.versions.clone(),
             env_plans: env.plans.clone(),
         });
+        let encryptor: Arc<dyn super::crypto::Encryptor> =
+            Arc::new(FakeEncryptor::new(env.store.clone()));
         let ctx = StorageContext {
             destinations: destinations.clone(),
             stores: stores.clone(),
@@ -792,7 +815,14 @@ impl StorageFakes {
             secrets: env.secrets.clone(),
             staging: env.store.clone(),
             this_mac: env.store.clone(),
-            encryptor: Arc::new(ClearCopies),
+            encryptor: Arc::new(super::ports::SealingCopies::new(encryptor.clone())),
+            keys: Arc::new(super::crypto::DestinationKeys::new(
+                encryptor.clone(),
+                env.secrets.clone(),
+                env.clock.clone(),
+            )),
+            stats: Arc::new(super::ports::NoStats),
+            probe: Arc::new(super::ports::NoProbe),
             sync: sync.clone(),
             observer: observer.clone(),
             clock: env.clock.clone(),
@@ -874,5 +904,227 @@ impl StorageFakes {
     pub fn queries(&self, env: &TestEnv) -> crate::bus::QueryBus {
         let builder = crate::queries::register_all(crate::bus::QueryBus::builder(), &env.ctx);
         super::register_queries(builder, &self.ctx).build()
+    }
+}
+
+/// A deterministic stand-in for `age` over the in-memory staging area: identities are
+/// `FAKE<n>` lines, sealing prefixes the passphrase, encrypting prefixes the recipient. Good
+/// enough to test the handlers (the real `age` is tested in the infrastructure).
+pub struct FakeEncryptor {
+    storage: Arc<MemoryStorage>,
+    next: AtomicUsize,
+}
+
+impl FakeEncryptor {
+    #[must_use]
+    pub fn new(storage: Arc<MemoryStorage>) -> Self {
+        Self {
+            storage,
+            next: AtomicUsize::new(1),
+        }
+    }
+
+    fn recipient(n: &str) -> arka_domain::storage::AgeRecipient {
+        arka_domain::storage::AgeRecipient::new(format!("age1fake{n:0>16}")).unwrap()
+    }
+
+    fn sha(bytes: &[u8]) -> Sha256 {
+        crate::testing::fake_sha256(bytes)
+    }
+
+    fn seal(to: &arka_domain::storage::AgeRecipient, bytes: &[u8]) -> Vec<u8> {
+        let mut out = format!("SEALED-TO:{}\n", to.as_str()).into_bytes();
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    fn open(
+        identity: &super::crypto::UnlockedIdentity,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, super::crypto::CryptoError> {
+        use secrecy::ExposeSecret;
+        let text = String::from_utf8_lossy(bytes);
+        let (head, _) = text
+            .split_once('\n')
+            .ok_or_else(|| super::crypto::CryptoError::Malformed("no header".into()))?;
+        let recipient = head
+            .strip_prefix("SEALED-TO:")
+            .ok_or_else(|| super::crypto::CryptoError::Malformed("not sealed".into()))?;
+        let known = identity
+            .secret()
+            .expose_secret()
+            .lines()
+            .filter_map(|l| l.strip_prefix("FAKE"))
+            .any(|n| Self::recipient(n).as_str() == recipient);
+        if !known {
+            return Err(super::crypto::CryptoError::Malformed(
+                "no identity matched".into(),
+            ));
+        }
+        Ok(bytes.get(head.len() + 1..).unwrap_or_default().to_vec())
+    }
+}
+
+#[async_trait]
+impl super::crypto::Encryptor for FakeEncryptor {
+    fn recovery_key(&self) -> secrecy::SecretString {
+        let words: Vec<String> = (1..=24).map(|i| format!("word{i:02}")).collect();
+        secrecy::SecretString::from(words.join(" "))
+    }
+
+    fn normalize_recovery_key(
+        &self,
+        raw: &secrecy::SecretString,
+    ) -> Result<secrecy::SecretString, super::crypto::CryptoError> {
+        use secrecy::ExposeSecret;
+        let words: Vec<String> = raw
+            .expose_secret()
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        if words.len() != 24 || !words.iter().all(|w| w.starts_with("word")) {
+            return Err(super::crypto::CryptoError::InvalidRecoveryKey);
+        }
+        Ok(secrecy::SecretString::from(words.join(" ")))
+    }
+
+    fn random_secret(&self) -> secrecy::SecretString {
+        secrecy::SecretString::from("random-secret".to_owned())
+    }
+
+    async fn new_key(&self) -> Result<super::crypto::NewKey, super::crypto::CryptoError> {
+        let n = self.next.fetch_add(1, Ordering::SeqCst).to_string();
+        Ok(super::crypto::NewKey {
+            recipient: Self::recipient(&n),
+            key: arka_domain::storage::KeyId::new(format!("k{n}")).unwrap(),
+            identity: super::crypto::UnlockedIdentity::new(secrecy::SecretString::from(format!(
+                "FAKE{n}"
+            ))),
+        })
+    }
+
+    fn keys_of(
+        &self,
+        identity: &super::crypto::UnlockedIdentity,
+    ) -> Result<
+        Vec<(
+            arka_domain::storage::KeyId,
+            arka_domain::storage::AgeRecipient,
+        )>,
+        super::crypto::CryptoError,
+    > {
+        use secrecy::ExposeSecret;
+        Ok(identity
+            .secret()
+            .expose_secret()
+            .lines()
+            .filter_map(|l| l.strip_prefix("FAKE"))
+            .map(|n| {
+                (
+                    arka_domain::storage::KeyId::new(format!("k{n}")).unwrap(),
+                    Self::recipient(n),
+                )
+            })
+            .collect())
+    }
+
+    fn combine(
+        &self,
+        newest: &super::crypto::UnlockedIdentity,
+        older: &super::crypto::UnlockedIdentity,
+    ) -> super::crypto::UnlockedIdentity {
+        use secrecy::ExposeSecret;
+        let mut lines: Vec<String> = Vec::new();
+        for l in newest
+            .secret()
+            .expose_secret()
+            .lines()
+            .chain(older.secret().expose_secret().lines())
+        {
+            if !lines.iter().any(|x| x == l) {
+                lines.push(l.to_owned());
+            }
+        }
+        super::crypto::UnlockedIdentity::new(secrecy::SecretString::from(lines.join("\n")))
+    }
+
+    async fn seal_identity(
+        &self,
+        identity: &super::crypto::UnlockedIdentity,
+        passphrase: &secrecy::SecretString,
+    ) -> Result<Vec<u8>, super::crypto::CryptoError> {
+        use secrecy::ExposeSecret;
+        Ok(format!(
+            "PASS:{}\n{}",
+            passphrase.expose_secret(),
+            identity.secret().expose_secret()
+        )
+        .into_bytes())
+    }
+
+    async fn open_identity(
+        &self,
+        sealed: &[u8],
+        passphrase: &secrecy::SecretString,
+    ) -> Result<super::crypto::UnlockedIdentity, super::crypto::CryptoError> {
+        use secrecy::ExposeSecret;
+        let text = String::from_utf8_lossy(sealed);
+        let (head, rest) = text
+            .split_once('\n')
+            .ok_or_else(|| super::crypto::CryptoError::Malformed("sealed".into()))?;
+        if head != format!("PASS:{}", passphrase.expose_secret()) {
+            return Err(super::crypto::CryptoError::WrongPassword);
+        }
+        Ok(super::crypto::UnlockedIdentity::new(
+            secrecy::SecretString::from(rest.to_owned()),
+        ))
+    }
+
+    async fn encrypt_file(
+        &self,
+        to: &arka_domain::storage::AgeRecipient,
+        input: &Path,
+        output: &Path,
+    ) -> Result<Sha256, super::crypto::CryptoError> {
+        let bytes = self
+            .storage
+            .read_staged(input)
+            .ok_or_else(|| super::crypto::CryptoError::Io(input.display().to_string()))?;
+        let sealed = Self::seal(to, &bytes);
+        let sha = Self::sha(&sealed);
+        self.storage.insert_staged(output, sealed);
+        Ok(sha)
+    }
+
+    async fn decrypt_file(
+        &self,
+        with: &super::crypto::UnlockedIdentity,
+        input: &Path,
+        output: &Path,
+    ) -> Result<Sha256, super::crypto::CryptoError> {
+        let bytes = self
+            .storage
+            .read_staged(input)
+            .ok_or_else(|| super::crypto::CryptoError::Io(input.display().to_string()))?;
+        let plain = Self::open(with, &bytes)?;
+        let sha = Self::sha(&plain);
+        self.storage.insert_staged(output, plain);
+        Ok(sha)
+    }
+
+    async fn encrypt_bytes(
+        &self,
+        to: &arka_domain::storage::AgeRecipient,
+        bytes: Vec<u8>,
+    ) -> Result<Vec<u8>, super::crypto::CryptoError> {
+        Ok(Self::seal(to, &bytes))
+    }
+
+    async fn decrypt_bytes(
+        &self,
+        with: &super::crypto::UnlockedIdentity,
+        bytes: Vec<u8>,
+    ) -> Result<Vec<u8>, super::crypto::CryptoError> {
+        Self::open(with, &bytes)
     }
 }

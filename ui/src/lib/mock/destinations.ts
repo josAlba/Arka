@@ -26,6 +26,13 @@ import {
   type VersionCopyDto,
   type VolumeDto,
   type VolumeLocationDto,
+  type Credential,
+  type DestinationAdviceDto,
+  type DestinationSpeedDto,
+  type RecoveryKeyDto,
+  type RecoverySnapshotDto,
+  type RecoverySourceDto,
+  type RecoverySourceInput,
 } from '../contracts-destinations';
 import { BackendError } from '../errors';
 import { Emitter } from './emitter';
@@ -39,6 +46,66 @@ export const NAS_ID = 'dest-nas-oficina';
 export const USB_UUID = '1234-ABCD';
 export const UNKNOWN_UUID = '5E7F-0A21';
 export const FOTOS_UUID = 'F0705';
+/** The password of the encrypted destinations of the story (mock only). */
+export const MOCK_ENCRYPTION_PASSWORD = 'Tr3s-Tigres-Tristes-2026';
+/** The 24 words the mock hands out (a fixed BIP-39 style sheet). */
+export const MOCK_RECOVERY_WORDS = [
+  'tribu', 'lince', 'arena', 'faro', 'nube', 'ancla', 'brisa', 'cobre',
+  'duna', 'coral', 'fresa', 'gato', 'hielo', 'isla', 'jade', 'kilo',
+  'lago', 'menta', 'nieve', 'olivo', 'pino', 'quinta', 'roble', 'salvia',
+];
+/** The repository of Arka found on the KINGSTON pen drive ("Recuperar desde mis copias"). */
+export const RECOVERY_ROOT = 'Copias/Arka';
+
+/** The encryption of a mock destination (only what the backend keeps, plus the secrets the mock checks). */
+interface MockCrypto {
+  password: string;
+  recovery: string;
+  keyId: string;
+  previous: number;
+  enabledAt: string;
+  unlocked: boolean;
+  remembered: boolean;
+}
+
+/** A recipient that looks like `age1…` from a key id. */
+function recipientOf(keyId: string): string {
+  return `age1${keyId.repeat(4).slice(0, 58)}`;
+}
+
+/** Normalises a typed recovery key like the backend. */
+function normalizeWords(raw: string): string {
+  return raw
+    .split(/[\s,-]+/u)
+    .filter(Boolean)
+    .map((w) => w.toLowerCase())
+    .join(' ');
+}
+
+/** The strength scale of the domain (`password_strength`), for the backend check of the mock. */
+function weak(password: string): boolean {
+  const chars = [...password];
+  if (chars.length < 12) return true;
+  const unique = new Set(chars).size;
+  if (unique * 3 < chars.length || unique < 5) return true;
+  const classes = [/\p{Ll}/u, /\p{Lu}/u, /[0-9]/, /[^\p{L}\p{N}]/u].filter((r) => r.test(password)).length;
+  return !(chars.length >= 16 || classes >= 3);
+}
+
+/** Speed stats of the story (SDD §6.11.1), relative to the start of the mock. */
+function speedOf(id: string, now: number): DestinationSpeedDto {
+  const at = (h: number) => new Date(now - h * HOUR).toISOString();
+  switch (id) {
+    case THIS_MAC_DESTINATION:
+      return { tier: 'lightning', writeBps: 1_180_000_000, readBps: 1_650_000_000, openMs: 2, samples: 10, measuredAt: at(2), availabilityPermille: 1000, successPermille: 1000, degraded: false };
+    case USB_ID:
+      return { tier: 'normal', writeBps: 38_000_000, readBps: 92_000_000, openMs: 14, samples: 8, measuredAt: at(26), availabilityPermille: 410, successPermille: 960, degraded: true };
+    case NAS_ID:
+      return { tier: 'turtle', writeBps: 3_400_000, readBps: 6_100_000, openMs: 180, samples: 6, measuredAt: at(72), availabilityPermille: 620, successPermille: 880, degraded: false };
+    default:
+      return { samples: 0, degraded: false };
+  }
+}
 
 interface Stored {
   dto: DestinationDto;
@@ -72,6 +139,7 @@ function base(id: string, name: string, kind: DestinationKindDto, location: Dest
     enabled: true,
     isDefault: id === THIS_MAC_DESTINATION,
     encrypted: false,
+    speed: speedOf(id, now),
     spaceLevel: 'ok',
     usedByArka: 0,
     versions: 0,
@@ -96,12 +164,24 @@ export class MockDestinations {
   private volumes: VolumeDto[] = [];
   private readonly targets = new Map<string, PlanTargetDto[]>();
   private seq = 0;
+  /** Encryption per destination (2B-crypt). */
+  private readonly crypto = new Map<string, MockCrypto>();
+  /** Versions whose copy in Este Mac is gone (the pen drive copy is the only one left). */
+  private readonly macMissing = new Set<string>();
+  /** "Recuperar desde mis copias" opened a source and read its snapshot: the next rebuild adds its versions. */
+  recoveryPending = false;
+  /** The configuration snapshot of the recovery source (set by the backend facade). */
+  snapshotXml: () => string = () => '';
+  /** Versions described by the catalog of the recovery source. */
+  snapshotVersions = 0;
+  private readonly startedAt: number;
 
   constructor(
     private readonly invalidate: (keys: string[][]) => void,
     now: number,
     seeded: boolean,
   ) {
+    this.startedAt = now;
     const mac = base(THIS_MAC_DESTINATION, 'Este Mac', 'thisMac', { kind: 'thisMac', root: '', plainFtp: false }, now);
     this.items.set(mac.id, { dto: mac, pending: new Set(), delivered: new Set() });
     this.volumes.push({
@@ -123,6 +203,16 @@ export class MockDestinations {
     usb.fileSystem = 'exfat';
     usb.lastDeliveryAt = new Date(now - 26 * HOUR).toISOString();
     this.items.set(usb.id, { dto: usb, pending: new Set(), delivered: new Set() });
+    // The pen drive encrypts its copies; Arka just started, so it is locked (SDD §16.1).
+    this.crypto.set(USB_ID, {
+      password: MOCK_ENCRYPTION_PASSWORD,
+      recovery: MOCK_RECOVERY_WORDS.join(' '),
+      keyId: 'ab12cd34ef567890',
+      previous: 0,
+      enabledAt: new Date(now - 30 * DAY).toISOString(),
+      unlocked: false,
+      remembered: false,
+    });
     const nas = base(
       NAS_ID,
       'NAS oficina',
@@ -188,6 +278,7 @@ export class MockDestinations {
     if (version.status === 'deleted') return 'deleted';
     const stored = this.items.get(destinationId);
     if (stored?.delivered.has(version.id)) return 'available';
+    if (destinationId === THIS_MAC_DESTINATION && this.macMissing.has(version.id) && version.status === 'available') return 'missing';
     if (role === 'primary') return version.status;
     if (destinationId === NAS_ID) return newest ? 'pending' : 'available';
     if (destinationId === USB_ID && newest && !stored?.delivered.has(version.id)) return 'pending';
@@ -218,7 +309,7 @@ export class MockDestinations {
         state,
         ...(state === 'available' ? { storedBytes: v.storedSize, storedAt: v.createdAt } : {}),
         ...(state === 'pending' ? { pendingSince: v.createdAt } : {}),
-        encrypted: false,
+        encrypted: this.crypto.has(t.destinationId) && state !== 'pending',
       };
     });
     return { ...v, copies };
@@ -290,6 +381,20 @@ export class MockDestinations {
       mac.totalBytes = local.totalBytes;
       mac.freeBytes = local.freeBytes;
       mac.mounted = local.mounted;
+    }
+    for (const { dto } of this.items.values()) {
+      const c = this.crypto.get(dto.id);
+      dto.encrypted = c !== undefined;
+      if (c) {
+        dto.encryption = {
+          keyId: c.keyId,
+          recipient: recipientOf(c.keyId),
+          enabledAt: c.enabledAt,
+          previousKeys: c.previous,
+          unlocked: c.unlocked,
+          remembered: c.remembered,
+        };
+      } else delete dto.encryption;
     }
     return structuredClone([...this.items.values()].map((s) => s.dto));
   }
@@ -478,7 +583,26 @@ export class MockDestinations {
     this.trusted.add(id);
   }
 
-  test(target: { destinationId: string } | { draft: DestinationDraft }): DestinationTestDto {
+  test(target: { destinationId: string } | { draft: DestinationDraft }, measure = false): DestinationTestDto {
+    const result = this.testInner(target);
+    if (!measure || !result.ok) return result;
+    // The quick measure (64 MB, 16 MB remote): the tier of the destination, or "Normal".
+    const id = 'destinationId' in target ? target.destinationId : undefined;
+    const known = id ? this.items.get(id)?.dto.speed : undefined;
+    const remote = 'draft' in target ? target.draft.location.type === 'remote' : this.items.get(id ?? '')?.dto.location.kind === 'remote';
+    const writeBps = known?.writeBps ?? (remote ? 9_000_000 : 64_000_000);
+    const readBps = known?.readBps ?? (remote ? 14_000_000 : 120_000_000);
+    if (id) {
+      const d = this.items.get(id)?.dto;
+      if (d && !d.speed.tier) {
+        d.speed = { ...d.speed, tier: tierOf(writeBps), writeBps, readBps, samples: 1, measuredAt: new Date().toISOString() };
+        this.invalidate([['destinations'], ['schematic']]);
+      }
+    }
+    return { ...result, writeBps, readBps, speedTier: tierOf(writeBps) };
+  }
+
+  private testInner(target: { destinationId: string } | { draft: DestinationDraft }): DestinationTestDto {
     if ('destinationId' in target) {
       const d = this.items.get(target.destinationId)?.dto;
       if (!d) throw new BackendError('not_found');
@@ -644,15 +768,38 @@ export class MockDestinations {
       ...(to.freeBytes !== undefined ? { freeBytes: to.freeBytes } : {}),
       ...(quotaLeft !== undefined ? { quotaLeftBytes: quotaLeft } : {}),
       fits: room.every((r) => bytes <= r),
-      estimatedSeconds: Math.round(bytes / (remote ? 10e6 : 100e6)),
-      estimateApproximate: true,
+      ...this.transferSpeed(from, to, bytes, remote),
       plans: planChanges,
-      decrypts: false,
+      ...this.transferCrypto(from.id, to.id, candidates),
+    };
+  }
+
+  /** The slower of the two measured speeds, or a rough one by kind (approximate). */
+  private transferSpeed(from: DestinationDto, to: DestinationDto, bytes: number, remote: boolean): { estimatedSeconds: number; estimateApproximate: boolean } {
+    const read = from.speed.readBps ?? from.speed.writeBps;
+    const write = to.speed.writeBps;
+    if (read && write) return { estimatedSeconds: Math.ceil(bytes / Math.min(read, write)), estimateApproximate: false };
+    return { estimatedSeconds: Math.round(bytes / (remote ? 10e6 : 100e6)), estimateApproximate: true };
+  }
+
+  /** What the encryption asks of a transfer (SDD §6.11.2). */
+  private transferCrypto(fromId: string, toId: string, candidates: VersionDto[]): { decrypts: boolean; reencrypts: boolean; needsUnlock: boolean } {
+    const source = this.crypto.get(fromId);
+    const target = this.crypto.get(toId);
+    const sealed = source !== undefined && candidates.length > 0;
+    const sameKey = source !== undefined && target !== undefined && source.keyId === target.keyId;
+    const needsIdentity = sealed && !sameKey;
+    return {
+      decrypts: sealed && target === undefined,
+      reencrypts: needsIdentity || (target !== undefined && source === undefined),
+      needsUnlock: needsIdentity && !(source?.unlocked ?? false),
     };
   }
 
   transfer(req: TransferRequest, versions: readonly VersionDto[], plans: readonly PlanDto[]): string {
     const preview = this.previewTransfer(req, versions, plans);
+    if (preview.decrypts && !req.allowDecrypt) throw new BackendError('decrypt_not_confirmed', 'errors.crypto.decryptNotConfirmed');
+    if (preview.needsUnlock) throw new BackendError('destination_locked', 'errors.crypto.locked', req.fromId);
     if (preview.sameLocation) throw new BackendError('invalid_transfer', 'errors.validation.invalidTransfer');
     if (preview.busy) throw new BackendError('transfer_busy', 'errors.conflict.transferBusy');
     if (!preview.fromConnected || !preview.toConnected) throw new BackendError('unavailable');
@@ -865,6 +1012,275 @@ export class MockDestinations {
     };
   }
 
+  // --- Encryption (SDD §16.1) -----------------------------------------------------------------
+
+  prepareEncryption(): RecoveryKeyDto {
+    return { words: [...MOCK_RECOVERY_WORDS], minPasswordChars: 12, minPasswordStrength: 3 };
+  }
+
+  private cryptoOf(id: string): MockCrypto {
+    const c = this.crypto.get(id);
+    if (!c) throw new BackendError('encryption_state', 'errors.validation.encryptionState');
+    return c;
+  }
+
+  private connected(id: string): DestinationDto {
+    const d = this.items.get(id)?.dto;
+    if (!d) throw new BackendError('not_found');
+    if (!d.mounted) throw new BackendError('unavailable');
+    return d;
+  }
+
+  /** Keys the destination already holds from an earlier activation (their password). */
+  private readonly leftKeys = new Map<string, { password: string; previous: number }>();
+
+  enableEncryption(id: string, password: string, recoveryKey: string, remember: boolean, previousPassword?: string): void {
+    const d = this.connected(id);
+    if (this.crypto.has(id)) throw new BackendError('encryption_state', 'errors.validation.encryptionState');
+    if (weak(password)) throw new BackendError('weak_password', 'errors.validation.weakPassword');
+    if (normalizeWords(recoveryKey).split(' ').length !== 24) throw new BackendError('invalid_recovery_key', 'errors.crypto.invalidRecoveryKey');
+    const left = this.leftKeys.get(id);
+    if (left && (previousPassword ?? password) !== left.password) throw new BackendError('wrong_password', 'errors.crypto.wrongPassword');
+    this.crypto.set(id, {
+      password,
+      recovery: normalizeWords(recoveryKey),
+      keyId: keyIdOf(`${id}:${++this.seq}`),
+      previous: left ? left.previous + 1 : 0,
+      enabledAt: new Date().toISOString(),
+      unlocked: true,
+      remembered: remember,
+    });
+    this.leftKeys.delete(id);
+    d.encrypted = true;
+    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity']]);
+  }
+
+  private opens(c: MockCrypto, credential: Credential): boolean {
+    return 'password' in credential ? credential.password === c.password : normalizeWords(credential.recoveryKey) === c.recovery;
+  }
+
+  private refuse(credential: Credential): never {
+    if ('recoveryKey' in credential) throw new BackendError('invalid_recovery_key', 'errors.crypto.invalidRecoveryKey');
+    throw new BackendError('wrong_password', 'errors.crypto.wrongPassword');
+  }
+
+  changePassword(id: string, current: Credential, newPassword: string, remember: boolean): void {
+    this.connected(id);
+    const c = this.cryptoOf(id);
+    if (weak(newPassword)) throw new BackendError('weak_password', 'errors.validation.weakPassword');
+    if (!this.opens(c, current)) this.refuse(current);
+    c.password = newPassword;
+    c.unlocked = true;
+    c.remembered = remember;
+    this.invalidate([['destinations'], ['destination', id], ['activity']]);
+  }
+
+  rotateKey(id: string, password: string, recoveryKey: string): void {
+    this.connected(id);
+    const c = this.cryptoOf(id);
+    if (password !== c.password) throw new BackendError('wrong_password', 'errors.crypto.wrongPassword');
+    if (normalizeWords(recoveryKey).split(' ').length !== 24) throw new BackendError('invalid_recovery_key', 'errors.crypto.invalidRecoveryKey');
+    c.keyId = keyIdOf(`${id}:${++this.seq}:rotated`);
+    c.previous += 1;
+    c.recovery = normalizeWords(recoveryKey);
+    c.unlocked = true;
+    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity']]);
+  }
+
+  disableEncryption(id: string): void {
+    const c = this.cryptoOf(id);
+    // The keys stay in the destination (they open the older copies).
+    this.leftKeys.set(id, { password: c.password, previous: c.previous });
+    this.crypto.delete(id);
+    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity']]);
+  }
+
+  unlock(id: string, credential: Credential, remember: boolean): void {
+    this.connected(id);
+    const c = this.cryptoOf(id);
+    if (!this.opens(c, credential)) this.refuse(credential);
+    c.unlocked = true;
+    if ('password' in credential) c.remembered = remember;
+    this.invalidate([['destinations'], ['destination', id]]);
+  }
+
+  lock(id: string): void {
+    const c = this.crypto.get(id);
+    if (c) {
+      c.unlocked = false;
+      c.remembered = false;
+    }
+    this.invalidate([['destinations'], ['destination', id]]);
+  }
+
+  /**
+   * A version can be read now: an available copy in clear, or an encrypted one whose
+   * destination is unlocked (or remembers its password). Otherwise `destination_locked`.
+   */
+  ensureReadable(versionIds: readonly string[], versions: readonly VersionDto[]): void {
+    const decorated = this.decorateVersions({ items: versions.filter((v) => versionIds.includes(v.id)), total: 0, offset: 0 }, versions).items;
+    for (const v of decorated) {
+      const available = (v.copies ?? []).filter((c) => c.state === 'available');
+      if (available.length === 0 || available.some((c) => !c.encrypted)) continue;
+      if (available.some((c) => this.crypto.get(c.destinationId)?.unlocked || this.crypto.get(c.destinationId)?.remembered)) continue;
+      const first = available[0];
+      throw new BackendError('destination_locked', 'errors.crypto.locked', first?.destinationId ?? '');
+    }
+  }
+
+  /** Mock seam: the copy of `versionId` in Este Mac is gone; the encrypted pen drive keeps it. */
+  loseFromThisMac(versionId: string): void {
+    this.macMissing.add(versionId);
+    this.invalidate([['versions'], ['destinations'], ['schematic']]);
+  }
+
+  // --- Speed (SDD §6.11.1) ---------------------------------------------------------------------
+
+  advice(planId: string | undefined, sizeBytes: number | undefined, versions: readonly VersionDto[], plans: readonly PlanDto[]): DestinationAdviceDto {
+    const list = this.list(versions, plans).filter((d) => d.enabled);
+    const last = planId ? versions.filter((v) => v.planId === planId && v.status !== 'deleted').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] : undefined;
+    const next = last?.storedSize ?? sizeBytes;
+    const size = next ?? 0;
+    const assumed = (d: DestinationDto) => (d.kind === 'sftp' || d.kind === 'ftp' ? 10e6 : d.kind === 'usbStick' ? 30e6 : d.kind === 'networkShare' ? 50e6 : d.kind === 'externalDisk' ? 100e6 : 300e6);
+    const scored = list.map((d) => {
+      const availability = d.speed.availabilityPermille !== undefined ? d.speed.availabilityPermille / 1000 : d.mounted ? 0.8 : 0.5;
+      const speed = d.speed.writeBps ? Math.min(1, Math.max(0, Math.log10(Math.max(1, d.speed.writeBps / 1e6)) / 3)) : 0.5;
+      const room = d.quota ? Math.min(d.freeBytes ?? Infinity, d.quota.maxBytes - d.usedByArka) : d.freeBytes;
+      const space = room === undefined ? 0.5 : room < Math.max(1, size) ? 0 : Math.min(1, Math.max(0.1, room / Math.max(1, size) / 10));
+      const score = Math.round(availability * 50 + speed * 30 + space * 20);
+      const rate = d.speed.writeBps ?? assumed(d);
+      const pendingBytes = d.pending * size;
+      return {
+        d,
+        estimate: {
+          destinationId: d.id,
+          score,
+          ...(next !== undefined ? { copySeconds: Math.ceil(size / rate) } : {}),
+          approximate: d.speed.writeBps === undefined,
+          ...(pendingBytes > 0 ? { pendingSeconds: Math.ceil(pendingBytes / rate) } : {}),
+          slowPrimary: d.speed.tier === 'turtle',
+          unreliablePrimary: d.speed.availabilityPermille !== undefined && d.speed.availabilityPermille < 900,
+        },
+      };
+    });
+    const best = (filter: (d: DestinationDto) => boolean, except?: string) =>
+      scored
+        .filter((x) => filter(x.d) && x.d.id !== except)
+        .sort((a, b) => b.estimate.score - a.estimate.score)[0]?.d.id;
+    const primary = best((d) => d.mounted);
+    const offsite = best((d) => d.kind === 'sftp' || d.kind === 'ftp' || d.kind === 'networkShare', primary);
+    return {
+      ...(next !== undefined ? { nextCopyBytes: next } : {}),
+      ...(primary ? { recommendedPrimary: primary } : {}),
+      ...(offsite ? { recommendedOffsite: offsite } : {}),
+      destinations: scored.map((x) => x.estimate),
+    };
+  }
+
+  // --- Recovery from the copies (SDD §16.2) -------------------------------------------------
+
+  /** Mock seam (`?recovery=1`): the KINGSTON pen drive is plugged in (an empty Arka too). */
+  plugRecoveryVolume(): void {
+    if (!this.volumes.some((v) => v.uuid === UNKNOWN_UUID)) this.volumes.push(this.volume(UNKNOWN_UUID, 'KINGSTON', 'removable', 'fat32', 32, 30));
+  }
+
+  /** The KINGSTON pen drive holds an encrypted Arka repository; the known destinations too. */
+  recoverySources(): RecoverySourceDto[] {
+    const out: RecoverySourceDto[] = [];
+    const kingston = this.volumes.find((v) => v.uuid === UNKNOWN_UUID);
+    if (kingston) {
+      out.push({
+        key: `volume:${UNKNOWN_UUID}:${RECOVERY_ROOT}`,
+        ...(kingston.destinationId ? { destinationId: kingston.destinationId } : {}),
+        volumeUuid: UNKNOWN_UUID,
+        root: RECOVERY_ROOT,
+        name: kingston.name,
+        path: `${kingston.mountPoint}/${RECOVERY_ROOT}`,
+        kind: 'usbStick',
+        encrypted: true,
+        hasConfig: true,
+        connected: true,
+      });
+    }
+    for (const { dto } of this.items.values()) {
+      if (dto.location.kind === 'volume' && dto.kind !== 'thisMac') continue;
+      if (out.some((s) => s.destinationId === dto.id)) continue;
+      out.push({
+        key: `destination:${dto.id}`,
+        destinationId: dto.id,
+        name: dto.name,
+        path: dto.location.kind === 'remote' ? `${dto.location.access ?? 'sftp'}://${dto.location.host ?? ''}${dto.location.root}` : '~/ArkaBackups',
+        kind: dto.kind,
+        encrypted: this.crypto.has(dto.id),
+        hasConfig: false,
+        connected: dto.mounted,
+      });
+    }
+    return out;
+  }
+
+  openRecovery(source: RecoverySourceInput, credential: Credential | undefined, remember: boolean): string {
+    let id: string;
+    if ('destinationId' in source) {
+      this.connected(source.destinationId);
+      id = source.destinationId;
+    } else {
+      const known = [...this.items.values()].find((s) => s.dto.location.volumeUuid === source.volumeUuid && s.dto.location.root === source.root);
+      if (known) id = known.dto.id;
+      else {
+        const vol = this.volumes.find((v) => v.uuid === source.volumeUuid);
+        if (!vol) throw new BackendError('unavailable');
+        id = this.add(vol.name, { kind: source.kind ?? 'usbStick', location: { type: 'volume', volumeUuid: source.volumeUuid, root: source.root } }, Date.now());
+        if (source.volumeUuid === UNKNOWN_UUID) {
+          // Its keys come from the previous Arka: the same password and recovery key.
+          this.leftKeys.set(id, { password: MOCK_ENCRYPTION_PASSWORD, previous: 0 });
+        }
+      }
+    }
+    const left = this.leftKeys.get(id);
+    if (left && !this.crypto.has(id)) {
+      // Encrypted in the previous Arka: it keeps encrypting with the same keys.
+      this.crypto.set(id, {
+        password: left.password,
+        recovery: MOCK_RECOVERY_WORDS.join(' '),
+        keyId: keyIdOf(`${id}:recovered`),
+        previous: left.previous,
+        enabledAt: new Date().toISOString(),
+        unlocked: false,
+        remembered: false,
+      });
+      this.leftKeys.delete(id);
+    }
+    const c = this.crypto.get(id);
+    if (c) {
+      if (!credential && !c.unlocked && !c.remembered) throw new BackendError('destination_locked', 'errors.crypto.locked', id);
+      if (credential) {
+        if (!this.opens(c, credential)) this.refuse(credential);
+        c.unlocked = true;
+        if ('password' in credential) c.remembered = remember;
+      }
+    }
+    this.invalidate([['destinations'], ['schematic']]);
+    return id;
+  }
+
+  recoverySnapshot(id: string): RecoverySnapshotDto {
+    this.connected(id);
+    const c = this.crypto.get(id);
+    if (c && !c.unlocked && !c.remembered) throw new BackendError('destination_locked', 'errors.crypto.locked', id);
+    const fromKingston = this.items.get(id)?.dto.location.volumeUuid === UNKNOWN_UUID;
+    if (!fromKingston) return { destinationId: id, encrypted: c !== undefined, versions: 0 };
+    this.recoveryPending = true;
+    return {
+      destinationId: id,
+      encrypted: true,
+      xml: this.snapshotXml(),
+      secretsPassword: MOCK_SNAPSHOT_SECRET,
+      versions: this.snapshotVersions,
+      lastCopyAt: new Date(this.startedAt - 5 * HOUR).toISOString(),
+    };
+  }
+
   private play(destinationId: string, versions: VersionDto[]): void {
     const stored = this.items.get(destinationId);
     if (!stored || versions.length === 0) return;
@@ -908,4 +1324,26 @@ export function mockHostKey(host: string): string {
 /** Queued, running or paused by a failure that "Reanudar" continues. */
 function isOpen(t: Pick<DestinationTransferDto, 'state' | 'resumable'>): boolean {
   return t.state === 'queued' || t.state === 'copying' || t.state === 'retargeting' || t.state === 'cleaning' || (t.state === 'failed' && t.resumable);
+}
+
+/** The password of the secrets of the recovery snapshot (random in the backend). */
+export const MOCK_SNAPSHOT_SECRET = 'instantanea-aleatoria-1';
+
+/** The tier of a sustained write speed (domain `SpeedTier::from_write_mbps`). */
+export function tierOf(writeBps: number): NonNullable<DestinationSpeedDto['tier']> {
+  const mbps = writeBps / 1_000_000;
+  if (mbps < 5) return 'turtle';
+  if (mbps < 25) return 'slow';
+  if (mbps < 100) return 'normal';
+  if (mbps <= 400) return 'fast';
+  return 'lightning';
+}
+
+/** A stable 16-hex key id. */
+function keyIdOf(seed: string): string {
+  let h = 2166136261;
+  for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  let out = '';
+  for (let i = 0; i < 16; i++) out += ((h >>> ((i * 4) % 28)) & 0xf).toString(16);
+  return out;
 }

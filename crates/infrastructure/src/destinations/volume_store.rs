@@ -166,6 +166,36 @@ impl DestinationStore for MountedVolumeStore {
         Ok(stored)
     }
 
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let (_, config) = self.config()?;
+        let name = name.to_owned();
+        blocking(move || {
+            fs_ops::require_volume(&config)?;
+            fs_ops::read_meta(&config.root, &name)
+        })
+        .await
+    }
+
+    async fn remove_meta(&self, name: &str) -> Result<(), StoreError> {
+        let (_, config) = self.config()?;
+        let name = name.to_owned();
+        blocking(move || {
+            fs_ops::require_volume(&config)?;
+            fs_ops::remove_meta(&config.root, &name)
+        })
+        .await
+    }
+
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        let (_, config) = self.config()?;
+        let name = name.to_owned();
+        blocking(move || {
+            fs_ops::ensure_root(&config)?;
+            fs_ops::write_meta(&config.root, &name, &bytes)
+        })
+        .await
+    }
+
     async fn delete(&self, path: &RepositoryPath) -> Result<(), StoreError> {
         let (_, config) = self.config()?;
         let file = native_join(&config.root, path.as_str());

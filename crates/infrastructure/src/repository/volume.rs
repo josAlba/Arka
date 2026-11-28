@@ -43,7 +43,9 @@ impl VolumeDestination {
 /// The sidecar index of a version file (`a.zip` → `a.index.sqlite`, SDD §12.3).
 pub(crate) fn index_path(version: &Path) -> Option<PathBuf> {
     let name = version.file_name()?.to_str()?;
-    Some(version.with_file_name(arka_application::ports::index_sidecar_name(name, false)))
+    // The index of an encrypted version (`.zip.age`) is encrypted too (SDD §12.3).
+    let sealed = name.ends_with(arka_domain::catalog::SEALED_SUFFIX);
+    Some(version.with_file_name(arka_application::ports::index_sidecar_name(name, sealed)))
 }
 
 /// Places `file` at `target` (sidecar first) without ever showing a half-written version.
@@ -139,6 +141,36 @@ impl DestinationStore for VolumeDestination {
             current_item: Some(target.file_name().to_owned()),
         });
         Ok(stored)
+    }
+
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let config = self.config();
+        let name = name.to_owned();
+        blocking(move || {
+            fs_ops::require_volume(&config)?;
+            fs_ops::read_meta(&config.root, &name)
+        })
+        .await
+    }
+
+    async fn remove_meta(&self, name: &str) -> Result<(), StoreError> {
+        let config = self.config();
+        let name = name.to_owned();
+        blocking(move || {
+            fs_ops::require_volume(&config)?;
+            fs_ops::remove_meta(&config.root, &name)
+        })
+        .await
+    }
+
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        let config = self.config();
+        let name = name.to_owned();
+        blocking(move || {
+            fs_ops::ensure_root(&config)?;
+            fs_ops::write_meta(&config.root, &name, &bytes)
+        })
+        .await
     }
 
     async fn delete(&self, path: &RepositoryPath) -> Result<(), StoreError> {

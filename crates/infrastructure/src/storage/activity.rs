@@ -202,6 +202,44 @@ pub(crate) fn describe(
             json!({ "from": from_name.as_str(), "to": to_name.as_str() }),
             format!("Transferencia de {from_name} a {to_name} cancelada"),
         ),
+        S::DestinationEncryptionEnabled { name, key, .. } => entry(
+            ActivityCategory::Config,
+            ActivityLevel::Info,
+            "activity.destination.encryptionEnabled",
+            json!({ "destination": name.as_str(), "key": key.as_str() }),
+            format!("Cifrado activado en {name}"),
+        ),
+        S::DestinationEncryptionDisabled { name, .. } => entry(
+            ActivityCategory::Config,
+            ActivityLevel::Warn,
+            "activity.destination.encryptionDisabled",
+            json!({ "destination": name.as_str() }),
+            format!("Cifrado desactivado en {name}: las próximas copias irán sin cifrar"),
+        ),
+        S::DestinationPasswordChanged {
+            name,
+            with_recovery_key,
+            ..
+        } => entry(
+            ActivityCategory::Config,
+            ActivityLevel::Info,
+            "activity.destination.passwordChanged",
+            json!({ "destination": name.as_str(), "recoveryKey": with_recovery_key }),
+            if *with_recovery_key {
+                format!("Contraseña de cifrado cambiada en {name} con la clave de recuperación")
+            } else {
+                format!("Contraseña de cifrado cambiada en {name}")
+            },
+        ),
+        S::DestinationKeyRotated { name, .. } => entry(
+            ActivityCategory::Config,
+            ActivityLevel::Info,
+            "activity.destination.keyRotated",
+            json!({ "destination": name.as_str() }),
+            format!("Clave de cifrado rotada en {name}"),
+        ),
+        // A measure is statistics, not activity.
+        S::DestinationSpeedMeasured { .. } => return None,
         S::VersionCopyDeleted { reason, .. } => match reason {
             DeletionReason::Retention {
                 rule: arka_domain::catalog::RetentionRule::DestinationQuota,

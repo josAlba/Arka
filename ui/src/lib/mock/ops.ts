@@ -281,6 +281,14 @@ export class MockOps {
     return makeVersion({ random: createRandom(seedOf(`${plan.resource.id}:${at}`)), plan, serverName, repositoryPath: this.world.local.repositoryPath, at, durationMs: 0, trigger: 'scheduled' });
   }
 
+  /** Versions found on the disk without an entry (the catalog of a recovered destination). */
+  addOrphans(plans: readonly MockPlan[], perPlan: number, now: number): void {
+    const disk = this.diskState();
+    for (const plan of plans) {
+      for (let i = 0; i < perPlan; i++) disk.orphans.push({ planId: plan.resource.id, at: now - (i + 1) * DAY - 3 * 3_600_000 });
+    }
+  }
+
   rebuild(now: number): RebuildResultDto {
     const preview = this.previewRebuild();
     const disk = this.diskState();

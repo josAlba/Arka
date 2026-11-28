@@ -246,6 +246,49 @@ impl CopyRecord {
     }
 }
 
+/// `encryption_json`: only public data (the recipients and their ids, SDD §16.1).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct EncryptionJson {
+    recipient: String,
+    key: String,
+    #[serde(default)]
+    previous: Vec<(String, String)>,
+    enabled_at: String,
+}
+
+impl From<&arka_domain::storage::DestinationEncryption> for EncryptionJson {
+    fn from(e: &arka_domain::storage::DestinationEncryption) -> Self {
+        Self {
+            recipient: e.recipient.as_str().to_owned(),
+            key: e.key.as_str().to_owned(),
+            previous: e
+                .previous
+                .iter()
+                .map(|(k, r)| (k.as_str().to_owned(), r.as_str().to_owned()))
+                .collect(),
+            enabled_at: ts(e.enabled_at),
+        }
+    }
+}
+
+impl EncryptionJson {
+    pub(crate) fn into_domain(
+        self,
+    ) -> Result<arka_domain::storage::DestinationEncryption, RepoError> {
+        use arka_domain::storage::AgeRecipient;
+        Ok(arka_domain::storage::DestinationEncryption {
+            recipient: valid(AgeRecipient::new(self.recipient))?,
+            key: valid(KeyId::new(self.key))?,
+            previous: self
+                .previous
+                .into_iter()
+                .map(|(k, r)| Ok((valid(KeyId::new(k))?, valid(AgeRecipient::new(r))?)))
+                .collect::<Result<_, RepoError>>()?,
+            enabled_at: parse_ts(&self.enabled_at)?,
+        })
+    }
+}
+
 /// Every storage event (`kind` = its name).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind")]
@@ -307,6 +350,40 @@ pub(crate) enum StorageEventJson {
         name: String,
         used: u64,
         max: u64,
+        occurred_at: String,
+    },
+    DestinationEncryptionEnabled {
+        destination_id: String,
+        name: String,
+        key: String,
+        occurred_at: String,
+    },
+    DestinationEncryptionDisabled {
+        destination_id: String,
+        name: String,
+        occurred_at: String,
+    },
+    DestinationPasswordChanged {
+        destination_id: String,
+        name: String,
+        with_recovery_key: bool,
+        occurred_at: String,
+    },
+    DestinationKeyRotated {
+        destination_id: String,
+        name: String,
+        from: String,
+        to: String,
+        occurred_at: String,
+    },
+    DestinationSpeedMeasured {
+        destination_id: String,
+        direction: String,
+        origin: String,
+        bytes: u64,
+        elapsed_ms: u64,
+        #[serde(default)]
+        open_ms: Option<u64>,
         occurred_at: String,
     },
     DestinationTransferStarted {
@@ -489,6 +566,67 @@ impl From<&StorageEvent> for StorageEventJson {
                 name: name.as_str().to_owned(),
                 used: used.bytes(),
                 max: max.bytes(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationEncryptionEnabled {
+                destination_id,
+                name,
+                key,
+                occurred_at,
+            } => Self::DestinationEncryptionEnabled {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                key: key.as_str().to_owned(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationEncryptionDisabled {
+                destination_id,
+                name,
+                occurred_at,
+            } => Self::DestinationEncryptionDisabled {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationPasswordChanged {
+                destination_id,
+                name,
+                with_recovery_key,
+                occurred_at,
+            } => Self::DestinationPasswordChanged {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                with_recovery_key: *with_recovery_key,
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationKeyRotated {
+                destination_id,
+                name,
+                from,
+                to,
+                occurred_at,
+            } => Self::DestinationKeyRotated {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                from: from.as_str().to_owned(),
+                to: to.as_str().to_owned(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationSpeedMeasured {
+                destination_id,
+                direction,
+                origin,
+                bytes,
+                elapsed_ms,
+                open_ms,
+                occurred_at,
+            } => Self::DestinationSpeedMeasured {
+                destination_id: destination_id.to_string(),
+                direction: direction.as_str().to_owned(),
+                origin: origin.as_str().to_owned(),
+                bytes: bytes.bytes(),
+                elapsed_ms: *elapsed_ms,
+                open_ms: *open_ms,
                 occurred_at: ts(*occurred_at),
             },
             S::DestinationTransferStarted {
@@ -738,6 +876,69 @@ impl StorageEventJson {
                 name: name(n)?,
                 used: ByteSize::new(used),
                 max: ByteSize::new(max),
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationEncryptionEnabled {
+                destination_id,
+                name: n,
+                key,
+                occurred_at,
+            } => S::DestinationEncryptionEnabled {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                key: valid(KeyId::new(key))?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationEncryptionDisabled {
+                destination_id,
+                name: n,
+                occurred_at,
+            } => S::DestinationEncryptionDisabled {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationPasswordChanged {
+                destination_id,
+                name: n,
+                with_recovery_key,
+                occurred_at,
+            } => S::DestinationPasswordChanged {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                with_recovery_key,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationKeyRotated {
+                destination_id,
+                name: n,
+                from,
+                to,
+                occurred_at,
+            } => S::DestinationKeyRotated {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                from: valid(KeyId::new(from))?,
+                to: valid(KeyId::new(to))?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationSpeedMeasured {
+                destination_id,
+                direction,
+                origin,
+                bytes,
+                elapsed_ms,
+                open_ms,
+                occurred_at,
+            } => S::DestinationSpeedMeasured {
+                destination_id: parse(&destination_id)?,
+                direction: arka_domain::storage::SpeedDirection::parse(&direction)
+                    .ok_or_else(|| corrupt(format!("unknown speed direction '{direction}'")))?,
+                origin: arka_domain::storage::SpeedOrigin::parse(&origin)
+                    .ok_or_else(|| corrupt(format!("unknown speed origin '{origin}'")))?,
+                bytes: ByteSize::new(bytes),
+                elapsed_ms,
+                open_ms,
                 occurred_at: parse_ts(&occurred_at)?,
             },
             Self::DestinationTransferStarted {

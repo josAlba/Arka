@@ -5,7 +5,7 @@
  * that goes away stays in place with "desconectado desde …" (the line crossfades to offline).
  */
 import type { Node, NodeProps } from '@xyflow/react';
-import { Clock, PlugZap } from 'lucide-react';
+import { Clock, Lock, LockOpen, PlugZap } from 'lucide-react';
 import { motion, useAnimate } from 'motion/react';
 import { memo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +17,8 @@ import { formatBytes, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import { useDeliveryLive } from '@/lib/ipc-destinations';
 import { AtRestLock, DestinationIcon } from '@/features/destinations/components/DestinationIcon';
+import { SpeedTierIcon } from '@/features/destinations/components/SpeedTierIcon';
+import { warnsUnencrypted } from '@/features/destinations/model/crypto';
 import { SpaceRing } from '@/features/destinations/components/SpaceRing';
 import { spaceTitle } from '@/features/destinations/model/quota';
 import { NODE_SIZE, type DestinationNodeData } from '../../model/graph';
@@ -86,13 +88,32 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
       >
         <div className="flex h-full flex-col justify-between p-3 pl-4">
           <div className="flex items-start gap-2.5">
-            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-bg-1 text-fg-1 ring-1 ring-border-1">
+            <span className="relative grid size-9 shrink-0 place-items-center rounded-full bg-bg-1 text-fg-1 ring-1 ring-border-1">
               <DestinationIcon kind={d.kind} size={17} />
+              {/* At rest (SDD §14.3): a closed lock with a ring of its colour when it encrypts; an
+                  open grey one on a medium that can get lost and keeps copies in clear. */}
+              {d.encrypted ? (
+                <span
+                  className="absolute -right-1 -bottom-1 grid size-[15px] place-items-center rounded-full bg-bg-0"
+                  style={{ boxShadow: `0 0 0 1.5px ${tones.base}` }}
+                  data-testid="destination-lock-badge"
+                  aria-hidden
+                >
+                  <Lock size={9} strokeWidth={2.6} style={{ color: tones.base }} />
+                </span>
+              ) : (
+                warnsUnencrypted(d) && (
+                  <span className="absolute -right-1 -bottom-1 grid size-[15px] place-items-center rounded-full bg-bg-0 text-fg-3 ring-1 ring-border-1" data-testid="destination-open-lock" aria-hidden>
+                    <LockOpen size={9} strokeWidth={2.4} />
+                  </span>
+                )
+              )}
             </span>
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-fg-1">
                 <span className="truncate">{d.name}</span>
                 <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
+                <SpeedTierIcon speed={d.speed} focusable={false} />
               </p>
               <p className="truncate text-[11px] text-fg-3">{t(`kind.${d.kind}`)}</p>
             </div>

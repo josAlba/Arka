@@ -239,6 +239,7 @@ async fn a_volume_to_volume_move_survives_a_disconnection_and_resumes() {
             plan_ids: None,
             retarget_plans: true,
             remove_source: false,
+            allow_decrypt: false,
         })
         .await
         .unwrap()

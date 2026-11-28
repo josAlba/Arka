@@ -3,12 +3,16 @@
 //! [`RemoteDestinationStore`] for SFTP and FTP), the [`DestinationRegistry`] that builds and
 //! caches them, and the [`CatalogReadStore`] the readers of versions use.
 
+mod finder;
+mod probe;
 mod registry;
 mod remote_store;
 mod routing;
 mod volume_store;
 mod volumes;
 
+pub use finder::FsRepositoryFinder;
+pub use probe::FileSpeedProbe;
 pub use registry::{DestinationRegistry, IDLE_WAIT_LIMIT, TrackedStore, WriteGate};
 pub use remote_store::{CONNECT_TIMEOUT, RemoteDestinationStore, store_error};
 pub use routing::CatalogReadStore;

@@ -190,7 +190,7 @@ export const commands = {
 	/**  `RemoveDestination`. */
 	removeDestination: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_destination", { destinationId }, options),
 	/**  `TestDestination` ("Probar"). */
-	testDestination: (destinationId: string | null, draft: DestinationDraftInput | null, options?: InvokeOptions) => __TAURI_INVOKE<DestinationTestDto>("test_destination", { destinationId, draft }, options),
+	testDestination: (destinationId: string | null, draft: DestinationDraftInput | null, measure: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<DestinationTestDto>("test_destination", { destinationId, draft, measure }, options),
 	/**  `TrustDestinationHostKey`: confirm the key shown by "Probar" (TOFU). */
 	trustDestinationHostKey: (destinationId: string, fingerprint: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("trust_destination_host_key", { destinationId, fingerprint }, options),
 	/**  `MoveDestinationRoot`. */
@@ -204,7 +204,7 @@ export const commands = {
 	/**  `ChangePlanTargets`: the primary destination and the copies of a task. */
 	changePlanTargets: (planId: string, targets: TargetInput[], options?: InvokeOptions) => __TAURI_INVOKE<null>("change_plan_targets", { planId, targets }, options),
 	/**  `TransferDestination` ("Transferir a otro destino…", SDD §6.11.2) → the id of the transfer. */
-	transferDestination: (fromId: string, toId: string, mode: TransferModeDto, planIds: string[] | null, retargetPlans: boolean, removeSource: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("transfer_destination", { fromId, toId, mode, planIds, retargetPlans, removeSource }, options),
+	transferDestination: (fromId: string, toId: string, mode: TransferModeDto, planIds: string[] | null, retargetPlans: boolean, removeSource: boolean, allowDecrypt: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("transfer_destination", { fromId, toId, mode, planIds, retargetPlans, removeSource, allowDecrypt }, options),
 	/**  `ResumeDestinationTransfer` ("Reanudar"). */
 	resumeDestinationTransfer: (transferId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("resume_destination_transfer", { transferId }, options),
 	/**  `CancelDestinationTransfer`. */
@@ -219,6 +219,28 @@ export const commands = {
 	setDestinationQuota: (destinationId: string, quota: DestinationQuotaDto | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_destination_quota", { destinationId, quota }, options),
 	/**  `PreviewDestinationQuota`: the editor of the maximum space. */
 	previewDestinationQuota: (destinationId: string, quota: DestinationQuotaDto, options?: InvokeOptions) => __TAURI_INVOKE<QuotaPreviewDto>("preview_destination_quota", { destinationId, quota }, options),
+	/**  `PrepareDestinationEncryption`: a new recovery key for the recovery sheet (SDD §16.1). */
+	prepareDestinationEncryption: (options?: InvokeOptions) => __TAURI_INVOKE<RecoveryKeyDto>("prepare_destination_encryption", undefined, options),
+	/**  `EnableDestinationEncryption`. */
+	enableDestinationEncryption: (destinationId: string, password: string, recoveryKey: string, remember: boolean, previousPassword: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("enable_destination_encryption", { destinationId, password, recoveryKey, remember, previousPassword }, options),
+	/**  `ChangeDestinationPassword` (with the current password or the recovery key). */
+	changeDestinationPassword: (destinationId: string, currentPassword: string | null, recoveryKey: string | null, newPassword: string, remember: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("change_destination_password", { destinationId, currentPassword, recoveryKey, newPassword, remember }, options),
+	/**  `RotateDestinationKey`. */
+	rotateDestinationKey: (destinationId: string, password: string, recoveryKey: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rotate_destination_key", { destinationId, password, recoveryKey }, options),
+	/**  `DisableDestinationEncryption`. */
+	disableDestinationEncryption: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("disable_destination_encryption", { destinationId }, options),
+	/**  `UnlockDestination` (the password or the recovery key; optionally remembered). */
+	unlockDestination: (destinationId: string, password: string | null, recoveryKey: string | null, remember: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("unlock_destination", { destinationId, password, recoveryKey, remember }, options),
+	/**  `LockDestination` ("Bloquear": forgets it in this session and in the keychain). */
+	lockDestination: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lock_destination", { destinationId }, options),
+	/**  `GetDestinationAdvice` (SDD §6.11.1): estimates and recommendation of the wizards. */
+	getDestinationAdvice: (planId: string | null, sizeBytes: number | null, options?: InvokeOptions) => __TAURI_INVOKE<DestinationAdviceDto>("get_destination_advice", { planId, sizeBytes }, options),
+	/**  `DetectRecoverySources` ("Recuperar desde mis copias", SDD §16.2). */
+	detectRecoverySources: (options?: InvokeOptions) => __TAURI_INVOKE<RecoverySourceDto[]>("detect_recovery_sources", undefined, options),
+	/**  `OpenRecoverySource`: the source becomes a destination and its keys are opened. */
+	openRecoverySource: (destinationId: string | null, volumeUuid: string | null, root: string | null, kind: DestinationKindDto | null, password: string | null, recoveryKey: string | null, remember: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("open_recovery_source", { destinationId, volumeUuid, root, kind, password, recoveryKey, remember }, options),
+	/**  `GetRecoverySnapshot`: the configuration of a source and what its catalog holds. */
+	getRecoverySnapshot: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RecoverySnapshotDto>("get_recovery_snapshot", { destinationId }, options),
 	/**  `GetFileExplorer`: accesses with their locks, where it opens and the quick places. */
 	getFileExplorer: (input: GetFileExplorer, options?: InvokeOptions) => __TAURI_INVOKE<FsExplorerDto>("get_file_explorer", { input }, options),
 	/**  `ListRemoteDir`: one level, folders first. */
@@ -1140,6 +1162,14 @@ export type DeliveryRequestDto = {
 	disconnected: number,
 };
 
+/**  What the wizards suggest (SDD §6.11.1). */
+export type DestinationAdviceDto = {
+	nextCopyBytes: number | null,
+	recommendedPrimary: string | null,
+	recommendedOffsite: string | null,
+	destinations: DestinationEstimateDto[],
+};
+
 /**  The side panel of a destination (`GetDestinationDetail`). */
 export type DestinationDetailDto = {
 	destination: DestinationDto,
@@ -1201,6 +1231,28 @@ export type DestinationDto = {
 	quotaExceeded: boolean,
 	/**  A transfer from or to this destination is queued or running (SDD §6.11.2). */
 	transferId: string | null,
+	/**
+	 *  Encryption of the copies (SDD §16.1): only public data and the state of this
+	 *  session.
+	 */
+	encryption: DestinationEncryptionDto | null,
+	/**  Measured speed and reliability (SDD §6.11.1). */
+	speed: DestinationSpeedDto,
+};
+
+/**  How a destination encrypts its copies (SDD §16.1). */
+export type DestinationEncryptionDto = {
+	/**  Id of the current key (`clave ab12…` in the panel). */
+	keyId: string,
+	/**  The public key (`age1…`, not a secret). */
+	recipient: string,
+	enabledAt: string,
+	/**  Older keys still kept for the older copies (rotations). */
+	previousKeys: number,
+	/**  Unlocked in this session (encrypted copies can be opened now). */
+	unlocked: boolean,
+	/**  The password is remembered in the keychain. */
+	remembered: boolean,
 };
 
 /**  A folder while choosing the root of a destination (`BrowseDestination`). */
@@ -1211,6 +1263,23 @@ export type DestinationEntryDto = {
 	size: number | null,
 	/**  The folder already holds an Arka repository (`.arka-repository.json`). */
 	isRepository: boolean,
+};
+
+/**  The estimate and recommendation of one destination (`GetDestinationAdvice`). */
+export type DestinationEstimateDto = {
+	destinationId: string,
+	/**  `0..=100` (availability, speed and room). */
+	score: number,
+	/**  "~4 min por copia aquí" (`None` when the size of the next copy is unknown). */
+	copySeconds: number | null,
+	/**  Without measures the speed is a rough one by kind. */
+	approximate: boolean,
+	/**  How long its pending copies take. */
+	pendingSeconds: number | null,
+	/**  "Tortuga": a primary here makes copies slow. */
+	slowPrimary: boolean,
+	/**  Connected less than 90 % of the time. */
+	unreliablePrimary: boolean,
 };
 
 /**  The groups of cards of the Destinos screen (SDD §14.4). */
@@ -1283,6 +1352,26 @@ export type DestinationQuotaDto = {
 	warnAtPercent: number,
 };
 
+/**
+ *  Speed and reliability of a destination (SDD §6.11.1). Rates in bytes per second,
+ *  shares in per mille. `tier: None`: "Sin medir".
+ */
+export type DestinationSpeedDto = {
+	tier: SpeedTierDto | null,
+	writeBps: number | null,
+	readBps: number | null,
+	openMs: number | null,
+	/**  Transfers behind the write median. */
+	samples: number,
+	measuredAt: string | null,
+	/**  Share of the last 30 days it was connected. */
+	availabilityPermille: number | null,
+	/**  Share of the deliveries of the last 30 days that worked. */
+	successPermille: number | null,
+	/**  "Más lento de lo habitual". */
+	degraded: boolean,
+};
+
 /**  Whether the destination can be reached. */
 export type DestinationStatusDto = "unknown" | "connected" | "disconnected" | "unavailable";
 
@@ -1303,6 +1392,14 @@ export type DestinationTestDto = {
 	 *  with `TrustDestinationHostKey` (or send it as `hostKey` when adding a draft).
 	 */
 	hostKey: string | null,
+	/**
+	 *  The quick measure (`measure: true`, SDD §6.11.1): write and read speed in bytes
+	 *  per second of a temporary file (always deleted).
+	 */
+	writeBps: number | null,
+	readBps: number | null,
+	/**  `None` without a measure. */
+	speedTier: SpeedTierDto | null,
 };
 
 /**  A transfer between destinations (`GetDestinationTransfer`, `ListDestinationTransfers`). */
@@ -2959,6 +3056,50 @@ export type RebuildResultDto = {
 /**  Where the facts of an entry come from. */
 export type RebuildSourceDto = "index" | "manifest" | "catalog";
 
+/**  A new recovery key for the recovery sheet (`PrepareDestinationEncryption`). */
+export type RecoveryKeyDto = {
+	/**  24 words. */
+	words: string[],
+	minPasswordChars: number,
+	minPasswordStrength: number,
+};
+
+/**
+ *  What a source holds (`GetRecoverySnapshot`): the configuration to import (with the
+ *  passwords of the servers when the destination encrypts) and its versions.
+ */
+export type RecoverySnapshotDto = {
+	destinationId: string,
+	encrypted: boolean,
+	/**  The configuration snapshot (`None`: the destination has none). */
+	xml: string | null,
+	/**
+	 *  The password of its secrets (`PreviewImport` / `ImportConfig`): random, only valid
+	 *  for this file.
+	 */
+	secretsPassword: string | null,
+	/**  Versions described by `.arka/catalog.json`. */
+	versions: number,
+	lastCopyAt: string | null,
+};
+
+/**  Where the copies of an Arka are (`DetectRecoverySources`, SDD §16.2). */
+export type RecoverySourceDto = {
+	/**  Stable key of the row. */
+	key: string,
+	/**  Already a destination of this Arka. */
+	destinationId: string | null,
+	/**  A volume with a repository: its UUID and folder. */
+	volumeUuid: string | null,
+	root: string | null,
+	name: string,
+	path: string,
+	kind: DestinationKindDto,
+	encrypted: boolean,
+	hasConfig: boolean,
+	connected: boolean,
+};
+
 export type RegisterServer = {
 	name: string,
 	host: string,
@@ -4010,6 +4151,9 @@ export type SpaceUnavailableDto = {
 	message: string | null,
 };
 
+/**  Level of the measured write speed (SDD §6.11.1). */
+export type SpeedTierDto = "turtle" | "slow" | "normal" | "fast" | "lightning";
+
 /**  SSH authentication. A `None` secret keeps the stored one (when editing). */
 export type SshAuthInput = { method: "password"; password?: string | null } | { method: "privateKey"; keyPath: string; passphrase?: string | null };
 
@@ -4242,6 +4386,13 @@ export type TransferPreviewDto = {
 	plans: TransferPlanChangeDto[],
 	/**  2B-crypt: the copies would leave an encrypted destination in clear. */
 	decrypts: boolean,
+	/**
+	 *  Some copies are decrypted and encrypted again (another key) or encrypted for the
+	 *  first time.
+	 */
+	reencrypts: boolean,
+	/**  The source must be unlocked first (`UnlockDestination`). */
+	needsUnlock: boolean,
 };
 
 /**  A transfer in flight (`transfer://progress`, ≤ 10 Hz): the dock entry. */

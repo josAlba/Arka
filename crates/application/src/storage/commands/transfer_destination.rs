@@ -32,6 +32,10 @@ pub struct TransferDestination {
     pub retarget_plans: bool,
     /// Remove the source destination at the end (only when moving, and if nobody uses it).
     pub remove_source: bool,
+    /// The user confirmed that encrypted copies are stored **in clear** in the new
+    /// destination (it does not encrypt, SDD §6.11.2).
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub allow_decrypt: bool,
 }
 
 impl Command for TransferDestination {
@@ -84,6 +88,17 @@ impl CommandHandler<TransferDestination> for TransferDestinationHandler {
         ensure_transfer_free(&self.ctx, &[from.id(), to.id()], None).await?;
         ensure_connected(&self.ctx, &from).await?;
         ensure_connected(&self.ctx, &to).await?;
+        let scope = scope_of(cmd.plan_ids.as_deref())?;
+        let sealing = sealed_in_scope(&self.ctx, &from, &to, &scope).await?;
+        if sealing.decrypts && !cmd.allow_decrypt {
+            return Err(AppError::Crypto(
+                crate::error::CryptoProblem::DecryptNotConfirmed,
+            ));
+        }
+        if sealing.needs_identity {
+            let store = self.ctx.stores.store(&from).await?;
+            self.ctx.keys.require(&from, &*store).await?;
+        }
         let mut transfer = DestinationTransfer::start(
             TransferId::new(),
             (from.id(), from.name().clone()),
@@ -98,4 +113,47 @@ impl CommandHandler<TransferDestination> for TransferDestinationHandler {
         self.ctx.transfer_runtime.submit(transfer.id());
         Ok(transfer.id().to_string())
     }
+}
+
+/// What the encryption asks of a transfer (SDD §6.11.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Sealing {
+    /// Some copies of the scope are encrypted and the new destination keeps them in clear.
+    pub decrypts: bool,
+    /// Some encrypted copies must be decrypted (another key, or in clear): the source must
+    /// be unlocked.
+    pub needs_identity: bool,
+}
+
+/// Looks at the copies of `from` in the scope.
+pub(crate) async fn sealed_in_scope(
+    ctx: &StorageContext,
+    from: &arka_domain::storage::Destination,
+    to: &arka_domain::storage::Destination,
+    scope: &TransferScope,
+) -> Result<Sealing, AppError> {
+    let target_key = to.encryption().map(|e| e.key.clone());
+    let mut out = Sealing::default();
+    for plan in ctx.plans.list().await? {
+        if !scope.includes(plan.id()) {
+            continue;
+        }
+        for v in ctx.versions.list_by_plan(plan.id()).await? {
+            if v.status().is_deleted() {
+                continue;
+            }
+            let Some(copy) = v.copy(from.id()).filter(|c| c.state().is_available()) else {
+                continue;
+            };
+            if let Some(key) = copy.key() {
+                if target_key.as_ref() != Some(key) {
+                    out.needs_identity = true;
+                }
+                if target_key.is_none() {
+                    out.decrypts = true;
+                }
+            }
+        }
+    }
+    Ok(out)
 }

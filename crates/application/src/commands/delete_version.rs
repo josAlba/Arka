@@ -93,7 +93,7 @@ impl CommandHandler<DeleteVersion> for DeleteVersionHandler {
                 tracing::info!(destination = %id, "copy deleted while its destination is away");
                 continue;
             }
-            match store.delete(version.file()).await {
+            match store.delete(&version.copy_file(id)).await {
                 Ok(()) | Err(StoreError::NotFound(_)) => {}
                 Err(e) => return Err(e.into()),
             }

@@ -1,12 +1,15 @@
 /** Ajustes → Configuración: export and import the configuration in XML (SDD §9.5). */
-import { FileDown, FileUp } from 'lucide-react';
+import { FileDown, FileUp, LifeBuoy } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/design-system/primitives';
+import { useDestinationsUi } from '@/features/destinations/store';
 import { useOpsDialogs } from '../store/opsDialogs';
 import { Row, Section } from './Section';
 
 export function ConfigSection() {
   const { t } = useTranslation();
+  const { t: td } = useTranslation('destinations');
+  const openRecovery = useDestinationsUi((s) => s.openRecovery);
   const openExport = useOpsDialogs((s) => s.openExport);
   const openImport = useOpsDialogs((s) => s.openImport);
   return (
@@ -23,6 +26,15 @@ export function ConfigSection() {
               {t('ops.config.import')}
             </Button>
           </div>
+        }
+      />
+      <Row
+        label={td('recovery.entry')}
+        hint={td('recovery.entryHint')}
+        control={
+          <Button icon={<LifeBuoy size={14} aria-hidden />} onClick={() => openRecovery(true)} data-testid="settings-recovery">
+            {td('recovery.entry')}
+          </Button>
         }
       />
     </Section>

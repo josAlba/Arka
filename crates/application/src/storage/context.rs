@@ -31,8 +31,14 @@ pub struct StorageContext {
     pub staging: Arc<dyn StagingArea>,
     /// The repository of *Este Mac* (its status and its files).
     pub this_mac: Arc<dyn DestinationStore>,
-    /// Wave 2B-crypt: `age` per destination ([`super::ports::ClearCopies`] until then).
+    /// Encrypts the copies of the destinations that ask for it (SDD §16.1).
     pub encryptor: Arc<dyn CopyEncryptor>,
+    /// The identities unlocked in this session (reading encrypted copies).
+    pub keys: Arc<super::crypto::DestinationKeys>,
+    /// Speed and reliability of each destination (SDD §6.11.1).
+    pub stats: Arc<dyn super::ports::DestinationStatsReader>,
+    /// The quick measure of "Probar".
+    pub probe: Arc<dyn super::ports::SpeedProbe>,
     pub sync: Arc<dyn SyncTrigger>,
     pub observer: Arc<dyn DeliveryObserver>,
     pub clock: Arc<dyn Clock>,

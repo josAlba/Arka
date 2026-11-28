@@ -17,6 +17,7 @@ import type { RestorePreviewRequestDto } from '@/lib/contracts';
 import { errorText } from '@/lib/errors';
 import { useNow } from '@/lib/hooks';
 import { useRestorePlan, useRestorePreview, useSchematic, useServers, useStartRestore } from '@/lib/ipc';
+import { askUnlockIfLocked } from '@/features/destinations/unlock';
 import { useToasts } from '@/shell/toasts';
 import { draftFromPreset, draftToItems, isDestructive, reduce, resolution, STEPS, withTargets, type StepId } from '../../model/draft';
 import { firstInvalidStep, stepIssues, type ValidationContext } from '../../model/validation';
@@ -151,6 +152,8 @@ export function RestoreWizard({ request, onStarted }: { request: WizardRequest; 
         },
         onError: (e) => {
           submitting.current = false;
+          // An encrypted copy and its destination is locked: ask for its password, then again.
+          if (askUnlockIfLocked(e, submit)) return;
           toast({ tone: 'err', text: t('restore.toast.failed', { message: errorText(t, e) }) });
         },
       },

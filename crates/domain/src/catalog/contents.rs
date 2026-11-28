@@ -48,6 +48,26 @@ pub enum ContentsSummary {
 }
 
 impl ContentsSummary {
+    /// Nothing known about the contents (a version rebuilt from the catalog of an encrypted
+    /// destination: its manifest is inside the encryption).
+    #[must_use]
+    pub const fn empty(kind: crate::tasks::SourceKind) -> Self {
+        match kind {
+            crate::tasks::SourceKind::Database => Self::Database {
+                tables: 0,
+                rows: 0,
+                excluded_data: Vec::new(),
+                server_version: None,
+                breakdown: Vec::new(),
+            },
+            crate::tasks::SourceKind::Files => Self::Files {
+                files: 0,
+                directories: 0,
+                breakdown: Vec::new(),
+            },
+        }
+    }
+
     /// The slices of the contents, biggest first.
     #[must_use]
     pub fn breakdown(&self) -> &[ContentsItem] {

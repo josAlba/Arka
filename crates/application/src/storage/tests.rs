@@ -491,6 +491,7 @@ fn deliver_now_test_and_detail() {
     let test = block_on(bus.dispatch(TestDestination {
         destination_id: Some(usb.id().to_string()),
         draft: None,
+        measure: false,
     }))
     .unwrap();
     assert!(!test.ok);
@@ -502,6 +503,7 @@ fn deliver_now_test_and_detail() {
     let test = block_on(bus.dispatch(TestDestination {
         destination_id: Some(usb.id().to_string()),
         draft: None,
+        measure: false,
     }))
     .unwrap();
     assert!(test.ok);
@@ -608,6 +610,7 @@ fn a_remote_destination_asks_to_trust_its_host_key_first() {
         block_on(bus.dispatch(TestDestination {
             destination_id: Some(nas.id().to_string()),
             draft: None,
+            measure: false,
         }))
         .unwrap()
     };

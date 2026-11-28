@@ -1,5 +1,5 @@
 /** KPI strip (SDD §14.2) with count-up figures. Icon + text on every figure. */
-import { CircleCheck, CircleX, HardDrive, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { CircleCheck, CircleX, HardDrive, LoaderCircle, Lock, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
@@ -11,12 +11,16 @@ import { useSchematic } from '@/lib/ipc';
 
 export function KpiBar() {
   const { t } = useTranslation();
+  const { t: td } = useTranslation('destinations');
   const locale = useLocale();
   const { data } = useSchematic();
   if (!data || data.servers.length === 0) return <div className="h-14 shrink-0" />;
   const k = computeKpis(data);
   const free = splitBytes(k.freeBytes, locale);
   const int = (n: number) => formatNumber(n, locale);
+  // "🔒 4 de 5 destinos cifrados" (SDD §14.3), once there is more than Este Mac.
+  const destinations = (data.destinations ?? []).filter((d) => d.enabled);
+  const encrypted = destinations.filter((d) => d.encrypted).length;
 
   return (
     <section aria-label={t('kpi.label')} className="relative z-20 flex h-14 shrink-0 items-center gap-8 px-6">
@@ -58,13 +62,22 @@ export function KpiBar() {
         }
         label={t('kpi.free')}
       />
+      {destinations.length > 1 && (
+        <Kpi
+          testId="kpi-encrypted"
+          icon={<Lock size={16} className={encrypted > 0 ? 'text-fg-1' : 'text-fg-3'} aria-hidden />}
+          value={<CountUp value={encrypted} format={int} fromZero />}
+          label={td('crypto.kpi', { total: destinations.length })}
+          muted={encrypted === 0}
+        />
+      )}
     </section>
   );
 }
 
-function Kpi({ icon, value, extra, label, muted }: { icon: ReactNode; value: ReactNode; extra?: ReactNode; label: string; muted?: boolean }) {
+function Kpi({ icon, value, extra, label, muted, testId }: { icon: ReactNode; value: ReactNode; extra?: ReactNode; label: string; muted?: boolean; testId?: string }) {
   return (
-    <div className={cx('flex items-center gap-2.5 whitespace-nowrap transition-opacity duration-300', muted && 'opacity-60')}>
+    <div data-testid={testId} className={cx('flex items-center gap-2.5 whitespace-nowrap transition-opacity duration-300', muted && 'opacity-60')}>
       {icon}
       <span className="num text-xl font-semibold tracking-[-0.03em] text-fg-1">{value}</span>
       {extra && <span className="text-sm">{extra}</span>}

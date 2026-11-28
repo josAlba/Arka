@@ -171,6 +171,35 @@ pub trait DestinationStore: Send + Sync {
         let _ = path;
         Ok(None)
     }
+    /// The index of a version kept only encrypted (`.index.sqlite.age`), decrypted into a
+    /// private folder when its destination is unlocked (`StoreError::Locked` otherwise).
+    /// `Ok(None)` when there is none (SDD §12.3).
+    async fn decrypted_index(
+        &self,
+        version: &RepositoryPath,
+    ) -> Result<Option<PathBuf>, StoreError> {
+        let _ = version;
+        Ok(None)
+    }
+    /// Reads a small file of the own folder of the repository, `.arka/` (`name` relative to
+    /// it, like `keys/identity.age`, SDD §16.2). `Ok(None)`: it does not exist.
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        Err(StoreError::Unavailable(format!(
+            ".arka/{name}: this destination keeps no files of its own"
+        )))
+    }
+    /// Writes (replaces atomically) a small file of `.arka/`.
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        let _ = bytes;
+        Err(StoreError::Unavailable(format!(
+            ".arka/{name}: this destination keeps no files of its own"
+        )))
+    }
+    /// Removes a file of `.arka/` (absent is fine).
+    async fn remove_meta(&self, name: &str) -> Result<(), StoreError> {
+        let _ = name;
+        Ok(())
+    }
     /// Renames the whole repository of the destination to `new_root` in place (same volume
     /// or server: `MoveDestinationRoot`, SDD §6.11.2). `Ok(false)` when it cannot (another
     /// file system, the folder exists…): the caller copies the versions instead.
@@ -178,6 +207,25 @@ pub trait DestinationStore: Send + Sync {
         let _ = new_root;
         Ok(false)
     }
+}
+
+/// The folder of the files of Arka in every repository (keys, snapshots, SDD §16.2).
+pub const META_DIR: &str = ".arka";
+
+/// A name of [`DestinationStore::read_meta`] / [`DestinationStore::write_meta`]: relative,
+/// `/`-separated, with plain segments (letters, digits, `.`, `-`, `_`; no `..`).
+#[must_use]
+pub fn valid_meta_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && name.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg != "."
+                && seg != ".."
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        })
 }
 
 // --- Archiver ------------------------------------------------------------------------------

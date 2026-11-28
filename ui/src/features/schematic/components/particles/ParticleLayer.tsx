@@ -17,6 +17,22 @@ import { useSchematicUi } from '../../store';
 import { allTracks, refreshLut, removeTrack, sample } from './registry';
 import { particleAlpha, simIdle, stepSim, type LiveSample } from './simulation';
 
+/** Where the ring sits on a line Mac → encrypting destination (fraction from the Mac). */
+const SEAL_AT = 0.16;
+
+/** A rounded capsule of radius-height `r` along the tangent (`tx`, `ty`). */
+function capsule(ctx: CanvasRenderingContext2D, x: number, y: number, tx: number, ty: number, r: number): void {
+  const half = r * 1.9;
+  const ax = x - tx * half;
+  const ay = y - ty * half;
+  const bx = x + tx * half;
+  const by = y + ty * half;
+  const angle = Math.atan2(ty, tx);
+  ctx.arc(bx, by, r, angle - Math.PI / 2, angle + Math.PI / 2);
+  ctx.arc(ax, ay, r, angle + Math.PI / 2, angle + (3 * Math.PI) / 2);
+  ctx.closePath();
+}
+
 export function ParticleLayer() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const storeApi = useReactFlowStoreApi();
@@ -114,8 +130,24 @@ export function ParticleLayer() {
           ctx.fill();
           ctx.fillStyle = colors.core;
           ctx.beginPath();
-          ctx.arc(x, y, r, 0, Math.PI * 2);
+          if (track.sealed && !track.reverse && p.t > SEAL_AT) {
+            // Encrypted past the ring near the Mac: a sealed capsule along the line (SDD §14.3).
+            capsule(ctx, x, y, pt.ny, -pt.nx, r);
+          } else {
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+          }
           ctx.fill();
+        }
+
+        // The encryption ring next to the Mac: where the particles get sealed.
+        if (track.sealed && !track.reverse && track.active) {
+          sample(track, SEAL_AT, pt);
+          ctx.globalAlpha = 0.7 * dim;
+          ctx.strokeStyle = colors.core;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, r * 3.4, 0, Math.PI * 2);
+          ctx.stroke();
         }
 
         // Compressing: particles pile up in a small pulsing funnel at the Mac end.

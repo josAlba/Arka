@@ -46,8 +46,8 @@ pub use restore::{
 };
 pub use storage::{
     ArchiveOptions, ArchiveSummary, ArchiveWriter, Archiver, BrowseEntry, Delivery,
-    DestinationStore, EntryMeta, EntryStats, RepositoryStatus, StagingArea, StoredFile,
-    VerifiedArchive,
+    DestinationStore, EntryMeta, EntryStats, META_DIR, RepositoryStatus, StagingArea, StoredFile,
+    VerifiedArchive, valid_meta_name,
 };
 pub use system::{
     Clock, PowerAssertion, PowerGuard, ProgressRegistry, ProgressSink, ProgressUpdate, RunExecutor,

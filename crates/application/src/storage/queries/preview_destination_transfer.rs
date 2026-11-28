@@ -50,7 +50,7 @@ impl PreviewDestinationTransferHandler {
     }
 }
 
-/// No speed is measured yet (SDD §6.11.1 is not built): a rough throughput by kind.
+/// Without measures of both destinations (SDD §6.11.1): a rough throughput by kind.
 const fn assumed_throughput(from: DestinationKind, to: DestinationKind) -> u64 {
     if from.is_remote() || to.is_remote() {
         10_000_000
@@ -112,7 +112,9 @@ impl QueryHandler<PreviewDestinationTransfer> for PreviewDestinationTransferHand
             estimated_seconds: 0,
             estimate_approximate: true,
             plans: Vec::new(),
-            decrypts: from.encryption().is_some() && to.encryption().is_none(),
+            decrypts: false,
+            needs_unlock: false,
+            reencrypts: false,
         };
         for plan in self.ctx.plans.list().await? {
             if !scope.includes(plan.id()) {
@@ -191,7 +193,41 @@ impl QueryHandler<PreviewDestinationTransfer> for PreviewDestinationTransferHand
             (a, b) => a.or(b),
         };
         dto.fits = room.is_none_or(|r| dto.bytes <= r);
-        dto.estimated_seconds = dto.bytes / assumed_throughput(from.kind(), to.kind()).max(1);
+        // Encryption (SDD §6.11.2): copies in clear in the new destination, or decrypted and
+        // encrypted again (the source must be unlocked).
+        let sealing = crate::storage::commands::transfer_destination::sealed_in_scope(
+            &self.ctx, &from, &to, &scope,
+        )
+        .await?;
+        dto.decrypts = sealing.decrypts;
+        dto.reencrypts =
+            sealing.needs_identity || (to.encryption().is_some() && from.encryption().is_none());
+        if sealing.needs_identity && dto.from_connected {
+            let store = self.ctx.stores.store(&from).await?;
+            dto.needs_unlock = self.ctx.keys.identity(&from, &*store).await?.is_none();
+        }
+        // The slower of the two measured speeds (or a rough one by kind, approximate).
+        let stats = self.ctx.stats.all().await?;
+        let now = self.ctx.clock.now();
+        let speed = |d: &Destination| {
+            crate::storage::speed::speed_of(stats.iter().find(|r| r.destination == d.id()), now)
+        };
+        let (from_speed, to_speed) = (speed(&from), speed(&to));
+        let measured = from_speed
+            .read_bps
+            .or(from_speed.write_bps)
+            .zip(to_speed.write_bps)
+            .map(|(a, b)| a.min(b));
+        match measured.filter(|r| *r > 0) {
+            Some(rate) => {
+                dto.estimated_seconds = dto.bytes.div_ceil(rate);
+                dto.estimate_approximate = false;
+            }
+            None => {
+                dto.estimated_seconds =
+                    dto.bytes / assumed_throughput(from.kind(), to.kind()).max(1);
+            }
+        }
         Ok(dto)
     }
 }

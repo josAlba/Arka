@@ -352,6 +352,7 @@ function mockOptionsFromUrl() {
     paused: params.get('paused') === '1',
     localServer: params.get('localServer') === '1',
     battery: params.get('battery') === '1',
+    recovery: params.get('recovery') === '1',
     seed: params.has('seed') ? Number(params.get('seed')) : undefined,
   };
 }

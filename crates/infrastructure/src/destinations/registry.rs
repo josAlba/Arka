@@ -114,6 +114,20 @@ impl DestinationStore for TrackedStore {
         self.inner.store(file, target, sha256, delivery, ctx).await
     }
 
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.inner.read_meta(name).await
+    }
+
+    async fn remove_meta(&self, name: &str) -> Result<(), StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.remove_meta(name).await
+    }
+
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.write_meta(name, bytes).await
+    }
+
     async fn delete(&self, path: &RepositoryPath) -> Result<(), StoreError> {
         let _guard = self.gate.enter();
         self.inner.delete(path).await

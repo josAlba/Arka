@@ -57,6 +57,14 @@ const KNOWN = [
   'hook_access',
   'invalid_hook',
   'email_failed',
+  // Encryption per destination (2B-crypt, SDD §16.1).
+  'weak_password',
+  'encryption_state',
+  'wrong_password',
+  'invalid_recovery_key',
+  'destination_locked',
+  'encryption_keys_missing',
+  'decrypt_not_confirmed',
 ] as const;
 
 type Known = (typeof KNOWN)[number];
@@ -90,4 +98,10 @@ export function errorText(t: TFunction, error: unknown): string {
   const code = errorCode(error);
   const known = KNOWN.find((k): k is Known => k === code);
   return known ? t(`toast.errors.${known}`) : t('toast.errors.unknown');
+}
+
+/** The destination to unlock when a command failed with `destination_locked` (SDD §16.1). */
+export function lockedDestination(error: unknown): string | undefined {
+  if (!(error instanceof BackendError) || error.code !== 'destination_locked') return undefined;
+  return error.details?.trim() || undefined;
 }

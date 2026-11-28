@@ -321,6 +321,8 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                           destinations={destinations.data ?? []}
                           onChange={(targets) => dispatch({ type: 'targets', targets })}
                           issues={issues}
+                          {...(plan ? { planId: plan.id } : {})}
+                          {...(versionBytes !== undefined ? { versionBytes } : {})}
                         />
                       )}
                       {step === 'options' && (

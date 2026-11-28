@@ -87,8 +87,16 @@ impl VerifyVersionHandler {
             let Some(destination) = storage.destinations.get(id).await? else {
                 continue;
             };
-            let report = if destination.is_default() {
+            // An encrypted copy is checked by the SHA-256 of the encrypted file: no password
+            // is needed (SDD §16.1.6); its index stays inside the encrypted zip.
+            let file = version.copy_file(id);
+            let report = if destination.is_default() && !copy.is_sealed() {
                 Some(self.verifier.verify(version.file(), &expected, ctx).await?)
+            } else if destination.is_default() {
+                match storage.this_mac.local_file(&file) {
+                    Some(local) => Some(self.verifier.verify_file(&local, &expected, ctx).await?),
+                    None => None,
+                }
             } else {
                 let Ok(store) = storage.stores.store(&destination).await else {
                     continue;
@@ -96,9 +104,9 @@ impl VerifyVersionHandler {
                 if !store.status().await.is_ok_and(|s| s.mounted) {
                     continue;
                 }
-                match store.local_file(version.file()) {
+                match store.local_file(&file) {
                     Some(local) => Some(self.verifier.verify_file(&local, &expected, ctx).await?),
-                    None => match store.exists(version.file()).await {
+                    None => match store.exists(&file).await {
                         Ok(false) => Some(crate::ops::ports::IntegrityReport {
                             outcome: IntegrityOutcome::Missing,
                             index: IndexIntegrity::Absent,

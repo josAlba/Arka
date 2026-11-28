@@ -37,6 +37,9 @@ const VALIDATION: Record<string, string> = {
   // Transfers (2B-transfer).
   'errors.validation.invalidTransfer': 'invalid_transfer',
   'errors.validation.copyNotTransferred': 'copy_not_transferred',
+  // Encryption (2B-crypt).
+  'errors.validation.weakPassword': 'weak_password',
+  'errors.validation.encryptionState': 'encryption_state',
 };
 
 /** `not_found` details start with the entity: `plan '…' not found`. */

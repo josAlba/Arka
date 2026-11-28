@@ -4,7 +4,7 @@ use std::path::Path;
 
 use arka_domain::catalog::{BackupVersion, RepositoryPath};
 use arka_domain::shared::{ByteSize, DestinationId, Sha256, VersionId};
-use arka_domain::storage::{Destination, DestinationName};
+use arka_domain::storage::{Destination, DestinationName, KeyId};
 use arka_domain::tasks::BackupPlan;
 
 use super::StorageContext;
@@ -35,9 +35,29 @@ pub(crate) async fn ensure_name_free(
     }
 }
 
+/// What a delivery left in a destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Delivered {
+    /// The file in the destination (`.zip.age` when it encrypts).
+    pub path: RepositoryPath,
+    pub size: ByteSize,
+    /// SHA-256 of the file as it is in the destination.
+    pub sha256: Sha256,
+    /// The key of an encrypted copy.
+    pub key: Option<KeyId>,
+    /// How long the write took (the speed statistics, SDD §6.11.1).
+    pub elapsed_ms: u64,
+}
+
+impl Delivered {
+    /// `(size, sha256)` as the copies record them.
+    pub(crate) fn stored(&self) -> (ByteSize, Sha256) {
+        (self.size, self.sha256.clone())
+    }
+}
+
 /// Delivers a verified staged file to one destination: encrypted first if the destination
-/// asks for it (wave 2B-crypt), written atomically by the store. Returns the size and SHA-256
-/// of the file as it is in the destination.
+/// asks for it (SDD §16.1), written atomically by the store.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn deliver(
     encryptor: &dyn CopyEncryptor,
@@ -48,16 +68,22 @@ pub(crate) async fn deliver(
     sha256: &Sha256,
     delivery: Delivery,
     ctx: &TransferContext,
-) -> Result<(ByteSize, Sha256), StoreError> {
+) -> Result<Delivered, StoreError> {
     match encryptor.seal(destination, staged).await? {
         None => {
+            let started = std::time::Instant::now();
             let stored = store.store(staged, target, sha256, delivery, ctx).await?;
-            Ok((stored.size, sha256.clone()))
+            Ok(Delivered {
+                path: target.clone(),
+                size: stored.size,
+                sha256: sha256.clone(),
+                key: None,
+                elapsed_ms: elapsed_ms(started),
+            })
         }
         Some(sealed) => {
-            let sealed_target =
-                RepositoryPath::new(format!("{}{}", target.as_str(), sealed.suffix))
-                    .map_err(|e| StoreError::Io(e.to_string()))?;
+            let sealed_target = target.sealed();
+            let started = std::time::Instant::now();
             let stored = store
                 .store(
                     &sealed.path,
@@ -66,9 +92,96 @@ pub(crate) async fn deliver(
                     Delivery::Move,
                     ctx,
                 )
-                .await?;
-            Ok((stored.size, sealed.sha256))
+                .await;
+            let stored = match stored {
+                Ok(stored) => stored,
+                Err(e) => {
+                    discard(&sealed.path).await;
+                    return Err(e);
+                }
+            };
+            Ok(Delivered {
+                path: sealed_target,
+                size: stored.size,
+                sha256: sealed.sha256,
+                key: Some(sealed.key),
+                elapsed_ms: elapsed_ms(started),
+            })
         }
+    }
+}
+
+/// A sealed temporary file that was not moved (the staging area is cleaned up anyway).
+async fn discard(path: &Path) {
+    tracing::debug!(path = %path.display(), "sealed copy not delivered: left for the cleanup");
+}
+
+pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Delivers the index of a version next to it (`store_index`); a destination that encrypts
+/// gets it encrypted too (`<version>.index.sqlite.age`, SDD §12.3). A failure is only logged:
+/// the index travels inside the zip.
+pub(crate) async fn deliver_index(
+    encryptor: &dyn CopyEncryptor,
+    destination: &Destination,
+    store: &dyn DestinationStore,
+    index: &Path,
+    target: &RepositoryPath,
+) {
+    let result = match encryptor.seal(destination, index).await {
+        Ok(None) => store.store_index(index, target, Delivery::Copy).await,
+        Ok(Some(sealed)) => {
+            store
+                .store_index(&sealed.path, &target.sealed(), Delivery::Move)
+                .await
+        }
+        Err(e) => Err(e),
+    };
+    if let Err(e) = result {
+        tracing::warn!(version = %target, error = %e, "version index not delivered (it stays inside the zip)");
+    }
+}
+
+/// Appends a measured transfer to the speed statistics of a destination (SDD §6.11.1).
+/// Small transfers say nothing about the sustained speed and are not recorded (the quick
+/// measure always is).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn record_speed(
+    outbox: &dyn crate::ports::OutboxWriter,
+    destination: DestinationId,
+    direction: arka_domain::storage::SpeedDirection,
+    origin: arka_domain::storage::SpeedOrigin,
+    bytes: ByteSize,
+    elapsed_ms: u64,
+    open_ms: Option<u64>,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let sample = arka_domain::storage::SpeedSample {
+        at: now,
+        direction,
+        origin,
+        bytes,
+        elapsed_ms,
+        open_ms,
+    };
+    if !sample.counts() {
+        return;
+    }
+    let event = arka_domain::shared::DomainEvent::Storage(
+        arka_domain::storage::StorageEvent::DestinationSpeedMeasured {
+            destination_id: destination,
+            direction,
+            origin,
+            bytes,
+            elapsed_ms,
+            open_ms,
+            occurred_at: now,
+        },
+    );
+    if let Err(e) = outbox.append(vec![event]).await {
+        tracing::warn!(%destination, error = %e, "speed sample not recorded");
     }
 }
 
@@ -150,7 +263,7 @@ pub(crate) async fn apply_retention(
             tracing::warn!(version_id = %id, error = %e, "retention cannot delete the copy");
             continue;
         }
-        match store.delete(version.file()).await {
+        match store.delete(&version.copy_file(destination)).await {
             Ok(()) | Err(StoreError::NotFound(_)) => {}
             Err(e) => {
                 tracing::warn!(version_id = %id, %destination, error = %e, "retention: file not deleted");
@@ -506,7 +619,7 @@ pub(crate) async fn enforce_quota(
             tracing::warn!(version_id = %id, error = %e, "quota cannot free the copy");
             continue;
         }
-        match store.delete(version.file()).await {
+        match store.delete(&version.copy_file(destination)).await {
             Ok(()) | Err(StoreError::NotFound(_)) => {}
             Err(e) => {
                 tracing::warn!(version_id = %id, %destination, error = %e, "quota: file not deleted");
@@ -622,4 +735,89 @@ pub(crate) fn same_location(a: &Destination, b: &Destination) -> bool {
 fn nested(inner: &str, outer: &str) -> bool {
     let outer = outer.trim_end_matches('/');
     inner == outer || outer.is_empty() || inner.starts_with(&format!("{outer}/"))
+}
+
+/// The store of a destination that must be reachable now (`Unavailable` otherwise).
+pub(crate) async fn connected_store(
+    ctx: &StorageContext,
+    destination: &Destination,
+) -> Result<std::sync::Arc<dyn DestinationStore>, AppError> {
+    let store = ctx.stores.store(destination).await?;
+    if !store.status().await.is_ok_and(|s| s.mounted) {
+        return Err(AppError::Unavailable(format!(
+            "{} no está conectado",
+            destination.name()
+        )));
+    }
+    Ok(store)
+}
+
+/// Seals `identity` with the password and (when given) the recovery key, and writes the
+/// key files of the destination (SDD §16.1): `identity.age`, `identity.recovery.age` and
+/// `recipients.txt`.
+pub(crate) async fn write_keys(
+    ctx: &StorageContext,
+    destination: &Destination,
+    store: &dyn DestinationStore,
+    identity: &super::crypto::UnlockedIdentity,
+    password: &secrecy::SecretString,
+    recovery_key: Option<&secrecy::SecretString>,
+) -> Result<(), AppError> {
+    use super::crypto::{IDENTITY_FILE, RECIPIENTS_FILE, RECOVERY_FILE, recipients_file};
+    let encryptor = ctx.keys.encryptor();
+    let by_password = encryptor.seal_identity(identity, password).await?;
+    let by_recovery = match recovery_key {
+        Some(key) => Some(encryptor.seal_identity(identity, key).await?),
+        None => None,
+    };
+    let keys = encryptor.keys_of(identity)?;
+    // The recovery copy first: a password file that opens keys the recovery file does not
+    // know would leave the recovery key behind.
+    if let Some(bytes) = by_recovery {
+        store.write_meta(RECOVERY_FILE, bytes).await?;
+    }
+    store.write_meta(IDENTITY_FILE, by_password).await?;
+    store
+        .write_meta(
+            RECIPIENTS_FILE,
+            recipients_file(destination.name().as_str(), &keys),
+        )
+        .await?;
+    Ok(())
+}
+
+/// A version can be read now (SDD §16.1): a copy in clear holds it, or an encrypted copy
+/// whose destination is unlocked (or remembers its password). Otherwise
+/// `destination_locked` with the first destination to unlock.
+pub(crate) async fn ensure_readable(
+    ctx: &StorageContext,
+    version: &BackupVersion,
+) -> Result<(), AppError> {
+    let available: Vec<_> = version
+        .copies()
+        .iter()
+        .filter(|c| c.state().is_available())
+        .collect();
+    if available.is_empty() || available.iter().any(|c| !c.is_sealed()) {
+        return Ok(());
+    }
+    let mut first_locked = None;
+    for copy in available {
+        let Some(destination) = ctx.destinations.get(copy.destination()).await? else {
+            continue;
+        };
+        let Ok(store) = ctx.stores.store(&destination).await else {
+            continue;
+        };
+        if ctx.keys.identity(&destination, &*store).await?.is_some() {
+            return Ok(());
+        }
+        first_locked.get_or_insert(destination.id());
+    }
+    match first_locked {
+        Some(id) => Err(AppError::Crypto(crate::error::CryptoProblem::Locked(
+            id.to_string(),
+        ))),
+        None => Ok(()),
+    }
 }

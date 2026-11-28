@@ -3,10 +3,12 @@
 
 use arka_application::commands::inputs::TargetInput;
 use arka_application::storage::commands::{
-    AddDestination, CancelDestinationTransfer, ChangePlanTargets, DeliverPendingCopies,
-    DestinationDraftInput, EjectDestination, EjectVolume, MoveDestinationRoot, RemoveDestination,
-    ResumeDestinationTransfer, SetDestinationQuota, TestDestination, TransferDestination,
-    TrustDestinationHostKey, UpdateDestination,
+    AddDestination, CancelDestinationTransfer, ChangeDestinationPassword, ChangePlanTargets,
+    DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption, EjectDestination,
+    EjectVolume, EnableDestinationEncryption, LockDestination, MoveDestinationRoot,
+    OpenRecoverySource, RemoveDestination, ResumeDestinationTransfer, RotateDestinationKey,
+    SetDestinationQuota, TestDestination, TransferDestination, TrustDestinationHostKey,
+    UnlockDestination, UpdateDestination,
 };
 use arka_application::storage::dto::{
     DeliveryProgressDto, DeliveryRequestDto, DestinationDetailDto, DestinationDto,
@@ -14,11 +16,16 @@ use arka_application::storage::dto::{
     DestinationTestDto, DestinationTransferDto, EjectReportDto, MoveRootReportDto, QuotaPreviewDto,
     TransferModeDto, TransferPreviewDto, TransferProgressDto, VolumeDto, VolumeLocationDto,
 };
+use arka_application::storage::dto::{
+    DestinationAdviceDto, RecoveryKeyDto, RecoverySnapshotDto, RecoverySourceDto,
+};
 use arka_application::storage::queries::{
-    BrowseDestination, DetectVolumes, GetDestinationDetail, GetDestinationTransfer,
-    ListDestinationTransfers, ListDestinations, LocateVolume, PreviewDestinationQuota,
+    BrowseDestination, DetectRecoverySources, DetectVolumes, GetDestinationAdvice,
+    GetDestinationDetail, GetDestinationTransfer, GetRecoverySnapshot, ListDestinationTransfers,
+    ListDestinations, LocateVolume, PrepareDestinationEncryption, PreviewDestinationQuota,
     PreviewDestinationTransfer,
 };
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -161,12 +168,14 @@ pub async fn test_destination(
     state: State<'_, AppState>,
     destination_id: Option<String>,
     draft: Option<DestinationDraftInput>,
+    measure: Option<bool>,
 ) -> Result<DestinationTestDto, IpcError> {
     Ok(backend(&state)
         .await?
         .dispatch(TestDestination {
             destination_id,
             draft,
+            measure: measure.unwrap_or(false),
         })
         .await?)
 }
@@ -265,6 +274,7 @@ pub async fn trust_destination_host_key(
 /// `TransferDestination` ("Transferir a otro destino…", SDD §6.11.2) → the id of the transfer.
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 pub async fn transfer_destination(
     state: State<'_, AppState>,
     from_id: String,
@@ -273,6 +283,7 @@ pub async fn transfer_destination(
     plan_ids: Option<Vec<String>>,
     retarget_plans: bool,
     remove_source: bool,
+    allow_decrypt: Option<bool>,
 ) -> Result<String, IpcError> {
     Ok(backend(&state)
         .await?
@@ -283,6 +294,7 @@ pub async fn transfer_destination(
             plan_ids,
             retarget_plans,
             remove_source,
+            allow_decrypt: allow_decrypt.unwrap_or(false),
         })
         .await?)
 }
@@ -391,5 +403,200 @@ pub async fn preview_destination_quota(
             destination_id,
             quota,
         })
+        .await?)
+}
+
+fn secret(value: String) -> SecretString {
+    SecretString::from(value)
+}
+
+/// `PrepareDestinationEncryption`: a new recovery key for the recovery sheet (SDD §16.1).
+#[tauri::command]
+#[specta::specta]
+pub async fn prepare_destination_encryption(
+    state: State<'_, AppState>,
+) -> Result<RecoveryKeyDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(PrepareDestinationEncryption)
+        .await?)
+}
+
+/// `EnableDestinationEncryption`.
+#[tauri::command]
+#[specta::specta]
+pub async fn enable_destination_encryption(
+    state: State<'_, AppState>,
+    destination_id: String,
+    password: String,
+    recovery_key: String,
+    remember: bool,
+    previous_password: Option<String>,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(EnableDestinationEncryption {
+            destination_id,
+            password: secret(password),
+            recovery_key: secret(recovery_key),
+            remember,
+            previous_password: previous_password.map(secret),
+        })
+        .await?)
+}
+
+/// `ChangeDestinationPassword` (with the current password or the recovery key).
+#[tauri::command]
+#[specta::specta]
+pub async fn change_destination_password(
+    state: State<'_, AppState>,
+    destination_id: String,
+    current_password: Option<String>,
+    recovery_key: Option<String>,
+    new_password: String,
+    remember: bool,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(ChangeDestinationPassword {
+            destination_id,
+            current_password: current_password.map(secret),
+            recovery_key: recovery_key.map(secret),
+            new_password: secret(new_password),
+            remember,
+        })
+        .await?)
+}
+
+/// `RotateDestinationKey`.
+#[tauri::command]
+#[specta::specta]
+pub async fn rotate_destination_key(
+    state: State<'_, AppState>,
+    destination_id: String,
+    password: String,
+    recovery_key: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(RotateDestinationKey {
+            destination_id,
+            password: secret(password),
+            recovery_key: secret(recovery_key),
+        })
+        .await?)
+}
+
+/// `DisableDestinationEncryption`.
+#[tauri::command]
+#[specta::specta]
+pub async fn disable_destination_encryption(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(DisableDestinationEncryption { destination_id })
+        .await?)
+}
+
+/// `UnlockDestination` (the password or the recovery key; optionally remembered).
+#[tauri::command]
+#[specta::specta]
+pub async fn unlock_destination(
+    state: State<'_, AppState>,
+    destination_id: String,
+    password: Option<String>,
+    recovery_key: Option<String>,
+    remember: bool,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(UnlockDestination {
+            destination_id,
+            password: password.map(secret),
+            recovery_key: recovery_key.map(secret),
+            remember,
+        })
+        .await?)
+}
+
+/// `LockDestination` ("Bloquear": forgets it in this session and in the keychain).
+#[tauri::command]
+#[specta::specta]
+pub async fn lock_destination(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<(), IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(LockDestination { destination_id })
+        .await?)
+}
+
+/// `GetDestinationAdvice` (SDD §6.11.1): estimates and recommendation of the wizards.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_destination_advice(
+    state: State<'_, AppState>,
+    plan_id: Option<String>,
+    size_bytes: Option<u64>,
+) -> Result<DestinationAdviceDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(GetDestinationAdvice {
+            plan_id,
+            size_bytes,
+        })
+        .await?)
+}
+
+/// `DetectRecoverySources` ("Recuperar desde mis copias", SDD §16.2).
+#[tauri::command]
+#[specta::specta]
+pub async fn detect_recovery_sources(
+    state: State<'_, AppState>,
+) -> Result<Vec<RecoverySourceDto>, IpcError> {
+    Ok(backend(&state).await?.ask(DetectRecoverySources).await?)
+}
+
+/// `OpenRecoverySource`: the source becomes a destination and its keys are opened.
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub async fn open_recovery_source(
+    state: State<'_, AppState>,
+    destination_id: Option<String>,
+    volume_uuid: Option<String>,
+    root: Option<String>,
+    kind: Option<DestinationKindDto>,
+    password: Option<String>,
+    recovery_key: Option<String>,
+    remember: bool,
+) -> Result<String, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(OpenRecoverySource {
+            destination_id,
+            volume_uuid,
+            root,
+            kind,
+            password: password.map(secret),
+            recovery_key: recovery_key.map(secret),
+            remember,
+        })
+        .await?)
+}
+
+/// `GetRecoverySnapshot`: the configuration of a source and what its catalog holds.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_recovery_snapshot(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<RecoverySnapshotDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(GetRecoverySnapshot { destination_id })
         .await?)
 }

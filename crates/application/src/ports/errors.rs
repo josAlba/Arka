@@ -130,6 +130,10 @@ pub enum StoreError {
     /// The destination rejected the credentials or the fingerprint changed: permanent.
     #[error("access denied: {0}")]
     Denied(String),
+    /// The copy is encrypted and its destination is locked (the id of the destination):
+    /// the user must unlock it (SDD §16.1).
+    #[error("destination locked: {0}")]
+    Locked(String),
 }
 
 impl StoreError {
@@ -149,6 +153,7 @@ impl StoreError {
             Self::Io(_) => "StorageIo",
             Self::TooLarge(_) => "FileTooLarge",
             Self::Denied(_) => "AccessDenied",
+            Self::Locked(_) => "DestinationLocked",
         }
     }
 }

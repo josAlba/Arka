@@ -64,6 +64,8 @@ pub struct StartRestoreHandler {
     restores: Arc<dyn RestoreRepository>,
     executor: Arc<dyn RestoreExecutor>,
     clock: Arc<dyn Clock>,
+    /// With destinations: an encrypted copy needs its destination unlocked (SDD §16.1).
+    storage: Option<crate::storage::StorageContext>,
 }
 
 impl StartRestoreHandler {
@@ -76,7 +78,14 @@ impl StartRestoreHandler {
             restores: ctx.restores.clone(),
             executor: restore.executor.clone(),
             clock: ctx.clock.clone(),
+            storage: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_storage(mut self, storage: crate::storage::StorageContext) -> Self {
+        self.storage = Some(storage);
+        self
     }
 }
 
@@ -85,6 +94,11 @@ impl CommandHandler<StartRestore> for StartRestoreHandler {
     async fn handle(&self, cmd: StartRestore) -> Result<RestoreId, AppError> {
         let point_in_time = parse_time("point_in_time", cmd.point_in_time.as_deref())?;
         let planned = plan_items(&*self.versions, &*self.servers, &*self.plans, &cmd.items).await?;
+        if let Some(storage) = &self.storage {
+            for p in &planned {
+                crate::storage::support::ensure_readable(storage, &p.version).await?;
+            }
+        }
         let items: Vec<NewRestoreItem<'_>> = planned
             .iter()
             .map(|p| NewRestoreItem {

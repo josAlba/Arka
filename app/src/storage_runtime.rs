@@ -11,8 +11,9 @@ use arka_application::ops::ports::Notifier;
 use arka_application::ports::{Clock, PowerGuard, SecretStore, StagingArea};
 use arka_application::space::commands::CheckSpaceNow;
 use arka_application::space::dto::SpaceSubjectRefDto;
+use arka_application::storage::crypto::{DestinationKeys, Encryptor};
 use arka_application::storage::dto::{DeliveryProgressDto, TransferProgressDto};
-use arka_application::storage::ports::{ClearCopies, DeliveryObserver, VolumeWatcher};
+use arka_application::storage::ports::{DeliveryObserver, SealingCopies, VolumeWatcher};
 use arka_application::storage::{
     CopySynchronizer, DeliveryProgressSink, DestinationTransferService, StorageContext,
     TransferProgressSink,
@@ -21,8 +22,9 @@ use arka_domain::ops::SpaceSubject;
 use arka_domain::shared::{DestinationId, TransferId};
 use arka_domain::storage::THIS_MAC_DESTINATION;
 use arka_infrastructure::destinations::{
-    CatalogReadStore, DestinationRegistry, SystemVolumeWatcher,
+    CatalogReadStore, DestinationRegistry, FileSpeedProbe, SystemVolumeWatcher,
 };
+use arka_infrastructure::encryption::AgeEncryptor;
 use arka_infrastructure::persistence::Persistence;
 use arka_infrastructure::repository::VolumeDestination;
 use arka_infrastructure::scheduling::{
@@ -220,10 +222,21 @@ pub async fn prepare(
         volumes.clone(),
         inputs.secrets.clone(),
     ));
-    let read_store = Arc::new(CatalogReadStore::new(
-        registry.clone(),
-        p.destinations.clone(),
+    // 2B-crypt · `age` per destination: copies sealed with the public key; the identities the
+    // user unlocks are kept for a while (SDD §16.1).
+    let staging_root = inputs.this_mac.config().staging_root.clone();
+    let encryptor: Arc<dyn Encryptor> = Arc::new(AgeEncryptor::new());
+    let keys = Arc::new(DestinationKeys::new(
+        encryptor.clone(),
+        inputs.secrets.clone(),
+        inputs.clock.clone(),
     ));
+    let read_store = Arc::new(
+        CatalogReadStore::new(registry.clone(), p.destinations.clone())
+            .with_keys(keys.clone(), staging_root.join("decrypted")),
+    );
+    // What a previous session left decrypted.
+    read_store.purge_decrypted().await;
     let (sync, requests) = SyncHandle::channel();
     let sync = Arc::new(sync);
     let (transfers, transfer_requests) = TransferHandle::channel();
@@ -242,7 +255,12 @@ pub async fn prepare(
         secrets: inputs.secrets,
         staging: inputs.staging,
         this_mac: inputs.this_mac,
-        encryptor: Arc::new(ClearCopies),
+        encryptor: Arc::new(SealingCopies::new(encryptor)),
+        keys,
+        stats: Arc::new(arka_infrastructure::storage::SqliteDestinationStats::new(
+            p.db.clone(),
+        )),
+        probe: Arc::new(FileSpeedProbe::new(staging_root.join("probe"))),
         sync: sync.clone(),
         observer: observer.clone(),
         clock: inputs.clock,

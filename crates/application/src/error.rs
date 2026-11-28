@@ -77,6 +77,32 @@ pub enum AppError {
     /// A configuration file could not be imported (SDD §9.5).
     #[error("configuration: {0}")]
     Config(ConfigProblem),
+
+    /// The encryption of a destination (SDD §16.1).
+    #[error("{0}")]
+    Crypto(CryptoProblem),
+}
+
+/// Why something about the encryption of a destination was refused (SDD §16.1).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum CryptoProblem {
+    /// The password (or recovery key) does not open the keys (code `wrong_password`).
+    #[error("wrong password")]
+    WrongPassword,
+    /// Not a valid recovery key (code `invalid_recovery_key`).
+    #[error("invalid recovery key")]
+    InvalidRecoveryKey,
+    /// The copy is encrypted and the destination is locked: unlock it first (code
+    /// `destination_locked`; the details carry only the id of the destination).
+    #[error("{0}")]
+    Locked(String),
+    /// The destination has no keys (code `encryption_keys_missing`).
+    #[error("the destination has no encryption keys")]
+    KeysMissing,
+    /// Copying encrypted copies to a destination that keeps them in clear needs an explicit
+    /// confirmation (code `decrypt_not_confirmed`, SDD §6.11.2).
+    #[error("the copies would be stored without encryption")]
+    DecryptNotConfirmed,
 }
 
 /// Why a configuration file was refused (SDD §9.5).
@@ -135,6 +161,11 @@ impl AppError {
             Self::Config(ConfigProblem::UnsupportedVersion(_)) => "config_unsupported_version",
             Self::Config(ConfigProblem::PasswordRequired) => "password_required",
             Self::Config(ConfigProblem::WrongPassword) => "wrong_password",
+            Self::Crypto(CryptoProblem::WrongPassword) => "wrong_password",
+            Self::Crypto(CryptoProblem::InvalidRecoveryKey) => "invalid_recovery_key",
+            Self::Crypto(CryptoProblem::Locked(_)) => "destination_locked",
+            Self::Crypto(CryptoProblem::KeysMissing) => "encryption_keys_missing",
+            Self::Crypto(CryptoProblem::DecryptNotConfirmed) => "decrypt_not_confirmed",
         }
     }
 
@@ -170,6 +201,11 @@ impl AppError {
             }
             Self::Config(ConfigProblem::PasswordRequired) => "errors.config.passwordRequired",
             Self::Config(ConfigProblem::WrongPassword) => "errors.config.wrongPassword",
+            Self::Crypto(CryptoProblem::WrongPassword) => "errors.crypto.wrongPassword",
+            Self::Crypto(CryptoProblem::InvalidRecoveryKey) => "errors.crypto.invalidRecoveryKey",
+            Self::Crypto(CryptoProblem::Locked(_)) => "errors.crypto.locked",
+            Self::Crypto(CryptoProblem::KeysMissing) => "errors.crypto.keysMissing",
+            Self::Crypto(CryptoProblem::DecryptNotConfirmed) => "errors.crypto.decryptNotConfirmed",
         }
     }
 
@@ -226,6 +262,8 @@ const fn domain_message_key(error: &DomainError) -> &'static str {
         DomainError::ContainerNotDatabase(_) => "errors.validation.containerNotDatabase",
         DomainError::InvalidTransfer(_) => "errors.validation.invalidTransfer",
         DomainError::CopyNotTransferred => "errors.validation.copyNotTransferred",
+        DomainError::EncryptionState(_) => "errors.validation.encryptionState",
+        DomainError::WeakPassword => "errors.validation.weakPassword",
     }
 }
 
@@ -258,6 +296,7 @@ impl From<StoreError> for AppError {
                 entity: "file",
                 id: m,
             },
+            StoreError::Locked(id) => Self::Crypto(CryptoProblem::Locked(id)),
             other => Self::Repository(other.to_string()),
         }
     }

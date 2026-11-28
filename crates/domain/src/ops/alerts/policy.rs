@@ -497,7 +497,12 @@ impl AlertPolicy {
             | S::DestinationUpdated { .. }
             | S::DestinationQuotaChanged { .. }
             | S::DestinationTransferStarted { .. }
-            | S::DestinationTransferCancelled { .. } => Vec::new(),
+            | S::DestinationTransferCancelled { .. }
+            | S::DestinationEncryptionEnabled { .. }
+            | S::DestinationEncryptionDisabled { .. }
+            | S::DestinationPasswordChanged { .. }
+            | S::DestinationKeyRotated { .. }
+            | S::DestinationSpeedMeasured { .. } => Vec::new(),
         }
     }
 

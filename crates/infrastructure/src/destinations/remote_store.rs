@@ -36,6 +36,9 @@ use tokio_util::sync::CancellationToken;
 use crate::connectors::compat::TokioRead;
 use crate::repository::fs_ops::MARKER_FILE;
 
+/// Biggest file of `.arka/` read back (keys, snapshots, the catalog).
+const META_LIMIT: u64 = 64 * 1024 * 1024;
+
 /// How long a destination may take to connect.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -361,7 +364,7 @@ impl DestinationStore for RemoteDestinationStore {
                 self.remove_quiet(&conn, &sidecar).await;
             }
         }
-        let index = arka_application::ports::index_sidecar_name(path.file_name(), false);
+        let index = arka_application::ports::index_sidecar_name(path.file_name(), path.is_sealed());
         if let Some(dir) = parent(&remote)
             && let Ok(index) = join(&dir, &index)
         {
@@ -382,7 +385,7 @@ impl DestinationStore for RemoteDestinationStore {
         self.create_dir_all(&conn, &dir).await?;
         let index = join(
             &dir,
-            &arka_application::ports::index_sidecar_name(version.file_name(), false),
+            &arka_application::ports::index_sidecar_name(version.file_name(), version.is_sealed()),
         )?;
         let handle = tokio::fs::File::open(file)
             .await
@@ -400,6 +403,63 @@ impl DestinationStore for RemoteDestinationStore {
             .await
             .map(drop)
             .map_err(|e| store_error(&e))
+    }
+
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        if !arka_application::ports::valid_meta_name(name) {
+            return Err(StoreError::Io(format!("invalid file name .arka/{name}")));
+        }
+        let conn = self.conn().await?;
+        let path = join(
+            &self.root,
+            &format!("{}/{name}", arka_application::ports::META_DIR),
+        )?;
+        match self.fs.stat(&conn, &path).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(None),
+            Err(e) if e.kind == ConnectorErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(store_error(&e)),
+        }
+        let mut reader = self
+            .fs
+            .read(&conn, &path, None)
+            .await
+            .map_err(|e| store_error(&e))?;
+        let mut out = Vec::new();
+        let mut limited = futures::io::AsyncReadExt::take(&mut reader, META_LIMIT);
+        futures::io::AsyncReadExt::read_to_end(&mut limited, &mut out)
+            .await
+            .map_err(|e| StoreError::Io(e.to_string()))?;
+        Ok(Some(out))
+    }
+
+    async fn remove_meta(&self, name: &str) -> Result<(), StoreError> {
+        if !arka_application::ports::valid_meta_name(name) {
+            return Err(StoreError::Io(format!("invalid file name .arka/{name}")));
+        }
+        let conn = self.conn().await?;
+        let path = join(
+            &self.root,
+            &format!("{}/{name}", arka_application::ports::META_DIR),
+        )?;
+        self.remove_quiet(&conn, &path).await;
+        Ok(())
+    }
+
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        if !arka_application::ports::valid_meta_name(name) {
+            return Err(StoreError::Io(format!("invalid file name .arka/{name}")));
+        }
+        let conn = self.conn().await?;
+        let path = join(
+            &self.root,
+            &format!("{}/{name}", arka_application::ports::META_DIR),
+        )?;
+        if let Some(dir) = parent(&path) {
+            self.create_dir_all(&conn, &dir).await?;
+        }
+        self.ensure_marker(&conn).await?;
+        self.write_bytes(&conn, &path, bytes).await
     }
 
     async fn exists(&self, path: &RepositoryPath) -> Result<bool, StoreError> {
@@ -441,6 +501,31 @@ impl DestinationStore for RemoteDestinationStore {
             }
         }
         Ok(removed)
+    }
+
+    /// A server is not walked file by file: its catalog (`.arka/catalog.json`, SDD §16.2)
+    /// describes what it keeps; the entries whose file is gone are left out.
+    async fn scan(&self) -> Result<arka_application::ops::ports::RepositoryScan, StoreError> {
+        let Some(bytes) = self.read_meta("catalog.json").await? else {
+            return Err(StoreError::Unavailable(
+                "this server has no catalog of Arka".into(),
+            ));
+        };
+        let mut out = arka_application::ops::ports::RepositoryScan::default();
+        for entry in crate::storage::catalog_json::entries_by_file(Some(&bytes)).values() {
+            let file = if entry.key.is_some() {
+                entry.file.sealed()
+            } else {
+                entry.file.clone()
+            };
+            if matches!(self.exists(&file).await, Ok(true)) {
+                out.versions
+                    .push(crate::storage::catalog_json::scanned(entry));
+            }
+        }
+        out.versions
+            .sort_by(|a, b| a.file.as_str().cmp(b.file.as_str()));
+        Ok(out)
     }
 
     async fn open(

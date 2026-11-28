@@ -58,7 +58,36 @@ impl RepositoryPath {
     pub fn file_name(&self) -> &str {
         self.0.rsplit('/').next().unwrap_or(&self.0)
     }
+
+    /// The name of the copy encrypted with `age` in a destination that encrypts
+    /// (`a.zip` → `a.zip.age`, SDD §12.1). Already sealed paths are returned as they are.
+    #[must_use]
+    pub fn sealed(&self) -> Self {
+        if self.is_sealed() {
+            self.clone()
+        } else {
+            Self(format!("{}{SEALED_SUFFIX}", self.0))
+        }
+    }
+
+    /// The clear name of a sealed copy (`a.zip.age` → `a.zip`).
+    #[must_use]
+    pub fn unsealed(&self) -> Self {
+        self.0
+            .strip_suffix(SEALED_SUFFIX)
+            .filter(|s| !s.is_empty() && !s.ends_with('/'))
+            .map_or_else(|| self.clone(), |s| Self(s.to_owned()))
+    }
+
+    /// An `age` file (`.age`).
+    #[must_use]
+    pub fn is_sealed(&self) -> bool {
+        self.0.ends_with(SEALED_SUFFIX)
+    }
 }
+
+/// Suffix of the files encrypted with `age` (SDD §16.1).
+pub const SEALED_SUFFIX: &str = ".age";
 
 impl fmt::Display for RepositoryPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -77,6 +106,12 @@ mod tests {
         assert!(RepositoryPath::new("/abs").is_err());
         assert!(RepositoryPath::new("a/../b").is_err());
         assert!(RepositoryPath::new("a//b").is_err());
+        let sealed = p.sealed();
+        assert_eq!(sealed.as_str(), "web-01/db-shop/2026-11-26_031500.zip.age");
+        assert!(sealed.is_sealed() && !p.is_sealed());
+        assert_eq!(sealed.sealed(), sealed);
+        assert_eq!(sealed.unsealed(), p);
+        assert_eq!(p.unsealed(), p);
         let subdir = RepoSubdir::parse("web-01/db-shop").unwrap();
         assert_eq!(
             RepositoryPath::in_subdir(&subdir, "x.zip")
