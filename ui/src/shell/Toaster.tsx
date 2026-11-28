@@ -23,6 +23,7 @@ export function Toaster() {
 
   return (
     <ol
+      data-toaster
       aria-live="polite"
       className="pointer-events-none fixed right-4 z-50 flex w-80 flex-col gap-2"
       style={{ bottom: 'calc(var(--dock-h, 0px) + var(--term-h, 0px) + 16px)' }}
