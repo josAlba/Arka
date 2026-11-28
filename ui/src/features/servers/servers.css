@@ -1,0 +1,92 @@
+/*
+ * Loops of the Servers screen. Timings come from motion.ts (`ambient`,
+ * `handshake`) through inline custom properties. Only transform, opacity and
+ * stroke-dashoffset are animated. Reduced motion removes the loops; a hidden
+ * window pauses them (SDD §14.7).
+ */
+
+/* ECG-like heartbeat of an online server: a bright segment sweeps the trace. */
+@keyframes srv-ecg {
+  0% {
+    stroke-dashoffset: 0.3;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -1;
+    opacity: 0;
+  }
+}
+
+.srv-ecg-sweep {
+  stroke-dasharray: 0.28 1.4;
+  stroke-dashoffset: 0.3;
+  animation: srv-ecg var(--srv-period, 2.4s) linear infinite;
+}
+
+/* Handshake: dots go Mac → server and come back server → Mac. */
+@keyframes srv-hs-out {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  45% {
+    transform: translateX(100%);
+    opacity: 1;
+  }
+  50%,
+  100% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+@keyframes srv-hs-back {
+  0%,
+  50% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  62% {
+    opacity: 1;
+  }
+  95% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+}
+
+.srv-hs-lane {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.srv-hs-out {
+  animation: srv-hs-out var(--srv-period, 1.4s) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.srv-hs-back {
+  animation: srv-hs-back var(--srv-period, 1.4s) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+:root[data-motion='reduced'] :is(.srv-ecg-sweep, .srv-hs-out, .srv-hs-back) {
+  animation: none !important;
+  opacity: 0;
+}
+
+:root[data-hidden='true'] :is(.srv-ecg-sweep, .srv-hs-out, .srv-hs-back) {
+  animation-play-state: paused;
+}

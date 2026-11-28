@@ -1,0 +1,130 @@
+//! Connectors (SDD §11): adapters of the application ports over `arka-engines`.
+//!
+//! | Access | Ports |
+//! |---|---|
+//! | MySQL / MariaDB | `DatabaseDumper`, `AccessTester`, `HealthProbe` (direct or SSH tunnel) |
+//! | PostgreSQL | `DatabaseDumper`, `AccessTester`, `HealthProbe` (direct or SSH tunnel) |
+//! | SFTP | `FileSource`, `AccessTester`, `HealthProbe` |
+//! | FTP / FTPS | `FileSource`, `AccessTester`, `HealthProbe` |
+//! | Local (this Mac) | `FileSource`, `AccessTester`, `HealthProbe` |
+//!
+//! The file explorer (SDD §11.6): `RemoteFs` for SFTP, FTP/FTPS and Local ([`default_remote_fs`]).
+//!
+//! Restores (SDD §11.5): `DatabaseRestorer` for MySQL and PostgreSQL, `FileWriter` for SFTP,
+//! FTP and Local, and the [`ZipArchiveReader`] of the versions.
+
+use std::sync::Arc;
+
+use arka_application::ports::ConnectorRegistry;
+
+pub mod compat;
+mod docker_exec;
+mod errors;
+mod files;
+mod ftp;
+mod health;
+mod local;
+mod mysql;
+mod postgres;
+mod remote_fs;
+mod restore_archive;
+mod restore_db;
+mod restore_files;
+mod sftp;
+mod tunnel;
+
+pub use docker_exec::DockerExecConnector;
+pub use errors::{map_engine_error, map_io_error, to_transfer};
+pub use ftp::{FtpConnector, FtpHealthTester};
+pub use health::{AccessHealthProbe, CompositeHealthProbe, PROBE_TIMEOUT};
+pub use local::LocalConnector;
+/// A local path (also the folder of a local terminal).
+pub(crate) use local::native_path;
+pub use mysql::MySqlConnector;
+/// The database sessions (through their tunnel), for the data folder of the space watch.
+pub(crate) use mysql::session as mysql_session;
+pub use postgres::PostgresConnector;
+pub(crate) use postgres::session as postgres_session;
+pub use remote_fs::hex_digest;
+pub use restore_archive::ZipArchiveReader;
+pub use sftp::SftpConnector;
+/// The SSH login of an SFTP access (also the login of a terminal, `crate::terminal`).
+pub(crate) use sftp::{HostKeyPolicy, conn_info};
+
+/// Every connector, ready for the pipeline and the handlers.
+#[must_use]
+pub fn default_registry() -> ConnectorRegistry {
+    let mysql = Arc::new(MySqlConnector::new());
+    let sftp = Arc::new(SftpConnector::new());
+    let local = Arc::new(LocalConnector::new());
+    let postgres = Arc::new(PostgresConnector::new());
+    let ftp = Arc::new(FtpConnector::new());
+    ConnectorRegistry::new()
+        .with_dumper(mysql.clone())
+        .with_tester(mysql)
+        .with_dumper(postgres.clone())
+        .with_tester(postgres)
+        .with_file_source(sftp.clone())
+        .with_tester(sftp)
+        .with_file_source(ftp.clone())
+        .with_tester(ftp)
+        .with_file_source(local.clone())
+        .with_tester(local)
+        // Docker (ADR-010): the access test (the monitor uses the probe directly) and the
+        // databases inside containers (RF-33, `docker exec`).
+        .with_tester(Arc::new(crate::containers::DockerProbe::new()))
+        .with_dumper(Arc::new(DockerExecConnector::new()))
+}
+
+/// The file explorer (SDD §11.6 `RemoteFs`): SFTP, FTP/FTPS and this computer. Its own
+/// connector instances, so its sessions never share a slot with the backups.
+#[must_use]
+pub fn default_remote_fs() -> arka_application::files::ports::RemoteFsRegistry {
+    arka_application::files::ports::RemoteFsRegistry::new()
+        .with(Arc::new(SftpConnector::new()))
+        .with(Arc::new(FtpConnector::new()))
+        .with(Arc::new(LocalConnector::new()))
+}
+
+/// The restorers and file writers (SDD §11.5): MySQL / MariaDB, PostgreSQL, SFTP, FTP and
+/// this computer.
+#[must_use]
+pub fn default_restore_registry() -> arka_application::ports::RestoreRegistry {
+    arka_application::ports::RestoreRegistry::new()
+        .with_restorer(Arc::new(MySqlConnector::new()))
+        .with_restorer(Arc::new(PostgresConnector::new()))
+        .with_restorer(Arc::new(DockerExecConnector::new()))
+        .with_writer(Arc::new(SftpConnector::new()))
+        .with_writer(Arc::new(FtpConnector::new()))
+        .with_writer(Arc::new(LocalConnector::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use arka_domain::inventory::AccessKind;
+
+    use super::*;
+
+    #[test]
+    fn registry_resolves_every_access() {
+        let registry = default_registry();
+        assert!(registry.dumper(AccessKind::MySql).is_ok());
+        assert!(registry.tester(AccessKind::MySql).is_ok());
+        assert!(registry.file_source(AccessKind::Sftp).is_ok());
+        assert!(registry.tester(AccessKind::Sftp).is_ok());
+        assert!(registry.file_source(AccessKind::Local).is_ok());
+        assert!(registry.tester(AccessKind::Local).is_ok());
+        assert!(registry.dumper(AccessKind::Postgres).is_ok());
+        assert!(registry.tester(AccessKind::Postgres).is_ok());
+        assert!(registry.file_source(AccessKind::Ftp).is_ok());
+        assert!(registry.tester(AccessKind::Ftp).is_ok());
+        assert!(registry.file_source(AccessKind::MySql).is_err());
+        let restore = default_restore_registry();
+        assert!(restore.restorer(AccessKind::MySql).is_ok());
+        assert!(restore.writer(AccessKind::Sftp).is_ok());
+        assert!(restore.writer(AccessKind::Local).is_ok());
+        assert!(restore.restorer(AccessKind::Postgres).is_ok());
+        assert!(restore.writer(AccessKind::Ftp).is_ok());
+        assert!(restore.writer(AccessKind::MySql).is_err());
+    }
+}

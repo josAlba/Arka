@@ -1,0 +1,709 @@
+//! `Server` aggregate (SDD §6.2).
+
+use chrono::{DateTime, Utc};
+
+use super::{
+    Access, AccessKind, DockerTransport, Host, MonitoringMode, ServerHealth, ServerName, Tag,
+};
+use crate::containers::ContainerEvent;
+use crate::shared::{Appearance, DomainError, DomainEvent, ServerGroupId, ServerId};
+
+/// A remote (or local) machine and the accesses Arka uses to reach it.
+///
+/// Invariants: at least one access and at most one per protocol; secrets are only
+/// [`super::SecretRef`]s; a server with plans cannot be removed. Name uniqueness across the
+/// inventory is checked by the application (it needs the repository).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    id: ServerId,
+    name: ServerName,
+    host: Host,
+    accesses: Vec<Access>,
+    tags: Vec<Tag>,
+    /// Server group (SDD §6.10); `None` = "Sin grupo".
+    group: Option<ServerGroupId>,
+    /// Colour and icon (SDD §6.10.1); empty = inherited / default.
+    appearance: Appearance,
+    health: ServerHealth,
+    version: u64,
+    events: Vec<DomainEvent>,
+}
+
+/// Raw state of a [`Server`], used only by repositories to rehydrate it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerParts {
+    pub id: ServerId,
+    pub name: ServerName,
+    pub host: Host,
+    pub accesses: Vec<Access>,
+    pub tags: Vec<Tag>,
+    pub group: Option<ServerGroupId>,
+    pub appearance: Appearance,
+    pub health: ServerHealth,
+    pub version: u64,
+}
+
+impl Server {
+    /// Registers a new server. Emits `ServerRegistered`.
+    pub fn register(
+        id: ServerId,
+        name: ServerName,
+        host: Host,
+        accesses: Vec<Access>,
+        tags: Vec<Tag>,
+        now: DateTime<Utc>,
+    ) -> Result<Self, DomainError> {
+        check_accesses(&accesses)?;
+        let mut server = Self {
+            id,
+            name,
+            host,
+            accesses,
+            tags: dedup_tags(tags),
+            group: None,
+            appearance: Appearance::default(),
+            health: ServerHealth::Unknown,
+            version: 0,
+            events: Vec::new(),
+        };
+        server.events.push(DomainEvent::ServerRegistered {
+            server_id: id,
+            name: server.name.clone(),
+            host: server.host.clone(),
+            accesses: server.access_kinds(),
+            occurred_at: now,
+        });
+        Ok(server)
+    }
+
+    /// Rehydrates a server from storage. **Only for repositories**: emits no events and does
+    /// not re-validate invariants.
+    #[must_use]
+    pub fn restore(parts: ServerParts) -> Self {
+        let ServerParts {
+            id,
+            name,
+            host,
+            accesses,
+            tags,
+            group,
+            appearance,
+            health,
+            version,
+        } = parts;
+        Self {
+            id,
+            name,
+            host,
+            accesses,
+            tags,
+            group,
+            appearance,
+            health,
+            version,
+            events: Vec::new(),
+        }
+    }
+
+    /// Changes name, host and tags. Emits `ServerUpdated` only if something changed.
+    pub fn update_details(
+        &mut self,
+        name: ServerName,
+        host: Host,
+        tags: Vec<Tag>,
+        now: DateTime<Utc>,
+    ) {
+        let tags = dedup_tags(tags);
+        if self.name == name && self.host == host && self.tags == tags {
+            return;
+        }
+        if self.host != host {
+            // The trusted SSH host key identified the old host: trust it again (TOFU).
+            for access in &mut self.accesses {
+                if let Access::Sftp { host_key, .. }
+                | Access::Docker {
+                    transport: DockerTransport::Ssh { host_key, .. },
+                    ..
+                } = access
+                {
+                    *host_key = None;
+                }
+            }
+        }
+        self.name = name;
+        self.host = host;
+        self.tags = tags;
+        self.push_updated(now);
+    }
+
+    /// Adds an access for a protocol the server does not have yet. Emits `AccessAdded`.
+    pub fn add_access(&mut self, access: Access, now: DateTime<Utc>) -> Result<(), DomainError> {
+        let kind = access.kind();
+        if self.has_access(kind) {
+            return Err(DomainError::DuplicateAccess(kind.as_str()));
+        }
+        let mut next = self.accesses.clone();
+        next.push(access.clone());
+        check_docker_dependency(&next)?;
+        self.accesses.push(access);
+        self.events.push(DomainEvent::AccessAdded {
+            server_id: self.id,
+            access: kind,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// Replaces the configuration of an existing access of the same protocol (port, user,
+    /// credentials…). Emits `ServerUpdated` if it changed.
+    pub fn update_access(&mut self, access: Access, now: DateTime<Utc>) -> Result<(), DomainError> {
+        let kind = access.kind();
+        let slot = self
+            .accesses
+            .iter_mut()
+            .find(|a| a.kind() == kind)
+            .ok_or(DomainError::AccessNotFound(kind.as_str()))?;
+        if *slot == access {
+            return Ok(());
+        }
+        let previous = std::mem::replace(slot, access);
+        if let Err(e) = check_docker_dependency(&self.accesses) {
+            if let Some(slot) = self.accesses.iter_mut().find(|a| a.kind() == kind) {
+                *slot = previous;
+            }
+            return Err(e);
+        }
+        self.push_updated(now);
+        Ok(())
+    }
+
+    /// Removes an access. `plans_using_it` is the number of backup plans of this server whose
+    /// source uses that access (the aggregate does not know other aggregates). Emits
+    /// `AccessRemoved`.
+    pub fn remove_access(
+        &mut self,
+        kind: AccessKind,
+        plans_using_it: usize,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        if !self.has_access(kind) {
+            return Err(DomainError::AccessNotFound(kind.as_str()));
+        }
+        if plans_using_it > 0 {
+            return Err(DomainError::AccessInUse {
+                access: kind.as_str(),
+                plans: plans_using_it,
+            });
+        }
+        if self.accesses.len() == 1 {
+            return Err(DomainError::NoAccesses);
+        }
+        if kind == AccessKind::Sftp && self.docker_uses_sftp_credentials() {
+            return Err(DomainError::AccessRequiredBy {
+                access: AccessKind::Sftp.as_str(),
+                by: AccessKind::Docker.as_str(),
+            });
+        }
+        self.accesses.retain(|a| a.kind() != kind);
+        self.events.push(DomainEvent::AccessRemoved {
+            server_id: self.id,
+            access: kind,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// Changes whether Arka watches the containers of the server (SDD §6.2, §10.5). Needs a
+    /// Docker access. Emits `ContainerMonitoringChanged { from, to }` only if it changed.
+    pub fn set_container_monitoring(
+        &mut self,
+        mode: MonitoringMode,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        let Some(Access::Docker { monitoring, .. }) = self
+            .accesses
+            .iter_mut()
+            .find(|a| a.kind() == AccessKind::Docker)
+        else {
+            return Err(DomainError::AccessNotFound(AccessKind::Docker.as_str()));
+        };
+        if *monitoring == mode {
+            return Ok(());
+        }
+        let from = std::mem::replace(monitoring, mode);
+        self.events.push(DomainEvent::Containers(
+            ContainerEvent::ContainerMonitoringChanged {
+                server_id: self.id,
+                from,
+                to: mode,
+                occurred_at: now,
+            },
+        ));
+        Ok(())
+    }
+
+    /// The monitoring mode of its Docker access (`None`: no Docker access).
+    #[must_use]
+    pub fn container_monitoring(&self) -> Option<MonitoringMode> {
+        self.accesses.iter().find_map(|a| match a {
+            Access::Docker { monitoring, .. } => Some(*monitoring),
+            _ => None,
+        })
+    }
+
+    /// How to reach its Docker engine, with `SftpCredentials` replaced by the login of the
+    /// SFTP access (port, user, auth and trusted host key). `None` without a Docker access.
+    #[must_use]
+    pub fn docker_endpoint(&self) -> Option<DockerTransport> {
+        let transport = self.accesses.iter().find_map(|a| match a {
+            Access::Docker { transport, .. } => Some(transport),
+            _ => None,
+        })?;
+        match transport {
+            DockerTransport::SftpCredentials { socket } => match self.access(AccessKind::Sftp)? {
+                Access::Sftp {
+                    port,
+                    user,
+                    auth,
+                    host_key,
+                } => Some(DockerTransport::Ssh {
+                    port: *port,
+                    user: user.clone(),
+                    auth: auth.clone(),
+                    host_key: host_key.clone(),
+                    socket: socket.clone(),
+                }),
+                _ => None,
+            },
+            other => Some(other.clone()),
+        }
+    }
+
+    /// The access of `kind` ready to connect: for Docker with the SFTP credentials, an
+    /// `Access::Docker` over its own SSH login built from the SFTP access.
+    #[must_use]
+    pub fn effective_access(&self, kind: AccessKind) -> Option<Access> {
+        match self.access(kind)? {
+            Access::Docker { monitoring, .. } => Some(Access::Docker {
+                transport: self.docker_endpoint()?,
+                monitoring: *monitoring,
+            }),
+            other => Some(other.clone()),
+        }
+    }
+
+    fn docker_uses_sftp_credentials(&self) -> bool {
+        self.accesses.iter().any(|a| {
+            matches!(
+                a,
+                Access::Docker {
+                    transport: DockerTransport::SftpCredentials { .. },
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Moves the server to a group (`None` = "Sin grupo"). The group must exist (checked by
+    /// the application). Emits `ServerMovedToGroup { from, to }` only if it changed.
+    pub fn move_to_group(&mut self, group: Option<ServerGroupId>, now: DateTime<Utc>) {
+        if self.group == group {
+            return;
+        }
+        let from = std::mem::replace(&mut self.group, group);
+        self.events.push(DomainEvent::ServerMovedToGroup {
+            server_id: self.id,
+            from,
+            to: group,
+            occurred_at: now,
+        });
+    }
+
+    /// Changes colour and icon (`None` = inherit / default). Emits `ServerAppearanceChanged`
+    /// only if it changed. The image an icon points to must exist (checked by the
+    /// application).
+    pub fn set_appearance(&mut self, appearance: Appearance, now: DateTime<Utc>) {
+        if self.appearance == appearance {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.appearance, appearance);
+        self.events.push(DomainEvent::ServerAppearanceChanged {
+            server_id: self.id,
+            previous,
+            appearance,
+            occurred_at: now,
+        });
+    }
+
+    /// Records the result of a health probe. Emits `ServerHealthChanged` only on change.
+    pub fn change_health(&mut self, health: ServerHealth, now: DateTime<Utc>) {
+        if self.health == health {
+            return;
+        }
+        let previous = self.health;
+        self.health = health;
+        self.events.push(DomainEvent::ServerHealthChanged {
+            server_id: self.id,
+            previous,
+            current: health,
+            occurred_at: now,
+        });
+    }
+
+    /// Marks the server as removed. `plan_count` is the number of plans that still reference
+    /// it: a server with plans cannot be removed. Emits `ServerRemoved`.
+    pub fn remove(&mut self, plan_count: usize, now: DateTime<Utc>) -> Result<(), DomainError> {
+        if plan_count > 0 {
+            return Err(DomainError::ServerHasPlans(plan_count));
+        }
+        self.events.push(DomainEvent::ServerRemoved {
+            server_id: self.id,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// Takes the pending domain events.
+    pub fn pull_events(&mut self) -> Vec<DomainEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    fn push_updated(&mut self, now: DateTime<Utc>) {
+        self.events.push(DomainEvent::ServerUpdated {
+            server_id: self.id,
+            name: self.name.clone(),
+            host: self.host.clone(),
+            occurred_at: now,
+        });
+    }
+
+    // --- Getters -------------------------------------------------------------------------
+
+    #[must_use]
+    pub const fn id(&self) -> ServerId {
+        self.id
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &ServerName {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn host(&self) -> &Host {
+        &self.host
+    }
+
+    #[must_use]
+    pub fn accesses(&self) -> &[Access] {
+        &self.accesses
+    }
+
+    #[must_use]
+    pub fn access(&self, kind: AccessKind) -> Option<&Access> {
+        self.accesses.iter().find(|a| a.kind() == kind)
+    }
+
+    #[must_use]
+    pub fn has_access(&self, kind: AccessKind) -> bool {
+        self.access(kind).is_some()
+    }
+
+    #[must_use]
+    pub fn access_kinds(&self) -> Vec<AccessKind> {
+        self.accesses.iter().map(Access::kind).collect()
+    }
+
+    #[must_use]
+    pub fn tags(&self) -> &[Tag] {
+        &self.tags
+    }
+
+    /// Group of the server (`None` = "Sin grupo").
+    #[must_use]
+    pub const fn group(&self) -> Option<ServerGroupId> {
+        self.group
+    }
+
+    /// Colour and icon (empty = inherited / default).
+    #[must_use]
+    pub const fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
+    #[must_use]
+    pub const fn health(&self) -> ServerHealth {
+        self.health
+    }
+
+    /// Optimistic-concurrency version, managed by the repository.
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+}
+
+fn check_accesses(accesses: &[Access]) -> Result<(), DomainError> {
+    if accesses.is_empty() {
+        return Err(DomainError::NoAccesses);
+    }
+    for (i, access) in accesses.iter().enumerate() {
+        let kind = access.kind();
+        if accesses[..i].iter().any(|a| a.kind() == kind) {
+            return Err(DomainError::DuplicateAccess(kind.as_str()));
+        }
+    }
+    check_docker_dependency(accesses)
+}
+
+/// A Docker access with the SFTP credentials needs the SFTP access.
+fn check_docker_dependency(accesses: &[Access]) -> Result<(), DomainError> {
+    let needs_sftp = accesses.iter().any(|a| {
+        matches!(
+            a,
+            Access::Docker {
+                transport: DockerTransport::SftpCredentials { .. },
+                ..
+            }
+        )
+    });
+    if needs_sftp && !accesses.iter().any(|a| a.kind() == AccessKind::Sftp) {
+        return Err(DomainError::AccessNotFound(AccessKind::Sftp.as_str()));
+    }
+    Ok(())
+}
+
+fn dedup_tags(tags: Vec<Tag>) -> Vec<Tag> {
+    let mut out: Vec<Tag> = Vec::with_capacity(tags.len());
+    for tag in tags {
+        if !out.contains(&tag) {
+            out.push(tag);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::inventory::{Port, SecretRef, SshAuth, TlsMode, Username};
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+    }
+
+    fn mysql() -> Access {
+        Access::MySql {
+            port: Port::MYSQL,
+            user: Username::new("backup").unwrap(),
+            secret: SecretRef::new("arka/web-01/mysql").unwrap(),
+            tls: TlsMode::Preferred,
+            tunnel: None,
+        }
+    }
+
+    fn sftp() -> Access {
+        Access::Sftp {
+            port: Port::SSH,
+            user: Username::new("deploy").unwrap(),
+            auth: SshAuth::Password(SecretRef::new("arka/web-01/sftp").unwrap()),
+            host_key: None,
+        }
+    }
+
+    fn server(accesses: Vec<Access>) -> Result<Server, DomainError> {
+        Server::register(
+            ServerId::new(),
+            ServerName::new("web-01").unwrap(),
+            Host::parse("10.0.0.12").unwrap(),
+            accesses,
+            vec![Tag::new("prod").unwrap(), Tag::new("prod").unwrap()],
+            now(),
+        )
+    }
+
+    #[test]
+    fn register_emits_event_and_dedups_tags() {
+        let mut s = server(vec![mysql(), sftp()]).unwrap();
+        assert_eq!(s.tags().len(), 1);
+        assert_eq!(s.health(), ServerHealth::Unknown);
+        let events = s.pull_events();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            DomainEvent::ServerRegistered { accesses, .. }
+                if accesses == &vec![AccessKind::MySql, AccessKind::Sftp]
+        ));
+        assert!(s.pull_events().is_empty());
+    }
+
+    #[test]
+    fn needs_at_least_one_access() {
+        assert_eq!(server(vec![]).unwrap_err(), DomainError::NoAccesses);
+    }
+
+    #[test]
+    fn one_access_per_protocol() {
+        assert_eq!(
+            server(vec![mysql(), mysql()]).unwrap_err(),
+            DomainError::DuplicateAccess("mysql")
+        );
+        let mut s = server(vec![mysql()]).unwrap();
+        assert_eq!(
+            s.add_access(mysql(), now()).unwrap_err(),
+            DomainError::DuplicateAccess("mysql")
+        );
+        s.add_access(sftp(), now()).unwrap();
+        assert!(s.has_access(AccessKind::Sftp));
+    }
+
+    #[test]
+    fn cannot_remove_last_or_used_access() {
+        let mut s = server(vec![mysql(), sftp()]).unwrap();
+        s.pull_events();
+        assert!(matches!(
+            s.remove_access(AccessKind::Sftp, 2, now()),
+            Err(DomainError::AccessInUse { plans: 2, .. })
+        ));
+        assert_eq!(
+            s.remove_access(AccessKind::Ftp, 0, now()).unwrap_err(),
+            DomainError::AccessNotFound("ftp")
+        );
+        s.remove_access(AccessKind::Sftp, 0, now()).unwrap();
+        assert_eq!(
+            s.remove_access(AccessKind::MySql, 0, now()).unwrap_err(),
+            DomainError::NoAccesses
+        );
+        assert_eq!(s.pull_events().len(), 1);
+    }
+
+    #[test]
+    fn update_access_replaces_same_protocol() {
+        let mut s = server(vec![mysql()]).unwrap();
+        s.pull_events();
+        s.update_access(mysql(), now()).unwrap();
+        assert!(s.pull_events().is_empty(), "no change, no event");
+        let changed = Access::MySql {
+            port: Port::new(3307).unwrap(),
+            user: Username::new("backup").unwrap(),
+            secret: SecretRef::new("arka/web-01/mysql").unwrap(),
+            tls: TlsMode::Required,
+            tunnel: None,
+        };
+        s.update_access(changed.clone(), now()).unwrap();
+        assert_eq!(s.access(AccessKind::MySql), Some(&changed));
+        assert_eq!(s.pull_events().len(), 1);
+        assert!(s.update_access(sftp(), now()).is_err());
+    }
+
+    #[test]
+    fn health_changes_emit_only_on_change() {
+        let mut s = server(vec![mysql()]).unwrap();
+        s.pull_events();
+        s.change_health(ServerHealth::Online, now());
+        s.change_health(ServerHealth::Online, now());
+        let events = s.pull_events();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            events[0],
+            DomainEvent::ServerHealthChanged {
+                previous: ServerHealth::Unknown,
+                current: ServerHealth::Online,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn server_with_plans_cannot_be_removed() {
+        let mut s = server(vec![mysql()]).unwrap();
+        s.pull_events();
+        assert_eq!(
+            s.remove(3, now()).unwrap_err(),
+            DomainError::ServerHasPlans(3)
+        );
+        s.remove(0, now()).unwrap();
+        assert_eq!(s.pull_events()[0].name(), "ServerRemoved");
+    }
+
+    #[test]
+    fn update_details_emits_when_changed() {
+        let mut s = server(vec![mysql()]).unwrap();
+        s.pull_events();
+        let (name, host) = (s.name().clone(), s.host().clone());
+        let tags = s.tags().to_vec();
+        s.update_details(name, host.clone(), tags.clone(), now());
+        assert!(s.pull_events().is_empty());
+        s.update_details(ServerName::new("web-02").unwrap(), host, tags, now());
+        assert_eq!(s.name().as_str(), "web-02");
+        assert_eq!(s.pull_events().len(), 1);
+    }
+
+    #[test]
+    fn move_to_group_emits_from_and_to() {
+        let mut s = server(vec![mysql()]).unwrap();
+        s.pull_events();
+        assert_eq!(s.group(), None);
+        let prod = ServerGroupId::new();
+        s.move_to_group(Some(prod), now());
+        s.move_to_group(Some(prod), now());
+        assert_eq!(s.group(), Some(prod));
+        let events = s.pull_events();
+        assert_eq!(events.len(), 1, "no change, no event");
+        assert!(matches!(
+            events[0],
+            DomainEvent::ServerMovedToGroup { from: None, to: Some(to), .. } if to == prod
+        ));
+        s.move_to_group(None, now());
+        assert!(matches!(
+            s.pull_events()[0],
+            DomainEvent::ServerMovedToGroup { from: Some(from), to: None, .. } if from == prod
+        ));
+    }
+
+    #[test]
+    fn restore_emits_nothing() {
+        let mut s = Server::restore(ServerParts {
+            id: ServerId::new(),
+            name: ServerName::new("db").unwrap(),
+            host: Host::localhost(),
+            accesses: vec![Access::Local],
+            tags: vec![],
+            group: None,
+            appearance: Appearance::default(),
+            health: ServerHealth::Offline,
+            version: 7,
+        });
+        assert!(s.pull_events().is_empty());
+        assert_eq!(s.version(), 7);
+    }
+
+    #[test]
+    fn set_appearance_emits_previous_and_new() {
+        use crate::shared::{IconKey, IconRef, IdentityColor, PaletteColor};
+
+        let mut s = server(vec![mysql()]).unwrap();
+        s.pull_events();
+        assert_eq!(s.appearance(), Appearance::default());
+        let blue = Appearance::new(
+            Some(IdentityColor::Palette(PaletteColor::Identity7)),
+            Some(IconRef::Library(IconKey::new("store").unwrap())),
+        );
+        s.set_appearance(blue, now());
+        s.set_appearance(blue, now());
+        let events = s.pull_events();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            DomainEvent::ServerAppearanceChanged { previous, appearance, .. }
+                if *previous == Appearance::default() && *appearance == blue
+        ));
+        assert_eq!(s.appearance(), blue);
+        // Back to inheriting.
+        s.set_appearance(Appearance::default(), now());
+        assert_eq!(s.pull_events().len(), 1);
+    }
+}

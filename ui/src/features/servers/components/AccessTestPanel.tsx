@@ -1,0 +1,183 @@
+/**
+ * Runs `TestAccess` for one access and shows the handshake and its result:
+ * version and latency, or the error with a hint. An untrusted SSH host key
+ * opens the TOFU dialog automatically.
+ */
+import { CircleAlert, CircleCheck, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { quick, reduced as reducedPreset } from '@/design-system/motion';
+import { Button } from '@/design-system/primitives';
+import { useMotionPreference } from '@/design-system/useMotionPreference';
+import type { AccessInputDto, AccessTestResultDto } from '@/lib/contracts';
+import { errorText } from '@/lib/errors';
+import { formatLatency } from '@/lib/format';
+import { useLocale } from '@/lib/hooks';
+import { useTestAccess, useTrustHostKey } from '@/lib/ipc';
+import { useToasts } from '@/shell/toasts';
+import { shortFingerprint } from '../model/fingerprint';
+import { HandshakeStrip, type HandshakeState } from './HandshakeStrip';
+import { TofuDialog } from './TofuDialog';
+
+export interface AccessTestPanelProps {
+  serverId?: string;
+  host: string;
+  serverName: string;
+  access: AccessInputDto;
+  kindLabel: string;
+  /** Each increment runs the test once (0 = not yet). */
+  runKey: number;
+  onTrusted?: (fingerprint: string) => void;
+}
+
+export function AccessTestPanel({ serverId, host, serverName, access, kindLabel, runKey, onTrusted }: AccessTestPanelProps) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const { reduced } = useMotionPreference();
+  const test = useTestAccess();
+  const trust = useTrustHostKey();
+  const toast = useToasts((s) => s.push);
+  // The result belongs to the run that produced it (a new runKey hides it).
+  const [outcome, setOutcome] = useState<{ key: number; result: AccessTestResultDto } | null>(null);
+  const result = outcome?.key === runKey ? outcome.result : null;
+  const setResult = (update: (r: AccessTestResultDto | null) => AccessTestResultDto | null) =>
+    setOutcome((o) => {
+      const next = update(o?.result ?? null);
+      return next && o ? { key: o.key, result: next } : o;
+    });
+  const [tofuOpen, setTofuOpen] = useState(false);
+
+  const run = useCallback(() => {
+    const key = runKey;
+    test.mutate(
+      { ...(serverId ? { serverId } : {}), host, access },
+      {
+        onSuccess: (r) => {
+          setOutcome({ key, result: r });
+          if (r.ok && r.hostKey && !r.hostKey.trusted) setTofuOpen(true);
+        },
+        onError: (e) => setOutcome({ key, result: { ok: false, error: { code: 'unknown', message: errorText(t, e) } } }),
+      },
+    );
+    // `test.mutate` is stable; the inputs are read at the moment of the run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverId, host, access, runKey]);
+
+  useEffect(() => {
+    if (runKey > 0) run();
+    // Only a new runKey triggers a run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runKey]);
+
+  if (runKey === 0) return null;
+
+  const state: HandshakeState = test.isPending ? 'testing' : result ? (result.ok ? 'ok' : 'error') : 'idle';
+  // Whose key it is: the bastion of a database tunnel, or the server itself (SSH / FTPS).
+  const tunnel = (access.kind === 'mysql' || access.kind === 'postgres') && access.tunnel ? access.tunnel : undefined;
+  const keyHost = tunnel ? tunnel.host : host;
+  const port = tunnel ? tunnel.port : access.kind === 'local' ? 0 : access.kind === 'docker' ? (access.via === 'ssh' ? access.port : 22) : access.port;
+  const hostKey = result?.hostKey ?? null;
+  const fingerprintLabel =
+    hostKey?.subject === 'tunnel'
+      ? t('servers.test.fingerprintTunnel')
+      : hostKey?.subject === 'certificate'
+        ? t('servers.test.fingerprintCertificate')
+        : t('servers.test.fingerprint');
+
+  const doTrust = () => {
+    if (!hostKey) return;
+    trust.mutate(
+      { ...(serverId ? { serverId } : {}), host: keyHost, port, fingerprint: hostKey.fingerprint, access: access.kind },
+      {
+        onSuccess: () => {
+          setResult((r) => (r?.hostKey ? { ...r, hostKey: { ...r.hostKey, trusted: true, changed: false } } : r));
+          setTofuOpen(false);
+          onTrusted?.(hostKey.fingerprint);
+          toast({ tone: 'ok', text: t('servers.tofu.trusted', { host: keyHost }) });
+        },
+        onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }),
+      },
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-3 rounded-md border border-border-1 bg-bg-0/40 px-3.5 py-3">
+      <HandshakeStrip state={state} serverName={serverName || host} />
+      <div role="status" aria-live="polite" className="min-h-5">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={state}
+            initial={{ opacity: 0, y: reduced ? 0 : 3 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={reduced ? reducedPreset : quick}
+          >
+            {state === 'testing' && (
+              <p className="text-sm text-fg-2" aria-label={t('servers.test.progress', { kind: kindLabel })}>
+                {t('servers.test.testing', { kind: kindLabel })}
+              </p>
+            )}
+            {state === 'ok' && result && (
+              <div className="flex flex-col gap-2">
+                <p className="flex items-center gap-1.5 text-sm font-medium text-ok">
+                  <CircleCheck size={14} aria-hidden />
+                  {t('servers.test.ok', { kind: kindLabel })}
+                </p>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                  {result.serverVersion && (
+                    <>
+                      <dt className="text-fg-3">{t('servers.test.version')}</dt>
+                      <dd className="num truncate text-fg-1">{result.serverVersion}</dd>
+                    </>
+                  )}
+                  {result.latencyMs !== undefined && (
+                    <>
+                      <dt className="text-fg-3">{t('servers.test.latency')}</dt>
+                      <dd className="num text-fg-1">{formatLatency(result.latencyMs, locale)}</dd>
+                    </>
+                  )}
+                  {hostKey && (
+                    <>
+                      <dt className="text-fg-3">{fingerprintLabel}</dt>
+                      <dd className="flex flex-wrap items-center gap-2">
+                        <span className="num text-fg-1">{shortFingerprint(hostKey.fingerprint)}</span>
+                        {hostKey.trusted ? (
+                          <span className="inline-flex items-center gap-1 text-ok">
+                            <ShieldCheck size={12} aria-hidden />
+                            {t('servers.test.trusted')}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center gap-1 text-warn">
+                              <ShieldAlert size={12} aria-hidden />
+                              {t('servers.test.pending')}
+                            </span>
+                            <Button size="sm" variant="ghost" className="h-6 text-info" onClick={() => setTofuOpen(true)}>
+                              {t('servers.test.review')}
+                            </Button>
+                          </>
+                        )}
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+            )}
+            {state === 'error' && result?.error && (
+              <div className="flex flex-col gap-1">
+                <p className="flex items-center gap-1.5 text-sm font-medium text-err">
+                  <CircleAlert size={14} aria-hidden />
+                  {t('servers.test.failed', { kind: kindLabel })}
+                </p>
+                <p className="text-xs leading-relaxed text-fg-1">{result.error.message}</p>
+                <p className="text-xs leading-relaxed text-fg-3">{t(`servers.test.hint.${result.error.code}`)}</p>
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+      <TofuDialog open={tofuOpen} onOpenChange={setTofuOpen} host={keyHost} hostKey={hostKey} pending={trust.isPending} onTrust={doTrust} />
+    </div>
+  );
+}

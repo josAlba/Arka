@@ -1,0 +1,396 @@
+//! SFTP connector over `arka_engines::sftp` (`russh` + `russh-sftp`).
+//!
+//! - Backups refuse a server whose host key was never confirmed (`HostKeyUnknown`) and a
+//!   changed key (`HostKeyMismatch`). Only [`AccessTester`] connects to an unknown key, to
+//!   report it for the user to trust (TOFU, SDD §16).
+//! - A backup opens every file of the listing: the authenticated session is cached per
+//!   server/access and reused while it is in use (idle sessions are dropped after
+//!   [`SftpConnector::IDLE_TIMEOUT`]).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use arka_application::ports::{
+    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, FileFilter, FileListing,
+    FileSource, RemoteEntry, ResolvedAccess,
+};
+use arka_domain::inventory::{Access, AccessKind, HostKeyFingerprint, SshAuth};
+use arka_domain::shared::ServerId;
+use arka_domain::tasks::RemotePath;
+use arka_engines::sftp::{self, SftpAuth, SftpClient, SftpConnInfo};
+use async_trait::async_trait;
+use futures::io::AsyncRead;
+use tokio_util::sync::CancellationToken;
+
+use super::compat::TokioRead;
+use super::errors::map_engine_error;
+use super::files::{
+    IgnoreCollector, cancellable, engine_filter, into_listing, one_level, to_port_entry,
+};
+use super::mysql::with_timeout;
+
+/// Whether an unknown host key is acceptable (only to test an access).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostKeyPolicy {
+    RequireTrusted,
+    TrustOnFirstUse,
+}
+
+/// Connection data of a resolved SFTP access.
+pub(crate) fn conn_info(
+    conn: &ResolvedAccess,
+    policy: HostKeyPolicy,
+) -> Result<SftpConnInfo, ConnectorError> {
+    let Access::Sftp {
+        port,
+        user,
+        auth,
+        host_key,
+    } = &conn.access
+    else {
+        return Err(ConnectorError::new(
+            ConnectorErrorKind::InvalidInput,
+            format!("not an SFTP access: {}", conn.kind()),
+        ));
+    };
+    if host_key.is_none() && policy == HostKeyPolicy::RequireTrusted {
+        return Err(ConnectorError::new(
+            ConnectorErrorKind::HostKeyUnknown,
+            format!("the SSH host key of {} was never confirmed", conn.host),
+        ));
+    }
+    let secret = |reference| {
+        conn.secret(reference).cloned().ok_or_else(|| {
+            ConnectorError::new(
+                ConnectorErrorKind::InvalidInput,
+                format!("secret {reference} was not resolved"),
+            )
+        })
+    };
+    let auth = match auth {
+        SshAuth::Password(reference) => SftpAuth::Password(secret(reference)?),
+        SshAuth::PrivateKey { path, passphrase } => SftpAuth::PrivateKey {
+            path: expand_home(path.as_str()),
+            passphrase: passphrase.as_ref().map(secret).transpose()?,
+        },
+    };
+    Ok(SftpConnInfo {
+        host: conn.host.to_string(),
+        port: port.get(),
+        user: user.as_str().to_owned(),
+        auth,
+        expected_host_key: host_key.as_ref().map(|k| k.as_str().to_owned()),
+    })
+}
+
+/// `~/x` (or `~\x`) → `<home>/x`: `$HOME` on macOS, `%USERPROFILE%` on Windows.
+pub(crate) fn expand_home(path: &str) -> PathBuf {
+    let rest = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"));
+    match (rest, dirs::home_dir()) {
+        (Some(rest), Some(home)) => rest
+            .split(['/', '\\'])
+            .filter(|s| !s.is_empty())
+            .fold(home, |p, s| p.join(s)),
+        _ => PathBuf::from(path),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SessionKey {
+    server: ServerId,
+    host: String,
+    port: u16,
+    user: String,
+    host_key: Option<String>,
+}
+
+impl SessionKey {
+    fn of(conn: &ResolvedAccess, info: &SftpConnInfo) -> Self {
+        Self {
+            server: conn.server_id,
+            host: info.host.clone(),
+            port: info.port,
+            user: info.user.clone(),
+            host_key: info.expected_host_key.clone(),
+        }
+    }
+}
+
+struct Session {
+    client: SftpClient,
+    last_used: Instant,
+}
+
+/// `FileSource` + `AccessTester` for [`AccessKind::Sftp`].
+pub struct SftpConnector {
+    sessions: Mutex<HashMap<SessionKey, Session>>,
+    idle_timeout: Duration,
+}
+
+impl Default for SftpConnector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for SftpConnector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpConnector")
+            .field("sessions", &self.lock().len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SftpConnector {
+    /// Idle sessions older than this are reconnected.
+    pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            idle_timeout: Self::IDLE_TIMEOUT,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SessionKey, Session>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A cached session or a new one (with the access' connect timeout).
+    pub(crate) async fn client(&self, conn: &ResolvedAccess) -> Result<SftpClient, ConnectorError> {
+        let info = conn_info(conn, HostKeyPolicy::RequireTrusted)?;
+        let key = SessionKey::of(conn, &info);
+        {
+            let mut sessions = self.lock();
+            let now = Instant::now();
+            sessions.retain(|_, s| now.duration_since(s.last_used) < self.idle_timeout);
+            if let Some(session) = sessions.get_mut(&key) {
+                session.last_used = now;
+                return Ok(session.client.clone());
+            }
+        }
+        let client = with_timeout(conn.connect_timeout, "sftp", async {
+            sftp::connect(&info).await.map_err(map_engine_error)
+        })
+        .await?;
+        self.lock().insert(
+            key,
+            Session {
+                client: client.clone(),
+                last_used: Instant::now(),
+            },
+        );
+        Ok(client)
+    }
+
+    /// Forgets the cached session of an access (after a connection error).
+    fn evict(&self, conn: &ResolvedAccess) {
+        if let Ok(info) = conn_info(conn, HostKeyPolicy::RequireTrusted) {
+            self.lock().remove(&SessionKey::of(conn, &info));
+        }
+    }
+
+    /// Closes every cached session (application shutdown).
+    pub async fn close_all(&self) {
+        let sessions: Vec<Session> = self.lock().drain().map(|(_, s)| s).collect();
+        for session in sessions {
+            session.client.close().await;
+        }
+    }
+
+    /// Runs `op` with a session; a broken cached session is replaced once.
+    pub(crate) async fn with_client<T, F, Fut>(
+        &self,
+        conn: &ResolvedAccess,
+        op: F,
+    ) -> Result<T, ConnectorError>
+    where
+        F: Fn(SftpClient) -> Fut,
+        Fut: Future<Output = Result<T, ConnectorError>>,
+    {
+        let client = self.client(conn).await?;
+        match op(client).await {
+            Err(e)
+                if matches!(
+                    e.kind,
+                    ConnectorErrorKind::Network | ConnectorErrorKind::Protocol
+                ) =>
+            {
+                tracing::debug!(error = %e, "sftp session broken, reconnecting");
+                self.evict(conn);
+                let client = self.client(conn).await?;
+                op(client).await
+            }
+            other => other,
+        }
+    }
+}
+
+#[async_trait]
+impl FileSource for SftpConnector {
+    fn supports(&self, access: AccessKind) -> bool {
+        access == AccessKind::Sftp
+    }
+
+    async fn list(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+    ) -> Result<FileListing, ConnectorError> {
+        let (include, exclude, options) = engine_filter(filter);
+        let ignore = IgnoreCollector::for_filter(filter);
+        let listing = cancellable(
+            cancel,
+            self.with_client(conn, |client| {
+                let (include, exclude) = (include.clone(), exclude.clone());
+                // A retry after a broken session starts again with fresh rules.
+                let ignore = ignore.as_ref().map(|c| c.restart());
+                async move {
+                    client
+                        .list_ignoring(root.as_str(), &include, &exclude, options, ignore)
+                        .await
+                        .map_err(map_engine_error)
+                }
+            }),
+        )
+        .await?;
+        Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
+    }
+
+    async fn read_dir(
+        &self,
+        conn: &ResolvedAccess,
+        path: &RemotePath,
+    ) -> Result<Vec<RemoteEntry>, ConnectorError> {
+        let listing = self
+            .with_client(conn, |client| async move {
+                client
+                    .list_detailed(path.as_str(), &[], &one_level(), Default::default())
+                    .await
+                    .map_err(map_engine_error)
+            })
+            .await?;
+        Ok(listing.entries.into_iter().map(to_port_entry).collect())
+    }
+
+    async fn open(
+        &self,
+        conn: &ResolvedAccess,
+        path: &str,
+    ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError> {
+        let reader = self
+            .with_client(conn, |client| async move {
+                client.open(path).await.map_err(map_engine_error)
+            })
+            .await?;
+        Ok(Box::new(TokioRead(reader)))
+    }
+}
+
+#[async_trait]
+impl AccessTester for SftpConnector {
+    fn supports(&self, access: AccessKind) -> bool {
+        access == AccessKind::Sftp
+    }
+
+    async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
+        let info = conn_info(conn, HostKeyPolicy::TrustOnFirstUse)?;
+        let probe = with_timeout(conn.connect_timeout, "sftp", async {
+            sftp::probe(&info).await.map_err(map_engine_error)
+        })
+        .await?;
+        Ok(AccessTestReport {
+            latency_ms: u32::try_from(probe.latency.as_millis()).unwrap_or(u32::MAX),
+            server_version: Some(probe.banner).filter(|b| !b.is_empty()),
+            host_key: HostKeyFingerprint::new(&probe.host_key_fingerprint).ok(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arka_domain::inventory::{Host, KeyFilePath, Port, SecretRef, Username};
+    use secrecy::{ExposeSecret, SecretString};
+
+    use super::*;
+
+    const FP: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+
+    fn resolved(
+        auth: SshAuth,
+        host_key: Option<&str>,
+        secrets: Vec<(SecretRef, SecretString)>,
+    ) -> ResolvedAccess {
+        ResolvedAccess::new(
+            ServerId::new(),
+            Host::parse("127.0.0.1").unwrap(),
+            Access::Sftp {
+                port: Port::new(1).unwrap(),
+                user: Username::new("deploy").unwrap(),
+                auth,
+                host_key: host_key.map(|k| HostKeyFingerprint::new(k).unwrap()),
+            },
+            Duration::from_secs(5),
+            secrets,
+        )
+    }
+
+    #[test]
+    fn backups_require_a_trusted_host_key() {
+        let reference = SecretRef::new("arka/web/sftp").unwrap();
+        let conn = resolved(
+            SshAuth::Password(reference.clone()),
+            None,
+            vec![(reference, SecretString::from("pw"))],
+        );
+        let err = conn_info(&conn, HostKeyPolicy::RequireTrusted).unwrap_err();
+        assert_eq!(err.kind, ConnectorErrorKind::HostKeyUnknown);
+        let info = conn_info(&conn, HostKeyPolicy::TrustOnFirstUse).unwrap();
+        assert_eq!(info.expected_host_key, None);
+        assert!(matches!(info.auth, SftpAuth::Password(ref p) if p.expose_secret() == "pw"));
+    }
+
+    #[test]
+    fn private_keys_expand_home_and_resolve_the_passphrase() {
+        let reference = SecretRef::new("arka/web/key").unwrap();
+        let conn = resolved(
+            SshAuth::PrivateKey {
+                path: KeyFilePath::new("~/.ssh/id_ed25519").unwrap(),
+                passphrase: Some(reference.clone()),
+            },
+            Some(FP),
+            vec![(reference, SecretString::from("phrase"))],
+        );
+        let info = conn_info(&conn, HostKeyPolicy::RequireTrusted).unwrap();
+        assert_eq!(info.expected_host_key.as_deref(), Some(FP));
+        let SftpAuth::PrivateKey { path, passphrase } = info.auth else {
+            panic!("expected a key");
+        };
+        assert!(path.ends_with(".ssh/id_ed25519") && !path.starts_with("~"));
+        assert_eq!(passphrase.unwrap().expose_secret(), "phrase");
+    }
+
+    #[tokio::test]
+    async fn unknown_host_key_is_refused_before_connecting() {
+        let reference = SecretRef::new("arka/web/sftp").unwrap();
+        let conn = resolved(
+            SshAuth::Password(reference.clone()),
+            None,
+            vec![(reference, SecretString::from("pw"))],
+        );
+        let err = SftpConnector::new()
+            .open(&conn, "/etc/hosts")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.kind, ConnectorErrorKind::HostKeyUnknown);
+        // The tester connects anyway (TOFU): nothing listens on port 1.
+        let err = SftpConnector::new().test(&conn).await.unwrap_err();
+        assert!(err.is_transient(), "{err:?}");
+    }
+}

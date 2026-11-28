@@ -1,0 +1,143 @@
+/*
+ * CSS loops of the schematic. Timings come from motion.ts through the custom
+ * properties written by applyMotionTokens(). Only opacity, transform and
+ * stroke-dashoffset are animated (SDD §14.7).
+ * [data-motion='reduced'] on <html> removes every loop.
+ */
+
+/* heartbeat — a flash runs along a healthy line toward the Mac (~6 s). */
+@keyframes arka-heartbeat {
+  0% {
+    stroke-dashoffset: 0.18;
+    opacity: 0;
+  }
+  3% {
+    opacity: 1;
+  }
+  19% {
+    opacity: 1;
+  }
+  22% {
+    stroke-dashoffset: -1;
+    opacity: 0;
+  }
+  100% {
+    stroke-dashoffset: -1;
+    opacity: 0;
+  }
+}
+
+.loop-heartbeat {
+  stroke-dasharray: 0.16 1.4;
+  stroke-dashoffset: 0.18;
+  opacity: 0;
+  animation: arka-heartbeat var(--motion-heartbeat, 6s) linear infinite;
+}
+
+/* pending — dashes drifting slowly toward the Mac. */
+@keyframes arka-pending {
+  from {
+    stroke-dashoffset: 13;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.loop-pending {
+  animation: arka-pending var(--motion-pending, 1.6s) linear infinite;
+}
+
+/* warning — slow opacity blink 0.6 ↔ 1 every 2 s. */
+@keyframes arka-warn {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: var(--motion-warn-min, 0.6);
+  }
+}
+
+.loop-warn {
+  animation: arka-warn var(--motion-warn, 2s) ease-in-out infinite;
+}
+
+/* ambient — health dot heartbeat (2.4 s). */
+@keyframes arka-ambient {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.loop-ambient {
+  transform-origin: center;
+  animation: arka-ambient var(--motion-ambient, 2.4s) cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+/* Spinner for "copying" icons. */
+@keyframes arka-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loop-spin {
+  animation: arka-spin 1.6s linear infinite;
+}
+
+/* Halo invitation of the empty state. */
+@keyframes arka-halo {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+.loop-halo {
+  animation: arka-halo 3.2s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+/* Skeleton shimmer while loading. */
+@keyframes arka-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.loop-shimmer {
+  animation: arka-shimmer 1.4s ease-in-out infinite;
+}
+
+/* Pause every loop while the document is hidden or motion is reduced. */
+:root[data-motion='reduced'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer) {
+  animation: none !important;
+}
+
+:root[data-motion='reduced'] .loop-heartbeat,
+:root[data-motion='reduced'] .loop-ambient,
+:root[data-motion='reduced'] .loop-halo {
+  opacity: 0;
+}
+
+:root[data-hidden='true'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer) {
+  animation-play-state: paused;
+}
+
+/* Restoring: the ⟲ of the line badge turns backwards. */
+.loop-spin-reverse {
+  animation: arka-spin 1.6s linear infinite reverse;
+}

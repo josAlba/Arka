@@ -1,0 +1,92 @@
+[package]
+name = "arka-infrastructure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arka-domain = { path = "../domain" }
+arka-application = { path = "../application" }
+arka-engines = { path = "../engines" }
+# FFI with the operating system (ADR-012): power, network, wake-up and VSS.
+arka-platform = { path = "../platform" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+async-trait = "0.1"
+futures = "0.3"
+chrono = "0.4"
+uuid = { version = "1", features = ["v7"] }
+secrecy = "0.10"
+thiserror = "2"
+tracing = "0.1"
+
+# Persistence (SQLite) and events.
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "macros", "chrono", "uuid"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Runtime and connectors (serde_json, above, is also used by the repository marker file).
+bytes = "1"
+keepawake = "0.6"
+# Free space of the repository volume on every platform (statvfs / GetDiskFreeSpaceExW).
+fs4 = "1.1"
+# Per-user folders: ~/Library/… on macOS, %APPDATA% / %LOCALAPPDATA% on Windows.
+dirs = "6"
+
+# Appearance (SDD §6.10.1): uploaded icons (decode → 256 × 256 PNG without metadata).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+sha2 = "0.11"
+
+# Configuration XML (SDD §9.5), encrypted secrets and the webhook (RF-21).
+# Safe XML (no DTD, no entities): the export / import of the configuration.
+quick-xml = "0.42"
+# Secrets of an exported configuration, sealed with a password (scrypt) + X25519 (age).
+age = { version = "0.11", default-features = false }
+# The recovery key (24 BIP-39 words, 256 random bits) and random secrets. Already
+# in the tree through `age` (rand 0.8).
+getrandom = "0.2"
+base64 = "0.22"
+# The webhook: a tiny HTTP/1.1 POST over the same rustls (ring) stack the engines use.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false }
+webpki-roots = "1"
+# The verification reads the index inside a zip (same version as the engines).
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2-zlib-rs", "zstd"] }
+
+# Data explorer (SDD §14.13): the read-only sandbox (progress handler, interrupt).
+rusqlite = { version = "0.32", features = ["bundled", "hooks", "column_decltype"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
+# `diskutil info -plist` of the mounted volumes (VolumeWatcher).
+plist = { version = "1.10", default-features = false }
+nix = { version = "0.31", default-features = false, features = ["hostname"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+
+# Secrets: the OS credential store of each platform (SDD §16). On Linux, the Secret Service
+# (GNOME Keyring, KWallet) over D-Bus, so the passwords survive a reboot: the kernel keyring
+# alone (`linux-native`) forgets them when the session ends. Needs libdbus at build time.
+[target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
+keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust"] }
+nix = { version = "0.31", default-features = false, features = ["hostname"] }
+
+[dev-dependencies]
+arka-application = { path = "../application", features = ["testing"] }
+tempfile = "3"
+tokio = { version = "1", features = ["full", "test-util"] }
+
+pretty_assertions = "1"
+
+# Integration tests against containers (`--ignored`).
+testcontainers = "0.28"
+mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2-zlib-rs", "zstd"] }
+sha2 = "0.11"

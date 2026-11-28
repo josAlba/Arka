@@ -1,0 +1,613 @@
+//! The `DestinationStore` contract battery (ADR-011 §4, SDD §18 "Destinos"): the same checks
+//! on every implementation. *Este Mac* and the volume destinations run on temporary folders;
+//! SFTP (`atmoz/sftp`) and FTP (`delfer/alpine-ftp-server`) against Docker.
+//!
+//! `cargo test -p arka-infrastructure --test destination_contract -- --include-ignored`
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod phase2;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use arka_application::files::ports::{Precondition, RemoteFs};
+use arka_application::ports::{
+    AccessTester, Delivery, DestinationStore, EntryMeta, ResolvedAccess, StoreError,
+    TransferContext,
+};
+use arka_application::storage::ports::{
+    DestinationRepository, DestinationStores, VolumeKind, VolumeWatcher,
+};
+use arka_application::testing::{MemoryOutbox, MemorySecretStore};
+use arka_domain::catalog::RepositoryPath;
+use arka_domain::inventory::{Access, FtpSecurity, Host, Port, SecretRef, SshAuth, Username};
+use arka_domain::shared::{DestinationId, ServerId, Sha256};
+use arka_domain::storage::{
+    Destination, DestinationKind, DestinationLocation, DestinationName, FileSystemKind,
+    RelativePath, VolumeUuid,
+};
+use arka_domain::tasks::{RemotePath, RepoSubdir};
+use arka_infrastructure::connectors::{FtpConnector, SftpConnector};
+use arka_infrastructure::destinations::{
+    CatalogReadStore, DestinationRegistry, MountedVolumeStore, RemoteDestinationStore,
+    StaticVolumeWatcher,
+};
+use arka_infrastructure::repository::{LocalStorage, StoreConfig, VolumeDestination};
+use futures::io::AsyncReadExt;
+use secrecy::SecretString;
+use testcontainers::core::{IntoContainerPort, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+use tokio_util::sync::CancellationToken;
+
+const SHA: &str = "9f2ce41a9f2ce41a9f2ce41a9f2ce41a9f2ce41a9f2ce41a9f2ce41a9f2ce41a";
+
+/// Direct access to what a store wrote, to check it from outside (and plant leftovers).
+#[async_trait::async_trait]
+trait Backdoor: Send + Sync {
+    async fn put(&self, relative: &str, bytes: &[u8]);
+    async fn has(&self, relative: &str) -> bool;
+    async fn read(&self, relative: &str) -> Option<Vec<u8>>;
+}
+
+/// A folder of this computer.
+struct Folder(PathBuf);
+
+#[async_trait::async_trait]
+impl Backdoor for Folder {
+    async fn put(&self, relative: &str, bytes: &[u8]) {
+        let path = self.0.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    async fn has(&self, relative: &str) -> bool {
+        self.0.join(relative).exists()
+    }
+
+    async fn read(&self, relative: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join(relative)).ok()
+    }
+}
+
+/// A folder of a server, through its `RemoteFs`.
+struct Remote {
+    fs: Arc<dyn RemoteFs>,
+    conn: ResolvedAccess,
+    root: String,
+}
+
+impl Remote {
+    fn path(&self, relative: &str) -> RemotePath {
+        RemotePath::new(format!("{}/{relative}", self.root)).unwrap()
+    }
+}
+
+#[async_trait::async_trait]
+impl Backdoor for Remote {
+    async fn put(&self, relative: &str, bytes: &[u8]) {
+        let ctx = TransferContext::detached(CancellationToken::new());
+        self.fs
+            .write_atomic(
+                &self.conn,
+                &self.path(relative),
+                &EntryMeta::default(),
+                Box::new(futures::io::Cursor::new(bytes.to_vec())),
+                Precondition::Any,
+                &ctx,
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn has(&self, relative: &str) -> bool {
+        matches!(
+            self.fs.stat(&self.conn, &self.path(relative)).await,
+            Ok(Some(_))
+        )
+    }
+
+    async fn read(&self, relative: &str) -> Option<Vec<u8>> {
+        let mut reader = self
+            .fs
+            .read(&self.conn, &self.path(relative), None)
+            .await
+            .ok()?;
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).await.ok()?;
+        Some(out)
+    }
+}
+
+fn ctx() -> TransferContext {
+    TransferContext::detached(CancellationToken::new())
+}
+
+fn staged(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// The battery. `scans`: the store walks its repository (`RebuildCatalog`).
+async fn contract(store: &dyn DestinationStore, back: &dyn Backdoor, scans: bool) {
+    let staging = tempfile::tempdir().unwrap();
+    let subdir = RepoSubdir::parse("web-01/db-shop").unwrap();
+    let sha = Sha256::new(SHA).unwrap();
+    let target = RepositoryPath::new("web-01/db-shop/2026-11-27_031500.zip").unwrap();
+
+    // Reachable.
+    assert!(store.status().await.unwrap().mounted, "status: mounted");
+
+    // A cancelled delivery leaves nothing with the final name (nor its sidecar).
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let file = staged(staging.path(), "v.zip", b"PK version");
+    let err = store
+        .store(
+            &file,
+            &target,
+            &sha,
+            Delivery::Copy,
+            &TransferContext::detached(cancel),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Io(_)), "{err:?}");
+    assert!(
+        !back.has(target.as_str()).await,
+        "nothing before the commit"
+    );
+    assert!(!back.has(&format!("{target}.sha256")).await);
+    // A source that cannot be read leaves nothing either.
+    let missing = staging.path().join("missing.zip");
+    assert!(
+        store
+            .store(&missing, &target, &sha, Delivery::Copy, &ctx())
+            .await
+            .is_err()
+    );
+    assert!(!back.has(target.as_str()).await);
+
+    // Stored: visible, with its `.sha256`, readable.
+    let stored = store
+        .store(&file, &target, &sha, Delivery::Copy, &ctx())
+        .await
+        .unwrap();
+    assert_eq!(stored.path, target);
+    assert_eq!(stored.size.bytes(), 10);
+    assert!(store.exists(&target).await.unwrap());
+    let sidecar = back.read(&format!("{target}.sha256")).await.unwrap();
+    assert!(String::from_utf8(sidecar).unwrap().starts_with(SHA));
+    let mut reader = store.open(&target).await.unwrap();
+    let mut content = Vec::new();
+    reader.read_to_end(&mut content).await.unwrap();
+    assert_eq!(content, b"PK version");
+    // Never replaced.
+    let other = staged(staging.path(), "w.zip", b"PK other");
+    assert!(
+        store
+            .store(&other, &target, &sha, Delivery::Copy, &ctx())
+            .await
+            .is_err()
+    );
+    assert_eq!(back.read(target.as_str()).await.unwrap(), b"PK version");
+
+    // The index next to it.
+    let index = staged(staging.path(), "index.sqlite", b"SQLite");
+    store
+        .store_index(&index, &target, Delivery::Copy)
+        .await
+        .unwrap();
+    assert!(
+        back.has("web-01/db-shop/2026-11-27_031500.index.sqlite")
+            .await
+    );
+
+    // A kill -9 left a temporary file and a sidecar without its version.
+    back.put(
+        "web-01/db-shop/.2026-11-28_031500.zip.arka-1-2-3.partial",
+        b"half",
+    )
+    .await;
+    back.put("web-01/db-shop/2026-11-20_031500.zip.sha256", b"x")
+        .await;
+    let removed = store.remove_orphans(&subdir).await.unwrap();
+    assert!(removed >= 2, "removed {removed}");
+    assert!(
+        !back
+            .has("web-01/db-shop/.2026-11-28_031500.zip.arka-1-2-3.partial")
+            .await
+    );
+    assert!(
+        !back
+            .has("web-01/db-shop/2026-11-20_031500.zip.sha256")
+            .await
+    );
+    assert!(store.exists(&target).await.unwrap(), "the version stays");
+    assert!(back.has(&format!("{target}.sha256")).await);
+
+    // Scan: the stored file is there (readable or reported as unreadable).
+    if scans {
+        let scan = store.scan().await.unwrap();
+        let files: Vec<String> = scan
+            .versions
+            .iter()
+            .map(|v| v.file.to_string())
+            .chain(scan.unreadable.iter().map(|u| u.file.clone()))
+            .collect();
+        assert!(files.contains(&target.to_string()), "{files:?}");
+    }
+
+    // Deleting removes the version and its sidecars.
+    store.delete(&target).await.unwrap();
+    assert!(!store.exists(&target).await.unwrap());
+    assert!(!back.has(&format!("{target}.sha256")).await);
+    assert!(
+        !back
+            .has("web-01/db-shop/2026-11-27_031500.index.sqlite")
+            .await
+    );
+    assert!(matches!(
+        store.delete(&target).await,
+        Err(StoreError::NotFound(_))
+    ));
+}
+
+fn usb(watcher: &StaticVolumeWatcher, uuid: &str, mount: &Path, fs: FileSystemKind) {
+    let mut volume =
+        StaticVolumeWatcher::volume(uuid, "USB", mount, VolumeKind::Removable).unwrap();
+    volume.file_system = fs;
+    watcher.mount(volume);
+}
+
+#[tokio::test]
+async fn this_mac_follows_the_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ArkaBackups");
+    let storage = Arc::new(LocalStorage::new(
+        StoreConfig::new(&root).with_staging(dir.path().join("staging")),
+    ));
+    let store = VolumeDestination::new(storage);
+    contract(&store, &Folder(root), true).await;
+}
+
+#[tokio::test]
+async fn a_volume_destination_follows_the_contract() {
+    let mount = tempfile::tempdir().unwrap();
+    let watcher = Arc::new(StaticVolumeWatcher::new());
+    usb(&watcher, "1234-ABCD", mount.path(), FileSystemKind::ExFat);
+    let store = MountedVolumeStore::new(
+        VolumeUuid::new("1234-ABCD").unwrap(),
+        RelativePath::new("Copias/Arka").unwrap(),
+        watcher,
+    );
+    contract(&store, &Folder(mount.path().join("Copias/Arka")), true).await;
+    assert!(
+        mount
+            .path()
+            .join("Copias/Arka/.arka-repository.json")
+            .is_file()
+    );
+    // Browsing the volume shows the folder and marks the repository.
+    let entries = store.browse("Copias").await.unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.name == "Arka" && e.is_repository && e.is_dir)
+    );
+}
+
+#[tokio::test]
+async fn fat32_refuses_versions_over_4_gb_before_writing() {
+    let mount = tempfile::tempdir().unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let watcher = Arc::new(StaticVolumeWatcher::new());
+    usb(&watcher, "FAT-1", mount.path(), FileSystemKind::Fat32);
+    let store = MountedVolumeStore::new(
+        VolumeUuid::new("FAT-1").unwrap(),
+        RelativePath::new("Arka").unwrap(),
+        watcher,
+    );
+    assert_eq!(store.file_system(), Some(FileSystemKind::Fat32));
+    // A sparse file: 4 GiB on paper, nothing on disk.
+    let big = staging.path().join("big.zip");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(FileSystemKind::FAT32_MAX_FILE + 1)
+        .unwrap();
+    let target = RepositoryPath::new("web-01/files-www/2026-11-27_031500.zip").unwrap();
+    let err = store
+        .store(
+            &big,
+            &target,
+            &Sha256::new(SHA).unwrap(),
+            Delivery::Copy,
+            &ctx(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::TooLarge(_)), "{err:?}");
+    assert!(!err.is_transient());
+    assert!(
+        !mount.path().join("Arka/web-01").exists(),
+        "nothing written"
+    );
+}
+
+#[tokio::test]
+async fn an_unplugged_volume_is_unavailable_and_keeps_nothing_half_written() {
+    let mount = tempfile::tempdir().unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let watcher = Arc::new(StaticVolumeWatcher::new());
+    usb(&watcher, "1234-ABCD", mount.path(), FileSystemKind::ExFat);
+    let store = MountedVolumeStore::new(
+        VolumeUuid::new("1234-ABCD").unwrap(),
+        RelativePath::new("Arka").unwrap(),
+        watcher.clone(),
+    );
+    let sha = Sha256::new(SHA).unwrap();
+    let first = RepositoryPath::new("s/db-x/2026-11-27_031500.zip").unwrap();
+    let second = RepositoryPath::new("s/db-x/2026-11-28_031500.zip").unwrap();
+    let file = staged(staging.path(), "v.zip", b"PK one");
+    store
+        .store(&file, &first, &sha, Delivery::Copy, &ctx())
+        .await
+        .unwrap();
+    // Unplugged between two deliveries.
+    watcher.unmount(&VolumeUuid::new("1234-ABCD").unwrap());
+    let err = store
+        .store(&file, &second, &sha, Delivery::Copy, &ctx())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Unavailable(_)));
+    assert!(err.is_transient());
+    assert!(!store.status().await.unwrap().mounted);
+    assert!(store.local_file(&first).is_none());
+    // Plugged back somewhere else (`/Volumes/USB 1`): same destination.
+    let other = tempfile::tempdir().unwrap();
+    let remount = other.path().join("USB 1");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(mount.path(), &remount).unwrap();
+    #[cfg(not(unix))]
+    let remount = mount.path().to_path_buf();
+    usb(&watcher, "1234-ABCD", &remount, FileSystemKind::ExFat);
+    assert!(store.exists(&first).await.unwrap());
+    assert!(!store.exists(&second).await.unwrap());
+    assert_eq!(
+        store.local_file(&first).unwrap(),
+        remount
+            .join("Arka")
+            .join("s")
+            .join("db-x")
+            .join("2026-11-27_031500.zip")
+    );
+}
+
+fn destination(kind: DestinationKind, location: DestinationLocation) -> Destination {
+    Destination::add(
+        DestinationId::new(),
+        DestinationName::new("Pendrive azul").unwrap(),
+        kind,
+        location,
+        chrono::Utc::now(),
+    )
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_registry_caches_stores_and_the_read_store_finds_every_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mount = tempfile::tempdir().unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let mac_root = dir.path().join("ArkaBackups");
+    let storage = Arc::new(LocalStorage::new(
+        StoreConfig::new(&mac_root).with_staging(dir.path().join("staging")),
+    ));
+    let watcher = Arc::new(StaticVolumeWatcher::new());
+    usb(&watcher, "1234-ABCD", mount.path(), FileSystemKind::ExFat);
+    let registry = Arc::new(DestinationRegistry::new(
+        Arc::new(VolumeDestination::new(storage)),
+        watcher.clone(),
+        Arc::new(MemorySecretStore::default()),
+    ));
+    let destinations = Arc::new(arka_application::storage::testing::MemoryDestinations::new(
+        Arc::new(MemoryOutbox::default()),
+    ));
+    let usb_dest = destination(
+        DestinationKind::UsbStick,
+        DestinationLocation::Volume {
+            volume: VolumeUuid::new("1234-ABCD").unwrap(),
+            root: RelativePath::new("Arka").unwrap(),
+            share: None,
+        },
+    );
+    destinations.insert(usb_dest.clone());
+    let a = registry.store(&usb_dest).await.unwrap();
+    let b = registry.store(&usb_dest).await.unwrap();
+    assert!(Arc::ptr_eq(&a, &b), "cached");
+    registry.forget(usb_dest.id());
+    let c = registry.store(&usb_dest).await.unwrap();
+    assert!(!Arc::ptr_eq(&a, &c), "rebuilt after forget");
+
+    // A version only on the pen drive: the readers find it there.
+    let target = RepositoryPath::new("s/db-x/2026-11-27_031500.zip").unwrap();
+    let file = staged(staging.path(), "v.zip", b"PK usb");
+    c.store(
+        &file,
+        &target,
+        &Sha256::new(SHA).unwrap(),
+        Delivery::Copy,
+        &ctx(),
+    )
+    .await
+    .unwrap();
+    let reader = CatalogReadStore::new(registry.clone(), destinations.clone());
+    assert!(reader.exists(&target).await.unwrap());
+    assert_eq!(
+        reader.local_file(&target).unwrap(),
+        mount
+            .path()
+            .join("Arka")
+            .join("s")
+            .join("db-x")
+            .join("2026-11-27_031500.zip")
+    );
+    let mut content = Vec::new();
+    reader
+        .open(&target)
+        .await
+        .unwrap()
+        .read_to_end(&mut content)
+        .await
+        .unwrap();
+    assert_eq!(content, b"PK usb");
+    // Its status is the one of Este Mac.
+    assert_eq!(reader.status().await.unwrap().root, mac_root);
+
+    // `wait_idle` returns at once when nothing is written.
+    tokio::time::timeout(Duration::from_secs(1), registry.wait_idle(usb_dest.id()))
+        .await
+        .unwrap();
+    assert_eq!(registry.in_flight(usb_dest.id()), 0);
+    // Removed destinations have no store.
+    let mut removed = usb_dest.clone();
+    removed.remove(0, chrono::Utc::now()).unwrap();
+    assert!(registry.store(&removed).await.is_err());
+    let _ = DestinationRepository::list(&*destinations).await.unwrap();
+    let _ = watcher.mounted();
+}
+
+// --- Docker ----------------------------------------------------------------------------------
+
+fn resolved(id: DestinationId, access: Access, secrets: &[(&str, &str)]) -> ResolvedAccess {
+    ResolvedAccess::new(
+        ServerId::from_uuid(*id.as_uuid()),
+        Host::parse("127.0.0.1").unwrap(),
+        access,
+        Duration::from_secs(30),
+        secrets
+            .iter()
+            .map(|(r, s)| (SecretRef::new(*r).unwrap(), SecretString::from(*s)))
+            .collect(),
+    )
+}
+
+fn secrets(pairs: &[(&str, &str)]) -> Arc<MemorySecretStore> {
+    let store = Arc::new(MemorySecretStore::default());
+    for (r, s) in pairs {
+        store.insert(r, s);
+    }
+    store
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker (atmoz/sftp)"]
+async fn sftp_follows_the_contract() {
+    let container = GenericImage::new("atmoz/sftp", "latest")
+        .with_exposed_port(22.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("Server listening on"))
+        .with_cmd(["foo:pass-Arka1:1001:100:upload"])
+        .with_startup_timeout(Duration::from_secs(180))
+        .start()
+        .await
+        .unwrap();
+    let port = container.get_host_port_ipv4(22).await.unwrap();
+    let id = DestinationId::new();
+    let pairs = [("arka/dest/sftp", "pass-Arka1")];
+    let access = |host_key| Access::Sftp {
+        port: Port::new(port).unwrap(),
+        user: Username::new("foo").unwrap(),
+        auth: SshAuth::Password(SecretRef::new("arka/dest/sftp").unwrap()),
+        host_key,
+    };
+    let sftp = Arc::new(SftpConnector::new());
+    let key = sftp
+        .test(&resolved(id, access(None), &pairs))
+        .await
+        .unwrap()
+        .host_key;
+    let store = RemoteDestinationStore::new(
+        id,
+        Host::parse("127.0.0.1").unwrap(),
+        access(key.clone()),
+        RemotePath::new("/upload/arka").unwrap(),
+        sftp.clone(),
+        Some(Arc::new(arka_infrastructure::space::SftpStatvfsProbe::new(
+            sftp.clone(),
+        ))),
+        secrets(&pairs),
+    );
+    let back = Remote {
+        fs: sftp.clone(),
+        conn: resolved(id, access(key), &pairs),
+        root: "/upload/arka".into(),
+    };
+    contract(&store, &back, false).await;
+    assert!(back.has(".arka-repository.json").await);
+    let entries = store.browse("/upload").await.unwrap();
+    assert!(entries.iter().any(|e| e.name == "arka" && e.is_repository));
+    // Wrong password: denied, not "unavailable".
+    let wrong = RemoteDestinationStore::new(
+        id,
+        Host::parse("127.0.0.1").unwrap(),
+        access(None),
+        RemotePath::new("/upload/arka").unwrap(),
+        sftp,
+        None,
+        secrets(&[("arka/dest/sftp", "nope")]),
+    );
+    assert!(wrong.status().await.is_err());
+    drop(container);
+}
+
+async fn start_ftp(pasv: u16) -> ContainerAsync<GenericImage> {
+    let mut image = GenericImage::new("delfer/alpine-ftp-server", "latest")
+        .with_mapped_port(pasv + 10, 21.tcp())
+        .with_env_var("USERS", "arka|ftp-Arka1|/home/arka|1000")
+        .with_env_var("MIN_PORT", pasv.to_string())
+        .with_env_var("MAX_PORT", (pasv + 9).to_string())
+        .with_startup_timeout(Duration::from_secs(120));
+    for p in pasv..pasv + 10 {
+        image = image.with_mapped_port(p, p.tcp());
+    }
+    let container = image.start().await.expect("start vsftpd");
+    phase2::wait_banner(pasv + 10, "220").await;
+    phase2::exec_ok(&container, "chown -R 1000:1000 /home/arka").await;
+    container
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker (delfer/alpine-ftp-server)"]
+async fn ftp_follows_the_contract() {
+    let container = start_ftp(21500).await;
+    let id = DestinationId::new();
+    let pairs = [("arka/dest/ftp", "ftp-Arka1")];
+    let access = Access::Ftp {
+        port: Port::new(21510).unwrap(),
+        user: Username::new("arka").unwrap(),
+        secret: SecretRef::new("arka/dest/ftp").unwrap(),
+        security: FtpSecurity::Plain,
+        certificate: None,
+    };
+    let ftp = Arc::new(FtpConnector::new());
+    let store = RemoteDestinationStore::new(
+        id,
+        Host::parse("127.0.0.1").unwrap(),
+        access.clone(),
+        RemotePath::new("/home/arka/backups").unwrap(),
+        ftp.clone(),
+        Some(Arc::new(arka_infrastructure::space::FtpAvblProbe::new(
+            ftp.clone(),
+        ))),
+        secrets(&pairs),
+    );
+    let back = Remote {
+        fs: ftp,
+        conn: resolved(id, access, &pairs),
+        root: "/home/arka/backups".into(),
+    };
+    contract(&store, &back, false).await;
+    drop(container);
+}

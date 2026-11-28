@@ -1,0 +1,78 @@
+[package]
+name = "arka-app"
+description = "Arka: backups of databases and files to this computer (Tauri 2 shell and composition root)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+default-run = "arka-app"
+
+[lints]
+workspace = true
+
+[lib]
+name = "arka_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "arka-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "export-bindings"
+path = "src/bin/export-bindings.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+arka-domain = { path = "../crates/domain" }
+arka-application = { path = "../crates/application", features = ["ipc"] }
+arka-infrastructure = { path = "../crates/infrastructure" }
+
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+# "Mostrar en Finder / en el Explorador": `reveal_item_in_dir` (Finder, Explorer) and `open_path`.
+tauri-plugin-opener = "2"
+# System notifications (RF-21) and the save dialog of "Exportar configuración…" (SDD §9.5).
+tauri-plugin-notification = "2"
+tauri-plugin-dialog = "2"
+# The webhook URL and the export password only travel as secrets.
+secrecy = "0.10"
+# Per-user folders of each platform (AppPaths).
+dirs = "6"
+# Typed IPC (ADR-006). The `=` pins are required while specta is a release candidate.
+tauri-specta = { version = "=2.0.0-rc.29", features = ["typescript"] }
+specta = { version = "=2.0.0-rc.28", features = ["derive"] }
+specta-typescript = "0.0.15"
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+tokio-util = "0.7"
+# Ports implemented in the composition root (the deferred inspector of the containers).
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# `uploadImage` receives the file as base64 (cheaper than a JSON array of bytes).
+base64 = "0.22"
+chrono = "0.4"
+tracing = "0.1"
+thiserror = "2"
+# Logs to stderr and to ~/Library/Logs/Arka/arka.log (%LOCALAPPDATA%\Arka\logs on Windows, SDD §17).
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+
+# The tray (SDD §14.15): "Reducir movimiento" of the system and ⌃-click on the icon.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSEvent"] }
+
+[dev-dependencies]
+# The PNG renders of the tray icon for the docs (`export_tray_icon_renders`).
+png = "0.18"
+arka-application = { path = "../crates/application", features = ["ipc", "testing"] }
+tempfile = "3"
+tokio = { version = "1", features = ["full", "test-util"] }
+testcontainers = "0.28"
+mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }

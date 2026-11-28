@@ -1,0 +1,26 @@
+/*
+ * Loops of the Containers tab. Only stroke-dashoffset animates; reduced motion and a
+ * hidden document stop them (as the loops of the schematic).
+ */
+@keyframes containers-flow {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.containers-flow {
+  animation: containers-flow var(--flow-period, 1.6s) linear infinite;
+  opacity: 0.8;
+}
+
+:root[data-motion='reduced'] .containers-flow {
+  animation: none !important;
+  opacity: 0;
+}
+
+:root[data-hidden='true'] .containers-flow {
+  animation-play-state: paused;
+}

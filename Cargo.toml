@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/engines", "crates/platform", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+authors = ["josAlba"]
+repository = "https://github.com/josAlba/Arka"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "deny"
+dbg_macro = "deny"
+todo = "warn"
+
+# Desarrollo: depuración ligera para que target/ no crezca a decenas de GB.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

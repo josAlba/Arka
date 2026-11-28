@@ -1,0 +1,19 @@
+/* The terminal (SDD §14.11): xterm.js on the --term-* tokens of the theme. */
+.terminal-host {
+  background: var(--term-bg);
+}
+
+.terminal-host .arka-xterm {
+  padding: 6px 4px 4px 10px;
+  box-sizing: border-box;
+}
+
+.terminal-host .xterm,
+.terminal-host .xterm .xterm-viewport {
+  background-color: var(--term-bg) !important;
+}
+
+.terminal-host .xterm .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-off) transparent;
+}

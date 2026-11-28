@@ -1,0 +1,263 @@
+/**
+ * State of the restore wizard (SDD §14.9) and how it becomes a request. Pure.
+ *
+ * One lane = one resource (task) of the server. The user picks the lanes ("Qué"), an instant
+ * with the cursor or a pinned version per lane ("Cuándo") and a target per lane ("Dónde").
+ */
+import type {
+  AccessKind,
+  ConflictPolicy,
+  DbRestoreMode,
+  RestoreItemInputDto,
+  RestoreLaneDto,
+  RestoreVersionPointDto,
+  ServerDto,
+} from '@/lib/contracts';
+import { resolveAt, type Resolution } from '@/lib/restore-resolver';
+import { proposedDbName } from './naming';
+import { selectionToSubset, ROOT } from './selection';
+
+export const STEPS = ['what', 'when', 'where', 'safety', 'summary'] as const;
+export type StepId = (typeof STEPS)[number];
+
+export interface DbTargetDraft {
+  kind: 'database';
+  mode: DbRestoreMode;
+  /** Target server (the original one by default). */
+  serverId: string;
+  /** "Crear una BD nueva": the name (proposed until the user types one). */
+  newName: string;
+  nameTouched: boolean;
+  allTables: boolean;
+  tables: string[];
+}
+
+export type FilesWhere = 'original' | 'otherPath' | 'local';
+
+export interface FilesTargetDraft {
+  kind: 'files';
+  where: FilesWhere;
+  otherPath: string;
+  localPath: string;
+  conflict: ConflictPolicy;
+  /** Selected entries of the version (relative paths; `ROOT` = everything). */
+  selection: string[];
+}
+
+export type TargetDraft = DbTargetDraft | FilesTargetDraft;
+
+export interface RestoreDraft {
+  serverId: string | null;
+  /** Lanes to restore. */
+  planIds: string[];
+  /** Instant of the cursor (ms); null = now. */
+  at: number | null;
+  /** Lanes whose version was fixed with a click (planId → versionId). */
+  pins: Record<string, string>;
+  targets: Record<string, TargetDraft>;
+  safetyBackup: boolean;
+  /** "Escribe su nombre": what the user typed per replaced database (planId → text). */
+  confirm: Record<string, string>;
+}
+
+/** How the wizard opens: from the navigation, a resource, a server, a version or "Deshacer". */
+export interface RestorePreset {
+  serverId?: string;
+  planIds?: string[];
+  /** Exact versions (a version of the registry, the safety backup of a restore). */
+  versionIds?: string[];
+  at?: number;
+  /** "Deshacer": the targets replace the originals (the copies are of them). */
+  undo?: boolean;
+  /** Only these entries of the files lanes (relative paths; "Versiones en las copias"). */
+  selection?: string[];
+}
+
+export function emptyDraft(): RestoreDraft {
+  return { serverId: null, planIds: [], at: null, pins: {}, targets: {}, safetyBackup: true, confirm: {} };
+}
+
+export function defaultTarget(lane: Pick<RestoreLaneDto, 'kind' | 'title'>, serverId: string, version: Pick<RestoreVersionPointDto, 'createdAt'> | undefined): TargetDraft {
+  if (lane.kind === 'database') {
+    return {
+      kind: 'database',
+      mode: 'replaceExisting',
+      serverId,
+      newName: proposedDbName(lane.title, version?.createdAt ?? new Date().toISOString()),
+      nameTouched: false,
+      allTables: true,
+      tables: [],
+    };
+  }
+  return { kind: 'files', where: 'original', otherPath: '', localPath: '', conflict: 'overwrite', selection: [ROOT] };
+}
+
+/** The draft a preset opens with, once the lanes of its server are known. */
+export function draftFromPreset(preset: RestorePreset, lanes: readonly RestoreLaneDto[] | undefined): RestoreDraft {
+  const draft = emptyDraft();
+  if (!preset.serverId) return draft;
+  draft.serverId = preset.serverId;
+  if (preset.at !== undefined) draft.at = preset.at;
+  if (!lanes) return draft;
+  const byVersion = new Map<string, RestoreLaneDto>();
+  for (const lane of lanes) for (const v of lane.versions) byVersion.set(v.id, lane);
+  for (const versionId of preset.versionIds ?? []) {
+    const lane = byVersion.get(versionId);
+    if (!lane) continue;
+    if (!draft.planIds.includes(lane.planId)) draft.planIds.push(lane.planId);
+    draft.pins[lane.planId] = versionId;
+  }
+  for (const planId of preset.planIds ?? []) if (lanes.some((l) => l.planId === planId) && !draft.planIds.includes(planId)) draft.planIds.push(planId);
+  draft.planIds = orderPlans(draft.planIds, lanes);
+  const ready = withTargets(draft, lanes);
+  if (preset.selection && preset.selection.length > 0) {
+    for (const [planId, target] of Object.entries(ready.targets)) {
+      if (target.kind === 'files') ready.targets[planId] = { ...target, selection: [...preset.selection] };
+    }
+  }
+  return ready;
+}
+
+/** Database lanes first (they run first on a server), then in lane order. */
+export function orderPlans(planIds: readonly string[], lanes: readonly RestoreLaneDto[]): string[] {
+  const index = (id: string) => lanes.findIndex((l) => l.planId === id);
+  return [...planIds].sort((a, b) => index(a) - index(b));
+}
+
+/** Adds a default target to every chosen lane that has none (and drops the others). */
+export function withTargets(draft: RestoreDraft, lanes: readonly RestoreLaneDto[]): RestoreDraft {
+  const res = resolution(draft, lanes);
+  const targets: Record<string, TargetDraft> = {};
+  for (const planId of draft.planIds) {
+    const lane = lanes.find((l) => l.planId === planId);
+    if (!lane || !draft.serverId) continue;
+    targets[planId] = draft.targets[planId] ?? defaultTarget(lane, draft.serverId, res.picked[planId]);
+  }
+  return { ...draft, targets };
+}
+
+/** The version of each chosen lane (cursor or pin). */
+export function resolution(draft: Pick<RestoreDraft, 'at' | 'pins' | 'planIds'>, lanes: readonly RestoreLaneDto[], now = Date.now()): Resolution<RestoreVersionPointDto> {
+  return resolveAt(
+    lanes.filter((l) => draft.planIds.includes(l.planId)),
+    draft.at ?? now,
+    draft.pins,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Reducer
+// ---------------------------------------------------------------------------
+
+export type DraftAction =
+  | { type: 'server'; serverId: string; lanes: readonly RestoreLaneDto[] }
+  | { type: 'plans'; planIds: string[]; lanes: readonly RestoreLaneDto[] }
+  | { type: 'at'; at: number | null }
+  | { type: 'pin'; planId: string; versionId: string | null }
+  | { type: 'target'; planId: string; target: TargetDraft }
+  | { type: 'safety'; on: boolean }
+  | { type: 'confirm'; planId: string; text: string }
+  | { type: 'reset'; draft: RestoreDraft };
+
+export function reduce(draft: RestoreDraft, action: DraftAction): RestoreDraft {
+  switch (action.type) {
+    case 'server': {
+      if (action.serverId === draft.serverId) return draft;
+      // A new server: every resource is chosen (the "Ambos" card) until the user narrows it.
+      const next: RestoreDraft = { ...emptyDraft(), serverId: action.serverId, safetyBackup: draft.safetyBackup, planIds: action.lanes.map((l) => l.planId) };
+      return withTargets(next, action.lanes);
+    }
+    case 'plans':
+      return withTargets({ ...draft, planIds: orderPlans(action.planIds, action.lanes) }, action.lanes);
+    case 'at':
+      return { ...draft, at: action.at };
+    case 'pin': {
+      const pins = { ...draft.pins };
+      if (action.versionId) pins[action.planId] = action.versionId;
+      else delete pins[action.planId];
+      return { ...draft, pins };
+    }
+    case 'target':
+      return { ...draft, targets: { ...draft.targets, [action.planId]: action.target } };
+    case 'safety':
+      return { ...draft, safetyBackup: action.on };
+    case 'confirm':
+      return { ...draft, confirm: { ...draft.confirm, [action.planId]: action.text } };
+    case 'reset':
+      return action.draft;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Request
+// ---------------------------------------------------------------------------
+
+/** The database access of a server that can receive a dump of `engine` (MySQL ↔ MariaDB). */
+export function dbAccessOf(server: Pick<ServerDto, 'accesses'> | undefined, engine: AccessKind): AccessKind | undefined {
+  if (!server) return undefined;
+  if (server.accesses.includes(engine)) return engine;
+  return undefined;
+}
+
+/** Name of the database a target writes into. */
+export function targetDatabase(lane: Pick<RestoreLaneDto, 'title'>, t: DbTargetDraft): string {
+  return t.mode === 'replaceExisting' ? lane.title : t.newName.trim();
+}
+
+/**
+ * The items of the request. `confirmed`: what to send as `confirmedName` — the typed text
+ * (start) or the name itself (previews before the step "Seguridad", which only look for the
+ * other problems: the confirmation is checked on the client until then).
+ */
+export function draftToItems(
+  draft: RestoreDraft,
+  lanes: readonly RestoreLaneDto[],
+  confirmed: 'typed' | 'assume',
+  now = Date.now(),
+): RestoreItemInputDto[] {
+  const res = resolution(draft, lanes, now);
+  const out: RestoreItemInputDto[] = [];
+  for (const planId of draft.planIds) {
+    const lane = lanes.find((l) => l.planId === planId);
+    const version = res.picked[planId];
+    const target = draft.targets[planId];
+    if (!lane || !version || !target || !draft.serverId) continue;
+    if (target.kind === 'database') {
+      const database = targetDatabase(lane, target);
+      out.push({
+        versionId: version.id,
+        target: {
+          kind: 'database',
+          serverId: target.serverId,
+          access: lane.access,
+          database,
+          mode: target.mode,
+          ...(target.mode === 'replaceExisting' ? { confirmedName: confirmed === 'typed' ? (draft.confirm[planId] ?? '') : database } : {}),
+          ...(!target.allTables ? { tables: [...target.tables] } : {}),
+        },
+      });
+    } else {
+      const subset = selectionToSubset(target.selection);
+      out.push({
+        versionId: version.id,
+        target:
+          target.where === 'local'
+            ? { kind: 'localFolder', path: target.localPath.trim(), conflict: target.conflict, subset }
+            : {
+                kind: 'serverFiles',
+                serverId: draft.serverId,
+                access: lane.access,
+                root: target.where === 'original' ? lane.title : target.otherPath.trim(),
+                conflict: target.conflict,
+                subset,
+              },
+      });
+    }
+  }
+  return out;
+}
+
+/** Whether something is replaced or overwritten ("Restaurar" in red, copia previa by default). */
+export function isDestructive(target: TargetDraft): boolean {
+  return target.kind === 'database' ? target.mode === 'replaceExisting' : target.conflict === 'overwrite';
+}

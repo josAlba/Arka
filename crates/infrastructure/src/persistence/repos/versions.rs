@@ -1,0 +1,356 @@
+//! `VersionRepository` over the `versions` table (rows are never deleted).
+
+use arka_application::ports::{RepoError, VersionRepository};
+use arka_domain::catalog::{
+    BackupVersion, RepositoryPath, VersionCopy, VersionParts, VersionStatus,
+};
+use arka_domain::shared::{ByteSize, PlanId, Sha256, VersionId};
+use async_trait::async_trait;
+
+use super::outbox::{encode_all, insert_events};
+use crate::persistence::Database;
+use crate::persistence::codec::{
+    corrupt, db_err, from_json, int, opt_ts, parse, parse_opt_ts, parse_ts, to_json, ts, u32_of,
+    uint, valid,
+};
+use crate::persistence::model::enums;
+use crate::persistence::model::execution::ContentsJson;
+use crate::persistence::tx::{read, write};
+use crate::storage::model::CopyRecord;
+
+const COLUMNS: &str = "id, plan_id, server_id, run_id, kind, created_at, file, original_size,
+                       stored_size, sha256, contents_json, warnings, pinned, status,
+                       deleted_reason, deleted_at, last_verified_at";
+
+#[derive(sqlx::FromRow)]
+struct VersionRow {
+    id: String,
+    plan_id: String,
+    server_id: String,
+    run_id: String,
+    kind: String,
+    created_at: String,
+    file: String,
+    original_size: i64,
+    stored_size: i64,
+    sha256: String,
+    contents_json: String,
+    warnings: i64,
+    pinned: bool,
+    status: String,
+    deleted_reason: Option<String>,
+    deleted_at: Option<String>,
+    last_verified_at: Option<String>,
+}
+
+impl VersionRow {
+    fn status(&self) -> Result<VersionStatus, RepoError> {
+        Ok(match self.status.as_str() {
+            "available" => VersionStatus::Available,
+            "missing" => VersionStatus::Missing,
+            "corrupt" => VersionStatus::Corrupt,
+            "deleted" => VersionStatus::Deleted {
+                reason: enums::deletion_reason(
+                    self.deleted_reason
+                        .as_deref()
+                        .ok_or_else(|| corrupt("deleted version without reason"))?,
+                )?,
+                at: parse_ts(
+                    self.deleted_at
+                        .as_deref()
+                        .ok_or_else(|| corrupt("deleted version without date"))?,
+                )?,
+            },
+            other => return Err(corrupt(format!("unknown version status '{other}'"))),
+        })
+    }
+
+    fn into_domain(self) -> Result<BackupVersion, RepoError> {
+        let status = self.status()?;
+        Ok(BackupVersion::restore(VersionParts {
+            id: parse(&self.id)?,
+            plan: parse(&self.plan_id)?,
+            server: parse(&self.server_id)?,
+            run: parse(&self.run_id)?,
+            kind: enums::source_kind(&self.kind)?,
+            created_at: parse_ts(&self.created_at)?,
+            file: valid(RepositoryPath::new(&self.file))?,
+            original_size: ByteSize::new(uint(self.original_size)?),
+            stored_size: ByteSize::new(uint(self.stored_size)?),
+            sha256: valid(Sha256::new(&self.sha256))?,
+            contents: from_json::<ContentsJson>(&self.contents_json)?.into(),
+            warnings: u32_of(self.warnings)?,
+            pinned: self.pinned,
+            status,
+            last_verified_at: parse_opt_ts(self.last_verified_at.as_deref())?,
+            copies: Vec::new(),
+        }))
+    }
+}
+
+const COPY_COLUMNS: &str = "version_id, destination_id, role, state, key_id, stored_size,
+                            sha256, stored_at, pending_since, last_verified_at, deleted_reason,
+                            deleted_at, error_code, error_message";
+
+/// Loads the copies of `versions` (`version_copies`) into them.
+async fn with_copies(
+    db: &Database,
+    versions: Vec<BackupVersion>,
+) -> Result<Vec<BackupVersion>, RepoError> {
+    if versions.is_empty() {
+        return Ok(versions);
+    }
+    let ids: Vec<String> = versions.iter().map(|v| v.id().to_string()).collect();
+    let ids = to_json(&ids)?;
+    let sql = format!(
+        "SELECT {COPY_COLUMNS} FROM version_copies
+         WHERE version_id IN (SELECT value FROM json_each(?))
+         ORDER BY (role = 'primary') DESC, destination_id"
+    );
+    let records = read(db, move |c| {
+        Box::pin(async move {
+            sqlx::query_as::<_, CopyRecord>(&sql)
+                .bind(ids)
+                .fetch_all(&mut *c)
+                .await
+                .map_err(db_err)
+        })
+    })
+    .await?;
+    let mut by_version: std::collections::HashMap<String, Vec<VersionCopy>> =
+        std::collections::HashMap::new();
+    for r in records {
+        let version = r.version_id.clone();
+        by_version
+            .entry(version)
+            .or_default()
+            .push(r.into_domain()?);
+    }
+    Ok(versions
+        .into_iter()
+        .map(|v| {
+            let copies = by_version.remove(&v.id().to_string()).unwrap_or_default();
+            BackupVersion::restore(parts_with(&v, copies))
+        })
+        .collect())
+}
+
+fn parts_with(v: &BackupVersion, copies: Vec<VersionCopy>) -> VersionParts {
+    VersionParts {
+        id: v.id(),
+        plan: v.plan_id(),
+        server: v.server_id(),
+        run: v.run_id(),
+        kind: v.kind(),
+        created_at: v.created_at(),
+        file: v.file().clone(),
+        original_size: v.original_size(),
+        stored_size: v.stored_size(),
+        sha256: v.sha256().clone(),
+        contents: v.contents().clone(),
+        warnings: v.warnings(),
+        pinned: v.is_pinned(),
+        status: v.status(),
+        last_verified_at: v.last_verified_at(),
+        copies,
+    }
+}
+
+struct VersionRecord {
+    id: String,
+    plan_id: String,
+    server_id: String,
+    run_id: String,
+    kind: &'static str,
+    created_at: String,
+    file: String,
+    original_size: i64,
+    stored_size: i64,
+    sha256: String,
+    contents_json: String,
+    warnings: i64,
+    pinned: bool,
+    status: &'static str,
+    deleted_reason: Option<String>,
+    deleted_at: Option<String>,
+    last_verified_at: Option<String>,
+}
+
+impl VersionRecord {
+    fn of(v: &BackupVersion) -> Result<Self, RepoError> {
+        let (deleted_reason, deleted_at) = match v.status() {
+            VersionStatus::Deleted { reason, at } => (Some(reason.code()), Some(ts(at))),
+            _ => (None, None),
+        };
+        Ok(Self {
+            id: v.id().to_string(),
+            plan_id: v.plan_id().to_string(),
+            server_id: v.server_id().to_string(),
+            run_id: v.run_id().to_string(),
+            kind: v.kind().as_str(),
+            created_at: ts(v.created_at()),
+            file: v.file().as_str().to_owned(),
+            original_size: int(v.original_size().bytes())?,
+            stored_size: int(v.stored_size().bytes())?,
+            sha256: v.sha256().as_str().to_owned(),
+            contents_json: to_json(&ContentsJson::from(v.contents()))?,
+            warnings: i64::from(v.warnings()),
+            pinned: v.is_pinned(),
+            status: v.status().as_str(),
+            deleted_reason,
+            deleted_at,
+            last_verified_at: opt_ts(v.last_verified_at()),
+        })
+    }
+}
+
+/// SQLite implementation of [`VersionRepository`].
+#[derive(Debug, Clone)]
+pub struct SqliteVersionRepository {
+    db: Database,
+}
+
+impl SqliteVersionRepository {
+    #[must_use]
+    pub const fn new(db: Database) -> Self {
+        Self { db }
+    }
+
+    async fn query(&self, sql: String, bind: String) -> Result<Vec<BackupVersion>, RepoError> {
+        let rows = read(&self.db, move |c| {
+            Box::pin(async move {
+                sqlx::query_as::<_, VersionRow>(&sql)
+                    .bind(bind)
+                    .fetch_all(&mut *c)
+                    .await
+                    .map_err(db_err)
+            })
+        })
+        .await?;
+        let versions = rows
+            .into_iter()
+            .map(VersionRow::into_domain)
+            .collect::<Result<Vec<_>, _>>()?;
+        with_copies(&self.db, versions).await
+    }
+}
+
+#[async_trait]
+impl VersionRepository for SqliteVersionRepository {
+    async fn get(&self, id: VersionId) -> Result<Option<BackupVersion>, RepoError> {
+        let sql = format!("SELECT {COLUMNS} FROM versions WHERE id = ?");
+        Ok(self.query(sql, id.to_string()).await?.pop())
+    }
+
+    async fn list_by_plan(&self, plan: PlanId) -> Result<Vec<BackupVersion>, RepoError> {
+        let sql =
+            format!("SELECT {COLUMNS} FROM versions WHERE plan_id = ? ORDER BY created_at, id");
+        self.query(sql, plan.to_string()).await
+    }
+
+    async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
+        let events = encode_all(&version.pull_events())?;
+        let rec = VersionRecord::of(version)?;
+        let copies = version
+            .copies()
+            .iter()
+            .map(|c| CopyRecord::of(&rec.id, c))
+            .collect::<Result<Vec<_>, _>>()?;
+        write(&self.db, move |c| {
+            Box::pin(async move {
+                sqlx::query(
+                    "INSERT INTO versions (id, plan_id, server_id, run_id, kind, created_at, file,
+                                           original_size, stored_size, sha256, contents_json,
+                                           warnings, pinned, status, deleted_reason, deleted_at,
+                                           last_verified_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ON CONFLICT (id) DO UPDATE SET
+                        plan_id = excluded.plan_id, server_id = excluded.server_id,
+                        run_id = excluded.run_id, kind = excluded.kind,
+                        created_at = excluded.created_at, file = excluded.file,
+                        original_size = excluded.original_size,
+                        stored_size = excluded.stored_size, sha256 = excluded.sha256,
+                        contents_json = excluded.contents_json, warnings = excluded.warnings,
+                        pinned = excluded.pinned, status = excluded.status,
+                        deleted_reason = excluded.deleted_reason,
+                        deleted_at = excluded.deleted_at,
+                        last_verified_at = excluded.last_verified_at",
+                )
+                .bind(&rec.id)
+                .bind(&rec.plan_id)
+                .bind(&rec.server_id)
+                .bind(&rec.run_id)
+                .bind(rec.kind)
+                .bind(&rec.created_at)
+                .bind(&rec.file)
+                .bind(rec.original_size)
+                .bind(rec.stored_size)
+                .bind(&rec.sha256)
+                .bind(&rec.contents_json)
+                .bind(rec.warnings)
+                .bind(rec.pinned)
+                .bind(rec.status)
+                .bind(rec.deleted_reason)
+                .bind(&rec.deleted_at)
+                .bind(&rec.last_verified_at)
+                .execute(&mut *c)
+                .await
+                .map_err(db_err)?;
+                sqlx::query("DELETE FROM version_copies WHERE version_id = ?")
+                    .bind(&rec.id)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(db_err)?;
+                for cp in &copies {
+                    sqlx::query(
+                        "INSERT INTO version_copies (version_id, destination_id, role, state,
+                            key_id, stored_size, sha256, stored_at, pending_since,
+                            last_verified_at, deleted_reason, deleted_at, error_code,
+                            error_message)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(&cp.version_id)
+                    .bind(&cp.destination_id)
+                    .bind(&cp.role)
+                    .bind(&cp.state)
+                    .bind(&cp.key_id)
+                    .bind(cp.stored_size)
+                    .bind(&cp.sha256)
+                    .bind(&cp.stored_at)
+                    .bind(&cp.pending_since)
+                    .bind(&cp.last_verified_at)
+                    .bind(&cp.deleted_reason)
+                    .bind(&cp.deleted_at)
+                    .bind(&cp.error_code)
+                    .bind(&cp.error_message)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(db_err)?;
+                }
+                insert_events(c, &events).await
+            })
+        })
+        .await
+    }
+}
+/// Every version of the registry (`RebuildCatalog`, the verification pass).
+#[async_trait]
+impl arka_application::ops::ports::VersionCatalog for SqliteVersionRepository {
+    async fn all(&self) -> Result<Vec<BackupVersion>, RepoError> {
+        let sql = format!("SELECT {COLUMNS} FROM versions ORDER BY created_at, id");
+        let rows = read(&self.db, move |c| {
+            Box::pin(async move {
+                sqlx::query_as::<_, VersionRow>(&sql)
+                    .fetch_all(&mut *c)
+                    .await
+                    .map_err(db_err)
+            })
+        })
+        .await?;
+        let versions = rows
+            .into_iter()
+            .map(VersionRow::into_domain)
+            .collect::<Result<Vec<_>, _>>()?;
+        with_copies(&self.db, versions).await
+    }
+}

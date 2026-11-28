@@ -1,0 +1,387 @@
+//! [`DestinationRegistry`] (`DestinationStores`): the store of each destination, built once
+//! per location (OCP: one family per kind) and wrapped so the writes in flight are counted
+//! (`EjectDestination` waits for them, SDD §6.11).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use arka_application::files::ports::RemoteFs;
+use arka_application::ops::ports::RepositoryScan;
+use arka_application::ports::{
+    BrowseEntry, Delivery, DestinationStore, RepositoryStatus, SecretStore, StoreError, StoredFile,
+    TransferContext,
+};
+use arka_application::space::ports::SpaceProbe;
+use arka_application::storage::ports::{DestinationStores, VolumeWatcher};
+use arka_domain::catalog::RepositoryPath;
+use arka_domain::inventory::AccessKind;
+use arka_domain::shared::{ByteSize, DestinationId, Sha256};
+use arka_domain::storage::{Destination, DestinationKind, DestinationLocation, FileSystemKind};
+use arka_domain::tasks::RepoSubdir;
+use async_trait::async_trait;
+use futures::io::AsyncRead;
+use tokio::sync::Notify;
+
+use super::remote_store::RemoteDestinationStore;
+use super::volume_store::MountedVolumeStore;
+use crate::connectors::{FtpConnector, SftpConnector};
+use crate::repository::VolumeDestination;
+use crate::space::{FtpAvblProbe, SftpStatvfsProbe};
+
+/// The longest `wait_idle` waits for the writes of a destination.
+pub const IDLE_WAIT_LIMIT: Duration = Duration::from_secs(600);
+
+/// Writes in flight to one destination.
+#[derive(Default)]
+pub struct WriteGate {
+    in_flight: AtomicUsize,
+    idle: Notify,
+}
+
+impl WriteGate {
+    fn enter(self: &Arc<Self>) -> GateGuard {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        GateGuard { gate: self.clone() }
+    }
+
+    #[must_use]
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
+    }
+
+    /// Returns when nothing is being written (or after `limit`). `true` if it is idle.
+    pub async fn wait_idle(&self, limit: Duration) -> bool {
+        let wait = async {
+            loop {
+                let notified = self.idle.notified();
+                if self.in_flight() == 0 {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(limit, wait).await.is_ok()
+    }
+}
+
+struct GateGuard {
+    gate: Arc<WriteGate>,
+}
+
+impl Drop for GateGuard {
+    fn drop(&mut self) {
+        if self.gate.in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.gate.idle.notify_waiters();
+        }
+    }
+}
+
+/// A store whose writes are counted by its destination's [`WriteGate`].
+pub struct TrackedStore {
+    inner: Arc<dyn DestinationStore>,
+    gate: Arc<WriteGate>,
+}
+
+impl TrackedStore {
+    #[must_use]
+    pub fn new(inner: Arc<dyn DestinationStore>, gate: Arc<WriteGate>) -> Self {
+        Self { inner, gate }
+    }
+}
+
+#[async_trait]
+impl DestinationStore for TrackedStore {
+    async fn status(&self) -> Result<RepositoryStatus, StoreError> {
+        self.inner.status().await
+    }
+
+    async fn free_space(&self) -> Result<ByteSize, StoreError> {
+        self.inner.free_space().await
+    }
+
+    async fn store(
+        &self,
+        file: &Path,
+        target: &RepositoryPath,
+        sha256: &Sha256,
+        delivery: Delivery,
+        ctx: &TransferContext,
+    ) -> Result<StoredFile, StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.store(file, target, sha256, delivery, ctx).await
+    }
+
+    async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.inner.read_meta(name).await
+    }
+
+    async fn remove_meta(&self, name: &str) -> Result<(), StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.remove_meta(name).await
+    }
+
+    async fn write_meta(&self, name: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.write_meta(name, bytes).await
+    }
+
+    async fn delete(&self, path: &RepositoryPath) -> Result<(), StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.delete(path).await
+    }
+
+    async fn store_index(
+        &self,
+        file: &Path,
+        version: &RepositoryPath,
+        delivery: Delivery,
+    ) -> Result<(), StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.store_index(file, version, delivery).await
+    }
+
+    fn index_file(&self, version: &RepositoryPath) -> Option<PathBuf> {
+        self.inner.index_file(version)
+    }
+
+    async fn exists(&self, path: &RepositoryPath) -> Result<bool, StoreError> {
+        self.inner.exists(path).await
+    }
+
+    async fn remove_orphans(&self, subdir: &RepoSubdir) -> Result<u32, StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.remove_orphans(subdir).await
+    }
+
+    async fn open(
+        &self,
+        path: &RepositoryPath,
+    ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
+        self.inner.open(path).await
+    }
+
+    fn local_file(&self, path: &RepositoryPath) -> Option<PathBuf> {
+        self.inner.local_file(path)
+    }
+
+    async fn browse(&self, dir: &str) -> Result<Vec<BrowseEntry>, StoreError> {
+        self.inner.browse(dir).await
+    }
+
+    async fn scan(&self) -> Result<RepositoryScan, StoreError> {
+        self.inner.scan().await
+    }
+
+    fn file_system(&self) -> Option<FileSystemKind> {
+        self.inner.file_system()
+    }
+}
+
+/// A cached store and what it was built for.
+#[derive(Clone)]
+pub(crate) struct Cached {
+    pub(crate) kind: DestinationKind,
+    location: DestinationLocation,
+    pub(crate) store: Arc<dyn DestinationStore>,
+}
+
+/// See the module docs.
+pub struct DestinationRegistry {
+    this_mac: Arc<VolumeDestination>,
+    volumes: Arc<dyn VolumeWatcher>,
+    secrets: Arc<dyn SecretStore>,
+    sftp: Arc<SftpConnector>,
+    ftp: Arc<FtpConnector>,
+    cache: Mutex<HashMap<DestinationId, Cached>>,
+    gates: Mutex<HashMap<DestinationId, Arc<WriteGate>>>,
+}
+
+impl std::fmt::Debug for DestinationRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DestinationRegistry")
+            .field("cached", &self.cached().len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl DestinationRegistry {
+    /// With its own SFTP and FTP connectors (use [`Self::with_connectors`] to share the
+    /// app's sessions).
+    #[must_use]
+    pub fn new(
+        this_mac: Arc<VolumeDestination>,
+        volumes: Arc<dyn VolumeWatcher>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
+        Self {
+            this_mac,
+            volumes,
+            secrets,
+            sftp: Arc::new(SftpConnector::new()),
+            ftp: Arc::new(FtpConnector::new()),
+            cache: Mutex::new(HashMap::new()),
+            gates: Mutex::new(HashMap::new()),
+        }
+    }
+
+    #[must_use]
+    pub fn with_connectors(mut self, sftp: Arc<SftpConnector>, ftp: Arc<FtpConnector>) -> Self {
+        self.sftp = sftp;
+        self.ftp = ftp;
+        self
+    }
+
+    fn gate(&self, id: DestinationId) -> Arc<WriteGate> {
+        self.gates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(id)
+            .or_default()
+            .clone()
+    }
+
+    /// The writes in flight to a destination.
+    #[must_use]
+    pub fn in_flight(&self, id: DestinationId) -> usize {
+        self.gate(id).in_flight()
+    }
+
+    /// The stores built so far (`CatalogReadStore` routes reads through them).
+    pub(crate) fn cached(&self) -> Vec<(DestinationId, Cached)> {
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(id, c)| (*id, c.clone()))
+            .collect()
+    }
+
+    /// The *Este Mac* store (tracked).
+    #[must_use]
+    pub fn this_mac(&self) -> Arc<dyn DestinationStore> {
+        Arc::new(TrackedStore::new(
+            self.this_mac.clone(),
+            self.gate(arka_domain::storage::THIS_MAC_DESTINATION),
+        ))
+    }
+
+    fn build(&self, destination: &Destination) -> Result<Arc<dyn DestinationStore>, StoreError> {
+        let inner: Arc<dyn DestinationStore> = match destination.location() {
+            DestinationLocation::ThisMac => self.this_mac.clone(),
+            DestinationLocation::Volume { volume, root, .. } => Arc::new(MountedVolumeStore::new(
+                volume.clone(),
+                root.clone(),
+                self.volumes.clone(),
+            )),
+            DestinationLocation::Remote { host, access, root } => {
+                let (fs, probe): (Arc<dyn RemoteFs>, Arc<dyn SpaceProbe>) = match access.kind() {
+                    AccessKind::Sftp => (
+                        self.sftp.clone(),
+                        Arc::new(SftpStatvfsProbe::new(self.sftp.clone())),
+                    ),
+                    AccessKind::Ftp => (
+                        self.ftp.clone(),
+                        Arc::new(FtpAvblProbe::new(self.ftp.clone())),
+                    ),
+                    other => {
+                        return Err(StoreError::Unavailable(format!(
+                            "a {other} access cannot be a destination"
+                        )));
+                    }
+                };
+                Arc::new(RemoteDestinationStore::new(
+                    destination.id(),
+                    host.clone(),
+                    access.clone(),
+                    root.clone(),
+                    fs,
+                    Some(probe),
+                    self.secrets.clone(),
+                ))
+            }
+        };
+        Ok(Arc::new(TrackedStore::new(
+            inner,
+            self.gate(destination.id()),
+        )))
+    }
+}
+
+#[async_trait]
+impl DestinationStores for DestinationRegistry {
+    async fn store(
+        &self,
+        destination: &Destination,
+    ) -> Result<Arc<dyn DestinationStore>, StoreError> {
+        if destination.is_removed() {
+            return Err(StoreError::Unavailable(format!(
+                "{} was removed",
+                destination.name()
+            )));
+        }
+        let id = destination.id();
+        if let Some(cached) = self
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .filter(|c| c.location == *destination.location() && c.kind == destination.kind())
+        {
+            return Ok(cached.store.clone());
+        }
+        let store = self.build(destination)?;
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                id,
+                Cached {
+                    kind: destination.kind(),
+                    location: destination.location().clone(),
+                    store: store.clone(),
+                },
+            );
+        Ok(store)
+    }
+
+    fn forget(&self, destination: DestinationId) {
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&destination);
+    }
+
+    async fn wait_idle(&self, destination: DestinationId) {
+        let gate = self.gate(destination);
+        if gate.in_flight() > 0 {
+            tracing::info!(%destination, writes = gate.in_flight(), "waiting for the writes before ejecting");
+        }
+        if !gate.wait_idle(IDLE_WAIT_LIMIT).await {
+            tracing::warn!(%destination, "writes still in flight after the wait limit");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wait_idle_waits_for_the_writes() {
+        let gate = Arc::new(WriteGate::default());
+        assert!(gate.wait_idle(Duration::from_millis(10)).await);
+        let guard = gate.enter();
+        assert!(!gate.wait_idle(Duration::from_millis(20)).await, "busy");
+        let waiter = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.wait_idle(Duration::from_secs(5)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(guard);
+        assert!(waiter.await.unwrap());
+        assert_eq!(gate.in_flight(), 0);
+    }
+}

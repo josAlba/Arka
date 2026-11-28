@@ -1,0 +1,88 @@
+/** Validation of the server form (mirrors the `Server` invariants of SDD §6.2). */
+import type { AccessForm, FormAccessKind, ServerForm } from './form';
+
+export type NameIssue = 'required' | 'taken';
+export type HostIssue = 'required' | 'invalid';
+export interface AccessIssues {
+  port?: 'range';
+  user?: 'required';
+  keyPath?: 'required';
+  password?: 'required';
+  tunnelHost?: 'required' | 'invalid';
+  tunnelPort?: 'range';
+  tunnelUser?: 'required';
+  tunnelKeyPath?: 'required';
+  tunnelPassword?: 'required';
+  /** Docker with the SFTP credentials, but the server has no SFTP access. */
+  dockerSftp?: 'missing';
+  /** Docker socket: an absolute path. */
+  dockerSocket?: 'invalid';
+}
+
+export interface ServerFormErrors {
+  name?: NameIssue;
+  host?: HostIssue;
+  accesses?: 'required';
+  access: Partial<Record<FormAccessKind, AccessIssues>>;
+}
+
+const HOST_RE = /^(?:\[[0-9a-fA-F:]+\]|[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?)$/;
+
+export function validateHost(host: string): HostIssue | null {
+  const h = host.trim();
+  if (!h) return 'required';
+  return HOST_RE.test(h) ? null : 'invalid';
+}
+
+export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIssues {
+  const issues: AccessIssues = {};
+  if (a.kind === 'local') return issues;
+  if (a.kind === 'docker') {
+    const socket = a.docker.socket.trim();
+    if (socket && (!socket.startsWith('/') || socket.split('/').includes('..'))) issues.dockerSocket = 'invalid';
+    // Only its own SSH login has fields of its own (the SFTP credentials are the SFTP access's).
+    if (a.docker.via !== 'ssh') return issues;
+  }
+  if (!Number.isInteger(a.port) || a.port < 1 || a.port > 65_535) issues.port = 'range';
+  if (!a.user.trim()) issues.user = 'required';
+  const ssh = a.kind === 'sftp' || a.kind === 'docker';
+  if (ssh && a.auth === 'key' && !a.privateKeyPath.trim()) issues.keyPath = 'required';
+  const needsPassword = a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'ftp' || (ssh && a.auth === 'password');
+  // A new access needs its secret; an existing one keeps the keychain entry.
+  if (needsPassword && !a.password && !(mode === 'edit' && a.hasSecret)) issues.password = 'required';
+  const t = a.tunnel;
+  if ((a.kind === 'mysql' || a.kind === 'postgres') && t.enabled) {
+    const host = validateHost(t.host);
+    if (host) issues.tunnelHost = host;
+    if (!Number.isInteger(t.port) || t.port < 1 || t.port > 65_535) issues.tunnelPort = 'range';
+    if (!t.user.trim()) issues.tunnelUser = 'required';
+    if (t.auth === 'key' && !t.privateKeyPath.trim()) issues.tunnelKeyPath = 'required';
+    if (t.auth === 'password' && !t.password && !(mode === 'edit' && t.hasSecret)) issues.tunnelPassword = 'required';
+  }
+  return issues;
+}
+
+export function validateServerForm(
+  form: ServerForm,
+  existing: readonly { id: string; name: string }[],
+  mode: 'create' | 'edit',
+  selfId?: string,
+): ServerFormErrors {
+  const errors: ServerFormErrors = { access: {} };
+  const name = form.name.trim();
+  if (!name) errors.name = 'required';
+  else if (existing.some((s) => s.id !== selfId && s.name.trim().toLowerCase() === name.toLowerCase())) errors.name = 'taken';
+  const host = validateHost(form.host);
+  if (host) errors.host = host;
+  if (form.accesses.length === 0) errors.accesses = 'required';
+  for (const a of form.accesses) {
+    const issues = validateAccess(a, mode);
+    if (a.kind === 'docker' && a.docker.via === 'sftp' && !form.accesses.some((x) => x.kind === 'sftp')) issues.dockerSftp = 'missing';
+    if (Object.keys(issues).length > 0) errors.access[a.kind] = issues;
+  }
+  return errors;
+}
+
+export function hasErrors(e: ServerFormErrors): boolean {
+  return Boolean(e.name || e.host || e.accesses || Object.keys(e.access).length > 0);
+}

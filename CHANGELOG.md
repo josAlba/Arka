@@ -1,0 +1,55 @@
+# Changelog
+
+Todos los cambios relevantes de Arka se documentan en este fichero.
+El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [versionado semántico](https://semver.org/lang/es/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-28
+
+Primera versión pública.
+
+### Añadido
+
+#### Copias
+- **MySQL/MariaDB** con volcado nativo dentro de una transacción consistente (sin `mysqldump`), incluidas vistas, rutinas, triggers y eventos, con selección de tablas y exclusión de datos.
+- **PostgreSQL** con `pg_dump` y restauración con `psql`.
+- **Túnel SSH** para bases de datos que solo escuchan en el servidor.
+- **Ficheros** por SFTP, FTP/FTPS o desde carpetas locales, con filtros *glob*, ficheros `.arkaignore` (y, opcionalmente, `.gitignore`) y compresión en *streaming*.
+- **Orígenes en volúmenes extraíbles** reconocidos por su UUID y programación «Al conectarlo».
+- **Bases de datos en contenedores Docker** (MySQL/MariaDB y PostgreSQL) con `docker exec`.
+- **Versiones `.zip` verificadas** (CRC y SHA-256) con `manifest.json`, escritura atómica e **índice de la versión**: informe, búsqueda de ficheros en todas las versiones y comparación entre versiones.
+
+#### Destinos y retención
+- **Varios destinos por tarea** (este equipo, discos externos, pendrives, NAS, SFTP y FTP/FTPS), con un principal y copias, **copias pendientes** y un sincronizador que las entrega al volver el destino.
+- **Cifrado con contraseña por destino** (`age`), clave de recuperación de 24 palabras y hoja de recuperación; recuperable sin Arka con la CLI `age`.
+- **Retención** por tarea y por destino: últimas N, últimos D días, GFS, espacio máximo, mínimo garantizado y versiones protegidas. Una copia fallida nunca borra versiones.
+- **Espacio máximo por destino**, **transferencia** de un destino a otro y **velocidad medida** de los destinos con recomendación del principal.
+- **Recuperar Arka desde las copias**: instantánea de la configuración en cada destino y asistente de recuperación.
+
+#### Restauración
+- Restaurar una **base de datos** (en la original o en una nueva, completa o por tablas), **ficheros** (en este equipo o en el servidor) o **un servidor a un momento**, con **copia previa** y botón para deshacer.
+- **Explorador de datos**: un volcado convertido en una base SQLite temporal de solo lectura, con hoja de datos, filtros y SQL.
+
+#### Programación y vigilancia
+- **Tareas programadas** (cron, intervalo, selector visual o «Al conectarlo») en paralelo y aisladas, con límites de concurrencia, reintentos, recuperación de copias perdidas y **calendario** semanal.
+- **Scripts antes y después** de cada copia, **condiciones de ejecución** y despertar del equipo.
+- **Registro** de copias y de actividad, con mapa de calor, cronograma de fases y log por ejecución.
+- **Centro de notificaciones**, notificaciones del sistema, webhook, email (SMTP) e **informe periódico**.
+- **Verificación periódica** de las versiones, **reconstrucción del registro** y **vigilancia del espacio libre** en servidores y destinos.
+
+#### Herramientas sobre los servidores
+- **Contenedores Docker** por SSH: estado, consumo en vivo e histórico, grupos y acciones confirmadas (reiniciar, parar, arrancar y logs).
+- **Explorador de ficheros** con subida y descarga, editor de texto con detección de conflictos y versiones anteriores de cada fichero.
+- **Terminal** por SSH o local, y **vista Git** con grafo de commits y operaciones confirmadas.
+
+#### Interfaz y sistema
+- **Esquema vivo** con el estado de cada copia en su línea, grupos de servidores, colores e iconos propios, disposición personal y paleta de comandos.
+- **Segundo plano**: icono en la barra de menús o el área de notificación con panel rápido, pausa de las copias, inicio con la sesión y anti-reposo.
+- **Exportar e importar la configuración** en XML e **importar servidores desde `~/.ssh/config`**.
+- **Seguridad**: secretos en el almacén del sistema (llavero de macOS, Administrador de credenciales de Windows o Secret Service en Linux) y verificación de huellas SSH y certificados FTPS (TOFU).
+- Copia de ficheros abiertos en Windows con instantáneas **VSS**.
+- Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
+
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/josAlba/Arka/releases/tag/v0.1.0

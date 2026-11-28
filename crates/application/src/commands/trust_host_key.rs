@@ -1,0 +1,270 @@
+//! `TrustHostKey`: the user confirms the fingerprint shown by `TestAccess` (TOFU): the SSH
+//! host key of an SFTP access or of the tunnel of a database, or the TLS certificate of an
+//! FTPS access.
+
+use std::sync::Arc;
+
+use arka_domain::DomainError;
+use arka_domain::inventory::{
+    Access, AccessKind, DockerTransport, FtpSecurity, HostKeyFingerprint, SshTunnel,
+};
+use arka_domain::shared::ServerId;
+use async_trait::async_trait;
+
+use super::inputs::fingerprint;
+use crate::bus::{Command, CommandHandler};
+use crate::context::AppContext;
+use crate::error::AppError;
+use crate::ports::{Clock, ServerRepository};
+use crate::support::{load_server, parse_id};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct TrustHostKey {
+    pub server_id: String,
+    /// `SHA256:…` as reported by `TestAccess`.
+    pub fingerprint: String,
+    /// The access whose key it is: `mysql`/`postgres` (its SSH tunnel), `ftp` (its TLS
+    /// certificate). `None`: SFTP.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub kind: Option<crate::dto::AccessKindDto>,
+}
+
+impl Command for TrustHostKey {
+    type Output = ();
+    const NAME: &'static str = "TrustHostKey";
+
+    fn validate(&self) -> Result<(), AppError> {
+        parse_id::<ServerId>(&self.server_id)?;
+        fingerprint(&self.fingerprint).map(drop)
+    }
+}
+
+fn trusted_tunnel(t: &SshTunnel, key: HostKeyFingerprint) -> SshTunnel {
+    SshTunnel::new(
+        t.host().clone(),
+        t.port(),
+        t.user().clone(),
+        t.auth().clone(),
+        Some(key),
+    )
+}
+
+pub struct TrustHostKeyHandler {
+    servers: Arc<dyn ServerRepository>,
+    clock: Arc<dyn Clock>,
+}
+
+impl TrustHostKeyHandler {
+    #[must_use]
+    pub fn new(ctx: &AppContext) -> Self {
+        Self {
+            servers: ctx.servers.clone(),
+            clock: ctx.clock.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl CommandHandler<TrustHostKey> for TrustHostKeyHandler {
+    async fn handle(&self, cmd: TrustHostKey) -> Result<(), AppError> {
+        let id: ServerId = parse_id(&cmd.server_id)?;
+        let key = fingerprint(&cmd.fingerprint)?;
+        let mut server = load_server(&*self.servers, id).await?;
+        let mut kind = cmd.kind.map_or(AccessKind::Sftp, AccessKind::from);
+        // Docker with the SFTP credentials trusts the key of the SFTP access.
+        if let Some(Access::Docker {
+            transport: DockerTransport::SftpCredentials { .. },
+            ..
+        }) = server.access(kind)
+        {
+            kind = AccessKind::Sftp;
+        }
+        let missing = || DomainError::AccessNotFound(kind.as_str());
+        let updated = match server.access(kind).cloned().ok_or_else(missing)? {
+            Access::Sftp {
+                port, user, auth, ..
+            } => Access::Sftp {
+                port,
+                user,
+                auth,
+                host_key: Some(key),
+            },
+            Access::Ftp {
+                port,
+                user,
+                secret,
+                security,
+                ..
+            } if security != FtpSecurity::Plain => Access::Ftp {
+                port,
+                user,
+                secret,
+                security,
+                certificate: Some(key),
+            },
+            Access::MySql {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel: Some(t),
+            } => Access::MySql {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel: Some(trusted_tunnel(&t, key)),
+            },
+            Access::Postgres {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel: Some(t),
+            } => Access::Postgres {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel: Some(trusted_tunnel(&t, key)),
+            },
+            Access::Docker {
+                transport:
+                    DockerTransport::Ssh {
+                        port,
+                        user,
+                        auth,
+                        socket,
+                        ..
+                    },
+                monitoring,
+            } => Access::Docker {
+                transport: DockerTransport::Ssh {
+                    port,
+                    user,
+                    auth,
+                    host_key: Some(key),
+                    socket,
+                },
+                monitoring,
+            },
+            // Nothing to trust (a database without tunnel, plain FTP, this Mac).
+            _ => return Err(missing().into()),
+        };
+        server.update_access(updated, self.clock.now())?;
+        self.servers.save(&mut server).await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+
+    use super::*;
+    use crate::testing::{FINGERPRINT, TestEnv, mysql_access, sftp_access};
+    use arka_domain::inventory::{Host, Port, SecretRef, SshAuth, TlsMode, Username};
+
+    #[test]
+    fn stores_the_key_of_a_tunnel_and_the_certificate_of_ftps() {
+        let env = TestEnv::new();
+        let tunnel = SshTunnel::new(
+            Host::parse("bastion").unwrap(),
+            Port::SSH,
+            Username::new("jump").unwrap(),
+            SshAuth::Password(SecretRef::new("arka/db/tunnel").unwrap()),
+            None,
+        );
+        let pg = Access::Postgres {
+            port: Port::POSTGRES,
+            user: Username::new("u").unwrap(),
+            secret: SecretRef::new("arka/db/pg").unwrap(),
+            tls: TlsMode::Disabled,
+            tunnel: Some(tunnel),
+        };
+        let ftp = Access::Ftp {
+            port: Port::FTP,
+            user: Username::new("u").unwrap(),
+            secret: SecretRef::new("arka/db/ftp").unwrap(),
+            security: FtpSecurity::ExplicitTls,
+            certificate: None,
+        };
+        let server = env.seed_server("db-01", vec![pg, ftp]);
+        for kind in [
+            crate::dto::AccessKindDto::Postgres,
+            crate::dto::AccessKindDto::Ftp,
+        ] {
+            block_on(env.commands().dispatch(TrustHostKey {
+                server_id: server.id().to_string(),
+                fingerprint: FINGERPRINT.into(),
+                kind: Some(kind),
+            }))
+            .unwrap();
+        }
+        let stored = env.server(server.id());
+        assert_eq!(
+            stored
+                .access(AccessKind::Postgres)
+                .unwrap()
+                .tunnel()
+                .unwrap()
+                .host_key()
+                .unwrap()
+                .as_str(),
+            FINGERPRINT
+        );
+        assert!(matches!(
+            stored.access(AccessKind::Ftp),
+            Some(Access::Ftp { certificate: Some(k), .. }) if k.as_str() == FINGERPRINT
+        ));
+    }
+
+    #[test]
+    fn stores_the_fingerprint() {
+        let env = TestEnv::new();
+        let server = env.seed_server("web-01", vec![sftp_access(None)]);
+        block_on(env.commands().dispatch(TrustHostKey {
+            server_id: server.id().to_string(),
+            fingerprint: FINGERPRINT.into(),
+            kind: None,
+        }))
+        .unwrap();
+        assert!(matches!(
+            env.server(server.id()).access(AccessKind::Sftp),
+            Some(Access::Sftp { host_key: Some(k), .. }) if k.as_str() == FINGERPRINT
+        ));
+    }
+
+    #[test]
+    fn needs_sftp_and_a_valid_fingerprint() {
+        let env = TestEnv::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let err = block_on(env.commands().dispatch(TrustHostKey {
+            server_id: server.id().to_string(),
+            fingerprint: FINGERPRINT.into(),
+            kind: None,
+        }))
+        .unwrap_err();
+        assert_eq!(err.message_key(), "errors.validation.accessNotFound");
+        // A database without tunnel has no host key either.
+        let err = block_on(env.commands().dispatch(TrustHostKey {
+            server_id: server.id().to_string(),
+            fingerprint: FINGERPRINT.into(),
+            kind: Some(crate::dto::AccessKindDto::Mysql),
+        }))
+        .unwrap_err();
+        assert_eq!(err.message_key(), "errors.validation.accessNotFound");
+        let err = block_on(env.commands().dispatch(TrustHostKey {
+            server_id: server.id().to_string(),
+            fingerprint: "MD5:aa".into(),
+            kind: None,
+        }))
+        .unwrap_err();
+        assert_eq!(err.code(), "validation");
+    }
+}

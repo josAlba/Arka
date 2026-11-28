@@ -1,0 +1,1421 @@
+{
+  "browseSource": {
+    "items": [
+      {
+        "kind": "directory",
+        "modifiedAt": "2026-11-28T02:59:59Z",
+        "name": "cache",
+        "path": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site/cache",
+        "sizeBytes": 0
+      },
+      {
+        "kind": "directory",
+        "modifiedAt": "2026-11-28T02:59:59Z",
+        "name": "css",
+        "path": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site/css",
+        "sizeBytes": 0
+      },
+      {
+        "kind": "directory",
+        "modifiedAt": "2026-11-28T02:59:59Z",
+        "name": "img",
+        "path": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site/img",
+        "sizeBytes": 0
+      },
+      {
+        "kind": "file",
+        "modifiedAt": "2026-11-28T02:59:59Z",
+        "name": "about.html",
+        "path": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site/about.html",
+        "sizeBytes": 1200
+      },
+      {
+        "kind": "file",
+        "modifiedAt": "2026-11-28T02:59:59Z",
+        "name": "index.html",
+        "path": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site/index.html",
+        "sizeBytes": 2000
+      }
+    ],
+    "kind": "directory",
+    "path": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site"
+  },
+  "errors": {
+    "notFound": {
+      "code": "not_found",
+      "details": "plan '00000000-0000-0000-0000-000000000000' not found",
+      "messageKey": "errors.notFound"
+    },
+    "serverHasPlans": {
+      "code": "validation",
+      "details": "the server still has 1 backup plan(s)",
+      "messageKey": "errors.validation.serverHasPlans"
+    }
+  },
+  "events": {
+    "readmodel://invalidated": {
+      "keys": [
+        [
+          "schematic"
+        ],
+        [
+          "plan",
+          "01a22018-641d-7232-b6b8-50a4e1dac3e9"
+        ],
+        [
+          "plans"
+        ],
+        [
+          "versions"
+        ],
+        [
+          "serverGroups"
+        ],
+        [
+          "activity"
+        ]
+      ]
+    },
+    "repository://status": {
+      "freeBytes": 53487960064,
+      "mounted": true,
+      "usedByArkaBytes": 7344
+    },
+    "run://state": {
+      "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+      "runId": "01a22018-6476-7070-b0d6-271f26700004",
+      "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+      "state": "succeeded"
+    },
+    "server://health": {
+      "health": "online",
+      "latencyMs": 0,
+      "serverId": "01a22018-640e-746e-981b-dab3ea956e90"
+    }
+  },
+  "getAppInfo": {
+    "build": "debug",
+    "dataDir": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ",
+    "databasePath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/arka.db",
+    "defaultRepositoryRoot": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups",
+    "defaultStagingDir": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/staging",
+    "identifier": "com.arka.backup",
+    "launchAtLogin": false,
+    "logsDir": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/logs",
+    "name": "Arka",
+    "os": "macos aarch64",
+    "version": "0.1.0"
+  },
+  "getDiagnostics": {
+    "activeRuns": 0,
+    "app": {
+      "build": "debug",
+      "dataDir": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ",
+      "databasePath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/arka.db",
+      "defaultRepositoryRoot": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups",
+      "defaultStagingDir": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/staging",
+      "identifier": "com.arka.backup",
+      "launchAtLogin": false,
+      "logsDir": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/logs",
+      "name": "Arka",
+      "os": "macos aarch64",
+      "version": "0.1.0"
+    },
+    "keychainAvailable": true,
+    "pendingOutbox": 0,
+    "repositoryMounted": true,
+    "runLogsDir": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/runs",
+    "schedulerRunning": true,
+    "uptimeS": 0
+  },
+  "getPlan": {
+    "enabled": true,
+    "id": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+    "misfire": "runOnce",
+    "name": "site",
+    "options": {
+      "compression": "deflate",
+      "conditions": null,
+      "connectTimeoutSecs": 10,
+      "hooks": null,
+      "level": 6,
+      "maxRetries": 2,
+      "runTimeoutSecs": 3600
+    },
+    "repoSubdir": "mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj",
+    "retention": {
+      "gfs": null,
+      "keepLast": 7,
+      "keepWithinDays": null,
+      "maxTotalBytes": null,
+      "minKeep": 1
+    },
+    "schedule": {
+      "expr": "15 3 * * 1,3,5",
+      "type": "cron"
+    },
+    "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+    "source": {
+      "access": "local",
+      "exclude": [
+        "**/*.tmp"
+      ],
+      "followSymlinks": false,
+      "include": [
+        "**/*"
+      ],
+      "kind": "files",
+      "preserveMetadata": true,
+      "respectArkaignore": true,
+      "respectGitignore": false,
+      "root": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site",
+      "volume": null
+    },
+    "targets": [
+      {
+        "destinationId": "00000000-0000-7000-8000-000000000001",
+        "retention": null,
+        "role": "primary"
+      }
+    ]
+  },
+  "getPlanDetail": {
+    "breakdown": [
+      {
+        "bytes": 12000,
+        "items": 1,
+        "label": "PNG"
+      },
+      {
+        "bytes": 4096,
+        "items": 1,
+        "label": "CSS"
+      },
+      {
+        "bytes": 3200,
+        "items": 2,
+        "label": "HTML"
+      }
+    ],
+    "resource": {
+      "access": "local",
+      "damagedVersions": 0,
+      "enabled": true,
+      "id": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+      "identity": {
+        "color": {
+          "color": "identity-8",
+          "kind": "palette"
+        },
+        "hue": 275,
+        "icon": {
+          "key": "store",
+          "kind": "library"
+        },
+        "source": "group"
+      },
+      "itemCount": 4,
+      "kind": "files",
+      "lastRun": {
+        "at": "2026-11-28T02:59:59Z",
+        "durationMs": 37,
+        "outcome": "succeeded"
+      },
+      "lineState": "healthy",
+      "nextRunAt": "2026-11-30T02:15:00Z",
+      "scheduleLabel": "Cron: 15 3 * * 1,3,5",
+      "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+      "sizeBytes": 19296,
+      "storedBytes": 7344,
+      "targets": [],
+      "title": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site",
+      "versionsKept": 2,
+      "versionsMax": 7
+    },
+    "retentionLabel": "Últimas 7 copias",
+    "server": {
+      "accesses": [
+        "local"
+      ],
+      "groupId": "01a22018-640d-77a3-b204-988e5182d05a",
+      "health": "online",
+      "host": "localhost",
+      "id": "01a22018-640e-746e-981b-dab3ea956e90",
+      "identity": {
+        "color": {
+          "color": "identity-8",
+          "kind": "palette"
+        },
+        "hue": 275,
+        "icon": {
+          "key": "store",
+          "kind": "library"
+        },
+        "source": "group"
+      },
+      "name": "mac-local"
+    },
+    "versions": [
+      {
+        "absolutePath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups/mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959_2.zip",
+        "contents": "4 ficheros",
+        "copies": [
+          {
+            "destinationId": "00000000-0000-7000-8000-000000000001",
+            "destinationName": "Este Mac",
+            "encrypted": false,
+            "kind": "thisMac",
+            "localPath": null,
+            "message": null,
+            "pendingSince": null,
+            "role": "primary",
+            "state": "available",
+            "storedAt": "2026-11-28T02:59:59Z",
+            "storedBytes": 3672
+          }
+        ],
+        "createdAt": "2026-11-28T02:59:59Z",
+        "durationMs": 37,
+        "file": "mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959_2.zip",
+        "id": "01a22018-647a-73f3-8fc5-7b4ad9924610",
+        "kind": "files",
+        "originalSize": 19296,
+        "pinned": false,
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "planName": "site",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "serverName": "mac-local",
+        "sha256": "5751997810dc9b9bd470f99885054a5b3344cd20a70398a5b89fa16f79f3577d",
+        "status": "available",
+        "storedSize": 3672,
+        "trigger": "manual",
+        "warnings": 0
+      },
+      {
+        "absolutePath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups/mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959.zip",
+        "contents": "4 ficheros",
+        "copies": [
+          {
+            "destinationId": "00000000-0000-7000-8000-000000000001",
+            "destinationName": "Este Mac",
+            "encrypted": false,
+            "kind": "thisMac",
+            "localPath": null,
+            "message": null,
+            "pendingSince": null,
+            "role": "primary",
+            "state": "available",
+            "storedAt": "2026-11-28T02:59:59Z",
+            "storedBytes": 3672
+          }
+        ],
+        "createdAt": "2026-11-28T02:59:59Z",
+        "durationMs": 34,
+        "file": "mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959.zip",
+        "id": "01a22018-6440-731d-98ef-3ae85c3584f8",
+        "kind": "files",
+        "originalSize": 19296,
+        "pinned": true,
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "planName": "site",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "serverName": "mac-local",
+        "sha256": "7dee862804d3d5286a3306c1dc06efcf485ceda86256404791c0fc9c6ca7342b",
+        "status": "available",
+        "storedSize": 3672,
+        "trigger": "manual",
+        "warnings": 0
+      }
+    ]
+  },
+  "getRunDetail": {
+    "attempt": 1,
+    "durationMs": 37,
+    "finishedAt": "2026-11-28T02:59:59Z",
+    "log": [
+      {
+        "level": "info",
+        "message": "Preparación: inicio attempt=1",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Preparación: completada · 19,3 KB · 4 elementos",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Extracción: inicio attempt=1",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Compresión: inicio attempt=1",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Extracción: completada · 19,3 KB · 4 elementos",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "version index written rows=7 bytes=49152",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Compresión: completada · 3,7 KB · 6 elementos",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Verificación: inicio attempt=1",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Verificación: completada · 3,7 KB · 6 elementos",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Guardado: inicio attempt=1",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Guardado: completada · 3,7 KB · 1 elementos",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Catalogación: inicio attempt=1",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Catalogación: completada · 3,7 KB · 1 elementos",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Retención: inicio attempt=1",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "Retención: completada · 0 B · 0 elementos",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "level": "info",
+        "message": "run finished outcome=Succeeded { version: VersionId(01a22018-647a-73f3-8fc5-7b4ad9924610), warnings: 0, deleted: 0 }",
+        "ts": "2026-11-28T02:59:59Z"
+      }
+    ],
+    "logPath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/runs/01a22018-6476-7070-b0d6-271f26700004.log",
+    "maxRetries": 2,
+    "phases": [
+      {
+        "attempt": 1,
+        "bytes": 19296,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 4,
+        "outcome": "completed",
+        "phase": "preparing",
+        "startedAt": "2026-11-28T02:59:59Z"
+      },
+      {
+        "attempt": 1,
+        "bytes": 19296,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 4,
+        "outcome": "completed",
+        "phase": "extracting",
+        "startedAt": "2026-11-28T02:59:59Z"
+      },
+      {
+        "attempt": 1,
+        "bytes": 3672,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 6,
+        "outcome": "completed",
+        "phase": "compressing",
+        "startedAt": "2026-11-28T02:59:59Z"
+      },
+      {
+        "attempt": 1,
+        "bytes": 3672,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 6,
+        "outcome": "completed",
+        "phase": "verifying",
+        "startedAt": "2026-11-28T02:59:59Z"
+      },
+      {
+        "attempt": 1,
+        "bytes": 3672,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 1,
+        "outcome": "completed",
+        "phase": "storing",
+        "startedAt": "2026-11-28T02:59:59Z"
+      },
+      {
+        "attempt": 1,
+        "bytes": 3672,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 1,
+        "outcome": "completed",
+        "phase": "cataloging",
+        "startedAt": "2026-11-28T02:59:59Z"
+      },
+      {
+        "attempt": 1,
+        "bytes": 0,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 0,
+        "outcome": "completed",
+        "phase": "retention",
+        "startedAt": "2026-11-28T02:59:59Z"
+      },
+      {
+        "attempt": 1,
+        "bytes": 0,
+        "finishedAt": "2026-11-28T02:59:59Z",
+        "items": 0,
+        "outcome": "completed",
+        "phase": "cleanup",
+        "startedAt": "2026-11-28T02:59:59Z"
+      }
+    ],
+    "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+    "planName": "site",
+    "queuedAt": "2026-11-28T02:59:59Z",
+    "runId": "01a22018-6476-7070-b0d6-271f26700004",
+    "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+    "serverName": "mac-local",
+    "startedAt": "2026-11-28T02:59:59Z",
+    "state": "succeeded",
+    "trigger": "manual",
+    "versionFile": "mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959_2.zip",
+    "versionId": "01a22018-647a-73f3-8fc5-7b4ad9924610"
+  },
+  "getSchematic": {
+    "destinations": [
+      {
+        "enabled": true,
+        "encrypted": false,
+        "failed": 0,
+        "fileSystem": null,
+        "freeBytes": 53492441088,
+        "group": "thisMac",
+        "id": "00000000-0000-7000-8000-000000000001",
+        "isDefault": true,
+        "kind": "thisMac",
+        "lastDeliveryAt": "2026-11-28T02:59:59Z",
+        "lineState": "healthy",
+        "location": {
+          "access": null,
+          "host": null,
+          "kind": "thisMac",
+          "plainFtp": false,
+          "port": null,
+          "root": "",
+          "share": null,
+          "user": null,
+          "volumeUuid": null
+        },
+        "mounted": true,
+        "name": "Este Mac",
+        "pending": 0,
+        "plans": 1,
+        "primaryOf": 1,
+        "quota": null,
+        "quotaExceeded": false,
+        "spaceLevel": "ok",
+        "status": "unknown",
+        "statusReason": null,
+        "statusSince": null,
+        "totalBytes": 245107195904,
+        "transferId": null,
+        "usedByArka": 7344,
+        "versions": 2
+      }
+    ],
+    "groups": [
+      {
+        "copyingCount": 0,
+        "enabledPlanCount": 1,
+        "id": "01a22018-640d-77a3-b204-988e5182d05a",
+        "identity": {
+          "color": {
+            "color": "identity-8",
+            "kind": "palette"
+          },
+          "hue": 275,
+          "source": "own"
+        },
+        "name": "Producción",
+        "planCount": 1,
+        "position": 0,
+        "serverCount": 1,
+        "state": "healthy",
+        "storedBytes": 7344
+      }
+    ],
+    "localNode": {
+      "activeRuns": 0,
+      "freeBytes": 53487955968,
+      "hostName": "Mac de pruebas",
+      "model": "other",
+      "mounted": true,
+      "repositoryPath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups",
+      "totalBytes": 245107195904,
+      "usedByArkaBytes": 7344,
+      "versionCount": 2
+    },
+    "resources": [
+      {
+        "access": "local",
+        "damagedVersions": 0,
+        "enabled": true,
+        "id": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "identity": {
+          "color": {
+            "color": "identity-8",
+            "kind": "palette"
+          },
+          "hue": 275,
+          "icon": {
+            "key": "store",
+            "kind": "library"
+          },
+          "source": "group"
+        },
+        "itemCount": 4,
+        "kind": "files",
+        "lastRun": {
+          "at": "2026-11-28T02:59:59Z",
+          "durationMs": 37,
+          "outcome": "succeeded"
+        },
+        "lineState": "healthy",
+        "nextRunAt": "2026-11-30T02:15:00Z",
+        "scheduleLabel": "Cron: 15 3 * * 1,3,5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "sizeBytes": 19296,
+        "storedBytes": 7344,
+        "targets": [],
+        "title": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site",
+        "versionsKept": 2,
+        "versionsMax": 7
+      }
+    ],
+    "servers": [
+      {
+        "accesses": [
+          "local"
+        ],
+        "groupId": "01a22018-640d-77a3-b204-988e5182d05a",
+        "health": "online",
+        "host": "localhost",
+        "id": "01a22018-640e-746e-981b-dab3ea956e90",
+        "identity": {
+          "color": {
+            "color": "identity-8",
+            "kind": "palette"
+          },
+          "hue": 275,
+          "icon": {
+            "key": "store",
+            "kind": "library"
+          },
+          "source": "group"
+        },
+        "name": "mac-local"
+      }
+    ]
+  },
+  "getSchematicEmpty": {
+    "destinations": [
+      {
+        "enabled": true,
+        "encrypted": false,
+        "failed": 0,
+        "fileSystem": null,
+        "freeBytes": null,
+        "group": "thisMac",
+        "id": "00000000-0000-7000-8000-000000000001",
+        "isDefault": true,
+        "kind": "thisMac",
+        "lastDeliveryAt": null,
+        "lineState": "healthy",
+        "location": {
+          "access": null,
+          "host": null,
+          "kind": "thisMac",
+          "plainFtp": false,
+          "port": null,
+          "root": "",
+          "share": null,
+          "user": null,
+          "volumeUuid": null
+        },
+        "mounted": true,
+        "name": "Este Mac",
+        "pending": 0,
+        "plans": 0,
+        "primaryOf": 0,
+        "quota": null,
+        "quotaExceeded": false,
+        "spaceLevel": "unknown",
+        "status": "unknown",
+        "statusReason": null,
+        "statusSince": null,
+        "totalBytes": null,
+        "transferId": null,
+        "usedByArka": 0,
+        "versions": 0
+      }
+    ],
+    "groups": [],
+    "localNode": {
+      "activeRuns": 0,
+      "freeBytes": 53492441088,
+      "hostName": "Mac de pruebas",
+      "model": "other",
+      "mounted": true,
+      "repositoryPath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups",
+      "totalBytes": 245107195904,
+      "usedByArkaBytes": 0,
+      "versionCount": 0
+    },
+    "resources": [],
+    "servers": []
+  },
+  "getServer": {
+    "accesses": [
+      {
+        "kind": "local"
+      }
+    ],
+    "plans": [
+      {
+        "access": "local",
+        "enabled": true,
+        "id": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "kind": "files",
+        "lastRun": {
+          "at": "2026-11-28T02:59:59Z",
+          "durationMs": 37,
+          "outcome": "succeeded"
+        },
+        "lineState": "healthy",
+        "name": "site",
+        "nextRunAt": "2026-11-30T02:15:00Z",
+        "retentionLabel": "Últimas 7 copias",
+        "scheduleLabel": "Cron: 15 3 * * 1,3,5",
+        "serverGroupId": "01a22018-640d-77a3-b204-988e5182d05a",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "serverIdentity": {
+          "color": {
+            "color": "identity-8",
+            "kind": "palette"
+          },
+          "hue": 275,
+          "icon": {
+            "key": "store",
+            "kind": "library"
+          },
+          "source": "group"
+        },
+        "serverName": "mac-local",
+        "storedBytes": 7344,
+        "title": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site",
+        "versionsKept": 2
+      }
+    ],
+    "summary": {
+      "accesses": [
+        "local"
+      ],
+      "groupId": "01a22018-640d-77a3-b204-988e5182d05a",
+      "health": "online",
+      "host": "localhost",
+      "id": "01a22018-640e-746e-981b-dab3ea956e90",
+      "identity": {
+        "color": {
+          "color": "identity-8",
+          "kind": "palette"
+        },
+        "hue": 275,
+        "icon": {
+          "key": "store",
+          "kind": "library"
+        },
+        "source": "group"
+      },
+      "name": "mac-local",
+      "planCount": 1,
+      "tags": []
+    }
+  },
+  "getSettings": {
+    "defaultMinKeep": 1,
+    "dockIcon": "whileWindowOpen",
+    "maxConcurrentRuns": 4,
+    "maxRunsPerServer": 1,
+    "notifications": {
+      "hostKeyChanged": true,
+      "lowSpace": true,
+      "restoreFailed": true,
+      "runFailed": true,
+      "runSucceeded": false,
+      "verificationFailed": true,
+      "webhook": null
+    },
+    "openWindowAtLogin": false,
+    "repositoryFreeBytes": 53487955968,
+    "repositoryMounted": true,
+    "repositoryRoot": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups",
+    "runLogRetentionDays": 90,
+    "serverConcurrency": {},
+    "space": {
+      "criticalBytes": 1000000000,
+      "criticalPercent": 5,
+      "lowBytes": 5000000000,
+      "lowPercent": 10
+    },
+    "verification": {
+      "enabled": true,
+      "everyDays": 7,
+      "windowEndHour": 6,
+      "windowStartHour": 1
+    }
+  },
+  "listActivity": {
+    "items": [
+      {
+        "category": "config",
+        "id": 33,
+        "level": "info",
+        "message": "Versión `2026-11-28_025959.zip` protegida",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z",
+        "versionId": "01a22018-6440-731d-98ef-3ae85c3584f8"
+      },
+      {
+        "category": "run",
+        "id": 32,
+        "level": "info",
+        "message": "Copia de site completada en 0 s · 19,3 KB → 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z",
+        "versionId": "01a22018-647a-73f3-8fc5-7b4ad9924610"
+      },
+      {
+        "category": "run",
+        "id": 31,
+        "level": "info",
+        "message": "site · Limpieza completada en 0 s",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 30,
+        "level": "info",
+        "message": "site · Retención completada: nada que eliminar en 0 s",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 29,
+        "level": "info",
+        "message": "site · Catalogación completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 28,
+        "level": "info",
+        "message": "Copia de site guardada en Este Mac (3,7 KB)",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "ts": "2026-11-28T02:59:59Z",
+        "versionId": "01a22018-647a-73f3-8fc5-7b4ad9924610"
+      },
+      {
+        "category": "run",
+        "id": 27,
+        "level": "info",
+        "message": "Nueva versión `2026-11-28_025959_2.zip` (3,7 KB)",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z",
+        "versionId": "01a22018-647a-73f3-8fc5-7b4ad9924610"
+      },
+      {
+        "category": "run",
+        "id": 26,
+        "level": "info",
+        "message": "site · Guardado completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 25,
+        "level": "info",
+        "message": "site · Verificación completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 24,
+        "level": "info",
+        "message": "site · Compresión completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 23,
+        "level": "info",
+        "message": "site · Extracción completada en 0 s · 19,3 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 22,
+        "level": "info",
+        "message": "site · Preparación completada en 0 s · 19,3 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 21,
+        "level": "info",
+        "message": "Copia de site iniciada",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 20,
+        "level": "info",
+        "message": "Copia de site completada en 0 s · 19,3 KB → 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z",
+        "versionId": "01a22018-6440-731d-98ef-3ae85c3584f8"
+      },
+      {
+        "category": "run",
+        "id": 19,
+        "level": "info",
+        "message": "site · Limpieza completada en 0 s",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 18,
+        "level": "info",
+        "message": "site · Retención completada: nada que eliminar en 0 s",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 17,
+        "level": "info",
+        "message": "site · Catalogación completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 16,
+        "level": "info",
+        "message": "Copia de site guardada en Este Mac (3,7 KB)",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "ts": "2026-11-28T02:59:59Z",
+        "versionId": "01a22018-6440-731d-98ef-3ae85c3584f8"
+      },
+      {
+        "category": "run",
+        "id": 15,
+        "level": "info",
+        "message": "Nueva versión `2026-11-28_025959.zip` (3,7 KB)",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z",
+        "versionId": "01a22018-6440-731d-98ef-3ae85c3584f8"
+      },
+      {
+        "category": "run",
+        "id": 14,
+        "level": "info",
+        "message": "site · Guardado completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 13,
+        "level": "info",
+        "message": "site · Verificación completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 12,
+        "level": "info",
+        "message": "site · Compresión completada en 0 s · 3,7 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 11,
+        "level": "info",
+        "message": "site · Extracción completada en 0 s · 19,3 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 10,
+        "level": "info",
+        "message": "site · Preparación completada en 0 s · 19,3 KB",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "run",
+        "id": 9,
+        "level": "info",
+        "message": "Copia de site iniciada",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "config",
+        "id": 8,
+        "level": "info",
+        "message": "Tarea site editada",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "config",
+        "id": 7,
+        "level": "info",
+        "message": "Tarea site creada en mac-local",
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "config",
+        "id": 5,
+        "level": "info",
+        "message": "Apariencia del servidor mac-local cambiada",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "config",
+        "id": 4,
+        "level": "info",
+        "message": "Servidor mac-local movido al grupo Producción",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "config",
+        "id": 3,
+        "level": "info",
+        "message": "Servidor mac-local añadido (localhost) · accesos: Local",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "config",
+        "id": 2,
+        "level": "info",
+        "message": "Grupo Producción creado",
+        "ts": "2026-11-28T02:59:59Z"
+      },
+      {
+        "category": "system",
+        "id": 1,
+        "level": "info",
+        "message": "Arka 0.1.0 iniciada",
+        "ts": "2026-11-28T02:59:59Z"
+      }
+    ],
+    "page": 0,
+    "pageSize": 200,
+    "total": 32
+  },
+  "listPlans": [
+    {
+      "access": "local",
+      "definition": {
+        "enabled": true,
+        "id": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "misfire": "runOnce",
+        "name": "site",
+        "options": {
+          "compression": "deflate",
+          "conditions": null,
+          "connectTimeoutSecs": 10,
+          "hooks": null,
+          "level": 6,
+          "maxRetries": 2,
+          "runTimeoutSecs": 3600
+        },
+        "repoSubdir": "mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj",
+        "retention": {
+          "gfs": null,
+          "keepLast": 7,
+          "keepWithinDays": null,
+          "maxTotalBytes": null,
+          "minKeep": 1
+        },
+        "schedule": {
+          "expr": "15 3 * * 1,3,5",
+          "type": "cron"
+        },
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "source": {
+          "access": "local",
+          "exclude": [
+            "**/*.tmp"
+          ],
+          "followSymlinks": false,
+          "include": [
+            "**/*"
+          ],
+          "kind": "files",
+          "preserveMetadata": true,
+          "respectArkaignore": true,
+          "respectGitignore": false,
+          "root": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site",
+          "volume": null
+        },
+        "targets": [
+          {
+            "destinationId": "00000000-0000-7000-8000-000000000001",
+            "retention": null,
+            "role": "primary"
+          }
+        ]
+      },
+      "enabled": true,
+      "id": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+      "kind": "files",
+      "lastRun": {
+        "at": "2026-11-28T02:59:59Z",
+        "durationMs": 37,
+        "outcome": "succeeded"
+      },
+      "lineState": "healthy",
+      "name": "site",
+      "nextRunAt": "2026-11-30T02:15:00Z",
+      "retentionLabel": "Últimas 7 copias",
+      "scheduleLabel": "Cron: 15 3 * * 1,3,5",
+      "serverGroupId": "01a22018-640d-77a3-b204-988e5182d05a",
+      "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+      "serverIdentity": {
+        "color": {
+          "color": "identity-8",
+          "kind": "palette"
+        },
+        "hue": 275,
+        "icon": {
+          "key": "store",
+          "kind": "library"
+        },
+        "source": "group"
+      },
+      "serverName": "mac-local",
+      "storedBytes": 7344,
+      "title": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/site",
+      "versionsKept": 2
+    }
+  ],
+  "listRunOutcomes": [
+    {
+      "endedAt": "2026-11-28T02:59:59Z",
+      "outcome": "succeeded",
+      "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+      "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+      "serverId": "01a22018-640e-746e-981b-dab3ea956e90"
+    },
+    {
+      "endedAt": "2026-11-28T02:59:59Z",
+      "outcome": "succeeded",
+      "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+      "runId": "01a22018-6476-7070-b0d6-271f26700004",
+      "serverId": "01a22018-640e-746e-981b-dab3ea956e90"
+    }
+  ],
+  "listServerGroups": [
+    {
+      "copyingCount": 0,
+      "enabledPlanCount": 1,
+      "id": "01a22018-640d-77a3-b204-988e5182d05a",
+      "identity": {
+        "color": {
+          "color": "identity-8",
+          "kind": "palette"
+        },
+        "hue": 275,
+        "source": "own"
+      },
+      "name": "Producción",
+      "planCount": 1,
+      "position": 0,
+      "serverCount": 1,
+      "state": "healthy",
+      "storedBytes": 7344
+    }
+  ],
+  "listServers": [
+    {
+      "accessDetails": [
+        {
+          "kind": "local"
+        }
+      ],
+      "accesses": [
+        "local"
+      ],
+      "groupId": "01a22018-640d-77a3-b204-988e5182d05a",
+      "health": "online",
+      "host": "localhost",
+      "id": "01a22018-640e-746e-981b-dab3ea956e90",
+      "identity": {
+        "color": {
+          "color": "identity-8",
+          "kind": "palette"
+        },
+        "hue": 275,
+        "icon": {
+          "key": "store",
+          "kind": "library"
+        },
+        "source": "group"
+      },
+      "name": "mac-local",
+      "planCount": 1,
+      "tags": []
+    }
+  ],
+  "listVersions": {
+    "items": [
+      {
+        "absolutePath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups/mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959_2.zip",
+        "contents": "4 ficheros",
+        "copies": [
+          {
+            "destinationId": "00000000-0000-7000-8000-000000000001",
+            "destinationName": "Este Mac",
+            "encrypted": false,
+            "kind": "thisMac",
+            "localPath": null,
+            "message": null,
+            "pendingSince": null,
+            "role": "primary",
+            "state": "available",
+            "storedAt": "2026-11-28T02:59:59Z",
+            "storedBytes": 3672
+          }
+        ],
+        "createdAt": "2026-11-28T02:59:59Z",
+        "durationMs": 37,
+        "file": "mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959_2.zip",
+        "id": "01a22018-647a-73f3-8fc5-7b4ad9924610",
+        "kind": "files",
+        "originalSize": 19296,
+        "pinned": false,
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "planName": "site",
+        "runId": "01a22018-6476-7070-b0d6-271f26700004",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "serverName": "mac-local",
+        "sha256": "5751997810dc9b9bd470f99885054a5b3344cd20a70398a5b89fa16f79f3577d",
+        "status": "available",
+        "storedSize": 3672,
+        "trigger": "manual",
+        "warnings": 0
+      },
+      {
+        "absolutePath": "/var/folders/ps/8pj4qx8n2z774ckqy2xn_0t40000gn/T/.tmpmdqlkJ/ArkaBackups/mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959.zip",
+        "contents": "4 ficheros",
+        "copies": [
+          {
+            "destinationId": "00000000-0000-7000-8000-000000000001",
+            "destinationName": "Este Mac",
+            "encrypted": false,
+            "kind": "thisMac",
+            "localPath": null,
+            "message": null,
+            "pendingSince": null,
+            "role": "primary",
+            "state": "available",
+            "storedAt": "2026-11-28T02:59:59Z",
+            "storedBytes": 3672
+          }
+        ],
+        "createdAt": "2026-11-28T02:59:59Z",
+        "durationMs": 34,
+        "file": "mac-local/files-var-folders-ps-8pj4qx8n2z774ckqy2xn-0t40000gn-t-tmpmdqlkj/2026-11-28_025959.zip",
+        "id": "01a22018-6440-731d-98ef-3ae85c3584f8",
+        "kind": "files",
+        "originalSize": 19296,
+        "pinned": true,
+        "planId": "01a22018-641d-7232-b6b8-50a4e1dac3e9",
+        "planName": "site",
+        "runId": "01a22018-643c-7014-81ef-426b071a40b5",
+        "serverId": "01a22018-640e-746e-981b-dab3ea956e90",
+        "serverName": "mac-local",
+        "sha256": "7dee862804d3d5286a3306c1dc06efcf485ceda86256404791c0fc9c6ca7342b",
+        "status": "available",
+        "storedSize": 3672,
+        "trigger": "manual",
+        "warnings": 0
+      }
+    ],
+    "page": 0,
+    "pageSize": 200,
+    "total": 2
+  },
+  "previewFileSelection": {
+    "bytes": 19296,
+    "files": 4,
+    "ignoreFiles": [],
+    "ignoreWarnings": [],
+    "ignored": [],
+    "ignoredBytes": 0,
+    "ignoredDirs": 0,
+    "ignoredFiles": 0,
+    "sample": [
+      "about.html",
+      "css/app.css",
+      "img/logo.png",
+      "index.html"
+    ],
+    "totalBytes": 19596,
+    "totalFiles": 5,
+    "truncated": false
+  },
+  "previewRetention": {
+    "deletedBytes": 0,
+    "deletedCount": 0,
+    "items": [
+      {
+        "createdAt": "2026-11-28T02:59:59Z",
+        "keep": true,
+        "pinned": false,
+        "storedSize": 3672,
+        "versionId": "01a22018-647a-73f3-8fc5-7b4ad9924610"
+      },
+      {
+        "createdAt": "2026-11-28T02:59:59Z",
+        "keep": true,
+        "pinned": true,
+        "storedSize": 3672,
+        "versionId": "01a22018-6440-731d-98ef-3ae85c3584f8"
+      }
+    ],
+    "keptBytes": 7344,
+    "keptCount": 2,
+    "label": "Última copia",
+    "quotaExceeded": false
+  },
+  "previewScheduleCron": {
+    "label": "Cron: 15 3 * * 1,3,5",
+    "nextRuns": [
+      "2026-11-30T02:15:00Z",
+      "2026-12-02T02:15:00Z",
+      "2026-12-04T02:15:00Z",
+      "2026-12-07T02:15:00Z",
+      "2026-12-09T02:15:00Z"
+    ]
+  },
+  "previewScheduleInterval": {
+    "label": "Cada 6 h",
+    "nextRuns": [
+      "2026-11-28T08:59:59Z",
+      "2026-11-28T14:59:59Z",
+      "2026-11-28T20:59:59Z",
+      "2026-11-29T02:59:59Z",
+      "2026-11-29T08:59:59Z"
+    ]
+  },
+  "previewScheduleManual": {
+    "label": "Manual",
+    "nextRuns": []
+  },
+  "testAccess": {
+    "hostKeyTrusted": false,
+    "kind": "local",
+    "latencyMs": 0
+  }
+}

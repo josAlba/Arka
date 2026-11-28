@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A configuration file of format version 1, as Arka 0.1.0 writes it (SDD §9.5). Kept as it is:
+  every future Arka must still import it (`app/tests/ops_e2e.rs`). Do not "update" it; add a new
+  fixture when the format changes.
+-->
+<arka-config xmlns="https://github.com/josAlba/Arka/config/1" version="1" exported-at="2026-11-27T03:00:00Z" app-version="0.1.0">
+  <groups>
+    <group id="01936f6e-0000-7000-8000-00000000000a" name="Producción" position="0">
+      <appearance color="identity-4" icon="lib:building"/>
+    </group>
+    <group id="01936f6e-0000-7000-8000-00000000000b" name="Clientes &amp; socios" position="1">
+      <appearance color="hue:212"/>
+    </group>
+  </groups>
+  <servers>
+    <server id="01936f6e-0000-7000-8000-000000000001" name="web-01" host="10.0.0.12" group="01936f6e-0000-7000-8000-00000000000a">
+      <appearance icon="lib:store"/>
+      <tags>
+        <tag>tienda</tag>
+        <tag>php</tag>
+      </tags>
+      <access kind="mysql" port="3306" user="backup" tls="preferred">
+        <secret ref="password"/>
+        <tunnel host="bastion.example.com" port="22" user="jump" auth="password" host-key="SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s">
+          <secret ref="tunnel-password"/>
+        </tunnel>
+      </access>
+      <access kind="sftp" port="22" user="deploy" auth="privateKey" key-path="~/.ssh/id_ed25519" host-key="SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s">
+        <secret ref="passphrase"/>
+      </access>
+      <access kind="docker" transport="sftp" socket="/var/run/docker.sock" monitoring="on_demand"/>
+    </server>
+    <server id="01936f6e-0000-7000-8000-000000000002" name="db-01" host="db.example.com" group="01936f6e-0000-7000-8000-00000000000b">
+      <access kind="postgres" port="5432" user="pg" tls="required">
+        <secret ref="password"/>
+        <tunnel host="10.0.0.1" port="2222" user="jump" auth="privateKey" key-path="/Users/ana/.ssh/bastion">
+          <secret ref="tunnel-passphrase"/>
+        </tunnel>
+      </access>
+      <access kind="ftp" port="990" user="web" security="implicitTls" certificate="SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s">
+        <secret ref="password"/>
+      </access>
+    </server>
+    <server id="01936f6e-0000-7000-8000-000000000003" name="este-mac" host="localhost">
+      <access kind="local"/>
+      <access kind="docker" transport="local" socket="/var/run/docker.sock" monitoring="off"/>
+    </server>
+    <server id="01936f6e-0000-7000-8000-000000000004" name="docker-01" host="docker.example.com">
+      <access kind="docker" transport="ssh" port="2200" user="root" auth="password" host-key="SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s" socket="/run/user/1000/docker.sock" monitoring="always">
+        <secret ref="password"/>
+      </access>
+    </server>
+  </servers>
+  <tasks>
+    <task id="01936f6e-0000-7000-8000-000000000101" server="01936f6e-0000-7000-8000-000000000001" name="shop (MySQL)" enabled="true" misfire="runOnce" folder="web-01/db-shop">
+      <source kind="database" access="mysql" database="shop">
+        <tables mode="all"/>
+        <exclude-data>
+          <table>logs</table>
+          <table>sessions</table>
+        </exclude-data>
+      </source>
+      <schedule kind="cron" expression="15 3 * * *"/>
+      <retention keep-last="7" min-keep="1">
+        <gfs daily="7" weekly="4" monthly="6" yearly="1"/>
+      </retention>
+      <options compression="deflate" level="6" retries="3" connect-timeout-s="10" run-timeout-s="7200"/>
+    </task>
+    <task id="01936f6e-0000-7000-8000-000000000102" server="01936f6e-0000-7000-8000-000000000001" name="www" enabled="false" misfire="skip" folder="web-01/files-var-www">
+      <source kind="files" access="sftp" root="/var/www" follow-symlinks="false" preserve-metadata="true">
+        <include>
+          <glob>**/*.php</glob>
+        </include>
+        <exclude>
+          <glob>cache/**</glob>
+        </exclude>
+      </source>
+      <schedule kind="interval" every-secs="21600"/>
+      <retention keep-within-days="30" max-total-bytes="50000000000" min-keep="2"/>
+      <options compression="zstd" level="3" retries="2" connect-timeout-s="10"/>
+    </task>
+    <task id="01936f6e-0000-7000-8000-000000000103" server="01936f6e-0000-7000-8000-000000000002" name="crm" enabled="true" misfire="runOnce">
+      <source kind="database" access="postgres" database="crm">
+        <tables mode="only">
+          <table>customers</table>
+          <table>invoices</table>
+        </tables>
+      </source>
+      <schedule kind="manual"/>
+      <retention min-keep="1"/>
+      <options compression="deflate" level="9" retries="0" connect-timeout-s="30"/>
+    </task>
+    <task id="01936f6e-0000-7000-8000-000000000104" server="01936f6e-0000-7000-8000-000000000003" name="documentos" enabled="true" misfire="runOnce" folder="este-mac/files-documentos">
+      <source kind="files" access="local" root="/Users/ana/Documents" follow-symlinks="true" preserve-metadata="false"/>
+      <schedule kind="cron" expression="0 */6 * * *"/>
+      <retention keep-last="14" min-keep="3"/>
+      <options compression="deflate" level="6" retries="2" connect-timeout-s="10"/>
+    </task>
+  </tasks>
+  <settings max-concurrent-runs="4" max-runs-per-server="1" default-min-keep="1" run-log-retention-days="60">
+    <server-limit server="01936f6e-0000-7000-8000-000000000002" limit="2"/>
+    <notifications run-failed="true" restore-failed="true" low-space="true" host-key-changed="true" verification-failed="true" run-succeeded="false"/>
+    <verification enabled="true" every-days="7" window-start-hour="1" window-end-hour="6"/>
+  </settings>
+</arka-config>

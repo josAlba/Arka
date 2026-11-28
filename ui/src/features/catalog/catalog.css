@@ -1,0 +1,27 @@
+/*
+ * Loops of the Registro. The running phase of a run detail shows stripes moving
+ * along its bar (transform only); paused when hidden, removed with reduced motion.
+ */
+@keyframes catalog-stripes {
+  from {
+    transform: translateX(-14px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.catalog-stripes {
+  position: absolute;
+  inset: 0 0 0 -14px;
+  background: repeating-linear-gradient(-45deg, transparent 0 5px, color-mix(in oklab, var(--bg-0) 32%, transparent) 5px 10px);
+  animation: catalog-stripes 0.9s linear infinite;
+}
+
+:root[data-motion='reduced'] .catalog-stripes {
+  animation: none;
+}
+
+:root[data-hidden='true'] .catalog-stripes {
+  animation-play-state: paused;
+}
