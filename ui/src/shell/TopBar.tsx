@@ -8,7 +8,7 @@ import { Kbd } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { NAV_ROUTES, navigate, useRoute } from '@/app/router';
 import { useContainersVisible } from '@/features/containers/hooks/useContainersVisible';
-import { titleBarInset } from '@/lib/platform';
+import { TOP_BAR_HEIGHT, titleBarInset } from '@/lib/platform';
 import { ArkaMark } from './ArkaMark';
 import { useCommandPalette } from './commandPaletteStore';
 import { SettingsMenu } from './SettingsMenu';
@@ -25,9 +25,10 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="glass relative z-40 flex h-[52px] shrink-0 items-center gap-6 border-b border-border-1 pr-3"
-      // macOS: room for the traffic lights over the app bar; Windows has a native title bar.
-      style={{ paddingLeft: titleBarInset() }}
+      className="glass relative z-40 flex shrink-0 items-center gap-6 border-b border-border-1 pr-3"
+      // macOS: a unified toolbar, the traffic lights centred on it and the logo after them
+      // (`trafficLightPosition`, SDD §14.2); Windows has a native title bar.
+      style={{ height: TOP_BAR_HEIGHT, paddingLeft: titleBarInset() }}
     >
       <div className="flex items-center gap-2" data-tauri-drag-region>
         <ArkaMark />

@@ -47,9 +47,26 @@ export const platform: Platform = resolvePlatform(
   globalThis.location?.search,
 );
 
-/** Room for the macOS traffic lights at the left of the app bar (px). */
+/** Height of the top bar (px): the unified toolbar the macOS traffic lights sit in (SDD §14.2). */
+export const TOP_BAR_HEIGHT = 52;
+
+/**
+ * Where the macOS traffic lights are (`trafficLightPosition` of `app/tauri.macos.conf.json`, in
+ * points from the top-left corner of the window): `y` puts the centre of the 12–14 px buttons on
+ * the centre of the bar (20 + 6 = 26 = 52 / 2), `width` spans the three buttons (20 pt apart).
+ * A test checks they match the Tauri config.
+ */
+export const TRAFFIC_LIGHTS = { x: 18, y: 20, width: 54 } as const;
+
+/** The gap between the last traffic light and the logo. */
+const LOGO_GAP = 16;
+
+/**
+ * Room at the left of the top bar (px): the traffic lights and a gap before the logo; Windows has
+ * a native title bar, so just a margin. (Linux keeps the macOS room, as before.)
+ */
 export function titleBarInset(p: Platform = platform): number {
-  return p === 'windows' ? 16 : 80;
+  return p === 'windows' ? 16 : TRAFFIC_LIGHTS.x + TRAFFIC_LIGHTS.width + LOGO_GAP;
 }
 
 /** The local node is a PC (Windows) rather than a Mac: from the backend model, else the platform. */
