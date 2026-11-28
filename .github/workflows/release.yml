@@ -106,6 +106,17 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
     steps:
+      # Las actualizaciones automáticas aún no están activadas (SDD §16.3): los archivos del
+      # actualizador que sube tauri-action (`Arka_universal.app.tar.gz`, sus `.sig` y
+      # `latest.json`, si los hay) no son instaladores y no se publican.
+      - name: Quitar los archivos del actualizador
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+            | { grep -E '\.(app\.tar\.gz|AppImage\.tar\.gz|nsis\.zip|msi\.zip)(\.sig)?$|^latest\.json$' || true; } \
+            | while IFS= read -r name; do
+                echo "Quitando $name"
+                gh release delete-asset "$TAG" "$name" --repo "$GITHUB_REPOSITORY" --yes
+              done
       - name: Descargar los instaladores del borrador
         run: |
           mkdir assets && cd assets
