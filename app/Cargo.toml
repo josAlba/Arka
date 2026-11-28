@@ -75,4 +75,6 @@ arka-application = { path = "../crates/application", features = ["ipc", "testing
 tempfile = "3"
 tokio = { version = "1", features = ["full", "test-util"] }
 testcontainers = "0.28"
+# 3-cloud · the e2e of the cloud destinations creates its MinIO bucket and checks the objects.
+arka-engines = { path = "../crates/engines" }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }

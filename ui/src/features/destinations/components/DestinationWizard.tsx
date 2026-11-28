@@ -1,8 +1,8 @@
 /**
  * The wizard of a new destination (SDD §14.4 Destinos): Tipo (the mounted volumes already
  * detected, with their file system and space; or a server) → Ubicación y acceso (a folder of
- * the volume, or the SFTP/FTP access, and "Probar" with the handshake and the quick speed
- * measure) → Cifrado (opt-in: password twice, strength, recovery sheet, SDD §16.1) → Resumen
+ * the volume, the SFTP/FTP access, or an S3 bucket (with the presets of each provider) or a
+ * WebDAV collection, and "Probar" with the handshake and the quick speed measure) → Cifrado (opt-in: password twice, strength, recovery sheet, SDD §16.1) → Resumen
  * (the padlock closes when it encrypts).
  */
 import { ArrowLeft, ArrowRight, Check, FolderOpen, Lock, LockOpen, PlugZap } from 'lucide-react';
@@ -11,7 +11,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
-import { Badge, Button, Dialog, NumberField, Segmented, TextInput } from '@/design-system/primitives';
+import { Badge, Button, Checkbox, Dialog, INPUT_CLASS, NumberField, Segmented, TextInput } from '@/design-system/primitives';
 import { FormField } from './FormField';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { DestinationQuotaDto, VolumeDto } from '@/lib/contracts-destinations';
@@ -39,7 +39,8 @@ import { useToasts } from '@/shell/toasts';
 import { useDestinationsUi } from '../store';
 import { DestinationIcon } from './DestinationIcon';
 import { QuotaEditor } from './QuotaEditor';
-import { EMPTY, formIssues, formToDraft, type Form } from '../model/wizardForm';
+import { EMPTY, formIssues, formToDraft, withProvider, withRegion, type Form } from '../model/wizardForm';
+import { describeCloud, PRESETS, PROVIDER_NAMES, S3_PROVIDERS, forcesPathStyle } from '../model/cloud';
 
 const STEPS = ['type', 'location', 'encryption', 'summary'] as const;
 type Step = (typeof STEPS)[number];
@@ -103,6 +104,8 @@ export function DestinationWizard() {
   const draft = formToDraft(form);
   const hostKeyPending = presented !== null && form.hostKey !== presented.fingerprint;
   const issues = [...formIssues(form), ...(hostKeyPending ? (['hostKeyUnconfirmed'] as const) : [])];
+  /** The message of `issue` once the user tried to go on (cloud fields). */
+  const issueOf = (issue: (typeof issues)[number]) => (attempted && issues.includes(issue) ? t(`wizard.issues.${issue}`) : null);
   const volume = form.choice?.kind === 'volume' ? volumes.data?.find((v) => v.uuid === (form.choice as { uuid: string }).uuid) : undefined;
   const browse = useBrowseDestination(browsing && draft ? { draft: { kind: draft.kind, location: draft.location.type === 'volume' ? { ...draft.location, root: '' } : draft.location } } : null, '');
   const index = STEPS.indexOf(step);
@@ -145,8 +148,11 @@ export function DestinationWizard() {
             return;
           }
           setHandshake(r.ok ? 'ok' : 'error');
+          const cloudDraft = target.location.type === 's3' || (target.location.type === 'webDav' && !r.totalBytes);
           const base = r.ok
-            ? r.latencyMs !== undefined
+            ? cloudDraft
+              ? t('test.okCloud', { ms: r.latencyMs ?? 0 })
+              : r.latencyMs !== undefined
               ? t('test.okLatency', { ms: r.latencyMs, free: formatBytes(r.freeBytes ?? 0, locale) })
               : t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) })
             : t('test.fail', { message: r.message ?? r.code ?? '' });
@@ -330,6 +336,30 @@ export function DestinationWizard() {
                     ))}
                   </div>
                 </section>
+                <section>
+                  <p className="mb-2 text-xs font-semibold tracking-wide text-fg-3 uppercase">{t('wizard.type.cloud')}</p>
+                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('wizard.type.cloud')}>
+                    {(['s3', 'webDav'] as const).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        role="radio"
+                        aria-checked={form.choice?.kind === k}
+                        onClick={() => set({ choice: { kind: k }, kind: k === 's3' ? 's3Compatible' : 'webDav' })}
+                        className={cx(
+                          'flex items-start gap-3 rounded-md border p-3 text-left',
+                          form.choice?.kind === k ? 'border-info bg-[var(--tint-info)]' : 'border-border-1 hover:border-border-2',
+                        )}
+                      >
+                        <DestinationIcon kind={k === 's3' ? 's3Compatible' : 'webDav'} size={18} className="mt-0.5" />
+                        <span>
+                          <span className="block font-medium text-fg-1">{t(`wizard.type.${k}`)}</span>
+                          <span className="block text-xs text-fg-3">{t(`wizard.type.${k}Hint`)}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
               </div>
             )}
 
@@ -412,6 +442,106 @@ export function DestinationWizard() {
                     )}
                   </>
                 )}
+                {form.choice?.kind === 's3' && (
+                  <>
+                    <FormField label={t('wizard.location.provider')} className="col-span-2">
+                      <div role="radiogroup" aria-label={t('wizard.location.provider')} className="flex flex-wrap gap-2" data-testid="s3-providers">
+                        {S3_PROVIDERS.map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            role="radio"
+                            aria-checked={form.provider === p}
+                            onClick={() => setForm((f) => withProvider(f, p))}
+                            className={cx(
+                              'rounded-full border px-3 py-1 text-sm',
+                              form.provider === p ? 'border-info bg-[var(--tint-info)] text-fg-1' : 'border-border-1 text-fg-2 hover:border-border-2',
+                            )}
+                          >
+                            {p === 'other' ? t('wizard.location.otherProvider') : PROVIDER_NAMES[p]}
+                          </button>
+                        ))}
+                      </div>
+                    </FormField>
+                    {PRESETS[form.provider].needsAccount && (
+                      <FormField label={t('wizard.location.account')} hint={t('wizard.location.accountHint')} error={issueOf('accountRequired')}>
+                        <TextInput mono value={form.account} onChange={(e) => setForm((f) => withRegion(f, { account: e.target.value }))} autoComplete="off" />
+                      </FormField>
+                    )}
+                    <FormField label={t('wizard.location.region')} error={issueOf('regionRequired')}>
+                      {PRESETS[form.provider].regions.length > 0 ? (
+                        <select
+                          value={form.region}
+                          onChange={(e) => setForm((f) => withRegion(f, { region: e.target.value }))}
+                          className={cx(INPUT_CLASS, 'num')}
+                          aria-label={t('wizard.location.region')}
+                        >
+                          {PRESETS[form.provider].regions.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <TextInput mono value={form.region} onChange={(e) => setForm((f) => withRegion(f, { region: e.target.value }))} />
+                      )}
+                    </FormField>
+                    <FormField
+                      label={t('wizard.location.endpoint')}
+                      hint={form.provider === 'aws' ? t('wizard.location.endpointAuto') : t('wizard.location.endpointHint')}
+                      error={issueOf('urlRequired') ?? issueOf('urlTls') ?? issueOf('urlInvalid')}
+                      className="col-span-2"
+                    >
+                      <TextInput
+                        mono
+                        value={form.provider === 'aws' ? `https://s3.${form.region}.amazonaws.com` : form.endpoint}
+                        disabled={form.provider === 'aws' || PRESETS[form.provider].endpoint !== undefined}
+                        onChange={(e) => set({ endpoint: e.target.value })}
+                        placeholder="https://minio.lan:9000"
+                      />
+                    </FormField>
+                    <FormField label={t('wizard.location.bucket')} hint={t('wizard.location.bucketHint')} error={issueOf('bucketRequired') ?? issueOf('bucketInvalid')}>
+                      <TextInput mono value={form.bucket} onChange={(e) => set({ bucket: e.target.value })} autoComplete="off" />
+                    </FormField>
+                    <FormField label={t('wizard.location.prefix')} hint={t('wizard.location.prefixHint')}>
+                      <TextInput mono value={form.prefix} onChange={(e) => set({ prefix: e.target.value })} />
+                    </FormField>
+                    <FormField label={t('wizard.location.accessKey')} error={issueOf('accessKeyRequired')}>
+                      <TextInput mono value={form.accessKey} onChange={(e) => set({ accessKey: e.target.value })} autoComplete="off" />
+                    </FormField>
+                    <FormField label={t('wizard.location.secretKey')} hint={t('wizard.location.secretHint')} error={issueOf('secretRequired')}>
+                      <TextInput type="password" value={form.secretKey} onChange={(e) => set({ secretKey: e.target.value })} autoComplete="new-password" />
+                    </FormField>
+                    <div className="col-span-2 flex items-start gap-2 text-sm">
+                      <Checkbox
+                        checked={form.pathStyle || forcesPathStyle(form.bucket)}
+                        disabled={forcesPathStyle(form.bucket)}
+                        onChange={(pathStyle) => set({ pathStyle })}
+                        label={t('wizard.location.pathStyle')}
+                      />
+                      <span>
+                        <span className="block text-fg-1">{t('wizard.location.pathStyle')}</span>
+                        <span className="block text-xs text-fg-3">{t('wizard.location.pathStyleHint')}</span>
+                      </span>
+                    </div>
+                  </>
+                )}
+                {form.choice?.kind === 'webDav' && (
+                  <>
+                    <FormField label={t('wizard.location.url')} hint={t('wizard.location.urlHint')} error={issueOf('urlRequired') ?? issueOf('urlTls') ?? issueOf('urlInvalid')} className="col-span-2">
+                      <TextInput mono value={form.url} onChange={(e) => set({ url: e.target.value })} placeholder="https://nube.example.com/remote.php/dav/files/jose" />
+                    </FormField>
+                    <FormField label={t('wizard.location.user')} error={issueOf('userRequired')}>
+                      <TextInput value={form.user} onChange={(e) => set({ user: e.target.value })} autoComplete="off" />
+                    </FormField>
+                    <FormField label={t('wizard.location.appPassword')} hint={t('wizard.location.secretHint')} error={issueOf('secretRequired')}>
+                      <TextInput type="password" value={form.password} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" />
+                    </FormField>
+                    <FormField label={t('wizard.location.davRoot')} hint={t('wizard.location.prefixHint')}>
+                      <TextInput mono value={form.davRoot} onChange={(e) => set({ davRoot: e.target.value })} />
+                    </FormField>
+                  </>
+                )}
                 <div className="col-span-2 flex flex-col gap-2">
                   <div className="flex items-center gap-3">
                     <Button icon={<PlugZap size={14} aria-hidden />} disabled={!draft || test.isPending} onClick={() => runTest()}>
@@ -463,7 +593,7 @@ export function DestinationWizard() {
                   <dt className="text-fg-3">{t('wizard.summary.kind')}</dt>
                   <dd className="flex items-center gap-2">
                     <DestinationIcon kind={draft.kind} size={15} />
-                    {t(`kind.${draft.kind}`)}
+                    {draft.location.type === 's3' && draft.location.provider !== 'other' ? PROVIDER_NAMES[draft.location.provider] : t(`kind.${draft.kind}`)}
                   </dd>
                   <dt className="text-fg-3">{t('wizard.summary.where')}</dt>
                   <dd className="font-mono text-xs">
@@ -471,7 +601,9 @@ export function DestinationWizard() {
                       ? `${volume?.mountPoint ?? ''}/${draft.location.root}`
                       : draft.location.type === 'remote'
                         ? `${draft.location.access.kind}://${draft.location.access.user}@${draft.location.host}:${draft.location.access.port ?? ''}${draft.location.root}`
-                        : ''}
+                        : draft.location.type === 's3' || draft.location.type === 'webDav'
+                          ? describeCloud(draft.location)
+                          : ''}
                   </dd>
                   <dt className="text-fg-3">{t('wizard.summary.encryption')}</dt>
                   <dd className="flex items-center gap-2" data-testid="summary-encryption" data-encrypted={encryption.on ? 'true' : 'false'}>
@@ -486,10 +618,16 @@ export function DestinationWizard() {
                   </dd>
                 </dl>
                 <p className="text-sm text-fg-3">{t('wizard.summary.hint')}</p>
+                {draft.location.type === 's3' && (
+                  <p className="text-sm text-fg-2" data-testid="s3-quota-hint">
+                    {t('wizard.location.noFreeSpace')}
+                  </p>
+                )}
                 <QuotaEditor
                   disk={{ usedByArka: 0, ...(volume ? { totalBytes: volume.totalBytes, freeBytes: volume.freeBytes } : {}) }}
                   value={quota}
                   onChange={setQuotaDraft}
+                  objectStorage={draft.location.type === 's3'}
                 />
               </div>
             )}

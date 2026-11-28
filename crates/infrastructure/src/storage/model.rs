@@ -3,8 +3,9 @@
 
 use arka_application::ports::RepoError;
 use arka_domain::catalog::{CopyParts, CopyState, VersionCopy};
-use arka_domain::inventory::Host;
+use arka_domain::inventory::{Host, SecretRef, Username};
 use arka_domain::shared::ByteSize;
+use arka_domain::storage::{AccessKeyId, BucketName, HttpsUrl, S3Provider, S3Region};
 use arka_domain::storage::{
     DestinationKind, DestinationLocation, DestinationName, DestinationQuota, DestinationStatus,
     KeyId, QuotaPolicy, RelativePath, ShareUrl, StorageEvent, TransferMode, VolumeUuid,
@@ -32,6 +33,27 @@ pub(crate) enum LocationJson {
         access: AccessJson,
         root: String,
     },
+    /// 3-cloud (no secret: the reference of the secret key only).
+    S3 {
+        provider: String,
+        #[serde(default)]
+        endpoint: Option<String>,
+        region: String,
+        bucket: String,
+        #[serde(default)]
+        prefix: String,
+        #[serde(default)]
+        path_style: bool,
+        access_key: String,
+        secret: String,
+    },
+    WebDav {
+        url: String,
+        #[serde(default)]
+        root: String,
+        user: String,
+        secret: String,
+    },
 }
 
 impl From<&DestinationLocation> for LocationJson {
@@ -51,6 +73,36 @@ impl From<&DestinationLocation> for LocationJson {
                 host: host.to_string(),
                 access: access.into(),
                 root: root.as_str().to_owned(),
+            },
+            DestinationLocation::S3 {
+                provider,
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                path_style,
+                access_key,
+                secret,
+            } => Self::S3 {
+                provider: provider.as_str().to_owned(),
+                endpoint: endpoint.as_ref().map(ToString::to_string),
+                region: region.as_str().to_owned(),
+                bucket: bucket.as_str().to_owned(),
+                prefix: prefix.as_str().to_owned(),
+                path_style: *path_style,
+                access_key: access_key.as_str().to_owned(),
+                secret: secret.as_str().to_owned(),
+            },
+            DestinationLocation::WebDav {
+                url,
+                root,
+                user,
+                secret,
+            } => Self::WebDav {
+                url: url.to_string(),
+                root: root.as_str().to_owned(),
+                user: user.as_str().to_owned(),
+                secret: secret.as_str().to_owned(),
             },
         }
     }
@@ -73,6 +125,36 @@ impl LocationJson {
                 host: valid(Host::parse(&host))?,
                 access: access.into_domain()?,
                 root: valid(RemotePath::new(root))?,
+            },
+            Self::S3 {
+                provider,
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                path_style,
+                access_key,
+                secret,
+            } => DestinationLocation::S3 {
+                provider: valid(S3Provider::parse(&provider))?,
+                endpoint: endpoint.map(|e| valid(HttpsUrl::new(e))).transpose()?,
+                region: valid(S3Region::new(region))?,
+                bucket: valid(BucketName::new(bucket))?,
+                prefix: valid(RelativePath::new(prefix))?,
+                path_style,
+                access_key: valid(AccessKeyId::new(access_key))?,
+                secret: valid(SecretRef::new(secret))?,
+            },
+            Self::WebDav {
+                url,
+                root,
+                user,
+                secret,
+            } => DestinationLocation::WebDav {
+                url: valid(HttpsUrl::new(url))?,
+                root: valid(RelativePath::new(root))?,
+                user: valid(Username::new(user))?,
+                secret: valid(SecretRef::new(secret))?,
             },
         })
     }

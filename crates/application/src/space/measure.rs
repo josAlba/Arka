@@ -386,6 +386,40 @@ impl SpaceMeasurer {
                     }
                 }
             }
+            // Wave 3-cloud: S3 has no free space (its maximum space limits it, SDD §6.11.3);
+            // WebDAV reports its quota (RFC 4331) when the server keeps one.
+            DestinationLocation::S3 { .. } | DestinationLocation::WebDav { .. } => {
+                let is_s3 = matches!(destination.location(), DestinationLocation::S3 { .. });
+                let status = match storage.stores.store(&destination).await {
+                    Ok(store) => store.status().await,
+                    Err(e) => Err(e),
+                };
+                let path = SpacePath::new(&name)?;
+                match status {
+                    Err(e) => PathObservation::unavailable(path, failed(&e)),
+                    Ok(s) if !s.mounted => {
+                        PathObservation::unavailable(path, SpaceUnavailable::Disconnected)
+                    }
+                    Ok(s) if !is_s3 && s.total.bytes() > 0 => PathObservation::measured(
+                        path,
+                        SpaceReading::new(Some(s.total), s.free.min(s.total))?,
+                    ),
+                    // Not reported: with a maximum space, that is the measure (`with_quota`
+                    // tightens an unlimited reading); without one, the reason.
+                    Ok(_) if destination.quota().is_some() => PathObservation::measured(
+                        path,
+                        SpaceReading::new(None, ByteSize::new(u64::MAX))?,
+                    ),
+                    Ok(_) => PathObservation::unavailable(
+                        path,
+                        if is_s3 {
+                            SpaceUnavailable::ObjectStorage
+                        } else {
+                            SpaceUnavailable::WebDavNotReported
+                        },
+                    ),
+                }
+            }
             DestinationLocation::Volume { .. } | DestinationLocation::ThisMac => {
                 let store = storage.stores.store(&destination).await;
                 let status = match store {

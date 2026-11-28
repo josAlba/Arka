@@ -1,5 +1,6 @@
 //! Storage context (SDD §6.11, ADR-011): the destinations where versions are kept.
 
+mod cloud;
 mod destination;
 mod events;
 mod kind;
@@ -9,6 +10,7 @@ mod speed;
 mod transfer;
 mod values;
 
+pub use cloud::{AccessKeyId, BucketName, HttpsUrl, S3Provider, S3Region, is_loopback};
 pub use destination::{Destination, DestinationParts, THIS_MAC_DESTINATION};
 pub use events::StorageEvent;
 pub use kind::{DestinationFamily, DestinationKind, DestinationLocation};

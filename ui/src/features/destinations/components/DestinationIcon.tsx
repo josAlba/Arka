@@ -1,9 +1,10 @@
 /**
  * The icon of a kind of destination (SDD §14.3 "Destinos"): this Mac, `hard-drive` for a disk,
- * `usb` for a pen drive, `server` with "NAS", a server with an arrow for SFTP / FTP. No brand
- * logos. The at-rest padlock is a slot (`encrypted`, wave 2B-crypt).
+ * `usb` for a pen drive, `server` with "NAS", a server with an arrow for SFTP / FTP, `cloud` for
+ * S3-compatible storage (the provider is named in text next to it) and `globe` for WebDAV. No
+ * brand logos. The at-rest padlock is a slot (`encrypted`, wave 2B-crypt).
  */
-import { ArrowRight, HardDrive, Laptop, Lock, Server, Usb } from 'lucide-react';
+import { ArrowRight, Cloud, Globe, HardDrive, Laptop, Lock, Server, Usb } from 'lucide-react';
 import type { DestinationKindDto } from '@/lib/contracts-destinations';
 
 export function DestinationIcon({ kind, size = 18, className }: { kind: DestinationKindDto; size?: number; className?: string }) {
@@ -29,6 +30,10 @@ export function DestinationIcon({ kind, size = 18, className }: { kind: Destinat
           <ArrowRight size={Math.round(size * 0.55)} className="absolute -right-1.5 -bottom-1 rounded-full bg-bg-2" strokeWidth={3} />
         </span>
       );
+    case 's3Compatible':
+      return <Cloud size={size} className={className} aria-hidden data-icon="cloud" />;
+    case 'webDav':
+      return <Globe size={size} className={className} aria-hidden data-icon="globe" />;
   }
 }
 

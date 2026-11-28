@@ -22,7 +22,7 @@ import { permilleText, thresholdMark, usedFraction } from '@/lib/space';
 import { checkErrorKey } from '../model/filters';
 
 const LEVEL_TONE: Record<SpaceLevel, Tone> = { unknown: 'off', ok: 'ok', low: 'warn', critical: 'err' };
-const REASONS = ['databaseOnly', 'noFileAccess', 'sftpNotReported', 'ftpNotReported', 'disconnected'] as const;
+const REASONS = ['databaseOnly', 'noFileAccess', 'sftpNotReported', 'ftpNotReported', 'objectStorage', 'webDavNotReported', 'disconnected'] as const;
 const LEVEL_ICON = { unknown: CircleSlash, ok: CheckCircle2, low: AlertTriangle, critical: XCircle } as const;
 
 export function SpacePathBar({ path, policy }: { path: SpacePathDto; policy: LowSpacePolicyDto }) {

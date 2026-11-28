@@ -1,8 +1,11 @@
 //! Destinations of the versions (ADR-011, SDD §11.1, §11.4): the volumes of this computer
 //! ([`SystemVolumeWatcher`]), the store of each family ([`MountedVolumeStore`],
-//! [`RemoteDestinationStore`] for SFTP and FTP), the [`DestinationRegistry`] that builds and
+//! [`RemoteDestinationStore`] for SFTP and FTP, [`CloudDestinationStore`] for S3 and
+//! WebDAV), the [`DestinationRegistry`] that builds and
 //! caches them, and the [`CatalogReadStore`] the readers of versions use.
 
+mod cloud_backends;
+mod cloud_store;
 mod finder;
 mod probe;
 mod registry;
@@ -11,6 +14,7 @@ mod routing;
 mod volume_store;
 mod volumes;
 
+pub use cloud_store::{ABORT_GRACE, CloudDestinationStore, cloud_error};
 pub use finder::FsRepositoryFinder;
 pub use probe::FileSpeedProbe;
 pub use registry::{DestinationRegistry, IDLE_WAIT_LIMIT, TrackedStore, WriteGate};

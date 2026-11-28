@@ -431,6 +431,17 @@ impl DestinationStore for CatalogReadStore {
         {
             return None;
         }
+        // Not on this computer. With a remote destination that may hold it (SFTP, FTP, S3,
+        // WebDAV), no path: the readers then `open` it (and copy it to the staging area)
+        // instead of reading a file of Este Mac that is not there.
+        if self
+            .registry
+            .cached()
+            .iter()
+            .any(|(_, c)| c.kind.is_remote())
+        {
+            return None;
+        }
         self.this_mac().local_file(path)
     }
 

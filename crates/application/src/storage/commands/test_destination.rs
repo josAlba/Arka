@@ -158,6 +158,18 @@ impl CommandHandler<TestDestination> for TestDestinationHandler {
         let result = async {
             let store = self.ctx.stores.store(&destination).await?;
             let status = store.status().await?;
+            // Object storage and WebDAV answer a listing with read-only credentials too:
+            // writing and deleting a small probe proves they can keep copies.
+            if status.mounted
+                && matches!(
+                    destination.kind(),
+                    DestinationKind::S3Compatible | DestinationKind::WebDav
+                )
+            {
+                let probe = format!("probe/{}.txt", DestinationId::new());
+                store.write_meta(&probe, b"arka".to_vec()).await?;
+                store.remove_meta(&probe).await?;
+            }
             Ok::<_, StoreError>((store, status))
         }
         .await;

@@ -3,6 +3,7 @@
  * text, never colour alone), space ring, versions, pending copies and the at-rest padlock
  * slot. A click opens its detail.
  */
+import { providerName } from '../model/cloud';
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleSlash, Clock, Gauge, LockOpen, PlugZap, TrendingDown } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -59,7 +60,7 @@ export function DestinationCard({
       type="button"
       onClick={onOpen}
       data-testid={`destination-card-${d.id}`}
-      aria-label={t('card.aria', { name: d.name, kind: t(`kind.${d.kind}`), status })}
+      aria-label={t('card.aria', { name: d.name, kind: (providerName(d) ?? t(`kind.${d.kind}`)), status })}
       initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
       animate={{ opacity: d.enabled ? 1 : 0.55, y: 0 }}
       transition={reduced ? reducedPreset : { ...spring.soft, delay: Math.min(index, stagger.listMax) * stagger.list }}
@@ -77,7 +78,7 @@ export function DestinationCard({
             <SpeedTierIcon speed={d.speed} focusable={false} />
           </p>
           <p className="truncate text-xs text-fg-3">
-            {t(`kind.${d.kind}`)}
+            {(providerName(d) ?? t(`kind.${d.kind}`))}
             {d.isDefault ? ` · ${t('card.default')}` : ''}
             {d.fileSystem ? ` · ${d.fileSystem.toUpperCase()}` : ''}
           </p>

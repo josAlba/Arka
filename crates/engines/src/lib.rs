@@ -5,6 +5,7 @@
 //! SDD §11.1.
 
 pub mod archive;
+pub mod cloud;
 pub mod common;
 pub mod docker;
 pub mod dump_to_sqlite;

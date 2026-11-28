@@ -178,6 +178,10 @@ impl DestinationStore for TrackedStore {
     fn file_system(&self) -> Option<FileSystemKind> {
         self.inner.file_system()
     }
+
+    async fn checksum(&self, path: &RepositoryPath) -> Result<Option<Sha256>, StoreError> {
+        self.inner.checksum(path).await
+    }
 }
 
 /// A cached store and what it was built for.
@@ -195,6 +199,8 @@ pub struct DestinationRegistry {
     secrets: Arc<dyn SecretStore>,
     sftp: Arc<SftpConnector>,
     ftp: Arc<FtpConnector>,
+    /// 3-cloud · one HTTP client (and its keep-alive pool) for every S3 and WebDAV store.
+    http: arka_engines::cloud::http::HttpClient,
     cache: Mutex<HashMap<DestinationId, Cached>>,
     gates: Mutex<HashMap<DestinationId, Arc<WriteGate>>>,
 }
@@ -222,6 +228,7 @@ impl DestinationRegistry {
             secrets,
             sftp: Arc::new(SftpConnector::new()),
             ftp: Arc::new(FtpConnector::new()),
+            http: arka_engines::cloud::http::HttpClient::new(),
             cache: Mutex::new(HashMap::new()),
             gates: Mutex::new(HashMap::new()),
         }
@@ -301,6 +308,14 @@ impl DestinationRegistry {
                     Some(probe),
                     self.secrets.clone(),
                 ))
+            }
+            location @ (DestinationLocation::S3 { .. } | DestinationLocation::WebDav { .. }) => {
+                Arc::new(super::cloud_store::CloudDestinationStore::new(
+                    destination.id(),
+                    location,
+                    self.secrets.clone(),
+                    self.http.clone(),
+                )?)
             }
         };
         Ok(Arc::new(TrackedStore::new(

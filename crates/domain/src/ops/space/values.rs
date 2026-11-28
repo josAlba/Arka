@@ -307,6 +307,11 @@ pub enum SpaceUnavailable {
     SftpNotReported,
     /// The FTP server does not announce `AVBL`.
     FtpNotReported,
+    /// An S3-compatible destination: object storage has no free space to report; its
+    /// maximum space (SDD §6.11.3) is what limits it.
+    ObjectStorage,
+    /// The WebDAV server does not report its quota (RFC 4331).
+    WebDavNotReported,
     /// A volume that is not mounted (the last measure is kept).
     Disconnected,
     /// The measure failed (network, credentials, a path that does not exist…).
@@ -322,6 +327,8 @@ impl SpaceUnavailable {
             Self::NoFileAccess => "noFileAccess",
             Self::SftpNotReported => "sftpNotReported",
             Self::FtpNotReported => "ftpNotReported",
+            Self::ObjectStorage => "objectStorage",
+            Self::WebDavNotReported => "webDavNotReported",
             Self::Disconnected => "disconnected",
             Self::Failed(_) => "failed",
         }
@@ -335,6 +342,8 @@ impl SpaceUnavailable {
             "noFileAccess" => Self::NoFileAccess,
             "sftpNotReported" => Self::SftpNotReported,
             "ftpNotReported" => Self::FtpNotReported,
+            "objectStorage" => Self::ObjectStorage,
+            "webDavNotReported" => Self::WebDavNotReported,
             "disconnected" => Self::Disconnected,
             _ => Self::Failed(message.unwrap_or_default()),
         }

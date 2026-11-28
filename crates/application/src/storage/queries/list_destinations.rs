@@ -96,7 +96,10 @@ fn card(
         DestinationKind::ExternalDisk
         | DestinationKind::UsbStick
         | DestinationKind::NetworkShare => volume.is_some(),
-        DestinationKind::Sftp | DestinationKind::Ftp => d.status().is_connected(),
+        DestinationKind::Sftp
+        | DestinationKind::Ftp
+        | DestinationKind::S3Compatible
+        | DestinationKind::WebDav => d.status().is_connected(),
     };
     dto.mounted = mounted;
     dto.file_system = volume.as_ref().map(|v| v.file_system.as_str().to_owned());

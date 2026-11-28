@@ -27,6 +27,7 @@ export type VersionCopyDto = NoNulls<B.VersionCopyDto>;
 export type VolumeDto = NoNulls<B.VolumeDto>;
 export type VolumeKindDto = NoNulls<B.VolumeKindDto>;
 export type VolumeLocationDto = NoNulls<B.VolumeLocationDto>;
+export type S3ProviderDto = NoNulls<B.S3ProviderDto>;
 export type DestinationQuotaDto = NoNulls<B.DestinationQuotaDto>;
 export type QuotaPolicyDto = NoNulls<B.QuotaPolicyDto>;
 export type QuotaPreviewDto = NoNulls<B.QuotaPreviewDto>;
@@ -80,7 +81,21 @@ export type DestinationLocationDraft =
   | { type: 'thisMac' }
   | { type: 'volume'; volumeUuid: string; root: string; share?: string }
   /** `hostKey`: the SSH key (or FTPS certificate) the user confirmed after a test (TOFU). */
-  | { type: 'remote'; host: string; access: RemoteAccessDraft; root: string; hostKey?: string };
+  | { type: 'remote'; host: string; access: RemoteAccessDraft; root: string; hostKey?: string }
+  /** 3-cloud (RF-36): a prefix of an S3 bucket; `secretKey` absent keeps the stored one. */
+  | {
+      type: 's3';
+      provider: S3ProviderDto;
+      endpoint?: string;
+      region: string;
+      bucket: string;
+      prefix: string;
+      pathStyle: boolean;
+      accessKey: string;
+      secretKey?: string;
+    }
+  /** 3-cloud: a folder of a WebDAV collection; `password` absent keeps the stored one. */
+  | { type: 'webDav'; url: string; root: string; user: string; password?: string };
 
 /** A destination being created (test, browse). */
 export interface DestinationDraft {

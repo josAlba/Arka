@@ -51,7 +51,10 @@ pub fn speed_of(row: Option<&DestinationStatsRow>, now: DateTime<Utc>) -> Destin
 #[must_use]
 pub const fn assumed_bps(kind: DestinationKind) -> u64 {
     match kind {
-        DestinationKind::Sftp | DestinationKind::Ftp => 10_000_000,
+        DestinationKind::Sftp
+        | DestinationKind::Ftp
+        | DestinationKind::S3Compatible
+        | DestinationKind::WebDav => 10_000_000,
         DestinationKind::UsbStick => 30_000_000,
         DestinationKind::NetworkShare => 50_000_000,
         DestinationKind::ExternalDisk => 100_000_000,
