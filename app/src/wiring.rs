@@ -59,7 +59,7 @@ use arka_infrastructure::repository::{
     default_staging_root, home_dir,
 };
 use arka_infrastructure::scheduling::{FileFireLog, HealthMonitor, RunDispatcher, Scheduler};
-use arka_infrastructure::secrets::{MemorySecretStore, OsSecretStore};
+use arka_infrastructure::secrets::{CachingSecretStore, MemorySecretStore, OsSecretStore};
 use arka_infrastructure::system::{HostPowerGuard, HostSystemInfo, SystemClock, TokioSleeper};
 use arka_infrastructure::version_index::{SqliteIndexReader, SqliteIndexWriter, index_host};
 use chrono::Utc;
@@ -209,7 +209,8 @@ impl BackendConfig {
             tracing::warn!("secrets are kept in memory ({SECRETS_ENV}=memory)");
             Arc::new(MemorySecretStore::new())
         } else {
-            Arc::new(OsSecretStore::new())
+            // Each secret is read from the OS at most once per session (no repeated keychain prompts).
+            Arc::new(CachingSecretStore::new(Arc::new(OsSecretStore::new())))
         };
         Self {
             database: paths.data_dir.join("arka.db"),

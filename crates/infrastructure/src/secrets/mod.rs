@@ -9,6 +9,10 @@
 //! - Linux: the Secret Service of the desktop (GNOME Keyring, KWallet) over D-Bus, so the
 //!   secrets survive a reboot; it must be installed and unlocked.
 
+mod caching;
+
+pub use caching::{CachingSecretStore, DEFAULT_ERROR_BACKOFF};
+
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
