@@ -59,9 +59,18 @@ jobs:
           cache-dependency-path: ui/pnpm-lock.yaml
       - name: Dependencias de la interfaz
         run: pnpm --dir ui install --frozen-lockfile
-      # Firma de macOS con el certificado propio de Arka (autofirmado, no de Apple). Se exporta
-      # al entorno solo si los tres secretos existen: un APPLE_CERTIFICATE vacío haría fallar
-      # la importación de tauri, y sin ellos la app se compila sin firmar como hasta ahora.
+      # Firma de macOS con el certificado propio de Arka (autofirmado, no de Apple). Solo se
+      # activa si existen los tres secretos; sin ellos la app se compila sin firmar.
+      #
+      # Por qué NO se pasa APPLE_CERTIFICATE a tauri: con él, tauri-macos-sign
+      # (`Keychain::with_certificate_file`, src/keychain.rs) importa el .p12 y después busca la
+      # identidad con `keychain/identity.rs::list`, que solo acepta certificados cuyo CN empiece
+      # por un prefijo de Apple ("Developer ID Application:", "Apple Development:"…) y que
+      # tengan un OU (el Team ID). El nuestro ("Arka Code Signing") no cumple ninguno de los dos
+      # y falla con "failed to resolve signing identity". Sin APPLE_CERTIFICATE y solo con
+      # APPLE_SIGNING_IDENTITY, tauri usa `Keychain::with_signing_identity`: no importa ni
+      # resuelve nada y ejecuta `codesign -s <nombre>` contra los llaveros de búsqueda. Por eso
+      # importamos el .p12 nosotros en un llavero propio, desbloqueado y en la lista de búsqueda.
       # Sin notarización (no hay Apple ID): no se definen APPLE_ID, APPLE_PASSWORD ni APPLE_TEAM_ID.
       - name: Certificado de firma (macOS)
         if: runner.os == 'macOS'
@@ -70,16 +79,42 @@ jobs:
           CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
-          if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$IDENTITY" ]; then
-            {
-              echo "APPLE_CERTIFICATE=$CERT"
-              echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
-              echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
-            } >> "$GITHUB_ENV"
-            echo "Firma de macOS activada."
-          else
+          if [ -z "$CERT" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$IDENTITY" ]; then
             echo "Sin certificado de firma: la app de macOS se compila sin firmar."
+            exit 0
           fi
+          umask 077
+          WORK="$(mktemp -d)"
+          KEYCHAIN="$WORK/arka-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          trap 'rm -f "$WORK/cert.p12" "$WORK/cert.pem"' EXIT
+          printf '%s' "$CERT" | base64 --decode > "$WORK/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$WORK/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          # Llavero propio primero en la lista de búsqueda (y por defecto), junto a los existentes.
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s "$KEYCHAIN"
+          # Confianza para firma de código (usuario, sin sudo): hace que la identidad salga como
+          # válida en `find-identity -v`. Si falla no es fatal: `codesign -s` funciona igual.
+          # La parte pública se extrae con -legacy (OpenSSL 3) o sin él (LibreSSL).
+          if openssl pkcs12 -in "$WORK/cert.p12" -nokeys -passin env:CERT_PASSWORD -legacy -out "$WORK/cert.pem" 2>/dev/null \
+             || openssl pkcs12 -in "$WORK/cert.p12" -nokeys -passin env:CERT_PASSWORD -out "$WORK/cert.pem" 2>/dev/null; then
+            security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$WORK/cert.pem" \
+              || echo "Aviso: no se pudo marcar el certificado como de confianza."
+          fi
+          echo "Identidades de firma disponibles (solo nombres):"
+          security find-identity -p codesigning "$KEYCHAIN" | sed 's/^ *[0-9]*) [0-9A-F]* //'
+          if ! security find-identity -p codesigning "$KEYCHAIN" | grep -qF "\"$IDENTITY\""; then
+            echo "::error::La identidad de firma '$IDENTITY' no está en el llavero importado."
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "Firma de macOS activada."
       - name: Compilar y adjuntar a la release
         uses: tauri-apps/tauri-action@v0
         env:
