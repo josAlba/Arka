@@ -45,6 +45,15 @@ export const en: Translation = {
     warnings_one: 'with a warning',
     warnings_other: 'with warnings',
     free: 'free on this Mac',
+    open: {
+      upToDate: 'Show the tasks up to date',
+      copying: 'Show the copy in progress: {{name}}',
+      copyingNone: 'Show the tasks copying',
+      errors: 'Show the tasks with errors',
+      warnings: 'Show the tasks with warnings',
+      free: 'Show the space and destinations of this Mac',
+      destinations: 'Show the destinations',
+    },
   },
   lineState: {
     copying: 'Copying',

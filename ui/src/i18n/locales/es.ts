@@ -41,6 +41,15 @@ export const es = {
     warnings_one: 'con aviso',
     warnings_other: 'con aviso',
     free: 'libres en este Mac',
+    open: {
+      upToDate: 'Ver las tareas al día',
+      copying: 'Ver la copia en curso: {{name}}',
+      copyingNone: 'Ver las tareas copiando',
+      errors: 'Ver las tareas con error',
+      warnings: 'Ver las tareas con aviso',
+      free: 'Ver el espacio y los destinos de este Mac',
+      destinations: 'Ver los destinos',
+    },
   },
   lineState: {
     copying: 'Copiando',

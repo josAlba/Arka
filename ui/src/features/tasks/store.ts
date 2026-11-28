@@ -4,6 +4,7 @@
  * filter of the Tasks screen (link from a server card).
  */
 import { create } from 'zustand';
+import type { StateFilter } from './model/list';
 
 export type TaskWizardRequest = { mode: 'create'; serverId?: string } | { mode: 'edit'; planId: string };
 
@@ -21,6 +22,9 @@ interface TasksUiState {
   openEdit: (planId: string) => void;
   closeWizard: () => void;
   setServerFilter: (serverId: string | null) => void;
+  /** Tasks filtered by a group of states (a KPI of the schematic; null = all). */
+  stateFilter: StateFilter | null;
+  setStateFilter: (filter: StateFilter | null) => void;
   /** A view asked from outside (⌘K "Abrir el calendario"), taken by the Tasks screen. */
   requestedView: 'table' | 'cards' | 'calendar' | null;
 }
@@ -53,5 +57,7 @@ export const useTasksUi = create<TasksUiState>()((set) => ({
   openEdit: (planId) => set({ wizard: { mode: 'edit', planId } }),
   closeWizard: () => set({ wizard: null }),
   setServerFilter: (serverFilter) => set({ serverFilter }),
+  stateFilter: null,
+  setStateFilter: (stateFilter) => set({ stateFilter }),
   requestedView: null,
 }));

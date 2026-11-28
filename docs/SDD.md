@@ -2210,6 +2210,7 @@ projection_offsets(projector PK, last_event_id)
 ```
 
 - La **barra superior** lleva la navegación de 6 secciones (Esquema, Contenedores, Tareas, Registro, Servidores y Destinos) con un indicador que se desliza (*shared layout*), la **campana** del centro de notificaciones (§14.14), la paleta ⌘K y los ajustes. La pestaña Contenedores solo aparece si algún servidor tiene un acceso Docker.
+- Cada cifra de la **franja de KPIs** es un atajo (un botón con la cifra y su texto en el nombre accesible y lo que abre como descripción; al pasar el ratón se resalta y sube 1 px con `instant`, sin movimiento con movimiento reducido): *tareas al día*, *con error* y *con aviso* abren **Tareas** filtrada por ese estado (los mismos grupos de estados que cuenta la cifra, con un *chip* "Estado: con error" que se quita); *copiando* abre el detalle de la tarea que se está copiando (§14.4; sin copias, Tareas filtrada); *libres en este Mac* abre el panel de *Este Mac* (con sus destinos, §14.3); y *destinos cifrados*, la pantalla **Destinos**.
 - El **dock inferior** solo aparece si hay ejecuciones activas o próximas. Muestra cada ejecución con su barra, fase, velocidad, ETA y botón de cancelar; al pasar el ratón, se resalta su línea en el esquema.
 - Tamaño mínimo de la ventana: 1100×720. Mientras haya copias activas, el icono de la barra de menús se anima (rotación suave) y muestra un mini-resumen al pulsarlo.
 

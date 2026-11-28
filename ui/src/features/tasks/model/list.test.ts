@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { PlanDto, ServerGroupDto } from '@/lib/contracts';
-import { countByState, filterPlans, groupPlans } from './list';
+import type { LineState, PlanDto, ServerGroupDto } from '@/lib/contracts';
+import { countByState, filterPlans, groupPlans, matchesStateFilter } from './list';
 
 function plan(id: string, name: string, serverId: string, lineState: PlanDto['lineState']): PlanDto {
   return {
@@ -46,5 +46,18 @@ describe('groupPlans', () => {
       ['g2', ['a']],
       ['ungrouped', ['b', 'd']],
     ]);
+  });
+});
+
+describe('matchesStateFilter (the KPIs of the schematic)', () => {
+  it('groups the line states like the KPIs count them', () => {
+    const p = (lineState: LineState, enabled = true) => ({ lineState, enabled });
+    expect(matchesStateFilter(p('offline'), 'errors')).toBe(true);
+    expect(matchesStateFilter(p('error'), 'errors')).toBe(true);
+    expect(matchesStateFilter(p('warning'), 'errors')).toBe(false);
+    expect(matchesStateFilter(p('pending'), 'upToDate')).toBe(true);
+    expect(matchesStateFilter(p('healthy', false), 'upToDate')).toBe(false);
+    expect(matchesStateFilter(p('copying'), 'copying')).toBe(true);
+    expect(matchesStateFilter(p('disabled'), null)).toBe(true);
   });
 });

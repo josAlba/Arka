@@ -15,6 +15,9 @@ export const tasksEs = {
   search: 'Buscar tarea o servidor',
   serverFilter: 'Servidor: {{name}}',
   clearServerFilter: 'Quitar el filtro de servidor',
+  stateFilter: 'Estado: {{state}}',
+  stateFilters: { upToDate: 'al día', copying: 'copiando', errors: 'con error', warnings: 'con aviso' },
+  clearStateFilter: 'Quitar el filtro de estado',
   newTask: 'Nueva tarea',
   columns: {
     state: 'Estado',
@@ -431,6 +434,9 @@ export const tasksEn: DeepString<typeof tasksEs> = {
   search: 'Search task or server',
   serverFilter: 'Server: {{name}}',
   clearServerFilter: 'Clear the server filter',
+  stateFilter: 'State: {{state}}',
+  stateFilters: { upToDate: 'up to date', copying: 'copying', errors: 'with errors', warnings: 'with warnings' },
+  clearStateFilter: 'Remove the state filter',
   newTask: 'New task',
   columns: {
     state: 'Status',
