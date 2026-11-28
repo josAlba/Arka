@@ -80,6 +80,4 @@ export interface TrayBackend {
   resizeTrayPanel(height: number): Promise<void>;
   /** Closes the quick panel (Escape). */
   hideTrayPanel(): Promise<void>;
-  /** Arka's own "Movimiento reducido" reaches the tray icon. */
-  setTrayReducedMotion(reduced: boolean): Promise<void>;
 }

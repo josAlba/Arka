@@ -1,12 +1,12 @@
 //! The controller of the tray ([`drive`]): asks `GetTrayStatus` whenever a relevant UI event
-//! arrives (coalesced), turns it into a [`TrayView`] and animates the wave while copying. It
-//! survives transient errors of the query (logs and retries) and only ends when the backend
-//! has stopped.
+//! arrives (coalesced) and turns it into a [`TrayView`] and a still [`Glyph`]. It survives
+//! transient errors of the query (logs and retries) and only ends when the backend has stopped.
 //!
-//! Reduced motion: with the system setting (macOS) or Arka's own "Movimiento reducido" on, the
-//! wave runs one loop and stays still.
+//! The icon never animates: a glyph with a coloured dot is redrawn only when the state changes
+//! or when the macOS menu bar turns light or dark (checked every [`APPEARANCE_EVERY`] while such
+//! a glyph is shown).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use arka_application::background::dto::TrayStatusDto;
 use arka_application::dto::RunProgressDto;
 use tokio::sync::Notify;
 
-use super::icon::{FRAME_TIME, FRAMES, Glyph};
+use super::icon::{Glyph, MenuBar};
 use super::state::{IconState, TrayView, view};
 use crate::events::{UiEmitter, UiEvent};
 
@@ -25,6 +25,8 @@ pub const RETRY_AFTER: Duration = Duration::from_secs(5);
 pub const COALESCE: Duration = Duration::from_millis(250);
 /// While copying, the texts (percentage) follow the progress this often.
 pub const TEXT_EVERY: Duration = Duration::from_secs(1);
+/// While a dot is shown on macOS, the appearance of the menu bar is checked this often.
+pub const APPEARANCE_EVERY: Duration = Duration::from_secs(2);
 
 /// Listens to the UI events to know when the tray must refresh.
 #[derive(Debug, Default)]
@@ -33,8 +35,6 @@ pub struct TrayEmitter {
     active: AtomicUsize,
     restoring: AtomicUsize,
     progress: Mutex<Vec<RunProgressDto>>,
-    /// Arka's own "Movimiento reducido" (sent by the UI).
-    app_reduced: AtomicBool,
 }
 
 impl TrayEmitter {
@@ -61,18 +61,6 @@ impl TrayEmitter {
     /// Asks the controller to refresh (settings, login item, pause).
     pub fn refresh(&self) {
         self.dirty.notify_one();
-    }
-
-    /// Arka's own "Movimiento reducido".
-    pub fn set_app_reduced_motion(&self, reduced: bool) {
-        if self.app_reduced.swap(reduced, Ordering::SeqCst) != reduced {
-            self.dirty.notify_one();
-        }
-    }
-
-    #[must_use]
-    pub fn app_reduced_motion(&self) -> bool {
-        self.app_reduced.load(Ordering::SeqCst)
     }
 }
 
@@ -122,17 +110,21 @@ pub trait StatusSource: Send + Sync + 'static {
 pub trait TraySurface: Send + 'static {
     /// Texts and menu (tooltip, status line, "Notificaciones (n)", pause, login item).
     fn update(&self, view: &TrayView);
-    /// The image.
-    fn show(&self, glyph: Glyph);
-    /// The system asks for reduced motion (read on every refresh: it is cheap).
-    fn system_reduced_motion(&self) -> bool {
-        false
+    /// The image: `bar` is `Some` when the glyph is drawn for the menu bar (macOS, a glyph with
+    /// a dot), `None` otherwise.
+    fn show(&self, glyph: Glyph, bar: Option<MenuBar>);
+    /// The appearance of the menu bar, where a coloured icon depends on it (macOS); `None`
+    /// elsewhere. Asked only while a glyph with a dot is shown.
+    fn menu_bar(&self) -> Option<MenuBar> {
+        None
     }
 }
 
-const fn still(state: IconState) -> Glyph {
+/// The glyph of a state of the icon.
+#[must_use]
+pub const fn glyph_of(state: IconState) -> Glyph {
     match state {
-        IconState::Copying => Glyph::Copying(0),
+        IconState::Copying => Glyph::Copying,
         IconState::Critical => Glyph::Critical,
         IconState::Warning => Glyph::Warning,
         IconState::Paused => Glyph::Paused,
@@ -147,11 +139,8 @@ pub async fn drive<S: StatusSource, V: TraySurface>(
     events: Arc<TrayEmitter>,
 ) {
     let mut last_view: Option<TrayView> = None;
-    let mut last_glyph: Option<Glyph> = None;
+    let mut shown: Option<(Glyph, Option<MenuBar>)> = None;
     let mut status: Option<TrayStatusDto> = None;
-    let mut frame = 0usize;
-    let mut loops = 0usize;
-    let mut reduced = false;
     let mut failures = 0u32;
     let mut retry = false;
     let mut text_due = tokio::time::Instant::now() + TEXT_EVERY;
@@ -160,7 +149,7 @@ pub async fn drive<S: StatusSource, V: TraySurface>(
         let copying = last_view
             .as_ref()
             .is_some_and(|v| v.icon == IconState::Copying);
-        let animating = copying && !(reduced && loops >= 1);
+        let watch_bar = matches!(shown, Some((_, Some(_))));
         tokio::select! {
             () = events.dirty.notified() => {
                 tokio::time::sleep(COALESCE).await;
@@ -182,21 +171,11 @@ pub async fn drive<S: StatusSource, V: TraySurface>(
                         continue;
                     }
                 }
-                reduced = events.app_reduced_motion() || surface.system_reduced_motion();
-            }
-            () = tokio::time::sleep(FRAME_TIME), if animating => {
-                frame = (frame + 1) % FRAMES;
-                if frame == 0 {
-                    loops += 1;
-                }
-                let glyph = Glyph::Copying(frame);
-                surface.show(glyph);
-                last_glyph = Some(glyph);
-                continue;
             }
             () = tokio::time::sleep_until(text_due), if copying => {
                 text_due = tokio::time::Instant::now() + TEXT_EVERY;
             }
+            () = tokio::time::sleep(APPEARANCE_EVERY), if watch_bar => {}
             () = tokio::time::sleep(RETRY_AFTER), if retry => {
                 retry = false;
                 events.dirty.notify_one();
@@ -210,24 +189,18 @@ pub async fn drive<S: StatusSource, V: TraySurface>(
         if last_view.as_ref() != Some(&next) {
             surface.update(&next);
         }
-        if next.icon == IconState::Copying {
-            if !copying {
-                frame = 0;
-                loops = 0;
-                text_due = tokio::time::Instant::now() + TEXT_EVERY;
-            }
-        } else {
-            let glyph = still(next.icon);
-            if last_glyph != Some(glyph) {
-                surface.show(glyph);
-                last_glyph = Some(glyph);
-            }
+        if next.icon == IconState::Copying && !copying {
+            text_due = tokio::time::Instant::now() + TEXT_EVERY;
         }
-        if next.icon == IconState::Copying
-            && last_glyph.is_none_or(|g| !matches!(g, Glyph::Copying(_)))
-        {
-            surface.show(Glyph::Copying(frame));
-            last_glyph = Some(Glyph::Copying(frame));
+        let glyph = glyph_of(next.icon);
+        let bar = if glyph.dot().is_some() {
+            surface.menu_bar()
+        } else {
+            None
+        };
+        if shown != Some((glyph, bar)) {
+            surface.show(glyph, bar);
+            shown = Some((glyph, bar));
         }
         last_view = Some(next);
     }
@@ -236,6 +209,8 @@ pub async fn drive<S: StatusSource, V: TraySurface>(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+
+    use std::sync::atomic::AtomicBool;
 
     use super::super::state::tests::{run, status};
     use super::*;
@@ -270,29 +245,34 @@ mod tests {
         }
     }
 
+    /// A glyph and the menu bar it was drawn for.
+    type Shown = (Glyph, Option<MenuBar>);
+
+    /// Records what the controller shows. `bar` simulates the macOS menu bar (`None`: a
+    /// platform where the icon does not depend on it).
     #[derive(Clone, Default)]
     struct Recorder {
         views: Arc<Mutex<Vec<TrayView>>>,
-        glyphs: Arc<Mutex<Vec<Glyph>>>,
-        system_reduced: Arc<AtomicBool>,
+        shown: Arc<Mutex<Vec<Shown>>>,
+        bar: Arc<Mutex<Option<MenuBar>>>,
+        bar_reads: Arc<AtomicUsize>,
     }
 
     impl Recorder {
         fn last_glyph(&self) -> Option<Glyph> {
-            self.glyphs.lock().unwrap().last().copied()
+            self.shown.lock().unwrap().last().map(|(g, _)| *g)
+        }
+
+        fn last_shown(&self) -> Option<Shown> {
+            self.shown.lock().unwrap().last().copied()
+        }
+
+        fn shows(&self) -> usize {
+            self.shown.lock().unwrap().len()
         }
 
         fn last_view(&self) -> TrayView {
             self.views.lock().unwrap().last().cloned().unwrap()
-        }
-
-        fn frames(&self) -> usize {
-            self.glyphs
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|g| matches!(g, Glyph::Copying(_)))
-                .count()
         }
     }
 
@@ -301,12 +281,13 @@ mod tests {
             self.views.lock().unwrap().push(view.clone());
         }
 
-        fn show(&self, glyph: Glyph) {
-            self.glyphs.lock().unwrap().push(glyph);
+        fn show(&self, glyph: Glyph, bar: Option<MenuBar>) {
+            self.shown.lock().unwrap().push((glyph, bar));
         }
 
-        fn system_reduced_motion(&self) -> bool {
-            self.system_reduced.load(Ordering::SeqCst)
+        fn menu_bar(&self) -> Option<MenuBar> {
+            self.bar_reads.fetch_add(1, Ordering::SeqCst);
+            *self.bar.lock().unwrap()
         }
     }
 
@@ -316,7 +297,7 @@ mod tests {
         (events, task)
     }
 
-    /// Every state on screen, one after the other, with its priority.
+    /// Every state on screen, one after the other, with its priority; one still image each.
     #[tokio::test(start_paused = true)]
     async fn the_icon_follows_every_state() {
         let fake = Arc::new(Fake::default());
@@ -353,50 +334,100 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(1)).await;
             assert_eq!(rec.last_glyph(), Some(glyph), "{step}");
         }
-        // Copying beats everything and animates.
+        // Copying beats everything, with a still image: shown once, never animated.
         s.runs.push(run("shop"));
         fake.set(s.clone());
         events.refresh();
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        assert!(rec.frames() > FRAMES, "the wave loops");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(rec.last_glyph(), Some(Glyph::Copying));
         assert_eq!(rec.last_view().icon, IconState::Copying);
-        // Back to critical when the copy ends: the wave stops.
+        let shows = rec.shows();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(rec.shows(), shows, "no frames while copying");
+        // Back to critical when the copy ends.
         s.runs.clear();
         fake.set(s.clone());
         events.refresh();
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert_eq!(rec.last_glyph(), Some(Glyph::Critical));
-        let frames = rec.frames();
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        assert_eq!(rec.frames(), frames, "still");
+        let shows = rec.shows();
+        events.refresh();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(rec.shows(), shows, "the same state is not drawn again");
     }
 
+    /// macOS: a glyph with a dot follows the menu bar; the template states do not ask for it.
     #[tokio::test(start_paused = true)]
-    async fn reduced_motion_stops_after_one_loop() {
+    async fn the_dot_follows_the_menu_bar() {
         let fake = Arc::new(Fake::default());
-        let mut s = status();
-        s.runs.push(run("shop"));
-        fake.set(s);
         let rec = Recorder::default();
+        *rec.bar.lock().unwrap() = Some(MenuBar::Light);
         let (events, _task) = start(&fake, &rec);
-        events.set_app_reduced_motion(true);
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let frames = rec.frames();
-        assert!(
-            (FRAMES..=FRAMES + 2).contains(&frames),
-            "one loop, then still: {frames}"
+        assert_eq!(rec.last_shown(), Some((Glyph::Idle, None)));
+        assert_eq!(
+            rec.bar_reads.load(Ordering::SeqCst),
+            0,
+            "a template needs no bar"
         );
-        assert_eq!(rec.last_glyph(), Some(Glyph::Copying(0)));
-        // The system setting does the same (macOS).
-        let fake = Arc::new(Fake::default());
+
         let mut s = status();
         s.runs.push(run("shop"));
+        fake.set(s.clone());
+        events.refresh();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            rec.last_shown(),
+            Some((Glyph::Copying, Some(MenuBar::Light)))
+        );
+        let shows = rec.shows();
+        // The bar turns dark (system theme or wallpaper): redrawn within a few seconds.
+        *rec.bar.lock().unwrap() = Some(MenuBar::Dark);
+        tokio::time::sleep(APPEARANCE_EVERY * 2).await;
+        assert_eq!(
+            rec.last_shown(),
+            Some((Glyph::Copying, Some(MenuBar::Dark)))
+        );
+        assert_eq!(rec.shows(), shows + 1, "once per change");
+        // Also with nothing else happening (no copy: no text ticks).
+        s.runs.clear();
+        s.alerts.open = 1;
+        s.alerts.open_critical = 1;
         fake.set(s);
-        let rec = Recorder::default();
-        rec.system_reduced.store(true, Ordering::SeqCst);
-        let (_events, _task) = start(&fake, &rec);
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        assert!(rec.frames() <= FRAMES + 2);
+        events.refresh();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            rec.last_shown(),
+            Some((Glyph::Critical, Some(MenuBar::Dark)))
+        );
+        *rec.bar.lock().unwrap() = Some(MenuBar::Light);
+        tokio::time::sleep(APPEARANCE_EVERY * 2).await;
+        assert_eq!(
+            rec.last_shown(),
+            Some((Glyph::Critical, Some(MenuBar::Light)))
+        );
+    }
+
+    /// Green while copying or restoring, red with a critical alert, amber with a warning, the
+    /// pause bars when paused and the plain ship otherwise.
+    #[test]
+    fn every_state_has_its_dot() {
+        use super::super::icon::{DOT_ERR, DOT_OK, DOT_WARN};
+        assert_eq!(glyph_of(IconState::Copying).dot(), Some(DOT_OK));
+        assert_eq!(glyph_of(IconState::Critical).dot(), Some(DOT_ERR));
+        assert_eq!(glyph_of(IconState::Warning).dot(), Some(DOT_WARN));
+        assert_eq!(glyph_of(IconState::Paused), Glyph::Paused);
+        assert_eq!(glyph_of(IconState::Idle).dot(), None);
+        // A restore alone is "copying" too.
+        let mut s = status();
+        s.restores
+            .push(arka_application::background::dto::TrayRestoreDto {
+                restore_id: "r".into(),
+                server_names: vec!["web-01".into()],
+                items: 1,
+            });
+        let v = view(&s, &[], &chrono::Local::now());
+        assert_eq!(glyph_of(v.icon).dot(), Some(DOT_OK));
     }
 
     #[tokio::test(start_paused = true)]
@@ -414,6 +445,11 @@ mod tests {
         events.emit(UiEvent::RunProgress(vec![sample("run-shop", 62, 100)]));
         tokio::time::sleep(Duration::from_millis(1_500)).await;
         assert_eq!(rec.last_view().tooltip, "Arka · copiando shop (62 %)");
+        assert_eq!(
+            rec.shows(),
+            1,
+            "the image does not change with the percentage"
+        );
     }
 
     /// A transient error of the query used to end the loop for good.

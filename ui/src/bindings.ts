@@ -454,8 +454,6 @@ export const commands = {
 	resizeTrayPanel: (height: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resize_tray_panel", { height }, options),
 	/**  Closes the quick panel (Escape). */
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("hide_tray_panel", undefined, options),
-	/**  Arka's own "Movimiento reducido" reaches the tray icon (the wave stops after one loop). */
-	setTrayReducedMotion: (reduced: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_tray_reduced_motion", { reduced }, options),
 	/**  `GetUiPreferences`: the stored JSON of `key` (`null`: never saved). */
 	getUiPreferences: (key: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_ui_preferences", { key }, options),
 	/**  `SetUiPreferences`: replaces the JSON of `key` (`null`: forgets it). */

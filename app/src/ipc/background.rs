@@ -79,14 +79,3 @@ pub async fn hide_tray_panel(app: AppHandle) -> Result<(), IpcError> {
     crate::tray::hide_panel(&app);
     Ok(())
 }
-
-/// Arka's own "Movimiento reducido" reaches the tray icon (the wave stops after one loop).
-#[tauri::command]
-#[specta::specta]
-pub async fn set_tray_reduced_motion(app: AppHandle, reduced: bool) -> Result<(), IpcError> {
-    use tauri::Manager as _;
-    if let Some(events) = app.try_state::<crate::tray::TrayEvents>() {
-        events.0.set_app_reduced_motion(reduced);
-    }
-    Ok(())
-}

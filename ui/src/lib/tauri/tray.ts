@@ -35,8 +35,5 @@ export function createTauriTray(): TrayBackend {
     hideTrayPanel: async () => {
       await call(commands.hideTrayPanel());
     },
-    setTrayReducedMotion: async (reduced) => {
-      await call(commands.setTrayReducedMotion(reduced));
-    },
   };
 }

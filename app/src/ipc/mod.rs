@@ -333,7 +333,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             background::open_main_window,
             background::resize_tray_panel,
             background::hide_tray_panel,
-            background::set_tray_reduced_motion,
             // Interface preferences (SDD §14.3 "Disposición personal").
             ui_prefs::get_ui_preferences,
             ui_prefs::set_ui_preferences,

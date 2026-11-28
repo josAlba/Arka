@@ -502,7 +502,6 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       }),
     resizeTrayPanel: () => Promise.resolve(),
     hideTrayPanel: () => Promise.resolve(),
-    setTrayReducedMotion: () => Promise.resolve(),
     // Destinations (SDD §6.11).
     listDestinations: () => delay(latency, () => destinations.list(allVersions(), engine.listPlans(Date.now()), engine.schematic(Date.now()).localNode)),
     getDestinationDetail: (id) => delay(latency, () => destinations.detail(id, allVersions(), engine.listPlans(Date.now()))),

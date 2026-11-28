@@ -1,27 +1,23 @@
 //! The tray icon (SDD §14.15): the ship of the logo, simplified to read at 16–22 pt — a hull
-//! with a raised bow and three stacks of containers — drawn here in Rust, one image per
-//! state.
+//! with a raised bow and three stacks of containers — drawn here in Rust, one still image per
+//! state (no animation).
 //!
 //! | Glyph | Drawing |
 //! |---|---|
 //! | [`Glyph::Idle`] | the ship |
-//! | [`Glyph::Copying`] | the ship and a wave travelling under the hull ([`FRAMES`] frames) |
-//! | [`Glyph::Warning`] | a dot in the top-right corner |
-//! | [`Glyph::Critical`] | a `!` in a disc in the corner |
+//! | [`Glyph::Copying`] | the ship and a green dot in the top-right corner |
+//! | [`Glyph::Warning`] | an amber dot |
+//! | [`Glyph::Critical`] | a red dot |
 //! | [`Glyph::Paused`] | two pause bars in the corner |
 //!
-//! On macOS the image is a *template* (black + alpha: the menu bar tints it for light and
-//! dark bars) and the `!` is cut out of its disc. On Windows the ship is in the accent colour,
-//! the dot amber and the disc red with a white `!`. Every badge is separated from the ship by
-//! a transparent ring, so it reads at 16 px.
+//! On macOS the plain ship and the pause bars are a *template* image (black + alpha: the menu
+//! bar tints it for light and dark bars). A template cannot carry colour, so a glyph with a dot
+//! is a normal image: the ship in the ink of the menu bar ([`MenuBar`]: near black on a light
+//! bar, near white on a dark one, as the bar tints templates) plus the coloured dot. On Windows
+//! and Linux the ship is in the accent colour and the dot is drawn on top. Every badge is
+//! separated from the ship by a transparent ring, so it reads at 16 px.
 //!
 //! Shapes are defined on a 24 × 24 grid and rendered with 4 × 4 supersampling.
-
-use std::f32::consts::TAU;
-
-/// Frames of the "copying" wave and time between them.
-pub const FRAMES: usize = 14;
-pub const FRAME_TIME: std::time::Duration = std::time::Duration::from_millis(90);
 
 /// Side of the icon in pixels: 22 pt at 2× in the macOS menu bar; 16 px at 200 % in the
 /// Windows notification area.
@@ -34,52 +30,98 @@ pub const TEMPLATE_ICON: bool = cfg!(target_os = "macos");
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Glyph {
     Idle,
-    /// Frame `0..FRAMES` of the wave.
-    Copying(usize),
+    Copying,
     Warning,
     Critical,
     Paused,
 }
 
-/// Colours of the icon. `None` in `mark` cuts the `!` out (template images).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Palette {
-    pub ship: [u8; 3],
-    pub warning: [u8; 3],
-    pub critical: [u8; 3],
-    pub paused: [u8; 3],
-    pub mark: Option<[u8; 3]>,
-}
+/// Colours of the dots, as the system colours of macOS (`systemGreen`, `systemRed`,
+/// `systemOrange`): saturated enough to tell apart at 16 px on light and dark bars, and the
+/// same meaning as `--line-active`, `--line-err` and `--line-warn` of the design tokens.
+pub const DOT_OK: [u8; 3] = [0x34, 0xc7, 0x59];
+pub const DOT_ERR: [u8; 3] = [0xff, 0x3b, 0x30];
+pub const DOT_WARN: [u8; 3] = [0xff, 0x9f, 0x0a];
 
-impl Palette {
-    /// macOS: one colour (black) and alpha.
-    pub const TEMPLATE: Self = Self {
-        ship: [0, 0, 0],
-        warning: [0, 0, 0],
-        critical: [0, 0, 0],
-        paused: [0, 0, 0],
-        mark: None,
-    };
+/// The accent of the design tokens (Windows and Linux: readable on light and dark taskbars).
+pub const ACCENT: [u8; 3] = [0x16, 0xa8, 0x76];
+/// The ink of the macOS menu bar, the colour it tints a template with.
+pub const LIGHT_BAR_INK: [u8; 3] = [0x1d, 0x1d, 0x1f];
+pub const DARK_BAR_INK: [u8; 3] = [0xf2, 0xf2, 0xf2];
 
-    /// Windows: the accent of the design tokens (readable on light and dark taskbars), amber
-    /// and red as in `--line-warn` / `--line-err`.
-    pub const COLOR: Self = Self {
-        ship: [0x16, 0xa8, 0x76],
-        warning: [0xf0, 0xa0, 0x1c],
-        critical: [0xe0, 0x36, 0x48],
-        paused: [0x16, 0xa8, 0x76],
-        mark: Some([0xff, 0xff, 0xff]),
-    };
-
-    /// The palette of this platform.
+impl Glyph {
+    /// The colour of its dot, if it has one.
     #[must_use]
-    pub const fn native() -> Self {
-        if TEMPLATE_ICON {
-            Self::TEMPLATE
-        } else {
-            Self::COLOR
+    pub const fn dot(self) -> Option<[u8; 3]> {
+        match self {
+            Self::Copying => Some(DOT_OK),
+            Self::Critical => Some(DOT_ERR),
+            Self::Warning => Some(DOT_WARN),
+            Self::Idle | Self::Paused => None,
         }
     }
+}
+
+/// The appearance of the macOS menu bar (it follows the system theme and, with a translucent
+/// bar, the wallpaper).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MenuBar {
+    #[default]
+    Light,
+    Dark,
+}
+
+/// How an image is coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// macOS template: black + alpha, tinted by the menu bar.
+    Template,
+    /// macOS, a glyph with a dot: the ship in the ink of the bar.
+    Bar(MenuBar),
+    /// Windows and Linux: the ship in the accent.
+    Accent,
+}
+
+impl Style {
+    /// The style of `glyph` on a platform with (`template_platform`) or without template
+    /// images, on a menu bar `bar`.
+    #[must_use]
+    pub const fn of(glyph: Glyph, bar: MenuBar, template_platform: bool) -> Self {
+        if !template_platform {
+            Self::Accent
+        } else if glyph.dot().is_some() {
+            Self::Bar(bar)
+        } else {
+            Self::Template
+        }
+    }
+
+    /// The style of `glyph` on this platform.
+    #[must_use]
+    pub const fn native(glyph: Glyph, bar: MenuBar) -> Self {
+        Self::of(glyph, bar, TEMPLATE_ICON)
+    }
+
+    #[must_use]
+    pub const fn is_template(self) -> bool {
+        matches!(self, Self::Template)
+    }
+
+    const fn ink(self) -> [u8; 3] {
+        match self {
+            Self::Template => [0, 0, 0],
+            Self::Bar(MenuBar::Light) => LIGHT_BAR_INK,
+            Self::Bar(MenuBar::Dark) => DARK_BAR_INK,
+            Self::Accent => ACCENT,
+        }
+    }
+}
+
+/// Whether the image of `glyph` depends on the menu bar (it must be redrawn when the bar
+/// turns light or dark): only a glyph with a dot on macOS.
+#[must_use]
+pub const fn follows_menu_bar(glyph: Glyph) -> bool {
+    matches!(Style::native(glyph, MenuBar::Light), Style::Bar(_))
 }
 
 type P = (f32, f32);
@@ -102,10 +144,9 @@ const STACKS: [(f32, f32, f32, f32); 3] = [
 /// The seam between the two rows of the middle stack.
 const SEAM: (f32, f32) = (8.0, 8.6);
 
-/// Corner of the badges.
-const BADGE: P = (20.2, 3.8);
-const DOT_RADIUS: f32 = 2.6;
-const DISC_RADIUS: f32 = 3.5;
+/// Centre of the dot and its radius.
+const DOT: P = (20.0, 4.0);
+const DOT_RADIUS: f32 = 3.3;
 /// Transparent gap between a badge and the ship.
 const GAP: f32 = 1.2;
 /// Pause bars: `(left, right)` of each, and their top and bottom.
@@ -148,89 +189,53 @@ fn ship(p: P) -> bool {
     })
 }
 
-/// The wave under the hull, `phase` in 0..1 (one wavelength per loop, so it loops seamlessly).
-fn wave(p: P, phase: f32) -> bool {
-    const LEFT: f32 = 1.2;
-    const RIGHT: f32 = 22.8;
-    if p.0 < LEFT || p.0 > RIGHT {
-        return false;
-    }
-    let k = TAU / 6.0;
-    let arg = k.mul_add(p.0, TAU * phase);
-    let y = 0.9f32.mul_add(arg.sin(), 21.3);
-    let slope = 0.9 * k * arg.cos();
-    let distance = (p.1 - y).abs() / slope.mul_add(slope, 1.0).sqrt();
-    // Thinner towards the ends.
-    let edge = ((p.0 - LEFT).min(RIGHT - p.0) / 3.0).min(1.0);
-    distance <= 0.85 * edge.sqrt()
-}
-
 /// What covers a point of the icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ink {
     Ship,
     Badge,
-    Mark,
-}
-
-fn exclamation(p: P) -> bool {
-    let (cx, cy) = BADGE;
-    inside_rounded(p, (cx - 0.65, cy - 2.4, cx + 0.65, cy + 0.5), 0.6)
-        || (p.0 - cx).hypot(p.1 - (cy + 1.65)) <= 0.72
 }
 
 fn sample(glyph: Glyph, p: P) -> Option<Ink> {
     let badge_distance = match glyph {
-        Glyph::Warning => Some(((p.0 - BADGE.0).hypot(p.1 - BADGE.1) - DOT_RADIUS).max(0.0)),
-        Glyph::Critical => Some(((p.0 - BADGE.0).hypot(p.1 - BADGE.1) - DISC_RADIUS).max(0.0)),
+        Glyph::Copying | Glyph::Warning | Glyph::Critical => {
+            Some(((p.0 - DOT.0).hypot(p.1 - DOT.1) - DOT_RADIUS).max(0.0))
+        }
         Glyph::Paused => Some(
             BARS.iter()
                 .map(|&(l, r)| rect_distance(p, (l, BARS_Y.0, r, BARS_Y.1)))
                 .fold(f32::MAX, f32::min),
         ),
-        Glyph::Idle | Glyph::Copying(_) => None,
+        Glyph::Idle => None,
     };
     if let Some(d) = badge_distance {
         if d <= 0.0 {
-            return if glyph == Glyph::Critical && exclamation(p) {
-                Some(Ink::Mark)
-            } else {
-                Some(Ink::Badge)
-            };
+            return Some(Ink::Badge);
         }
         if d <= GAP {
             return None;
         }
     }
-    if ship(p) {
-        return Some(Ink::Ship);
-    }
-    if let Glyph::Copying(frame) = glyph {
-        #[allow(clippy::cast_precision_loss)]
-        let phase = (frame % FRAMES) as f32 / FRAMES as f32;
-        if wave(p, phase) {
-            return Some(Ink::Ship);
-        }
-    }
-    None
+    ship(p).then_some(Ink::Ship)
 }
 
-/// Renders `glyph` as RGBA (`size` × `size`). With [`Palette::TEMPLATE`] every visible pixel
-/// is black and only alpha varies.
+/// Renders `glyph` as RGBA (`size` × `size`) in `style`. With [`Style::Template`] every visible
+/// pixel is black and only alpha varies (the pause bars are in the ink of the ship; a dot keeps
+/// its colour in the other styles).
 #[must_use]
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss
 )]
-pub fn render(glyph: Glyph, size: u32, palette: Palette) -> Vec<u8> {
+pub fn render(glyph: Glyph, size: u32, style: Style) -> Vec<u8> {
     const SUB: u32 = 4;
     let n = size as usize;
     let scale = 24.0 / size as f32;
-    let badge = match glyph {
-        Glyph::Warning => palette.warning,
-        Glyph::Critical => palette.critical,
-        _ => palette.paused,
+    let ink = style.ink();
+    let badge = match (style, glyph.dot()) {
+        (Style::Template, _) | (_, None) => ink,
+        (_, Some(dot)) => dot,
     };
     let mut rgba = vec![0u8; n * n * 4];
     for y in 0..size {
@@ -244,16 +249,13 @@ pub fn render(glyph: Glyph, size: u32, palette: Palette) -> Vec<u8> {
                         (y as f32 + (sy as f32 + 0.5) / SUB as f32) * scale,
                     );
                     let color = match sample(glyph, p) {
-                        Some(Ink::Ship) => Some(palette.ship),
-                        Some(Ink::Badge) => Some(badge),
-                        Some(Ink::Mark) => palette.mark,
-                        None => None,
+                        Some(Ink::Ship) => ink,
+                        Some(Ink::Badge) => badge,
+                        None => continue,
                     };
-                    if let Some(c) = color {
-                        hits += 1;
-                        for (s, v) in sum.iter_mut().zip(c) {
-                            *s += u32::from(v);
-                        }
+                    hits += 1;
+                    for (s, v) in sum.iter_mut().zip(color) {
+                        *s += u32::from(v);
                     }
                 }
             }
@@ -270,10 +272,11 @@ pub fn render(glyph: Glyph, size: u32, palette: Palette) -> Vec<u8> {
     rgba
 }
 
-/// [`render`] at [`ICON_SIZE`] with the palette of this platform.
+/// [`render`] at [`ICON_SIZE`] in the style of this platform, and whether it is a template.
 #[must_use]
-pub fn native(glyph: Glyph) -> Vec<u8> {
-    render(glyph, ICON_SIZE, Palette::native())
+pub fn native(glyph: Glyph, bar: MenuBar) -> (Vec<u8>, bool) {
+    let style = Style::native(glyph, bar);
+    (render(glyph, ICON_SIZE, style), style.is_template())
 }
 
 #[cfg(test)]
@@ -282,28 +285,75 @@ mod tests {
 
     use super::*;
 
+    const ALL: [Glyph; 5] = [
+        Glyph::Idle,
+        Glyph::Copying,
+        Glyph::Warning,
+        Glyph::Critical,
+        Glyph::Paused,
+    ];
+
     fn alpha(rgba: &[u8]) -> u64 {
         rgba.chunks(4).map(|px| u64::from(px[3])).sum()
     }
 
-    /// Alpha at a point of the 24-unit grid.
-    fn at(rgba: &[u8], size: u32, p: P) -> u8 {
+    /// The pixel at a point of the 24-unit grid.
+    fn px(rgba: &[u8], size: u32, p: P) -> [u8; 4] {
         let scale = size as f32 / 24.0;
         let (x, y) = ((p.0 * scale) as usize, (p.1 * scale) as usize);
-        rgba[(y * size as usize + x) * 4 + 3]
+        let i = (y * size as usize + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
     }
 
-    fn every_glyph() -> Vec<Glyph> {
-        let mut out = vec![Glyph::Idle, Glyph::Warning, Glyph::Critical, Glyph::Paused];
-        out.extend((0..FRAMES).map(Glyph::Copying));
-        out
+    #[test]
+    fn styles_per_platform() {
+        for bar in [MenuBar::Light, MenuBar::Dark] {
+            // macOS: the plain ship and the pause bars stay templates; a dot cannot be one.
+            assert_eq!(Style::of(Glyph::Idle, bar, true), Style::Template);
+            assert_eq!(Style::of(Glyph::Paused, bar, true), Style::Template);
+            for glyph in [Glyph::Copying, Glyph::Warning, Glyph::Critical] {
+                assert_eq!(Style::of(glyph, bar, true), Style::Bar(bar));
+                assert!(!Style::of(glyph, bar, true).is_template());
+            }
+            // Windows and Linux: always in colour.
+            for glyph in ALL {
+                assert_eq!(Style::of(glyph, bar, false), Style::Accent);
+            }
+        }
+        assert_eq!(
+            follows_menu_bar(Glyph::Copying),
+            cfg!(target_os = "macos"),
+            "only macOS redraws on a theme change"
+        );
+        assert!(!follows_menu_bar(Glyph::Idle));
+        assert!(!follows_menu_bar(Glyph::Paused));
+    }
+
+    #[test]
+    fn the_dots_are_distinct() {
+        assert_eq!(Glyph::Copying.dot(), Some(DOT_OK));
+        assert_eq!(Glyph::Critical.dot(), Some(DOT_ERR));
+        assert_eq!(Glyph::Warning.dot(), Some(DOT_WARN));
+        assert_eq!(Glyph::Idle.dot(), None);
+        assert_eq!(Glyph::Paused.dot(), None);
+        let dots = [DOT_OK, DOT_ERR, DOT_WARN];
+        for (i, a) in dots.iter().enumerate() {
+            for b in &dots[i + 1..] {
+                let distance: u32 = a
+                    .iter()
+                    .zip(b)
+                    .map(|(x, y)| u32::from(x.abs_diff(*y)))
+                    .sum();
+                assert!(distance > 120, "{a:?} and {b:?} are too close");
+            }
+        }
     }
 
     #[test]
     fn template_images_are_one_colour_and_alpha() {
-        for glyph in every_glyph() {
+        for glyph in [Glyph::Idle, Glyph::Paused] {
             for size in [16, 22, 32, 44] {
-                let rgba = render(glyph, size, Palette::TEMPLATE);
+                let rgba = render(glyph, size, Style::Template);
                 assert_eq!(rgba.len(), (size * size * 4) as usize);
                 assert!(
                     rgba.chunks(4).all(|px| px[..3] == [0, 0, 0]),
@@ -316,83 +366,90 @@ mod tests {
 
     #[test]
     fn readable_at_16_px() {
-        let idle = render(Glyph::Idle, 16, Palette::TEMPLATE);
-        // Hull and the tall stack of containers are solid; the sky above the stern and the
-        // water under the keel are clear.
-        assert!(at(&idle, 16, (10.0, 16.0)) > 200, "hull");
-        assert!(at(&idle, 16, (12.0, 6.0)) > 200, "containers");
-        assert!(at(&idle, 16, (3.0, 3.0)) < 20, "sky");
-        assert!(at(&idle, 16, (12.0, 22.0)) < 20, "no water when idle");
+        let idle = render(Glyph::Idle, 16, Style::Template);
+        // Hull and the tall stack of containers are solid; the sky above the stern is clear.
+        assert!(px(&idle, 16, (10.0, 16.0))[3] > 200, "hull");
+        assert!(px(&idle, 16, (12.0, 6.0))[3] > 200, "containers");
+        assert!(px(&idle, 16, (3.0, 3.0))[3] < 20, "sky");
+        assert!(
+            px(&idle, 16, (12.0, 22.0))[3] < 20,
+            "nothing under the keel"
+        );
         // Between a quarter and a half of the square is ink: a silhouette, not a blob.
         let coverage = alpha(&idle) as f32 / (16.0 * 16.0 * 255.0);
         assert!((0.25..0.5).contains(&coverage), "coverage {coverage}");
-        // Every badge adds ink in the corner and keeps a clear gap from the ship.
-        for glyph in [Glyph::Warning, Glyph::Critical, Glyph::Paused] {
-            let rgba = render(glyph, 44, Palette::TEMPLATE);
-            assert!(
-                at(&rgba, 44, (BADGE.0, BADGE.1 + 1.0)) > 0,
-                "{glyph:?} badge"
-            );
-            assert!(alpha(&rgba) != alpha(&render(Glyph::Idle, 44, Palette::TEMPLATE)));
+        // Every badge adds ink in the corner and keeps a clear ring around it.
+        for glyph in [
+            Glyph::Copying,
+            Glyph::Warning,
+            Glyph::Critical,
+            Glyph::Paused,
+        ] {
+            for size in [16, 32, 44] {
+                let rgba = render(glyph, size, Style::Bar(MenuBar::Dark));
+                assert!(px(&rgba, size, (21.5, 3.0))[3] > 200, "{glyph:?} badge");
+            }
         }
-        let critical = render(Glyph::Critical, 44, Palette::TEMPLATE);
-        assert!(
-            at(&critical, 44, (BADGE.0, BADGE.1 - 1.0)) < 40,
-            "the `!` is cut out of the disc"
-        );
-        assert!(
-            at(&critical, 44, (BADGE.0 + 2.2, BADGE.1)) > 200,
-            "the disc"
-        );
-    }
-
-    #[test]
-    fn the_wave_travels_and_loops() {
-        let frames: Vec<_> = (0..FRAMES)
-            .map(|f| render(Glyph::Copying(f), 44, Palette::TEMPLATE))
-            .collect();
-        for pair in frames.windows(2) {
-            assert_ne!(pair[0], pair[1], "consecutive frames differ");
-        }
-        assert_eq!(
-            render(Glyph::Copying(FRAMES), 44, Palette::TEMPLATE),
-            frames[0],
-            "the loop is seamless"
-        );
-        // The ship itself does not move: only the water changes.
-        let idle = render(Glyph::Idle, 44, Palette::TEMPLATE);
-        for frame in &frames {
-            for row in 0..30usize {
-                let range = row * 44 * 4..(row + 1) * 44 * 4;
-                assert_eq!(frame[range.clone()], idle[range], "row {row}");
+        // The transparent ring: no part of the ship comes closer to the dot than the gap.
+        for i in 0..240 {
+            for j in 0..240 {
+                #[allow(clippy::cast_precision_loss)]
+                let p = (i as f32 / 10.0, j as f32 / 10.0);
+                if sample(Glyph::Copying, p) == Some(Ink::Ship) {
+                    assert!((p.0 - DOT.0).hypot(p.1 - DOT.1) > DOT_RADIUS + GAP);
+                }
             }
         }
     }
 
     #[test]
-    fn windows_colours() {
-        let px = |rgba: &[u8], p: P| {
-            let (x, y) = ((p.0 * 32.0 / 24.0) as usize, (p.1 * 32.0 / 24.0) as usize);
-            let i = (y * 32 + x) * 4;
-            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
-        };
-        let warning = render(Glyph::Warning, 32, Palette::COLOR);
-        assert_eq!(px(&warning, (10.0, 16.0))[..3], Palette::COLOR.ship);
-        assert_eq!(px(&warning, BADGE)[..3], Palette::COLOR.warning);
-        let critical = render(Glyph::Critical, 32, Palette::COLOR);
-        assert_eq!(
-            px(&critical, (BADGE.0 + 2.4, BADGE.1))[..3],
-            Palette::COLOR.critical
-        );
-        assert_eq!(
-            px(&critical, (BADGE.0, BADGE.1 - 1.2))[..3],
-            [0xff, 0xff, 0xff]
-        );
-        let paused = render(Glyph::Paused, 32, Palette::COLOR);
-        assert_eq!(px(&paused, (17.8, 4.0))[..3], Palette::COLOR.paused);
+    fn a_still_image_per_state() {
+        // No frames: rendering twice gives the same image, and every state looks different.
+        let images: Vec<_> = ALL
+            .iter()
+            .map(|&g| render(g, 44, Style::Bar(MenuBar::Dark)))
+            .collect();
+        for (i, a) in images.iter().enumerate() {
+            assert_eq!(a, &render(ALL[i], 44, Style::Bar(MenuBar::Dark)));
+            for b in &images[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        // The ship itself is the same in every state (only the corner changes).
+        let idle = &images[0];
+        for image in &images[1..] {
+            for row in 10..44usize {
+                let range = row * 44 * 4..(row * 44 + 26) * 4;
+                assert_eq!(image[range.clone()], idle[range], "row {row}");
+            }
+        }
     }
 
-    /// Writes the renders of every state (light and dark, macOS and Windows) to
+    #[test]
+    fn colours_of_the_ship_and_the_dot() {
+        for (style, ink) in [
+            (Style::Accent, ACCENT),
+            (Style::Bar(MenuBar::Light), LIGHT_BAR_INK),
+            (Style::Bar(MenuBar::Dark), DARK_BAR_INK),
+        ] {
+            for size in [32, 44] {
+                for glyph in ALL {
+                    let rgba = render(glyph, size, style);
+                    assert_eq!(px(&rgba, size, (10.0, 16.0))[..3], ink, "{glyph:?} ship");
+                    let corner = px(&rgba, size, DOT);
+                    match glyph.dot() {
+                        Some(dot) => assert_eq!(corner[..3], dot, "{glyph:?} dot"),
+                        None if glyph == Glyph::Paused => {
+                            assert_eq!(px(&rgba, size, (17.2, 3.0))[..3], ink, "pause bars");
+                        }
+                        None => assert_eq!(corner[3], 0, "no dot when idle"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Writes the renders of every state (light and dark menu bars, macOS and Windows) to
     /// `docs/ui/screenshots/15x-tray-icon-*.png`: `cargo test -p arka-app -- --ignored
     /// export_tray_icon_renders`.
     #[test]
@@ -400,37 +457,28 @@ mod tests {
     fn export_tray_icon_renders() {
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/ui/screenshots");
         std::fs::create_dir_all(&out).unwrap();
+        // The animation is gone: so is the strip of its frames.
+        for theme in ["light", "dark"] {
+            let _ = std::fs::remove_file(out.join(format!("15x-tray-icon-wave-{theme}.png")));
+        }
         let states = [
             ("idle", Glyph::Idle),
-            ("copying", Glyph::Copying(3)),
+            ("copying", Glyph::Copying),
             ("warning", Glyph::Warning),
             ("critical", Glyph::Critical),
             ("paused", Glyph::Paused),
         ];
-        for (theme, bar, tint) in [
-            ("light", [0xec, 0xec, 0xec], [0x1d, 0x1d, 0x1f]),
-            ("dark", [0x26, 0x26, 0x28], [0xf2, 0xf2, 0xf2]),
+        for (theme, bar, colour, menu_bar) in [
+            ("light", [0xec, 0xec, 0xec], LIGHT_BAR_INK, MenuBar::Light),
+            ("dark", [0x26, 0x26, 0x28], DARK_BAR_INK, MenuBar::Dark),
         ] {
             for (name, glyph) in states {
-                let image = sheet(glyph, bar, tint);
+                let image = sheet(glyph, bar, colour, menu_bar);
                 write_png(
                     &out.join(format!("15x-tray-icon-{name}-{theme}.png")),
                     &image,
                 );
             }
-            // Every frame of the wave in one strip.
-            let mut strip = Canvas::new(16 + FRAMES as u32 * 52, 64, bar);
-            for f in 0..FRAMES {
-                strip.blit(
-                    &render(Glyph::Copying(f), 44, Palette::TEMPLATE),
-                    44,
-                    16 + f as u32 * 52,
-                    10,
-                    Some(tint),
-                    1,
-                );
-            }
-            write_png(&out.join(format!("15x-tray-icon-wave-{theme}.png")), &strip);
         }
     }
 
@@ -477,28 +525,17 @@ mod tests {
         }
     }
 
-    /// macOS 22 pt @2× (template, tinted like the menu bar does), Windows 16 px @2× in its
-    /// colours, and the 16 px template magnified 3× to judge it pixel by pixel.
-    fn sheet(glyph: Glyph, bar: [u8; 3], tint: [u8; 3]) -> Canvas {
+    /// macOS 22 pt @2× as the menu bar shows it (a template tinted with the ink of the bar, or
+    /// the image in its colours), Windows 16 px @2× in its colours, the 16 px macOS image
+    /// magnified 3× to judge it pixel by pixel, and Windows at 16 px.
+    fn sheet(glyph: Glyph, bar: [u8; 3], ink: [u8; 3], menu_bar: MenuBar) -> Canvas {
         let mut c = Canvas::new(212, 64, bar);
-        c.blit(
-            &render(glyph, 44, Palette::TEMPLATE),
-            44,
-            10,
-            10,
-            Some(tint),
-            1,
-        );
-        c.blit(&render(glyph, 32, Palette::COLOR), 32, 70, 16, None, 1);
-        c.blit(
-            &render(glyph, 16, Palette::TEMPLATE),
-            16,
-            116,
-            8,
-            Some(tint),
-            3,
-        );
-        c.blit(&render(glyph, 16, Palette::COLOR), 16, 168, 24, None, 1);
+        let mac = Style::of(glyph, menu_bar, true);
+        let tint = mac.is_template().then_some(ink);
+        c.blit(&render(glyph, 44, mac), 44, 10, 10, tint, 1);
+        c.blit(&render(glyph, 32, Style::Accent), 32, 70, 16, None, 1);
+        c.blit(&render(glyph, 16, mac), 16, 116, 8, tint, 3);
+        c.blit(&render(glyph, 16, Style::Accent), 16, 168, 24, None, 1);
         c
     }
 

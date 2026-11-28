@@ -3,8 +3,8 @@
 //!
 //! - [`icon`]: the ship, rendered in Rust per state (template image on macOS).
 //! - [`state`]: which state wins and the texts (tooltip, status line).
-//! - [`controller`]: [`controller::drive`] keeps the icon and the menu in step with
-//!   `GetTrayStatus` and animates the wave while copying.
+//! - [`controller`]: [`controller::drive`] keeps the icon (a still image per state) and the
+//!   menu in step with `GetTrayStatus`.
 //! - [`panel`]: the quick panel window (`tray-panel`), anchored to the icon.
 //! - [`pause`]: the choices of "Pausar copias ▸".
 //! - [`quit`]: "Salir de Arka" with copies in progress.
@@ -35,7 +35,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 pub use controller::{StatusSource, TrayEmitter, TraySurface, drive};
-pub use icon::{Glyph, ICON_SIZE, TEMPLATE_ICON};
+pub use icon::{Glyph, ICON_SIZE, MenuBar, TEMPLATE_ICON};
 
 use self::panel::{Anchor, PANEL_WINDOW, PanelState, Rect};
 use self::pause::{PauseChoice, pause_until};
@@ -71,8 +71,10 @@ pub struct TrayEvents(pub Arc<TrayEmitter>);
 /// "Esperar a que terminen" was chosen: Arka quits once nothing is in progress.
 static WAITING_TO_QUIT: AtomicBool = AtomicBool::new(false);
 
-fn image(glyph: Glyph) -> Image<'static> {
-    Image::new_owned(icon::native(glyph), ICON_SIZE, ICON_SIZE)
+/// The image of `glyph` for this platform and whether it is a template (macOS).
+fn image(glyph: Glyph, bar: Option<MenuBar>) -> (Image<'static>, bool) {
+    let (rgba, template) = icon::native(glyph, bar.unwrap_or_default());
+    (Image::new_owned(rgba, ICON_SIZE, ICON_SIZE), template)
 }
 
 /// Creates the tray (the backend may still be starting).
@@ -138,9 +140,10 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Tray<R>> {
     )?;
     let popup = menu.clone();
     let login_item = login.clone();
+    let (idle, template) = image(Glyph::Idle, None);
     let icon = TrayIconBuilder::with_id("arka")
-        .icon(image(Glyph::Idle))
-        .icon_as_template(TEMPLATE_ICON)
+        .icon(idle)
+        .icon_as_template(template)
         .tooltip("Arka")
         .menu(&menu)
         // Linux only reports menus: there the left click opens it too.
@@ -156,7 +159,6 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Tray<R>> {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 rect,
-                position,
                 ..
             } = event
             {
@@ -168,13 +170,10 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Tray<R>> {
                     popup_menu(app, &popup);
                     return;
                 }
-                let scale = app
-                    .monitor_from_point(position.x, position.y)
-                    .ok()
-                    .flatten()
-                    .map_or(1.0, |m| m.scale_factor());
-                let p = rect.position.to_physical::<f64>(scale);
-                let s = rect.size.to_physical::<f64>(scale);
+                // `tray-icon` reports the rect in physical pixels (the scale of the monitor of
+                // the icon), so the factor given here is not used.
+                let p = rect.position.to_physical::<f64>(1.0);
+                let s = rect.size.to_physical::<f64>(1.0);
                 let icon = Rect::new(p.x, p.y, s.width, s.height);
                 if let Err(e) = toggle_panel(app, icon) {
                     tracing::warn!(error = %e, "quick panel not available; the left click opens the menu");
@@ -319,7 +318,7 @@ fn panel_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::WebviewW
     }
     WebviewWindowBuilder::new(app, PANEL_WINDOW, WebviewUrl::App("index.html".into()))
         .title("Arka")
-        .inner_size(panel::PANEL_WIDTH, 420.0)
+        .inner_size(panel::PANEL_WIDTH, panel::DEFAULT_HEIGHT)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -343,10 +342,7 @@ fn toggle_panel<R: Runtime>(app: &AppHandle<R>, icon: Rect) -> tauri::Result<()>
         let _ = window.hide();
         return Ok(());
     }
-    let monitor = app
-        .monitor_from_point(icon.x + icon.w / 2.0, icon.y + icon.h / 2.0)?
-        .or(app.primary_monitor()?);
-    let Some(monitor) = monitor else {
+    let Some(monitor) = monitor_of_icon(app, icon)? else {
         return Err(tauri::Error::WindowNotFound);
     };
     let (mp, ms) = (monitor.position(), monitor.size());
@@ -365,8 +361,8 @@ fn toggle_panel<R: Runtime>(app: &AppHandle<R>, icon: Rect) -> tauri::Result<()>
             f64::from(wa.size.width),
             f64::from(wa.size.height),
         ),
-        scale: monitor.scale_factor(),
-        height: state.anchor().map_or(420.0, |a| a.height),
+        scale: panel::sane_scale(monitor.scale_factor()),
+        height: state.anchor().map_or(panel::DEFAULT_HEIGHT, |a| a.height),
     };
     state.set_anchor(anchor);
     position_panel(&window, &anchor)?;
@@ -382,22 +378,70 @@ fn toggle_panel<R: Runtime>(app: &AppHandle<R>, icon: Rect) -> tauri::Result<()>
     Ok(())
 }
 
+/// The monitor that shows the icon (its rect is in that monitor's physical pixels), or the
+/// primary one.
+///
+/// `monitor_from_point` does not take the same units everywhere: physical pixels on Windows,
+/// but points on macOS (`CGDisplayBounds`) — giving it the physical rect of a 2× screen found
+/// another display (or none), whose scale then sized the panel. On macOS the click is looked
+/// up where the pointer is, in points.
+fn monitor_of_icon<R: Runtime>(
+    app: &AppHandle<R>,
+    icon: Rect,
+) -> tauri::Result<Option<tauri::Monitor>> {
+    #[cfg(target_os = "macos")]
+    let found = {
+        let _ = icon;
+        match (pointer_in_points(), app.primary_monitor()?) {
+            (Some((x, y)), Some(primary)) => {
+                // `NSEvent.mouseLocation` counts up from the bottom of the main display;
+                // `CGDisplayBounds` down from its top.
+                let main_height =
+                    f64::from(primary.size().height) / panel::sane_scale(primary.scale_factor());
+                app.monitor_from_point(x, main_height - y)?
+            }
+            _ => None,
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let found = app.monitor_from_point(icon.x + icon.w / 2.0, icon.y + icon.h / 2.0)?;
+    match found {
+        Some(monitor) => Ok(Some(monitor)),
+        None => app.primary_monitor(),
+    }
+}
+
+/// The pointer in global points, origin at the bottom-left of the main display (macOS).
+#[cfg(target_os = "macos")]
+fn pointer_in_points() -> Option<(f64, f64)> {
+    let point = objc2_app_kit::NSEvent::mouseLocation();
+    (point.x.is_finite() && point.y.is_finite()).then_some((point.x, point.y))
+}
+
+/// Moves and sizes the window. The size is logical everywhere (the content is laid out in CSS
+/// px); the position is in the units of the platform's screen coordinates, both computed with
+/// the scale of the monitor of the icon (see `panel::placement`).
 fn position_panel<R: Runtime>(
     window: &tauri::WebviewWindow<R>,
     anchor: &Anchor,
 ) -> tauri::Result<()> {
-    let size = panel::physical_size(anchor.height, anchor.scale);
-    let (x, y, _) = panel::place(anchor.icon, size, anchor.monitor, anchor.work, anchor.scale);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    {
+    let p = panel::placement(anchor);
+    if cfg!(target_os = "windows") {
+        // Physical screen coordinates. Moving first lets Windows rescale the window to the DPI
+        // of the new monitor before it gets its size, and the second move undoes any shift of
+        // that rescale.
+        let at = tauri::PhysicalPosition::new(p.physical.0, p.physical.1);
+        window.set_position(at)?;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         window.set_size(tauri::PhysicalSize::new(
-            size.0.round() as u32,
-            size.1.round() as u32,
+            p.physical_size.0.round() as u32,
+            p.physical_size.1.round() as u32,
         ))?;
-        window.set_position(tauri::PhysicalPosition::new(
-            x.round() as i32,
-            y.round() as i32,
-        ))?;
+        window.set_position(at)?;
+    } else {
+        // macOS (points) and Linux (GTK logical pixels).
+        window.set_size(tauri::LogicalSize::new(p.logical_size.0, p.logical_size.1))?;
+        window.set_position(tauri::LogicalPosition::new(p.logical.0, p.logical.1))?;
     }
     Ok(())
 }
@@ -408,7 +452,7 @@ pub fn resize_panel<R: Runtime>(app: &AppHandle<R>, height: f64) {
     let Some(mut anchor) = state.anchor() else {
         return;
     };
-    anchor.height = height.clamp(panel::PANEL_MIN_HEIGHT, panel::PANEL_MAX_HEIGHT);
+    anchor.height = panel::logical_size(height).1;
     state.set_anchor(anchor);
     if let Some(window) = app.get_webview_window(PANEL_WINDOW)
         && let Err(e) = position_panel(&window, &anchor)
@@ -542,27 +586,49 @@ impl<R: Runtime> TraySurface for TauriSurface<R> {
         refresh_login_item(&self.app, &self.tray.login);
     }
 
-    fn show(&self, glyph: Glyph) {
-        let _ = self.tray.icon.set_icon(Some(image(glyph)));
-        let _ = self.tray.icon.set_icon_as_template(TEMPLATE_ICON);
+    fn show(&self, glyph: Glyph, bar: Option<MenuBar>) {
+        let (image, template) = image(glyph, bar);
+        // Image and template flag at once (macOS): set one after the other they flicker.
+        if let Err(e) = self
+            .tray
+            .icon
+            .set_icon_with_as_template(Some(image), template)
+        {
+            tracing::debug!(error = %e, ?glyph, "tray icon not changed");
+        }
     }
 
-    fn system_reduced_motion(&self) -> bool {
-        system_reduced_motion()
+    fn menu_bar(&self) -> Option<MenuBar> {
+        menu_bar_of(&self.tray.icon)
     }
 }
 
-/// "Reducir movimiento" of the system (macOS: one cheap property). Elsewhere `false`: Arka's
-/// own setting reaches the tray through `set_tray_reduced_motion`.
-#[must_use]
-pub fn system_reduced_motion() -> bool {
+/// The appearance of the menu bar the icon sits in (macOS): the effective appearance of the
+/// status item button, which follows the system theme and, with a translucent menu bar, the
+/// wallpaper behind it. `None` elsewhere (the icon does not depend on it) or if unknown.
+fn menu_bar_of<R: Runtime>(icon: &TrayIcon<R>) -> Option<MenuBar> {
     #[cfg(target_os = "macos")]
     {
-        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+        icon.with_inner_tray_icon(|inner| {
+            use objc2_app_kit::NSAppearanceCustomization as _;
+            let mtm = objc2::MainThreadMarker::new()?;
+            let button = inner.ns_status_item()?.button(mtm)?;
+            let name = button.effectiveAppearance().name().to_string();
+            // Every dark appearance says so: `DarkAqua`, `VibrantDark` and their
+            // high-contrast variants.
+            Some(if name.contains("Dark") {
+                MenuBar::Dark
+            } else {
+                MenuBar::Light
+            })
+        })
+        .ok()
+        .flatten()
     }
     #[cfg(not(target_os = "macos"))]
     {
-        false
+        let _ = icon;
+        None
     }
 }
 

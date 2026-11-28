@@ -7,8 +7,9 @@ use arka_application::background::dto::{SchedulePauseDto, TrayStatusDto};
 use arka_application::dto::RunProgressDto;
 use chrono::{DateTime, Datelike, FixedOffset, Offset, TimeZone, Timelike};
 
-/// The state of the icon. When several hold, the first one wins: copying > critical >
-/// warning > paused > idle.
+/// The state of the icon. When several hold, the first one wins: copying (or restoring) >
+/// critical > warning > paused > idle. Each is a still image (`controller::glyph_of`): a
+/// green, red or amber dot, the pause bars, or the plain ship.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IconState {
     Copying,

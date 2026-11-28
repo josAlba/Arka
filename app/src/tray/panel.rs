@@ -1,11 +1,17 @@
 //! The quick panel (SDD §14.15): a second window (`tray-panel`), frameless, 360 px wide and up
-//! to 520 px tall, anchored to the tray icon and hidden when it loses the focus.
+//! to 520 px tall (logical pixels: CSS px, macOS points), anchored to the tray icon and hidden
+//! when it loses the focus.
 //!
-//! [`place`] is the pure geometry (physical pixels): the bar the icon lives in is the strip
+//! [`place`] is the pure geometry, in the physical pixels of the monitor of the icon (the space
+//! of the tray rect, the monitor and its work area): the bar the icon lives in is the strip
 //! between the monitor and its work area (the macOS menu bar at the top, the Windows taskbar
 //! at any edge), and the panel opens away from it, centred on the icon and clamped to the work
-//! area. `tauri-plugin-positioner` is not used: it is not in the offline cache and this is all
-//! it would do.
+//! area. [`placement`] turns an [`Anchor`] into what the window is given: its size is always
+//! logical (the content is laid out in CSS px), and its position is physical for Windows (whose
+//! screen coordinates are physical) and logical for macOS and Linux (points and GTK
+//! coordinates), both derived with the scale factor **of that monitor** — never the one of the
+//! window, which may still be on another screen. `tauri-plugin-positioner` is not used: it is
+//! not in the offline cache and this is all it would do.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -127,13 +133,68 @@ pub fn place(
     )
 }
 
-/// The physical size of the panel for a logical content height.
+/// A usable scale factor (a broken monitor report counts as 1×).
 #[must_use]
-pub fn physical_size(height: f64, scale: f64) -> (f64, f64) {
+pub fn sane_scale(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// The logical size of the panel for a logical content height (CSS px, as the panel measures
+/// it): 360 wide and 160–520 tall. A height that is not a number is the default one.
+#[must_use]
+pub fn logical_size(height: f64) -> (f64, f64) {
+    let height = if height.is_finite() {
+        height
+    } else {
+        DEFAULT_HEIGHT
+    };
     (
-        PANEL_WIDTH * scale,
-        height.clamp(PANEL_MIN_HEIGHT, PANEL_MAX_HEIGHT) * scale,
+        PANEL_WIDTH,
+        height.clamp(PANEL_MIN_HEIGHT, PANEL_MAX_HEIGHT),
     )
+}
+
+/// Logical height of the panel before its content reports one.
+pub const DEFAULT_HEIGHT: f64 = 420.0;
+
+/// Where the window goes and how big it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// Size in logical pixels: what the window is given on every platform.
+    pub logical_size: (f64, f64),
+    /// The same size in the physical pixels of the monitor (logical × its scale).
+    pub physical_size: (f64, f64),
+    /// Top-left corner in the physical pixels of the monitor (Windows).
+    pub physical: (f64, f64),
+    /// The same corner in logical units: physical ÷ the scale of the monitor (macOS, Linux).
+    pub logical: (f64, f64),
+    pub edge: Edge,
+}
+
+/// The placement of the panel for `anchor` (see the module docs).
+#[must_use]
+pub fn placement(anchor: &Anchor) -> Placement {
+    let scale = sane_scale(anchor.scale);
+    let logical_size = logical_size(anchor.height);
+    let physical_size = (logical_size.0 * scale, logical_size.1 * scale);
+    let (x, y, edge) = place(
+        anchor.icon,
+        physical_size,
+        anchor.monitor,
+        anchor.work,
+        scale,
+    );
+    Placement {
+        logical_size,
+        physical_size,
+        physical: (x, y),
+        logical: (x / scale, y / scale),
+        edge,
+    }
 }
 
 /// Where the panel was last anchored (to keep the anchor when its content grows).
@@ -279,9 +340,152 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(physical_size(300.0, 2.0), (720.0, 600.0));
-        assert_eq!(physical_size(900.0, 1.0), (360.0, 520.0), "520 at most");
-        assert_eq!(physical_size(10.0, 1.0), (360.0, 160.0));
+        assert_eq!(logical_size(300.0), (360.0, 300.0));
+        assert_eq!(logical_size(900.0), (360.0, 520.0), "520 at most");
+        assert_eq!(logical_size(10.0), (360.0, 160.0));
+        assert_eq!(logical_size(f64::NAN), (360.0, DEFAULT_HEIGHT));
+        assert!((sane_scale(f64::NAN) - 1.0).abs() < f64::EPSILON);
+        assert!((sane_scale(0.0) - 1.0).abs() < f64::EPSILON);
+        assert!((sane_scale(1.5) - 1.5).abs() < f64::EPSILON);
+    }
+
+    /// A screen of `w` × `h` logical pixels at `scale`, its bar of `bar` logical pixels at the
+    /// top (macOS) or at the bottom (Windows), in physical pixels.
+    fn screen(w: f64, h: f64, bar: f64, top: bool, scale: f64) -> (Rect, Rect) {
+        let monitor = Rect::new(0.0, 0.0, w * scale, h * scale);
+        let work = if top {
+            Rect::new(0.0, bar * scale, w * scale, (h - bar) * scale)
+        } else {
+            Rect::new(0.0, 0.0, w * scale, (h - bar) * scale)
+        };
+        (monitor, work)
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    /// The regression of 0.1.0: on a 2× screen the panel was half its size. Whatever the scale,
+    /// the window gets 360 logical pixels (720 physical at 2×) and lands at the same logical
+    /// place under the icon.
+    #[test]
+    fn the_same_logical_panel_at_1x_and_2x() {
+        let mut seen = Vec::new();
+        for scale in [1.0, 2.0] {
+            let (monitor, work) = screen(1512.0, 982.0, 24.0, true, scale);
+            // The icon at x = 1000 pt, 22 × 24 pt.
+            let icon = Rect::new(1000.0 * scale, 0.0, 22.0 * scale, 24.0 * scale);
+            let p = placement(&Anchor {
+                icon,
+                monitor,
+                work,
+                scale,
+                height: 300.0,
+            });
+            assert_eq!(p.edge, Edge::Top);
+            assert_eq!(p.logical_size, (360.0, 300.0), "at {scale}×");
+            assert_eq!(
+                p.physical_size,
+                (360.0 * scale, 300.0 * scale),
+                "at {scale}×"
+            );
+            assert!(
+                close(p.logical.0, 1011.0 - 180.0),
+                "centred: {:?}",
+                p.logical
+            );
+            assert!(
+                close(p.logical.1, 24.0 + GAP),
+                "under the bar: {:?}",
+                p.logical
+            );
+            assert!(close(p.physical.0, p.logical.0 * scale));
+            seen.push(p.logical);
+        }
+        assert_eq!(seen[0], seen[1]);
+    }
+
+    /// An icon at the right end of the bar: the panel keeps its full width and stops at the
+    /// margin, at every scale (macOS 1× and 2×, Windows 125 % and 150 %).
+    #[test]
+    fn near_the_right_edge_of_the_screen() {
+        for (scale, top) in [(1.0, true), (2.0, true), (1.25, false), (1.5, false)] {
+            let (w, h, bar) = if top {
+                (1512.0, 982.0, 24.0)
+            } else {
+                (1536.0, 864.0, 48.0)
+            };
+            let (monitor, work) = screen(w, h, bar, top, scale);
+            let (iy, ih) = if top { (0.0, 24.0) } else { (h - 40.0, 32.0) };
+            let icon = Rect::new((w - 30.0) * scale, iy * scale, 24.0 * scale, ih * scale);
+            let p = placement(&Anchor {
+                icon,
+                monitor,
+                work,
+                scale,
+                height: 520.0,
+            });
+            assert_eq!(p.edge, if top { Edge::Top } else { Edge::Bottom });
+            assert_eq!(p.logical_size, (360.0, 520.0));
+            let right = p.logical.0 + p.logical_size.0;
+            assert!(close(right, w - MARGIN), "{scale}×: right edge at {right}");
+            // Physical: the same, and inside the work area.
+            let right = p.physical.0 + p.physical_size.0;
+            assert!(close(right, work.right() - MARGIN * scale), "{scale}×");
+            assert!(p.physical.1 >= work.y - 1e-9);
+            assert!(
+                p.physical.1 + p.physical_size.1 <= work.bottom() + 1e-9,
+                "{scale}×"
+            );
+            if !top {
+                // Above the taskbar, the gap kept.
+                assert!(
+                    close(p.logical.1 + 520.0, h - bar - GAP),
+                    "{scale}×: {:?}",
+                    p.logical
+                );
+            }
+        }
+    }
+
+    /// The logical position is the physical one over the scale of the monitor of the icon, also
+    /// for a monitor that is not at the origin (a second screen at 1× next to a 2× one).
+    #[test]
+    fn logical_position_on_a_second_monitor() {
+        // macOS: a 1× display of 2560 × 1440 pt to the right of a 1512 pt wide 2× one. Its
+        // physical rect is its points × 1.
+        let monitor = Rect::new(1512.0, 0.0, 2560.0, 1440.0);
+        let work = Rect::new(1512.0, 25.0, 2560.0, 1415.0);
+        let icon = Rect::new(3800.0, 0.0, 22.0, 25.0);
+        let p = placement(&Anchor {
+            icon,
+            monitor,
+            work,
+            scale: 1.0,
+            height: 400.0,
+        });
+        assert_eq!(p.logical, p.physical);
+        assert!(close(p.logical.0, 3811.0 - 180.0));
+        // The same layout at 2× (a Retina external display) gives the same points.
+        let s = 2.0;
+        let q = placement(&Anchor {
+            icon: Rect::new(3800.0 * s, 0.0, 22.0 * s, 25.0 * s),
+            monitor: Rect::new(1512.0 * s, 0.0, 2560.0 * s, 1440.0 * s),
+            work: Rect::new(1512.0 * s, 25.0 * s, 2560.0 * s, 1415.0 * s),
+            scale: s,
+            height: 400.0,
+        });
+        assert!(close(q.logical.0, p.logical.0) && close(q.logical.1, p.logical.1));
+        // A broken scale never produces a degenerate panel.
+        let r = placement(&Anchor {
+            icon,
+            monitor,
+            work,
+            scale: f64::NAN,
+            height: f64::INFINITY,
+        });
+        assert_eq!(r.logical_size, (360.0, DEFAULT_HEIGHT));
+        assert_eq!(r.physical_size, (360.0, DEFAULT_HEIGHT));
     }
 
     #[test]

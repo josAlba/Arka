@@ -70,6 +70,13 @@
     overflow: hidden;
   }
 
+  /* The quick panel of the tray (SDD §14.15) is a 360 px window: its document must not be wider
+     than it (the minimum size is the main window's). */
+  :root[data-view='tray'] body {
+    min-width: 0;
+    min-height: 0;
+  }
+
   ::selection {
     background: var(--tint-info);
   }

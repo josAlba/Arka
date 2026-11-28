@@ -24,7 +24,7 @@ import { GitHost } from '@/features/git/GitHost';
 import { ServerEditorHost } from '@/features/servers/ServerEditorHost';
 import { GroupDialogsHost } from '@/features/servers/components/groups/GroupDialogsHost';
 import { TaskWizardHost } from '@/features/tasks/TaskWizardHost';
-import { getBackend, useBackendEvents } from '@/lib/ipc';
+import { useBackendEvents } from '@/lib/ipc';
 import { useDestinationEvents } from '@/lib/ipc-destinations';
 import { OpsDialogsHost } from '@/features/settings/components/OpsDialogsHost';
 import { useAppNotifications } from '@/shell/useAppNotifications';
@@ -62,10 +62,6 @@ function Root() {
   }, [theme]);
   useEffect(() => {
     document.documentElement.dataset.motion = reduced ? 'reduced' : 'full';
-    // The wave of the tray icon follows "Movimiento reducido" too (SDD §14.15).
-    void getBackend()
-      .setTrayReducedMotion(reduced)
-      .catch(() => undefined);
   }, [reduced]);
 
   return (

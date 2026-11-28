@@ -48,6 +48,17 @@ test('panel · all good (dark and light)', async ({ page }) => {
     await expect(page.getByTestId('tray-headline')).toHaveText(/^Todo al día · \d+ tareas$/);
     await expect(page.getByTestId('tray-active')).toHaveCount(0);
     await expect(page.getByTestId('tray-alerts')).toHaveCount(0);
+    // The document fits the 360 px window and nothing in the header is cut off (0.1.0 showed
+    // "Todo al día · 3 tare…" on 2× screens).
+    const fit = await page.evaluate(() => {
+      const doc = document.documentElement;
+      const cut = ['tray-headline', 'tray-disk'].filter((id) => {
+        const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+        return !el || el.scrollWidth > el.clientWidth;
+      });
+      return { width: doc.scrollWidth, cut };
+    });
+    expect(fit).toEqual({ width: PANEL.width, cut: [] });
     await page.waitForTimeout(400);
     await panel(page).screenshot({ path: `${OUT}/15x-tray-panel-calm-${theme}.png` });
   }

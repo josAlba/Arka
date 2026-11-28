@@ -60,9 +60,12 @@ thiserror = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 
-# The tray (SDD §14.15): "Reducir movimiento" of the system and ⌃-click on the icon.
+# The tray (SDD §14.15): ⌃-click on the icon, the pointer (to find the screen of the quick
+# panel) and the appearance of the menu bar (the ink of the icon with a coloured dot). Both
+# crates are already in the tree through `tray-icon`.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSEvent"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSAppearance", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder"] }
 
 [dev-dependencies]
 # The PNG renders of the tray icon for the docs (`export_tray_icon_renders`).
