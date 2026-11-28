@@ -558,6 +558,12 @@ impl Backend {
         // Arka in the background (SDD §14.15): the pause of the scheduled copies.
         let background_store =
             Arc::new(arka_infrastructure::persistence::SqliteBackgroundStore::new(db.clone()));
+        // Interface preferences (SDD §14.3 "Disposición personal"): the schematic layout.
+        let ui_prefs = arka_application::ui_prefs::UiPrefsContext {
+            store: Arc::new(
+                arka_infrastructure::persistence::SqliteUiPreferencesStore::new(db.clone()),
+            ),
+        };
         let background = arka_application::background::BackgroundContext {
             pause: background_store.clone(),
             alerts: ops.ctx.alert_reader.clone(),
@@ -589,7 +595,11 @@ impl Backend {
                                                         commands::register_explorer(
                                                             commands::register_restore(
                                                                 commands::register_all(
-                                                                    CommandBus::builder(scope),
+                                                                    arka_application::ui_prefs::register_commands(
+                                                                        CommandBus::builder(scope),
+                                                                        &ctx,
+                                                                        &ui_prefs,
+                                                                    ),
                                                                     &ctx,
                                                                 ),
                                                                 &ctx,
@@ -647,7 +657,10 @@ impl Backend {
                                                         queries::register_explorer(
                                                             queries::register_restore(
                                                                 queries::register_all(
-                                                                    QueryBus::builder(),
+                                                                    arka_application::ui_prefs::register_queries(
+                                                                        QueryBus::builder(),
+                                                                        &ui_prefs,
+                                                                    ),
                                                                     &ctx,
                                                                 ),
                                                                 &ctx,

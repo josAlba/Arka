@@ -28,6 +28,7 @@ mod storage;
 mod system;
 mod tasks;
 pub(crate) mod terminal;
+mod ui_prefs;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -333,6 +334,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             background::resize_tray_panel,
             background::hide_tray_panel,
             background::set_tray_reduced_motion,
+            // Interface preferences (SDD §14.3 "Disposición personal").
+            ui_prefs::get_ui_preferences,
+            ui_prefs::set_ui_preferences,
             // Daily operations (4-ops): scripts, conditions, report, e-mail, calendar, SSH.
             daily::get_daily_settings,
             daily::update_daily_settings,

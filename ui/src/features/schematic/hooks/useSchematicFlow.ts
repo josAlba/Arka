@@ -23,6 +23,7 @@ import {
   type GraphNode,
 } from '../model/graph';
 import { computeLayout, type Layout, type Positions, type Size } from '../model/layout';
+import { mergeLayout } from '../model/personalLayout';
 import { useSchematicUi } from '../store';
 import { useTweenedPositions, type TweenTarget } from './useTweenedPositions';
 
@@ -32,10 +33,12 @@ export interface SchematicFlow {
   edges: Edge[];
   /** True once the first layout is on screen. */
   ready: boolean;
-  /** Layout positions (without user drags), for "Reorganizar" and fit. */
+  /** Layout positions: the automatic layout with the user's places on top (no live drag). */
   layoutPositions: Positions | null;
-  /** Size of the group containers (they wrap their members). */
+  /** Size of the group containers (they wrap their members, also the dragged ones). */
   layoutSizes: Map<string, Size>;
+  /** Group key of the container each member (server or resource) is drawn in. */
+  containerOf: Map<string, string>;
   setDragPosition: (id: string, x: number, y: number) => void;
   /** Springs the nodes back to the layout (a drag that changes nothing). */
   release: () => void;
@@ -68,7 +71,7 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
   const volumes = useVolumes().data;
   const collapsed = useSchematicUi((s) => s.collapsed);
   const closing = useSchematicUi((s) => s.closing);
-  const userPositions = useSchematicUi((s) => s.userPositions);
+  const personal = useSchematicUi((s) => s.layout);
   const layoutEpoch = useSchematicUi((s) => s.layoutEpoch);
   const defaultCollapsed = useSchematicUi((s) => s.defaultCollapsed);
   const collapsedGroups = useSchematicUi((s) => s.collapsedGroups);
@@ -120,12 +123,23 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
     return m;
   }, [graph]);
 
-  const target = useMemo<TweenTarget | null>(() => {
+  // The automatic layout with the user's places on top (SDD §14.3 "Disposición personal").
+  const merged = useMemo<Layout | null>(() => {
     if (!layout) return null;
+    return mergeLayout(graph, layout, personal);
+  }, [layout, graph, personal]);
+
+  const containerOf = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of graph.nodes) if (n.kind === 'group') for (const id of n.data.memberIds) m.set(id, n.data.key);
+    return m;
+  }, [graph]);
+
+  const target = useMemo<TweenTarget | null>(() => {
+    if (!merged) return null;
     const positions: Positions = new Map();
     for (const node of graph.nodes) {
-      // With groups, containers own the positions: user drags only move nodes temporarily.
-      const base = (graph.grouped ? undefined : userPositions[node.id]) ?? layout.positions.get(node.id);
+      const base = merged.positions.get(node.id);
       if (base) positions.set(node.id, base);
     }
     // Closing children travel back into their server.
@@ -146,9 +160,10 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
       positions,
       originOf: (id) => parents.get(id),
       orderOf: (id) => order.get(id) ?? 0,
+      // "Restablecer" (and its undo): everything glides home, staggered.
+      epoch: layoutEpoch,
     };
-    // layoutEpoch forces a fresh target object so "Reorganizar" always replays.
-  }, [layout, graph, userPositions, parents, order, layoutEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [merged, graph, parents, order, layoutEpoch]);
 
   const { positions, setImmediate, release } = useTweenedPositions(target, reducedMotion);
 
@@ -158,7 +173,7 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
     for (const node of graph.nodes) {
       const p = positions.get(node.id);
       if (!p) continue;
-      const { width, height } = node.kind === 'group' || node.kind === 'folded' ? (layout?.sizes.get(node.id) ?? nodeSize(node)) : nodeSize(node);
+      const { width, height } = node.kind === 'group' || node.kind === 'folded' ? (merged?.sizes.get(node.id) ?? nodeSize(node)) : nodeSize(node);
       const container = node.kind === 'group';
       out.push({
         id: node.id,
@@ -170,13 +185,17 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
         height,
         measured: { width, height },
         handles: handlesFor(node, width, height, fourth),
-        // Groups: servers move between containers, headers reorder them, resources stay.
+        // Every node the user can place (SDD §14.3 "Disposición personal"): servers (also to
+        // another group), resources, the Mac, destinations and the containers themselves
+        // (their empty area moves them; the header handle reorders them).
         draggable:
           node.kind === 'server' ||
           node.kind === 'folded' ||
-          (node.kind === 'resource' && !graph.grouped) ||
-          (container && node.data.group !== null),
-        ...(container ? { dragHandle: '.group-drag-handle', focusable: false, style: { pointerEvents: 'none' as const } } : {}),
+          node.kind === 'resource' ||
+          node.kind === 'mac' ||
+          node.kind === 'destination' ||
+          container,
+        ...(container ? { focusable: false } : {}),
         selectable: false,
         connectable: false,
         deletable: false,
@@ -185,7 +204,7 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
       });
     }
     return out;
-  }, [graph, positions, layout, dragging, t, td]);
+  }, [graph, positions, merged, dragging, t, td]);
 
   const edges = useMemo<Edge[]>(() => {
     const mac = positions.get(MAC_ID);
@@ -220,9 +239,10 @@ export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: b
     graph,
     nodes,
     edges,
-    ready: layout !== null && positions.size > 0,
-    layoutPositions: layout?.positions ?? null,
-    layoutSizes: layout?.sizes ?? new Map(),
+    ready: merged !== null && positions.size > 0,
+    layoutPositions: merged?.positions ?? null,
+    layoutSizes: merged?.sizes ?? new Map(),
+    containerOf,
     setDragPosition: (id, x, y) => setImmediate(id, { x, y }),
     release,
   };

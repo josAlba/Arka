@@ -9,6 +9,7 @@ mod runs;
 mod server_groups;
 mod servers;
 mod settings;
+mod ui_prefs;
 mod versions;
 
 pub use background::SqliteBackgroundStore;
@@ -21,4 +22,5 @@ pub use runs::SqliteRunRepository;
 pub use server_groups::SqliteServerGroupRepository;
 pub use servers::SqliteServerRepository;
 pub use settings::SqliteSettingsRepository;
+pub use ui_prefs::SqliteUiPreferencesStore;
 pub use versions::SqliteVersionRepository;

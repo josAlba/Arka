@@ -13,6 +13,7 @@ import { ResourcePanel } from './components/panel/ResourcePanel';
 import { ServerPanel } from './components/panel/server/ServerPanel';
 import { SidePanel } from './components/panel/SidePanel';
 import { SchematicCanvas } from './components/SchematicCanvas';
+import { useLayoutPersistence } from './hooks/useLayoutPersistence';
 import { PauseBand } from '@/features/tray/components/PauseBand';
 import { useSchematicUi } from './store';
 
@@ -25,6 +26,8 @@ export default function SchematicScreen() {
   const selection = useSchematicUi((s) => s.selection);
   const select = useSchematicUi((s) => s.select);
   const dto = schematic.data;
+  // The personal layout (SDD §14.3): the canvas waits for it, so it never jumps.
+  const layoutReady = useLayoutPersistence(dto);
   const setDefaultCollapsed = useSchematicUi((s) => s.setDefaultCollapsed);
   const serverCount = dto?.servers.length ?? 0;
   useEffect(() => setDefaultCollapsed(serverCount > LARGE_INVENTORY), [serverCount, setDefaultCollapsed]);
@@ -60,7 +63,7 @@ export default function SchematicScreen() {
 
   return (
     <div className="relative h-full w-full">
-      <ReactFlowProvider>{dto && <SchematicCanvas dto={dto} />}</ReactFlowProvider>
+      <ReactFlowProvider>{dto && layoutReady && <SchematicCanvas dto={dto} />}</ReactFlowProvider>
       {dto && dto.servers.length === 0 && <EmptyState />}
       {dto && dto.servers.length > 0 && <GroupChips dto={dto} />}
       <PauseBand />

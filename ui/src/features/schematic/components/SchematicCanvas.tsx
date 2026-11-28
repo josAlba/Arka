@@ -1,6 +1,7 @@
 /**
  * The live map: React Flow with custom nodes/edges, the particle canvas, dot
- * grid, zoom/pan, minimap, controls ("Reorganizar") and keyboard navigation.
+ * grid, zoom/pan, minimap, controls ("Restablecer") and keyboard navigation.
+ * Every node the user drags keeps its place (SDD §14.3 "Disposición personal").
  */
 import {
   Background,
@@ -13,14 +14,16 @@ import {
   type EdgeMouseHandler,
   type Node,
   type NodeMouseHandler,
+  type OnMoveEnd,
+  type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react';
-import { LayoutGrid, Maximize, Minus, Plus } from 'lucide-react';
-import { motion } from 'motion/react';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { ChevronDown, Crosshair, Maximize, Minus, Plus, RotateCcw, Rows3 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { reduced as reducedPreset, smooth, spring } from '@/design-system/motion';
-import { IconButton } from '@/design-system/primitives';
+import { quick, reduced as reducedPreset, smooth } from '@/design-system/motion';
+import { IconButton, Menu, type MenuItem } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { UNGROUPED, type SchematicDto } from '@/lib/contracts';
 import { useReorderServerGroups } from '@/lib/ipc';
@@ -31,6 +34,7 @@ import { useDestinationsUi } from '@/features/destinations/store';
 import {
   ADD_ID,
   MAC_ID,
+  groupNodeId,
   groupRouteId,
   nodeSize,
   type BranchEdgeData,
@@ -42,10 +46,12 @@ import {
   type LineEdgeData,
   type ServerNodeData,
 } from '../model/graph';
-import { containerAt } from '../model/layout';
+import { containerAt, type XY } from '../model/layout';
+import { customizedGroups, isCustomized } from '../model/personalLayout';
 import { lineColor } from '../model/lineStates';
 import { ACCENT_HUE, identityTones } from '@/design-system/identity';
 import { useTheme } from '@/design-system/useTheme';
+import { useLayoutReset } from '../hooks/useLayoutReset';
 import { useSchematicFlow } from '../hooks/useSchematicFlow';
 import { useSchematicUi, type OriginRect } from '../store';
 import { BranchEdge } from './edges/BranchEdge';
@@ -80,14 +86,7 @@ function rectOf(nodeId: string): OriginRect | null {
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }
 
-/** Fit padding that keeps the graph clear of the dock and the edges of the canvas. */
-function fitPadding(empty = false, grouped = false) {
-  const dock = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dock-h')) || 0;
-  // Empty schematic: the Mac moves right so the invitation has room on the left.
-  if (empty) return { top: '80px', bottom: '80px', left: '48%', right: '8%' } as const;
-  // With groups, the chips bar sits on top of the canvas.
-  return { top: grouped ? '68px' : '24px', bottom: `${Math.round(dock + 64)}px`, left: '56px', right: '56px' } as const;
-}
+import { fitPadding } from './fit';
 
 const PANEL_SPACE = 420 + 16 + 24;
 
@@ -104,8 +103,11 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
   const rf = useReactFlow();
   const setHover = useSchematicUi((s) => s.setHover);
   const select = useSchematicUi((s) => s.select);
-  const moveNode = useSchematicUi((s) => s.moveNode);
-  const reorganize = useSchematicUi((s) => s.reorganize);
+  const savePosition = useSchematicUi((s) => s.savePosition);
+  const saveGroupPosition = useSchematicUi((s) => s.saveGroupPosition);
+  const saveViewport = useSchematicUi((s) => s.saveViewport);
+  const customized = useSchematicUi((s) => isCustomized(s.layout));
+  const customGroups = useSchematicUi((s) => customizedGroups(s.layout).sort().join('\u0000'));
   const setAddServerOpen = useSchematicUi((s) => s.setAddServerOpen);
   const focusRequest = useSchematicUi((s) => s.focusRequest);
   const toggleGroupCollapsed = useSchematicUi((s) => s.toggleGroupCollapsed);
@@ -115,16 +117,24 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
   const groupActions = useGroupActions();
   const reorderGroups = useReorderServerGroups();
   const toast = useToasts((s) => s.push);
-  const [spin, setSpin] = useState(0);
+  const resetLayout = useLayoutReset(flow.graph.grouped);
+  /** A container drag started on the header handle (reorder) or on its empty area (move). */
+  const containerDrag = useRef<'reorder' | 'move'>('move');
 
   const empty = dto.servers.length === 0;
   const selection = useSchematicUi((s) => s.selection);
 
-  // First fit once the layout is on screen (and the dock had a moment to appear).
+  // First frame: the saved framing, or a fit once the layout is on screen (and the dock had
+  // a moment to appear).
   const fitted = useRef(false);
   useEffect(() => {
     if (!flow.ready || fitted.current) return;
     fitted.current = true;
+    const saved = useSchematicUi.getState().layout.viewport;
+    if (saved && !empty) {
+      void rf.setViewport(saved, { duration: 0 });
+      return;
+    }
     void rf.fitView({ padding: fitPadding(empty, flow.graph.grouped), maxZoom: empty ? 0.9 : 1, duration: 0 });
     const id = setTimeout(() => void rf.fitView({ padding: fitPadding(empty, flow.graph.grouped), maxZoom: empty ? 0.9 : 1, duration: reduced ? 0 : 400 }), 350);
     return () => clearTimeout(id);
@@ -175,12 +185,40 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
     setDragging(null);
     setDropTarget(null);
     if (key === null || key === current) {
+      // Stays in its group: that is its place now (the container grows around it).
+      dropMember(node.id, { x, y }, current);
       flow.release();
       return;
     }
     flow.release();
     const group = dto.groups?.find((g) => g.id === key);
     groupActions.moveServer(node.data.server, group ? group.id : null, group?.name ?? t('groups.ungrouped'));
+  };
+
+  /** Saves where a member was dropped, relative to its container. */
+  const dropMember = (nodeId: string, at: XY, key: string) => {
+    const origin = flow.layoutPositions?.get(groupNodeId(key));
+    if (origin) savePosition(nodeId, at, { key, origin });
+  };
+
+  /** Dragging the empty area of a container (or a folded group) moves it: its members follow. */
+  const moveContainer = (node: GraphNode, x: number, y: number, done: boolean) => {
+    if (!(node.kind === 'group' || node.kind === 'folded') || !flow.layoutPositions) return;
+    const base = flow.layoutPositions.get(node.id);
+    if (!base) return;
+    if (node.kind === 'group') {
+      for (const id of node.data.memberIds) {
+        const p = flow.layoutPositions.get(id);
+        if (p) flow.setDragPosition(id, p.x + x - base.x, p.y + y - base.y);
+      }
+    }
+    if (!done) {
+      setDragging(node.id);
+      return;
+    }
+    setDragging(null);
+    if (Math.abs(x - base.x) > 0.5 || Math.abs(y - base.y) > 0.5) saveGroupPosition(node.data.key, { x, y });
+    flow.release();
   };
 
   /** Dragging a group header reorders the groups: its members follow it. */
@@ -227,24 +265,48 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
     reorderGroups.mutate(rest, { onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }) });
   };
 
+  const onNodeDragStart = useCallback<OnNodeDrag>((event, node) => {
+    const onHandle = event.target instanceof Element && event.target.closest('.group-drag-handle') !== null;
+    containerDrag.current = onHandle && (node.type === 'serverGroup' || node.type === 'folded') ? 'reorder' : 'move';
+  }, []);
+
   const onNodesChange = useCallback<OnNodesChange>(
     (changes) => {
       for (const change of changes.getByType('position')) {
         if (!change.position) continue;
-        flow.setDragPosition(change.id, change.position.x, change.position.y);
-        const node = flow.graph.grouped ? flow.graph.nodes.find((n) => n.id === change.id) : undefined;
+        const { x, y } = change.position;
+        flow.setDragPosition(change.id, x, y);
+        const node = flow.graph.nodes.find((n) => n.id === change.id);
+        if (!node) continue;
         const done = change.dragging === false;
-        if (node?.kind === 'server') dragServer(node, change.position.x, change.position.y, done);
-        else if (node?.kind === 'group' || node?.kind === 'folded') dragGroup(node, change.position.x, change.position.y, done);
-        else if (!flow.graph.grouped && done) {
-          moveNode(change.id, change.position);
+        if (node.kind === 'group' || node.kind === 'folded') {
+          if (containerDrag.current === 'reorder') dragGroup(node, x, y, done);
+          else moveContainer(node, x, y, done);
+        } else if (node.kind === 'server' && flow.graph.grouped) {
+          dragServer(node, x, y, done);
+        } else if (!done) {
+          setDragging(node.id);
+        } else {
+          setDragging(null);
+          const key = flow.containerOf.get(node.id);
+          if (key !== undefined) dropMember(node.id, { x, y }, key);
+          else savePosition(node.id, { x, y });
           flow.release();
         }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the drag helpers read the latest flow
-    [flow, moveNode],
+    [flow, savePosition],
   );
+
+  /** The user zoomed or panned (programmatic moves have no event: fits are not saved). */
+  const onMoveEnd = useCallback<OnMoveEnd>(
+    (event, viewport) => {
+      if (event) saveViewport(viewport);
+    },
+    [saveViewport],
+  );
+  const keepViewport = () => saveViewport(rf.getViewport());
 
   const open = useCallback(
     (node: Node, fromHeader = false) => {
@@ -262,6 +324,11 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
       }
       if (node.type === 'ghost') {
         useDestinationsUi.getState().openWizard((node.data as GhostNodeData).volume.uuid); // node.type guarantees the data shape
+        return;
+      }
+      if (node.type === 'serverGroup') {
+        // The empty area of a container behaves like the pane: it closes the panel.
+        select(null);
         return;
       }
       if (node.type === 'folded') {
@@ -363,11 +430,19 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
     [flow.nodes, flow.edges, open],
   );
 
-  const doReorganize = () => {
-    setSpin((s) => s + 1);
-    reorganize();
-    setTimeout(() => void rf.fitView({ padding: fitPadding(false, flow.graph.grouped), maxZoom: 1, duration: reduced ? 0 : 700 }), 80);
-  };
+  const groupName = (key: string) => (key === UNGROUPED ? t('groups.ungrouped') : (dto.groups?.find((g) => g.id === key)?.name ?? key));
+  const resetItems: MenuItem[] = [
+    { key: 'viewport', label: t('schematic.layout.resetViewport'), icon: <Crosshair size={14} />, onSelect: () => resetLayout({ kind: 'viewport' }) },
+    ...(customGroups ? customGroups.split('\u0000') : []).map(
+      (key, i): MenuItem => ({
+        key: `group-${key}`,
+        label: t('schematic.layout.resetGroup', { name: groupName(key) }),
+        icon: <Rows3 size={14} />,
+        onSelect: () => resetLayout({ kind: 'group', key }),
+        separatorBefore: i === 0,
+      }),
+    ),
+  ];
 
   return (
     <div className="absolute inset-0" onKeyDown={onKeyDown}>
@@ -377,6 +452,8 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
+        onNodeDragStart={onNodeDragStart}
+        onMoveEnd={onMoveEnd}
         onNodeClick={onNodeClick}
         onNodeMouseEnter={onNodeMouseEnter}
         onNodeMouseLeave={clearHover}
@@ -404,29 +481,51 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
             aria-label={t('schematic.controls.label')}
             className="glass flex items-center gap-0.5 rounded-md border border-border-1 p-1 shadow-float"
           >
-            <IconButton size="sm" label={t('schematic.controls.zoomOut')} icon={<Minus size={14} />} onClick={() => void rf.zoomOut({ duration: 200 })} />
-            <IconButton size="sm" label={t('schematic.controls.zoomIn')} icon={<Plus size={14} />} onClick={() => void rf.zoomIn({ duration: 200 })} />
+            <IconButton size="sm" label={t('schematic.controls.zoomOut')} icon={<Minus size={14} />} onClick={() => void rf.zoomOut({ duration: 200 }).then(keepViewport)} />
+            <IconButton size="sm" label={t('schematic.controls.zoomIn')} icon={<Plus size={14} />} onClick={() => void rf.zoomIn({ duration: 200 }).then(keepViewport)} />
             <IconButton
               size="sm"
               label={t('schematic.controls.fit')}
               icon={<Maximize size={13} />}
-              onClick={() => void rf.fitView({ padding: fitPadding(false, flow.graph.grouped), maxZoom: 1, duration: reduced ? 0 : 500 })}
+              onClick={() => void rf.fitView({ padding: fitPadding(false, flow.graph.grouped), maxZoom: 1, duration: reduced ? 0 : 500 }).then(keepViewport)}
             />
-            <span className="mx-1 h-4 w-px bg-border-2" aria-hidden />
-            <button
-              type="button"
-              onClick={doReorganize}
-              className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-xs font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg-1"
-            >
-              <motion.span
-                animate={{ rotate: spin * 180 }}
-                transition={reduced ? reducedPreset : spring.snappy}
-                className="grid place-items-center"
-              >
-                <LayoutGrid size={13} aria-hidden />
-              </motion.span>
-              {t('schematic.controls.reorganize')}
-            </button>
+            {/* Only once the layout was touched (SDD §14.3 "Disposición personal"). */}
+            <AnimatePresence initial={false}>
+              {customized && (
+                <motion.div
+                  key="reset"
+                  initial={{ opacity: 0, x: reduced ? 0 : -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={reduced ? reducedPreset : quick}
+                  className="flex items-center gap-0.5"
+                >
+                  <span className="mx-1 h-4 w-px bg-border-2" aria-hidden />
+                  <button
+                    type="button"
+                    onClick={() => resetLayout({ kind: 'all' })}
+                    aria-label={t('schematic.layout.resetAria')}
+                    className="flex h-7 items-center gap-1.5 rounded-sm px-2 text-xs font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg-1"
+                  >
+                    <span className="relative grid place-items-center">
+                      <RotateCcw size={13} aria-hidden />
+                      <span
+                        aria-hidden
+                        title={t('schematic.layout.custom')}
+                        className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-accent ring-2 ring-bg-1"
+                      />
+                    </span>
+                    {t('schematic.layout.resetButton')}
+                  </button>
+                  <Menu
+                    align="start"
+                    side="top"
+                    trigger={<IconButton size="sm" label={t('schematic.layout.resetMenu')} icon={<ChevronDown size={13} />} tooltip={false} />}
+                    items={resetItems}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </Panel>
         )}

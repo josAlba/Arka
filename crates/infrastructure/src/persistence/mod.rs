@@ -21,6 +21,7 @@ pub use readers::{
 };
 pub use repos::SqliteBackgroundStore;
 pub use repos::SqliteRestoreRepository;
+pub use repos::SqliteUiPreferencesStore;
 pub use repos::{
     PendingBatch, SqliteImageRepository, SqliteOutbox, SqlitePlanRepository, SqliteRunRepository,
     SqliteServerGroupRepository, SqliteServerRepository, SqliteSettingsRepository,

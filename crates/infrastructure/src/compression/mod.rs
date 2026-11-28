@@ -385,6 +385,15 @@ mod tests {
         let token = CancellationToken::new();
         let ctx = TransferContext::detached(token.clone());
         let mut writer = ZipArchiver.begin(&path, &options()).await.unwrap();
+        // The writer thread creates the file when it starts: on a loaded machine that can be
+        // after the checks below, which would then pass the "deleted" one too early.
+        for _ in 0..500 {
+            if path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(path.exists(), "the writer created the archive");
         token.cancel();
         let err = writer
             .add_entry("a", EntryMeta::default(), reader(b"a"), &ctx)

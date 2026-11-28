@@ -4,7 +4,7 @@
  * (Copiar todo ahora, Activar/Pausar, plegar y menú). The left part is the drag handle that
  * reorders the groups.
  */
-import { ChevronDown, GripVertical, MoreHorizontal, Play } from 'lucide-react';
+import { ChevronDown, GripVertical, MoreHorizontal, Play, RotateCcw } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, spring } from '@/design-system/motion';
@@ -15,6 +15,9 @@ import { groupMenuItems } from '@/features/servers/components/groups/groupMenu';
 import { useGroupActions } from '@/features/servers/components/groups/useGroupActions';
 import { useGroupDialogs } from '@/features/servers/groupDialogs';
 import type { LineState, ServerGroupDto } from '@/lib/contracts';
+import { useLayoutReset } from '../../hooks/useLayoutReset';
+import { customizedGroups } from '../../model/personalLayout';
+import { useSchematicUi } from '../../store';
 import { StateIcon } from '../StateIcon';
 
 export interface GroupHeaderProps {
@@ -35,6 +38,9 @@ export function GroupHeader({ group, serverCount, taskCount, aggregate, folded, 
   const openDialog = useGroupDialogs((s) => s.open);
   const name = group?.name ?? t('groups.ungrouped');
   const allEnabled = group !== null && group.planCount > 0 && group.enabledPlanCount === group.planCount;
+  // "Restablecer solo este grupo" (SDD §14.3 "Disposición personal"), when it was moved.
+  const moved = useSchematicUi((s) => group !== null && customizedGroups(s.layout).includes(group.id));
+  const resetLayout = useLayoutReset(true);
 
   return (
     <div className="flex h-12 items-center gap-2.5 pr-2.5 pl-2" style={{ pointerEvents: 'auto' }}>
@@ -98,7 +104,20 @@ export function GroupHeader({ group, serverCount, taskCount, aggregate, folded, 
         <span className="nodrag shrink-0">
           <Menu
             trigger={<IconButton size="sm" label={t('groups.header.menu', { name })} icon={<MoreHorizontal size={15} />} tooltip={false} />}
-            items={groupMenuItems(t, group, openDialog, (enabled) => actions.setAllEnabled(group, enabled))}
+            items={[
+              ...groupMenuItems(t, group, openDialog, (enabled) => actions.setAllEnabled(group, enabled)),
+              ...(moved
+                ? [
+                    {
+                      key: 'reset-layout',
+                      label: t('schematic.layout.resetThisGroup'),
+                      icon: <RotateCcw size={14} />,
+                      onSelect: () => resetLayout({ kind: 'group', key: group.id }),
+                      separatorBefore: true,
+                    },
+                  ]
+                : []),
+            ]}
           />
         </span>
       )}

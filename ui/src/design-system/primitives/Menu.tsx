@@ -16,15 +16,26 @@ export interface MenuItem {
   separatorBefore?: boolean;
 }
 
-export function Menu({ trigger, items, align = 'end' }: { trigger: ReactNode; items: MenuItem[]; align?: 'start' | 'end' }) {
+export function Menu({
+  trigger,
+  items,
+  align = 'end',
+  side = 'bottom',
+}: {
+  trigger: ReactNode;
+  items: MenuItem[];
+  align?: 'start' | 'end';
+  /** Where it opens (above, for a bar at the bottom of the screen). */
+  side?: 'top' | 'bottom';
+}) {
   const { reduced } = useMotionPreference();
   return (
     <RadixMenu.Root modal={false}>
       <RadixMenu.Trigger asChild>{trigger}</RadixMenu.Trigger>
       <RadixMenu.Portal>
-        <RadixMenu.Content align={align} sideOffset={6} collisionPadding={12} asChild>
+        <RadixMenu.Content align={align} side={side} sideOffset={6} collisionPadding={12} asChild>
           <motion.div
-            initial={{ opacity: 0, y: reduced ? 0 : -4, scale: reduced ? 1 : 0.98 }}
+            initial={{ opacity: 0, y: reduced ? 0 : side === 'top' ? 4 : -4, scale: reduced ? 1 : 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={reduced ? reducedPreset : quick}
             className="z-50 min-w-48 rounded-md border border-border-2 bg-bg-1 p-1.5 text-sm shadow-float"

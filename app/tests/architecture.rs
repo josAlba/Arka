@@ -486,3 +486,21 @@ fn daily_query_handlers_never_write() {
         "CQRS: a query never changes state (no settings, e-mails, wake-ups, scripts or activity)",
     );
 }
+
+/// The query of the interface preferences (SDD §14.3 "Disposición personal") only reads the
+/// stored JSON: it never writes it, not even to tidy it up.
+#[test]
+fn ui_prefs_query_handlers_never_write() {
+    assert_sources_avoid(
+        "crates/application/src/ui_prefs/queries",
+        &[
+            ".put(",
+            ".save(",
+            ".delete(",
+            "CommandBus",
+            ".dispatch(",
+            ".record(",
+        ],
+        "CQRS: a query never changes state (no preference is written)",
+    );
+}

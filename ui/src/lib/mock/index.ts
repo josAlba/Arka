@@ -21,6 +21,7 @@ import { MockDaily } from './daily';
 import { MockTerminal } from './terminal';
 import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
+import { createMockUiPrefs } from './uiPrefs';
 
 export interface MockBackendOptions {
   stress?: boolean;
@@ -243,6 +244,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   }
 
   const latency = engine.latencyMs;
+  const uiPrefs = createMockUiPrefs((value) => delay(latency / 2, value));
   return {
     engine,
     restores,
@@ -468,6 +470,8 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     resolveAlert: (alertId) => delay(latency, () => alerts.resolve(alertId, Date.now())),
     clearResolvedAlerts: () => delay(latency, () => alerts.clearResolved()),
     // Arka in the background (SDD §14.15): in the browser the "windows" are the same page.
+    // Interface preferences (SDD §14.3 "Disposición personal").
+    ...uiPrefs,
     getTrayStatus: () => delay(latency / 2, () => tray.status(Date.now())),
     pauseSchedule: (until) => delay(latency, () => engine.pauseSchedule(until, Date.now())),
     resumeSchedule: () => delay(latency, () => engine.resumeSchedule(Date.now())),

@@ -33,14 +33,16 @@ function GroupNodeImpl({ data, width, height }: NodeProps<GroupFlowNode>) {
   return (
     <motion.div
       className="relative"
-      style={{ width: w, height: h, pointerEvents: 'none' }}
+      style={{ width: w, height: h }}
       initial={{ opacity: 0 }}
       animate={{ opacity: lit ? 1 : 0.45 }}
       transition={reduced ? reducedPreset : smooth}
     >
+      {/* The empty area moves the group (SDD §14.3 "Disposición personal"). */}
       <div
         aria-hidden
-        className="absolute inset-0 rounded-[22px] transition-[background-color,border-color,opacity] duration-200"
+        title={t('groups.header.move', { name: group?.name ?? t('groups.ungrouped') })}
+        className="absolute inset-0 cursor-grab rounded-[22px] transition-[background-color,border-color,opacity] duration-200 active:cursor-grabbing"
         style={{
           border: group
             ? `1px solid ${target ? color : `${color}61`}`

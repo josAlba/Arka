@@ -1,8 +1,8 @@
 /**
  * Moves the nodes toward their layout positions with `spring.soft`
  * (SDD §14.3 "Animación de apertura"): new children emerge from their parent,
- * staggered 40 ms; closing children travel back into it; "Reorganizar" glides
- * everything home. Only the nodes' `transform` changes (React Flow positions).
+ * staggered 40 ms; closing children travel back into it; "Restablecer" glides
+ * everything home, staggered (SDD §14.3 "Disposición personal"). Only the nodes' `transform` changes (React Flow positions).
  */
 import { useEffect, useRef, useState } from 'react';
 import { subscribeFrame } from '@/design-system/frameLoop';
@@ -23,7 +23,12 @@ export interface TweenTarget {
   originOf: (nodeId: string) => string | undefined;
   /** Stagger index of new children. */
   orderOf: (nodeId: string) => number;
+  /** A change replays the glide of every node, staggered ("Restablecer" and its undo). */
+  epoch?: number;
 }
+
+/** "Restablecer": the n-th node waits n × stagger, up to this many steps. */
+const MAX_RESET_STEPS = 12;
 
 const EPS = 0.25;
 
@@ -57,6 +62,7 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
   const [kick, setKick] = useState(0);
   // Nodes under the pointer (dragged): the spring leaves them alone until `release()`.
   const held = useRef(new Set<string>());
+  const epochRef = useRef(target?.epoch);
 
   useEffect(() => {
     targetRef.current = target;
@@ -66,6 +72,17 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
     for (const id of [...map.keys()]) if (!target.positions.has(id)) map.delete(id);
 
     const firstLayout = map.size === 0;
+    // A new epoch: every node already on screen glides home, one after the other.
+    const restagger = !firstLayout && target.epoch !== epochRef.current;
+    epochRef.current = target.epoch;
+    if (restagger && !reducedMotion) {
+      held.current.clear();
+      let i = 0;
+      for (const id of target.positions.keys()) {
+        const body = map.get(id);
+        if (body) body.delayMs = Math.min(i++, MAX_RESET_STEPS) * stagger.nodes * 1000;
+      }
+    }
     for (const [id, to] of target.positions) {
       if (map.has(id)) continue;
       const originId = target.originOf(id);
@@ -89,7 +106,7 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
     if (reducedMotion || firstLayout) {
       for (const [id, to] of target.positions) {
         const b = map.get(id);
-        if (b && !held.current.has(id)) Object.assign(b, { x: to.x, y: to.y, vx: 0, vy: 0, delayMs: 0 });
+        if (b && (!held.current.has(id) || restagger)) Object.assign(b, { x: to.x, y: to.y, vx: 0, vy: 0, delayMs: 0 });
       }
       setPositions(snapshot());
       return;

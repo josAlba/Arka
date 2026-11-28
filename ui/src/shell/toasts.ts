@@ -7,6 +7,8 @@ export interface Toast {
   text: string;
   /** An optional action button ("Ver"). */
   action?: { label: string; run: () => void };
+  /** How long it stays (default 4.5 s): "Deshacer" lasts 10 s. */
+  ttlMs?: number;
 }
 
 interface ToastState {
@@ -24,7 +26,7 @@ export const useToasts = create<ToastState>()((set, get) => ({
   push: (toast) => {
     const id = nextId++;
     set({ toasts: [...get().toasts, { ...toast, id }].slice(-MAX) });
-    setTimeout(() => get().dismiss(id), TTL_MS);
+    setTimeout(() => get().dismiss(id), toast.ttlMs ?? TTL_MS);
   },
   dismiss: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
 }));

@@ -456,6 +456,10 @@ export const commands = {
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("hide_tray_panel", undefined, options),
 	/**  Arka's own "Movimiento reducido" reaches the tray icon (the wave stops after one loop). */
 	setTrayReducedMotion: (reduced: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_tray_reduced_motion", { reduced }, options),
+	/**  `GetUiPreferences`: the stored JSON of `key` (`null`: never saved). */
+	getUiPreferences: (key: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_ui_preferences", { key }, options),
+	/**  `SetUiPreferences`: replaces the JSON of `key` (`null`: forgets it). */
+	setUiPreferences: (key: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_ui_preferences", { key, value }, options),
 	/**  `GetDailySettings`: Ajustes → Condiciones, Informe y Email. */
 	getDailySettings: (options?: InvokeOptions) => __TAURI_INVOKE<DailySettingsDto>("get_daily_settings", undefined, options),
 	/**  `UpdateDailySettings`. */

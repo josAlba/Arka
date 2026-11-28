@@ -33,6 +33,7 @@ pub mod space;
 pub mod storage;
 mod support;
 pub mod terminal;
+pub mod ui_prefs;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
