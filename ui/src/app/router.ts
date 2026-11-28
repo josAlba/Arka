@@ -8,11 +8,11 @@
  */
 import { create } from 'zustand';
 
-export const ROUTES = ['schematic', 'containers', 'tasks', 'catalog', 'servers', 'destinations', 'restore', 'settings', 'notifications'] as const;
+export const ROUTES = ['schematic', 'containers', 'git', 'tasks', 'catalog', 'servers', 'destinations', 'restore', 'settings', 'notifications'] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** Sections in the top navigation (settings lives behind the gear). */
-export const NAV_ROUTES: readonly Route[] = ['schematic', 'containers', 'tasks', 'catalog', 'servers', 'destinations', 'restore'];
+export const NAV_ROUTES: readonly Route[] = ['schematic', 'containers', 'git', 'tasks', 'catalog', 'servers', 'destinations', 'restore'];
 
 /** Routes that take a parameter (their detail view). */
 const WITH_PARAM: readonly Route[] = ['tasks', 'servers'];

@@ -8,6 +8,7 @@ import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useTheme } from '@/design-system/useTheme';
 import CatalogScreen from '@/features/catalog';
 import ContainersScreen from '@/features/containers';
+import GitScreen from '@/features/git/screen/GitScreen';
 import SchematicScreen from '@/features/schematic';
 import RestoreScreen from '@/features/restore';
 import ServersScreen from '@/features/servers';
@@ -41,6 +42,7 @@ import ServerDetail from '@/features/servers/detail/ServerDetail';
 const SCREENS: Record<Route, ComponentType> = {
   schematic: SchematicScreen,
   containers: ContainersScreen,
+  git: GitScreen,
   tasks: TasksScreen,
   catalog: CatalogScreen,
   servers: ServersScreen,

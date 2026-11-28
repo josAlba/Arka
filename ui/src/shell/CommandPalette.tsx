@@ -252,6 +252,9 @@ export function CommandPalette() {
                     )}
                     {gitRepos.length > 0 && (
                       <Group heading={tGit('palette.heading')}>
+                        <Item value="ir a git repositorios go to git" icon={<GitBranch size={15} />} onSelect={act(() => navigate('git'))}>
+                          {tGit('tab.palette')}
+                        </Item>
                         {gitRepos.map((r) => {
                           const server = data?.servers.find((x) => x.id === r.serverId)?.name ?? '';
                           return (

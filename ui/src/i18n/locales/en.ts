@@ -23,6 +23,7 @@ export const en: Translation = {
     label: 'Sections',
     schematic: 'Schematic',
     containers: 'Containers',
+    git: 'Git',
     tasks: 'Tasks',
     catalog: 'Log',
     servers: 'Servers',

@@ -8,6 +8,7 @@ import { Kbd } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { NAV_ROUTES, navigate, useRoute } from '@/app/router';
 import { useContainersVisible } from '@/features/containers/hooks/useContainersVisible';
+import { useGitVisible } from '@/features/git/useGitVisible';
 import { TOP_BAR_HEIGHT, titleBarInset } from '@/lib/platform';
 import { ArkaMark } from './ArkaMark';
 import { NavIndicator } from './NavIndicator';
@@ -22,6 +23,8 @@ export function TopBar() {
   const openPalette = useCommandPalette((s) => s.setOpen);
   // The Containers tab only shows when some server has a Docker access (SDD §14.2).
   const containers = useContainersVisible();
+  // Git only with an access that can hold repositories (SDD §14.2).
+  const git = useGitVisible();
 
   return (
     <header
@@ -47,7 +50,7 @@ export function TopBar() {
       </motion.button>
       <nav aria-label={t('nav.label')}>
         <ul className="flex items-center gap-0.5">
-          {NAV_ROUTES.filter((r) => r !== 'containers' || containers || route === 'containers').map((r) => {
+          {NAV_ROUTES.filter((r) => (r !== 'containers' || containers || route === 'containers') && (r !== 'git' || git || route === 'git')).map((r) => {
             const active = r === route;
             return (
               <li key={r} className="relative">

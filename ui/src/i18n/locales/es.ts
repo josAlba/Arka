@@ -19,6 +19,7 @@ export const es = {
     label: 'Secciones',
     schematic: 'Esquema',
     containers: 'Contenedores',
+    git: 'Git',
     tasks: 'Tareas',
     catalog: 'Registro',
     servers: 'Servidores',
