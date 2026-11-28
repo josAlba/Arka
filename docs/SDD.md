@@ -2766,6 +2766,7 @@ async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<Run
 ## 16. Seguridad
 
 - **Secretos** en el almacén del sistema (`keyring`): el llavero de macOS, el Administrador de credenciales de Windows (credencial genérica `<referencia>.Arka`, hasta 1280 caracteres: solo contraseñas y frases de paso) o, en Linux, el Secret Service del escritorio (GNOME Keyring, KWallet) por D-Bus, que persiste tras reiniciar (el *keyring* del kernel solo duraría la sesión). En SQLite solo se guarda `SecretRef`. En memoria van en `secrecy::SecretString`.
+- **Una lectura del llavero por sesión**: `CachingSecretStore` (decorador del puerto `SecretStore`, cableado en `wiring.rs`) lee cada `SecretRef` del almacén del sistema como mucho una vez por proceso, con una sola lectura aunque varias lleguen a la vez; `put` y `delete` mantienen la caché. Un error (acceso denegado, llavero bloqueado) no se guarda como definitivo: se recuerda 30 s para no repetir el aviso del sistema en bucle y después se reintenta. Así macOS no pide la contraseña del llavero en cada comprobación de salud, de espacio o de copia.
 - **SFTP**: TOFU con la huella mostrada en la UI; si la huella cambia, se bloquea la tarea y se muestra una alerta roja en el nodo.
 - **FTP sin TLS**: se permite con aviso; la línea muestra un candado abierto con un punto ámbar y el editor lo advierte.
 - **FTPS**: un certificado de una autoridad pública vale; uno autofirmado o de una CA privada se confirma por su huella SHA-256 (TOFU, el mismo diálogo que SSH) y un cambio bloquea las copias (`HostKeyMismatch`). La salud nunca envía credenciales a un certificado sin confirmar.
@@ -2835,6 +2836,7 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 - **Firma propia del actualizador** (minisign, independiente de Apple y Microsoft): cada paquete se firma en la CI con una clave privada guardada como *secret* del repositorio; la app solo instala lo que verifica con la clave pública incrustada. Sin firma válida no se instala nada.
 - **Nunca a mitad de una copia o restauración**: la instalación espera a que no haya trabajo en curso y reinicia Arka al terminar (con la misma pregunta que al salir, §14.15).
 - En macOS y Windows sin firma de código, el sistema puede volver a pedir permiso tras actualizar; las notas de la release lo explican.
+- **Firma de la app en macOS**: la CI firma el `.app` con un certificado de firma de código **autofirmado** propio de Arka (secretos `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` y `APPLE_SIGNING_IDENTITY`, que el flujo exporta solo si existen los tres; sin ellos se compila sin firmar). Sin notarización (no hay Apple ID): Gatekeeper sigue avisando de que el desarrollador no está identificado. Lo que se gana es una identidad estable: el llavero ata su lista de acceso a la firma, así que tras un **Permitir siempre** las versiones nuevas conservan el acceso en vez de contar como otra app.
 
 ## 17. Observabilidad
 

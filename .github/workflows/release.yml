@@ -59,6 +59,27 @@ jobs:
           cache-dependency-path: ui/pnpm-lock.yaml
       - name: Dependencias de la interfaz
         run: pnpm --dir ui install --frozen-lockfile
+      # Firma de macOS con el certificado propio de Arka (autofirmado, no de Apple). Se exporta
+      # al entorno solo si los tres secretos existen: un APPLE_CERTIFICATE vacío haría fallar
+      # la importación de tauri, y sin ellos la app se compila sin firmar como hasta ahora.
+      # Sin notarización (no hay Apple ID): no se definen APPLE_ID, APPLE_PASSWORD ni APPLE_TEAM_ID.
+      - name: Certificado de firma (macOS)
+        if: runner.os == 'macOS'
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$IDENTITY" ]; then
+            {
+              echo "APPLE_CERTIFICATE=$CERT"
+              echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
+              echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+            } >> "$GITHUB_ENV"
+            echo "Firma de macOS activada."
+          else
+            echo "Sin certificado de firma: la app de macOS se compila sin firmar."
+          fi
       - name: Compilar y adjuntar a la release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -84,8 +105,8 @@ jobs:
             | Linux x64 (cualquier distribución) | `Arka_*_amd64.AppImage` |
             | Linux x64 (Debian, Ubuntu y derivadas) | `Arka_*_amd64.deb` |
 
-            > Los instaladores **no están firmados** todavía.
-            > - **macOS**: la primera vez, clic derecho sobre Arka → **Abrir** → **Abrir**. Si dice que la app "está dañada", ejecuta `xattr -cr /Applications/Arka.app`.
+            > Los instaladores de Windows y Linux **no están firmados**. La app de macOS está firmada con el certificado propio de Arka (no con uno de Apple).
+            > - **macOS**: la primera vez, clic derecho sobre Arka → **Abrir** → **Abrir** (Gatekeeper sigue avisando de que el desarrollador no está identificado). Si dice que la app "está dañada", ejecuta `xattr -cr /Applications/Arka.app`. Cuando macOS pida acceso al llavero, pulsa **Permitir siempre**: como cada versión lleva la misma firma, el llavero ya no volverá a preguntar al actualizar.
             > - **Windows**: si aparece SmartScreen, pulsa **Más información** → **Ejecutar de todas formas**.
             > - **Linux (AppImage)**: `chmod +x Arka_*_amd64.AppImage && ./Arka_*_amd64.AppImage`.
             > - **Linux (.deb)**: `sudo apt install ./Arka_*_amd64.deb`.

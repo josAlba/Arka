@@ -104,13 +104,15 @@ Los instaladores de cada versión están en [Releases](https://github.com/josAlb
 | Linux x64 (cualquier distribución) | `Arka_<versión>_amd64.AppImage` |
 | Linux x64 (Debian, Ubuntu y derivadas) | `Arka_<versión>_amd64.deb` |
 
-Los instaladores **no están firmados**, así que el sistema avisa la primera vez:
+Los instaladores de Windows y Linux **no están firmados**, y el de macOS está firmado con el certificado propio de Arka (no con uno de Apple), así que el sistema avisa la primera vez:
 
 - **macOS**: abre el `.dmg` y arrastra Arka a *Aplicaciones*. La primera vez, haz clic derecho sobre Arka → **Abrir** → **Abrir**. Si dice que la app «está dañada», ejecuta:
 
   ```bash
   xattr -cr /Applications/Arka.app
   ```
+
+  Cuando macOS pida acceso al llavero, pulsa **Permitir siempre**: todas las versiones llevan la misma firma, así que el llavero no vuelve a preguntar al actualizar. Gatekeeper seguirá avisando de que el desarrollador no está identificado, porque el certificado no es de Apple (sin notarización).
 
 - **Windows**: si aparece SmartScreen, pulsa **Más información** → **Ejecutar de todas formas**. El instalador es por usuario y no pide permisos de administrador.
 - **Linux (AppImage)**:

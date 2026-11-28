@@ -5,6 +5,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-28
+
+### Corregido
+- **macOS ya no pide la contraseña del llavero una y otra vez**. Arka lee cada contraseña del llavero una sola vez por sesión (antes la releía en cada comprobación de salud, de espacio o de copia), y a partir de esta versión la app se firma con su propio certificado, de modo que tras pulsar **Permitir siempre** las versiones nuevas conservan el acceso. Gatekeeper sigue avisando de que el desarrollador no está identificado, porque el certificado no es de Apple.
+
 ## [0.1.1] - 2026-11-28
 
 ### Corregido
