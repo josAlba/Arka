@@ -5,6 +5,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-28
+
+### Corregido
+- **Panel rápido cortado en pantallas de alta densidad** (Retina y pantallas con escala en Windows): el panel de la barra de menús salía a la mitad de su tamaño y cortaba el texto («Todo al día · 3 tare…», «28 GB libres en es…»). Ahora se calcula con la escala de la pantalla donde está el icono, también con varias pantallas de escalas distintas.
+- **Icono de la barra de menús sin parpadeo**: mientras se copia, el icono ya no se anima. Cada estado es una imagen fija con un pequeño punto de color: verde copiando o restaurando, rojo con una alerta crítica y ámbar con un aviso; la pausa conserva sus dos barras y el reposo, el barco solo. En macOS el barco sigue el color de la barra (clara u oscura). El *tooltip* sigue diciendo el estado con texto.
+- **Espacio libre en Windows**: la vigilancia del espacio daba por desaparecidas las carpetas locales de las tareas; ahora las mide bien.
+
+### Cambiado
+- Las versiones publicadas incluyen la suma SHA-256 de cada instalador (`.sha256` y `SHA256SUMS.txt`) para comprobar la descarga.
+- Los instaladores ya no incluyen la herramienta interna que genera los tipos de la interfaz, y la versión publicada ya no adjunta los archivos del actualizador automático, que todavía no está activado.
+
 ## [0.1.0] - 2026-11-28
 
 Primera versión pública.
@@ -51,5 +62,6 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/josAlba/Arka/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/josAlba/Arka/releases/tag/v0.1.0
