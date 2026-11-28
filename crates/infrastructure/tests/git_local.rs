@@ -340,7 +340,10 @@ async fn the_git_view_over_sqlite_and_this_computer() {
         .await
         .unwrap();
     assert_eq!(listed.repositories.len(), 1);
-    assert_eq!(listed.repositories[0].path, repo);
+    assert_eq!(
+        listed.repositories[0].path,
+        RemotePath::new(&repo).unwrap().as_str()
+    );
     assert_eq!(listed.repositories[0].mode, GitModeDto::Commands);
     assert_eq!(listed.capabilities.len(), 1);
 
