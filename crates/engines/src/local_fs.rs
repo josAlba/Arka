@@ -100,8 +100,9 @@ fn unix_secs(t: std::io::Result<std::time::SystemTime>) -> Option<i64> {
     }
 }
 
-/// Names of users and groups, looked up once per listing.
+/// Names of users and groups, looked up once per listing (Unix only: Windows has no uids).
 #[derive(Default)]
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Names {
     users: std::collections::HashMap<u32, Option<String>>,
     groups: std::collections::HashMap<u32, Option<String>>,

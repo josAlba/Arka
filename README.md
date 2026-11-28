@@ -6,7 +6,12 @@
 
 **Copias de seguridad de las bases de datos y los ficheros de tus servidores, guardadas en tu equipo.**
 
-`Rust` · `Tauri 2` · `React 19` · `macOS` · `Windows` · `Linux` · `GPL-3.0`
+[![CI](https://github.com/josAlba/Arka/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/josAlba/Arka/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/josAlba/Arka?include_prereleases&label=release)](https://github.com/josAlba/Arka/releases)
+[![Licencia](https://img.shields.io/badge/licencia-GPL--3.0-blue)](LICENSE)
+[![Plataformas](https://img.shields.io/badge/plataformas-macOS%20%7C%20Windows%20%7C%20Linux-informational)](https://github.com/josAlba/Arka/releases)
+[![Rust](https://img.shields.io/badge/Rust-Tauri%202-orange?logo=rust)](https://tauri.app)
+[![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)](https://react.dev)
 
 </div>
 
@@ -14,9 +19,17 @@
 
 ## Qué es
 
-Arka es una aplicación de escritorio que convierte tu equipo (por ejemplo, un Mac mini siempre encendido) en la central de copias de seguridad de tus servidores. Se conecta por MySQL/MariaDB, PostgreSQL, SFTP, FTP/FTPS o a carpetas locales, vuelca las bases de datos a `.sql` y empaqueta los ficheros, lo comprime en un `.zip`, lo verifica y lo guarda como una **versión** en uno o varios **destinos**: este equipo, un disco externo, un pendrive, un NAS o un servidor SFTP/FTP, cifrada con contraseña si quieres. Aplica la retención que elijas en cada destino y deja constancia de todo en un registro.
+Arka es un **software de copias de seguridad completo** para tus servidores, que corre en tu propio equipo (por ejemplo, un Mac mini siempre encendido). Copia **bases de datos** (MySQL/MariaDB y PostgreSQL, también dentro de contenedores Docker) y **ficheros** (por SFTP, FTP/FTPS o de carpetas locales y discos extraíbles), lo comprime, lo verifica y lo guarda como **versiones** en uno o varios **destinos**: este equipo, un disco externo, un pendrive, un NAS o un servidor SFTP/FTP, cifradas con contraseña si quieres. Tú decides cuándo se copia, cuántas versiones se guardan en cada destino y desde dónde restaurar: una base de datos, unos ficheros o un servidor entero a un momento concreto.
 
-La pantalla principal es un **esquema vivo**: cada servidor se une con una línea a este equipo y de ahí a sus destinos, y el color y el movimiento de cada línea dicen si se está copiando, si está al día, si hay un aviso o si algo ha fallado.
+Además es un **banco de trabajo para tus servidores**, sin instalar nada en ellos:
+
+- **Repositorios Git** de cada servidor, con su grafo de commits, `fetch`, `pull` y `checkout` (con copia previa antes de lo destructivo).
+- **Terminal** por SSH en pestañas, y **explorador de ficheros** con subida y descarga arrastrando, editor de texto y las versiones anteriores de cada fichero en tus copias.
+- **Contenedores Docker**: estado y consumo en vivo, logs y reiniciar, parar o arrancar con confirmación.
+- **Explorador de datos** de cualquier volcado (como hoja de datos o con SQL de solo lectura) sin tocar el servidor.
+- **Avisos** de copias fallidas, servidores caídos o poco espacio, en un centro de notificaciones, por email o por webhook.
+
+Todo se ve en un **esquema vivo**: cada servidor se une con una línea a este equipo y de ahí a sus destinos, y el color y el movimiento de cada línea dicen si se está copiando, si está al día, si hay un aviso o si algo ha fallado.
 
 ## Capturas
 

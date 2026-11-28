@@ -2,8 +2,8 @@ name: Release
 
 # Se ejecuta al empujar un tag vX.Y.Z (o a mano). Compila los instaladores de
 # macOS (.dmg universal, Apple Silicon + Intel), Windows (.exe NSIS) y Linux
-# (.AppImage y .deb) y los adjunta a un BORRADOR de release, que se publica a
-# mano tras revisarlo.
+# (.AppImage y .deb), los adjunta a la release con la huella SHA-256 de cada
+# fichero y la publica cuando las tres plataformas han terminado bien.
 
 on:
   push:
@@ -92,4 +92,36 @@ jobs:
             >
             > En Linux, Arka guarda las contraseñas en el llavero del escritorio (Secret Service: GNOME Keyring o KWallet), que debe estar instalado y desbloqueado. El icono de la bandeja necesita AppIndicator (en GNOME, la extensión *AppIndicator*).
 
+            Cada fichero tiene al lado su `.sha256` (y todos juntos en `SHA256SUMS.txt`) para comprobar la descarga: `shasum -a 256 -c Arka_*.dmg.sha256` en macOS, `sha256sum -c Arka_*.AppImage.sha256` en Linux o `Get-FileHash Arka_*.exe` en Windows.
+
             Consulta el [CHANGELOG](https://github.com/josAlba/Arka/blob/main/CHANGELOG.md) para ver los cambios.
+
+  # Cuando las tres compilaciones terminan bien: calcula el SHA-256 de cada instalador,
+  # sube un `.sha256` por fichero y `SHA256SUMS.txt`, y publica la release.
+  publish:
+    name: Huellas y publicación
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Descargar los instaladores del borrador
+        run: |
+          mkdir assets && cd assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --pattern '*.exe' \
+            --pattern '*.msi' --pattern '*.AppImage' --pattern '*.deb' --pattern '*.rpm'
+          ls -la
+      - name: Calcular y subir las huellas
+        working-directory: assets
+        run: |
+          : > SHA256SUMS.txt
+          for f in *; do
+            [ "$f" = SHA256SUMS.txt ] && continue
+            sha256sum "$f" > "$f.sha256"
+            cat "$f.sha256" >> SHA256SUMS.txt
+          done
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber *.sha256 SHA256SUMS.txt
+      - name: Publicar la release
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

@@ -27,7 +27,7 @@ describe('platform', () => {
     expect(resolvePlatform(false, WKWEBVIEW, '?platform=linux')).toBe('linux');
     expect(backgroundSystem('linux')).toBe('linux');
     expect(backgroundSystem('other')).toBe('macos');
-    expect(detectPlatform(undefined)).toBe('other');
+    expect(detectPlatform('')).toBe('other');
   });
 
   it('leaves room for the traffic lights only outside Windows', () => {

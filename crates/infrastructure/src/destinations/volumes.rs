@@ -152,9 +152,12 @@ impl std::fmt::Debug for SystemVolumeWatcher {
 impl SystemVolumeWatcher {
     /// Reads the volumes once and keeps polling every [`POLL_EVERY`] until `shutdown`.
     pub async fn start(shutdown: CancellationToken) -> Arc<Self> {
+        // On Linux and the fallback platforms the probe is a unit struct.
+        #[allow(clippy::default_constructed_unit_structs)]
+        let probe = platform::Probe::default();
         let watcher = Arc::new(Self {
             core: Core::new(),
-            probe: Arc::new(Mutex::new(platform::Probe::default())),
+            probe: Arc::new(Mutex::new(probe)),
         });
         watcher.poll().await;
         let looping = watcher.clone();

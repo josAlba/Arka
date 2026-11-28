@@ -11,9 +11,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
 
 use super::allowlist::ActionEndpoint;
-use super::{
-    Link, LogChunk, MAX_BODY, REQUEST_TIMEOUT, forwarding_refused, no_daemon, socket_denied,
-};
+#[cfg(unix)]
+use super::socket_denied;
+use super::{Link, LogChunk, MAX_BODY, REQUEST_TIMEOUT, forwarding_refused, no_daemon};
 use crate::common::{EngineError, Result};
 
 async fn exchange<S>(stream: S, path: &str) -> Result<Vec<u8>>
