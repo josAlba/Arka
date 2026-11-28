@@ -5,7 +5,7 @@
  * structure, plus the reference captures in docs/ui/screenshots/ (prefix 10x-).
  */
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const OUT = '../docs/ui/screenshots';
 
@@ -51,6 +51,19 @@ async function openExplorer(page: Page, tables = ['customers', 'orders', 'produc
   await expect(win.getByTestId('explorer-grid')).toBeVisible({ timeout: 30_000 });
   await expect(win.getByTestId('readonly-badge')).toHaveText('Copia temporal · solo lectura · no afecta al servidor');
   return win;
+}
+
+/**
+ * Shows a table and waits for its own sheet with rows: the rows are read from sql.js after the
+ * click, behind the live Registro, so on a loaded runner the sheet can take seconds to replace
+ * the previous table's one. Waiting on the grid named after the table (not on any grid, nor on
+ * a cell text with the default timeout) is what makes the next steps act on the right rows.
+ */
+async function showTable(win: Locator, table: string) {
+  await win.locator(`[data-explorer-table="${table}"]`).click();
+  const grid = win.getByRole('grid', { name: `Filas de ${table}` });
+  await expect(grid.locator('[data-row]').first()).toBeVisible({ timeout: 30_000 });
+  return grid;
 }
 
 async function typeSql(page: Page, sql: string) {
@@ -99,8 +112,7 @@ test('open from the Registro, sort and filter the sheet, inspect cells', async (
   await page.screenshot({ path: `${OUT}/10x-explorer-data.png` });
 
   // customers: city equals Madrid.
-  await win.locator('[data-explorer-table="customers"]').click();
-  const grid = win.getByTestId('explorer-grid');
+  let grid = await showTable(win, 'customers');
   await expect(grid.locator('[data-column="city"]')).toBeVisible();
   await grid.locator('[data-column="city"]').hover();
   await grid.getByRole('button', { name: 'Filtrar city' }).click();
@@ -120,7 +132,7 @@ test('open from the Registro, sort and filter the sheet, inspect cells', async (
   await page.screenshot({ path: `${OUT}/10x-explorer-filter.png` });
 
   // products: a photo stored as a BLOB, and JSON attributes.
-  await win.locator('[data-explorer-table="products"]').click();
+  grid = await showTable(win, 'products');
   await expect(grid.getByText('Imagen ·').first()).toBeVisible();
   await grid.getByText('Imagen ·').first().dblclick();
   const inspector = win.getByTestId('cell-inspector');
@@ -190,8 +202,8 @@ test('structure: original and SQLite types, keys, CREATE and objects not convert
 test('captures · light theme', async ({ page }) => {
   await openCatalog(page, 'light');
   const win = await openExplorer(page);
-  await win.locator('[data-explorer-table="orders"]').click();
-  await win.getByTestId('explorer-grid').locator('[data-row="2"] [role="gridcell"]').nth(5).dblclick();
+  const grid = await showTable(win, 'orders');
+  await grid.locator('[data-row="2"] [role="gridcell"]').nth(5).dblclick();
   await expect(win.getByTestId('cell-inspector')).toBeVisible();
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${OUT}/10x-explorer-data-light.png` });

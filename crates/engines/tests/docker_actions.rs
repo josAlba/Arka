@@ -210,11 +210,16 @@ async fn load_image(lab: &DockerLab, image: &str) {
 }
 
 /// Waits until the server answers three times in a row: the images first start a temporary
-/// server (socket only) to initialise the database, stop it and start the real one.
-async fn wait_ready(target: &DbExecTarget) {
+/// server (socket only) to initialise the database, stop it and start the real one. On a slow
+/// runner (dind on a shared disk) the initialisation can take minutes: the wait is bounded by
+/// the clock, stops early if the container exits, and the panic carries the container's state
+/// and the tail of its log.
+async fn wait_ready(lab: &DockerLab, target: &DbExecTarget) {
+    let name = &target.container;
+    let deadline = std::time::Instant::now() + Duration::from_secs(15 * 60);
     let mut last = String::new();
     let mut streak = 0;
-    for _ in 0..300 {
+    loop {
         match db_exec::query(target, Some("shop"), "SELECT 1").await {
             Ok(_) => {
                 streak += 1;
@@ -227,9 +232,16 @@ async fn wait_ready(target: &DbExecTarget) {
                 last = e.to_string();
             }
         }
+        let state = state_of(lab, name).await;
+        let exited = state != "running" && state != "created" && state != "restarting";
+        if exited || std::time::Instant::now() >= deadline {
+            let logs = lab.docker(&format!("logs --tail 60 {name} 2>&1")).await;
+            panic!(
+                "the database in {name} never answered (container {state}): {last}\n--- docker logs {name} ---\n{logs}"
+            );
+        }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    panic!("the database never answered: {last}");
 }
 
 async fn round_trip(target: &DbExecTarget, seed: &[&str], checksum: &str) {
@@ -333,12 +345,14 @@ async fn a_database_in_a_container_round_trips_through_docker_exec() {
     let lab = DockerLab::start(true).await;
     load_image(&lab, "mysql:8.4").await;
     load_image(&lab, "postgres:16").await;
+    // A bounded open-files limit: under an engine whose limit is "infinity" (containerd's
+    // default on some hosts, inherited by dind) mysqld can hang while it initialises.
     lab.docker(
-        "run -d --name shop-mysql -e MYSQL_ROOT_PASSWORD=hunter2-db -e MYSQL_DATABASE=shop mysql:8.4",
+        "run -d --name shop-mysql --ulimit nofile=65536:65536 -e MYSQL_ROOT_PASSWORD=hunter2-db -e MYSQL_DATABASE=shop mysql:8.4",
     )
     .await;
     lab.docker(
-        "run -d --name shop-pg -e POSTGRES_PASSWORD=hunter2-db -e POSTGRES_DB=shop postgres:16",
+        "run -d --name shop-pg --ulimit nofile=65536:65536 -e POSTGRES_PASSWORD=hunter2-db -e POSTGRES_DB=shop postgres:16",
     )
     .await;
     let docker = target(&lab).await;
@@ -356,8 +370,8 @@ async fn a_database_in_a_container_round_trips_through_docker_exec() {
         user: "postgres".into(),
         password: SecretString::from("hunter2-db".to_owned()),
     };
-    wait_ready(&mysql).await;
-    wait_ready(&pg).await;
+    wait_ready(&lab, &mysql).await;
+    wait_ready(&lab, &pg).await;
 
     round_trip(
         &mysql,

@@ -23,8 +23,8 @@ use arka_application::execution::{
     BackoffPolicy, BackupPipeline, MemoryProgressRegistry, PipelineDeps, RestoreContext,
 };
 use arka_application::ports::{
-    DestinationStore, DirScope, FileChange, FilePattern, IndexFileStatus, IndexHost, PageRequest,
-    ServerRepository, VersionIndexReader,
+    DestinationStore, DirScope, FileChange, FilePattern, IndexHost, PageRequest, ServerRepository,
+    VersionIndexReader,
 };
 use arka_application::queries::{
     CompareVersions, ExportVersionReport, GetVersionContents, GetVersionReport, ListVersionFiles,
@@ -523,7 +523,10 @@ async fn unreadable_files_keep_their_row_and_a_warning() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(found[0].status, IndexFileStatus::Unreadable);
+    assert_eq!(
+        found[0].status,
+        arka_application::ports::IndexFileStatus::Unreadable
+    );
     assert!(found[0].sha256.is_none());
     let report = h.reader.report(v.file()).await.unwrap().unwrap();
     assert_eq!(report.meta.warnings.len(), 1);

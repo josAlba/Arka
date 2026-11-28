@@ -180,15 +180,25 @@ test('git view · files, terminal, ⌘K, light theme and reduced motion', async 
   await win.getByRole('button', { name: 'Ver ficheros' }).click();
   const files = page.getByTestId('files-window');
   await expect(files).toBeVisible();
+  // The Git window leaves (its exit animation runs while the explorer opens): only then is
+  // the explorer the one dialog the next keys go to.
+  await expect(win).toHaveCount(0);
   // The explorer opened at the repository, which is also one of its places.
   await expect(files.getByRole('navigation', { name: 'Lugares' }).getByRole('button', { name: /shop/ }).last()).toBeVisible();
   await page.keyboard.press('Escape');
-  // ⌘K → "Abrir repositorio".
+  await expect(files).toHaveCount(0);
+  // ⌘K → "Abrir repositorio". A modal dialog hides the rest of the page from the
+  // accessibility tree while it is open: wait for the palette to leave before looking for
+  // the buttons of the Git window, and for the window to show its repository.
   await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('dialog', { name: 'Paleta de comandos' });
+  await expect(palette).toBeVisible();
   await page.keyboard.type('repositorio shop');
-  await page.getByRole('option', { name: /Abrir repositorio shop · web-01/ }).click();
-  await expect(page.getByTestId('git-window')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Abrir terminal/ })).toBeVisible();
+  await palette.getByRole('option', { name: /Abrir repositorio shop · web-01/ }).click();
+  await expect(palette).toHaveCount(0);
+  const reopened = page.getByTestId('git-window');
+  await expect(reopened.getByTestId('git-branch')).toHaveText('main');
+  await expect(reopened.getByRole('button', { name: /Abrir terminal/ })).toBeVisible();
 });
 
 test('git view · reduced motion keeps every state readable', async ({ page }) => {

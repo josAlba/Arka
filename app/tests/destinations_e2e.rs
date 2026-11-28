@@ -284,8 +284,15 @@ async fn backup_to_this_mac_and_a_pen_drive_unplug_plug_and_restore_from_the_cop
             .find(|v| copy_state(v, &usb_id).as_deref() == Some("pending"))
     })
     .await;
-    let list = backend.ask(ListDestinations {}).await.unwrap();
-    assert_eq!(list.iter().find(|d| d.id == usb_id).unwrap().pending, 1);
+    // `rm_destinations` is projected asynchronously from the outbox: wait for its count.
+    eventually("the destination to count its pending copy", 10, || async {
+        let list = backend.ask(ListDestinations {}).await.unwrap();
+        list.iter()
+            .find(|d| d.id == usb_id)
+            .filter(|d| d.pending == 1)
+            .map(|_| ())
+    })
+    .await;
 
     // 3. Plugged in again: the synchronizer delivers it from Este Mac.
     usb(&watcher, USB_UUID, "PENDRIVE", &mount);

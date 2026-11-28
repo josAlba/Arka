@@ -132,7 +132,7 @@ mod tests {
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use arka_domain::inventory::{Access, Host};
+    use arka_domain::inventory::Host;
     use arka_domain::shared::ServerId;
 
     use super::*;
@@ -156,6 +156,8 @@ mod tests {
         }
     }
 
+    // The local shells of the tests below are Unix ones.
+    #[cfg(unix)]
     impl Collect {
         async fn wait_for(&self, pred: impl Fn(&Self) -> bool) {
             tokio::time::timeout(Duration::from_secs(20), async {
@@ -173,11 +175,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn local() -> ResolvedAccess {
         ResolvedAccess::new(
             ServerId::new(),
             Host::parse("localhost").unwrap(),
-            Access::Local,
+            arka_domain::inventory::Access::Local,
             Duration::from_secs(10),
             vec![],
         )

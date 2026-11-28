@@ -367,11 +367,18 @@ async fn an_unplugged_volume_is_unavailable_and_keeps_nothing_half_written() {
     assert!(store.local_file(&first).is_none());
     // Plugged back somewhere else (`/Volumes/USB 1`): same destination.
     let other = tempfile::tempdir().unwrap();
-    let remount = other.path().join("USB 1");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(mount.path(), &remount).unwrap();
+    let remount = {
+        let remount = other.path().join("USB 1");
+        std::os::unix::fs::symlink(mount.path(), &remount).unwrap();
+        remount
+    };
+    // No symlinks without privileges on Windows: the same folder plays the new mount point.
     #[cfg(not(unix))]
-    let remount = mount.path().to_path_buf();
+    let remount = {
+        let _ = &other;
+        mount.path().to_path_buf()
+    };
     usb(&watcher, "1234-ABCD", &remount, FileSystemKind::ExFat);
     assert!(store.exists(&first).await.unwrap());
     assert!(!store.exists(&second).await.unwrap());

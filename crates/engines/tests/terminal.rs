@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use arka_engines::EngineError;
 use arka_engines::sftp::{self, SftpAuth, SftpConnInfo};
+#[cfg(unix)]
 use arka_engines::ssh_pty::local::{self, LocalPtyInfo};
 use arka_engines::ssh_pty::ssh::{self, SshPtyInfo};
 use arka_engines::ssh_pty::{PtyEvent, PtySession, PtySize};
@@ -61,8 +62,9 @@ async fn type_line(session: &PtySession, line: &str) {
     session.write(format!("{line}\n").as_bytes()).await.unwrap();
 }
 
-// --- Local -------------------------------------------------------------------------------------
+// --- Local (Unix shells: `/bin/sh`, `stty`, `$((…))`) ------------------------------------------
 
+#[cfg(unix)]
 fn sh() -> LocalPtyInfo {
     LocalPtyInfo {
         program: Some(vec!["/bin/sh".into()]),

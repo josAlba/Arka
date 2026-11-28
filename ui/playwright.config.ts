@@ -5,7 +5,11 @@ const port = Number(process.env.E2E_PORT ?? 5173);
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
+  // On CI, an HTML report and a trace of each failure (uploaded by the workflow) say what the
+  // page looked like: a flaky step on a loaded runner cannot be reproduced afterwards.
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
+    trace: process.env.CI ? 'retain-on-failure' : 'off',
     baseURL: `http://localhost:${port}`,
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
