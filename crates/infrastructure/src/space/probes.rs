@@ -214,7 +214,8 @@ impl SpaceProbe for LocalSpaceProbe {
                 ConnectorError::new(ConnectorErrorKind::NotFound, "no home folder")
             })?
         } else {
-            PathBuf::from(path.as_str())
+            // `/C:/Users/ana` → `C:\Users\ana` on Windows (the path as Arka stores it).
+            crate::connectors::native_path(path.as_str())
         };
         let shown = path.to_string();
         let (total, free) = tokio::task::spawn_blocking(move || {
