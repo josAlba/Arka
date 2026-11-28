@@ -157,7 +157,7 @@ pnpm tauri dev                               # desarrollo con recarga en calient
 pnpm tauri build                             # binario de distribución
 
 # Regenerar tipos IPC (tras cambiar un comando o DTO en Rust)
-cargo run -p arka-app --bin export-bindings
+cargo run -p arka-app --example export-bindings
 ```
 
 Solo la interfaz, con un backend simulado en el navegador: `cd ui && pnpm install && pnpm dev` y abre http://localhost:5173. Para probar la app completa con datos aislados, consulta [CONTRIBUTING.md](CONTRIBUTING.md).

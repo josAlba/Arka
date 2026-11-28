@@ -14,6 +14,7 @@
 //! The commands run with fixed arguments (never through a shell) in blocking threads.
 //! [`StaticVolumeWatcher`] is the deterministic twin for tests.
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -519,6 +520,7 @@ pub fn parse_get_volume(json: &str) -> Vec<WindowsVolume> {
 }
 
 /// `(total, available)` of a mount point (0 if it cannot be read).
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn space_of(path: &Path) -> (u64, u64) {
     fs4::statvfs(path).map_or((0, 0), |s| (s.total_space(), s.available_space()))
 }
@@ -719,9 +721,7 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{
-        Path, PathBuf, StoreError, VolumeInfo, VolumeKind, WindowsVolume, parse_get_volume, run,
-    };
+    use super::{Path, PathBuf, StoreError, VolumeInfo, WindowsVolume, parse_get_volume, run};
     use arka_domain::shared::ByteSize;
     use arka_domain::storage::{FileSystemKind, VolumeUuid};
 

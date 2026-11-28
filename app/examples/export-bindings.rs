@@ -1,6 +1,6 @@
 //! Writes `ui/src/bindings.ts` (commands, events and types of the IPC contract).
 //!
-//! `cargo run -p arka-app --bin export-bindings [-- <path>]`
+//! `cargo run -p arka-app --example export-bindings [-- <path>]`
 //!
 //! While `ui/package.json` does not depend on `@tauri-apps/api`, the file is marked
 //! `// @ts-nocheck` so the UI keeps type-checking; regenerate after adding the dependency.

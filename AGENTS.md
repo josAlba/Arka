@@ -49,7 +49,7 @@ pnpm tauri dev                               # desarrollo con recarga en calient
 pnpm tauri build                             # binario de distribución
 
 # Regenerar tipos IPC (tras cambiar un comando o DTO en Rust)
-cargo run -p arka-app --bin export-bindings
+cargo run -p arka-app --example export-bindings
 ```
 
 **Antes de dar una tarea por terminada**, ejecuta `fmt`, `clippy`, `test` y, si tocaste `ui/`, `lint`, `typecheck` y `test`. No se reporta "hecho" con avisos ni pruebas en rojo.
