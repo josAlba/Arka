@@ -93,8 +93,9 @@ pub async fn run_local(
     }
 }
 
-/// `/C:/Users/ana` (the POSIX form of a drive path) → `C:/Users/ana`.
-fn native(path: &str) -> String {
+/// `/C:/Users/ana` (the POSIX form of a drive path) → `C:/Users/ana`. Any other path is
+/// kept as is.
+pub(crate) fn native(path: &str) -> String {
     match path.as_bytes() {
         [b'/', l, b':', ..] if l.is_ascii_alphabetic() => path.get(1..).unwrap_or(path).to_owned(),
         _ => path.to_owned(),

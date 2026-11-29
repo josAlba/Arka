@@ -162,9 +162,12 @@ pub(crate) fn plan_summary(
     }
 }
 
-/// `<root>/<file>`.
+/// `<root>/<file>`, with the separator of this system: the repository path (`a/b.zip`) is
+/// joined segment by segment, so a Windows path never mixes `/` and `\`.
 pub(crate) fn with_absolute_path(mut version: VersionDto, root: &Path) -> VersionDto {
-    version.absolute_path = root.join(&version.file).to_string_lossy().into_owned();
+    let mut path = root.to_path_buf();
+    path.extend(version.file.split('/').filter(|s| !s.is_empty()));
+    version.absolute_path = path.to_string_lossy().into_owned();
     version
 }
 

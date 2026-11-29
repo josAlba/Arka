@@ -102,6 +102,11 @@ impl Exec for PortExec<'_> {
             }
         }
     }
+
+    /// This computer: detection walks the folders itself instead of running `find`.
+    fn is_local(&self) -> bool {
+        self.conn.kind() == arka_domain::inventory::AccessKind::Local
+    }
 }
 
 /// `GitReader` with `git` on the server.

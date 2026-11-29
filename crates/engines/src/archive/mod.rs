@@ -347,7 +347,11 @@ impl ZipBuilder {
             options = options.last_modified_time(dt);
         }
         if let Some(mode) = meta.unix_mode {
-            options = options.unix_permissions(mode & 0o7777);
+            // Marked as a Unix entry on every system: on Windows the zip crate would write a
+            // DOS entry by default, whose reader ignores the mode (it only knows read-only).
+            options = options
+                .unix_permissions(mode & 0o7777)
+                .system(zip::System::Unix);
         }
         if let Ok(ts) = u32::try_from(mtime) {
             options = options

@@ -389,18 +389,23 @@ impl BackupPipeline {
             return Ok(None);
         };
         let info = mounted_volume(&*storage.ctx.volumes, volume.uuid()).ok_or(())?;
-        let mut root = info.mount_point.clone();
+        // Joined in the `RemotePath` form (`/E:/Fotos` on Windows), never with the native
+        // separator: a native join would leave a `\` inside a segment.
+        let mount = RemotePath::new(info.mount_point.to_string_lossy()).map_err(|_| ())?;
+        let mut root = mount.as_str().trim_end_matches('/').to_owned();
         for segment in volume
             .relative_root()
             .as_str()
             .split('/')
             .filter(|s| !s.is_empty())
         {
-            root.push(segment);
+            root.push('/');
+            root.push_str(segment);
         }
-        RemotePath::new(root.to_string_lossy())
-            .map(Some)
-            .map_err(|_| ())
+        if root.is_empty() {
+            root.push('/');
+        }
+        RemotePath::new(root).map(Some).map_err(|_| ())
     }
 
     async fn drive(&self, exec: &mut Exec) -> Result<RunOutcome, AppError> {

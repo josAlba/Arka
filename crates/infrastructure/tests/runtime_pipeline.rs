@@ -865,6 +865,7 @@ async fn sftp_backup_end_to_end_with_a_vanishing_file() {
 
 // --- Local files (no Docker) ---------------------------------------------------------------
 
+#[cfg(unix)]
 async fn local_files_plan(h: &Harness, root: &Path) -> BackupPlan {
     use arka_domain::tasks::{CronExpr, MisfirePolicy, NewPlan, PlanName, Schedule, Source};
     let server = h.server("mac", vec![Access::Local]).await;
@@ -901,6 +902,9 @@ async fn local_files_plan(h: &Harness, root: &Path) -> BackupPlan {
 
 /// A file whose name cannot be a zip entry (a backslash, legal on APFS and Linux, e.g.
 /// systemd units) is skipped with a warning: it must not fail the whole backup.
+///
+/// Unix only: on Windows `\` is a path separator, so such a file cannot exist there.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_file_name_with_a_backslash_is_a_warning_not_a_failure() {
     let src = tempfile::tempdir().unwrap();

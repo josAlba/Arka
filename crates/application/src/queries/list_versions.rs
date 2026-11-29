@@ -167,9 +167,12 @@ mod tests {
         assert_eq!(page.total, 5);
         assert_eq!(page.items.len(), 2);
         assert!(
-            page.items[0]
-                .absolute_path
-                .starts_with("/Users/test/ArkaBackups/web-01/")
+            std::path::Path::new(&page.items[0].absolute_path)
+                .starts_with(std::path::Path::new("/Users/test/ArkaBackups").join("web-01"))
+        );
+        assert!(
+            !cfg!(windows) || !page.items[0].absolute_path.contains("web-01/"),
+            "native separators only"
         );
     }
 

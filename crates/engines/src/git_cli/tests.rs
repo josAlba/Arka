@@ -91,13 +91,19 @@ fn cancel() -> CancellationToken {
     CancellationToken::new()
 }
 
+/// The same folder, whatever the form git or the walk report it in (`C:/x/y`, `C:\x\y`
+/// or `\\?\C:\x\y` on Windows).
+fn same_path(a: &str, b: &str) -> bool {
+    dunce::canonicalize(a).unwrap() == dunce::canonicalize(b).unwrap()
+}
+
 #[tokio::test]
 async fn reads_version_detects_and_finds_the_top() {
     let (tmp, repo) = fixture();
     let cli = GitCli::new(&LocalExec);
     let version = cli.version(&cancel()).await.unwrap();
     assert!(version.starts_with('2'), "{version}");
-    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let root = dunce::canonicalize(tmp.path()).unwrap();
     std::fs::create_dir_all(root.join("work/node_modules/pkg/.git")).unwrap();
     let found = cli
         .detect(
@@ -107,16 +113,16 @@ async fn reads_version_detects_and_finds_the_top() {
         )
         .await
         .unwrap();
-    assert!(found.contains(&repo), "{found:?}");
+    assert!(found.iter().any(|f| same_path(f, &repo)), "{found:?}");
     assert!(
         !found.iter().any(|f| f.contains("node_modules")),
         "{found:?}"
     );
+    // The login folder of a server: `pwd` is a Unix program (Windows has none).
+    #[cfg(unix)]
     assert!(cli.home(&cancel()).await.unwrap().starts_with('/'));
-    assert_eq!(
-        cli.toplevel(&repo, &cancel()).await.unwrap(),
-        Some(repo.clone())
-    );
+    let top = cli.toplevel(&repo, &cancel()).await.unwrap().unwrap();
+    assert!(same_path(&top, &repo), "{top}");
     assert_eq!(
         cli.toplevel(&root.to_string_lossy(), &cancel())
             .await

@@ -126,7 +126,9 @@ fn fixture(root: &Path) -> String {
     git(&other, &["add", "."]);
     git(&other, &["commit", "-q", "-m", "Remote change"]);
     git(&other, &["push", "-q", "origin", "main"]);
-    std::fs::canonicalize(&repo)
+    // The real path (`/private/var/…` on macOS), without the `\\?\` prefix on Windows, which
+    // is not a path a user gives.
+    dunce::canonicalize(&repo)
         .unwrap()
         .to_string_lossy()
         .into_owned()
@@ -149,7 +151,8 @@ fn ctx() -> TransferContext {
 #[tokio::test]
 async fn both_readers_agree_on_a_local_repository() {
     let tmp = tempfile::tempdir().unwrap();
-    let repo = RemotePath::new(fixture(tmp.path())).unwrap();
+    let native = fixture(tmp.path());
+    let repo = RemotePath::new(&native).unwrap();
     let conn = local(ServerId::new());
     let cli = CliGitReader::new(default_commands());
     let cache = tempfile::tempdir().unwrap();
@@ -184,7 +187,7 @@ async fn both_readers_agree_on_a_local_repository() {
 
     // A change of the working tree: certain with git, probable from the index.
     std::fs::write(
-        Path::new(repo.as_str()).join("index.php"),
+        Path::new(&native).join("index.php"),
         "<?php echo 'changed';\n",
     )
     .unwrap();
@@ -224,8 +227,7 @@ async fn both_readers_agree_on_a_local_repository() {
         ro.locate(&conn, &inner, &ctx()).await.unwrap(),
         Some(repo.clone())
     );
-    let root =
-        RemotePath::new(std::fs::canonicalize(tmp.path()).unwrap().to_string_lossy()).unwrap();
+    let root = RemotePath::new(dunce::canonicalize(tmp.path()).unwrap().to_string_lossy()).unwrap();
     let found_cli = cli
         .detect(&conn, std::slice::from_ref(&root), 4, &ctx())
         .await

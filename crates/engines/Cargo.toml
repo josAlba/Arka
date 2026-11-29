@@ -54,6 +54,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 nix = { version = "0.31", default-features = false, features = ["user"] }
 
 [dev-dependencies]
+dunce = "1.0.5"
 proptest = "1"
 tempfile = "3.27.0"
 testcontainers = "0.28.0"

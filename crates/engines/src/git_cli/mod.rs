@@ -23,7 +23,7 @@ pub use parse::{
 };
 
 use crate::common::{CancellationToken, EngineError, Result};
-use crate::ssh_exec::{ExecLimits, ExecOutput, ExecRequest, SshExec, run_local};
+use crate::ssh_exec::{ExecLimits, ExecOutput, ExecRequest, SshExec, native_path, run_local};
 
 /// Runs a request somewhere (a server or this computer).
 #[async_trait]
@@ -34,6 +34,12 @@ pub trait Exec: Send + Sync {
         limits: &ExecLimits,
         cancel: &CancellationToken,
     ) -> Result<ExecOutput>;
+
+    /// Whether the requests run on this computer: detection then walks the folders itself
+    /// (there is no `find` on Windows).
+    fn is_local(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -62,6 +68,90 @@ impl Exec for LocalExec {
     ) -> Result<ExecOutput> {
         run_local(request, limits, cancel).await
     }
+
+    fn is_local(&self) -> bool {
+        true
+    }
+}
+
+/// Folders never searched for repositories (the `-prune` of the `find` used over SSH).
+const SKIPPED_FOLDERS: [&str; 2] = ["node_modules", "vendor"];
+
+/// [`GitCli::detect`] on this computer: the same walk as `find … -maxdepth <depth + 1>`, in
+/// Rust (Windows has no such `find`). Symbolic links are not followed, missing or unreadable
+/// folders are skipped, and each tree is reported in the form of its root (`C:/x\www\shop`
+/// for the root `/C:/x` on Windows, which `RemotePath` reads back as `/C:/x/www/shop`).
+async fn detect_local(
+    roots: &[String],
+    depth: u8,
+    cancel: &CancellationToken,
+) -> Result<Vec<String>> {
+    let roots = roots.to_vec();
+    let cancel = cancel.clone();
+    let max_depth = usize::from(depth) + 1;
+    let deadline = std::time::Instant::now() + DETECT_TIMEOUT;
+    let mut trees = tokio::task::spawn_blocking(move || {
+        let mut trees = Vec::new();
+        for root in &roots {
+            walk_for_git(
+                std::path::Path::new(&native_path(root)),
+                max_depth,
+                &cancel,
+                deadline,
+                &mut trees,
+            )?;
+        }
+        Ok::<_, EngineError>(trees)
+    })
+    .await
+    .map_err(|e| EngineError::Internal(format!("detect: {e}")))??;
+    trees.sort();
+    trees.dedup();
+    Ok(trees)
+}
+
+fn walk_for_git(
+    root: &std::path::Path,
+    max_depth: usize,
+    cancel: &CancellationToken,
+    deadline: std::time::Instant,
+    trees: &mut Vec<String>,
+) -> Result<()> {
+    let mut pending = vec![(root.to_path_buf(), 0usize)];
+    while let Some((path, level)) = pending.pop() {
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(EngineError::Timeout(format!(
+                "detection did not finish after {}s",
+                DETECT_TIMEOUT.as_secs()
+            )));
+        }
+        // Not followed: a link is never walked (like `find` without `-L`).
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if SKIPPED_FOLDERS.contains(&name) {
+            continue;
+        }
+        if name == ".git" {
+            let tree = path.parent().unwrap_or(&path);
+            trees.push(tree.to_string_lossy().into_owned());
+            continue;
+        }
+        if !meta.is_dir() || level >= max_depth {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            pending.push((entry.path(), level + 1));
+        }
+    }
+    Ok(())
 }
 
 /// Reads are quick; network operations get minutes.
@@ -141,8 +231,9 @@ impl<'a, E: Exec + ?Sized> GitCli<'a, E> {
             "core.fsmonitor=false".into(),
         ];
         if let Some(repo) = repo {
+            // A drive path in its POSIX form (`/C:/…`) is given to git as `C:/…`.
             all.push("-C".into());
-            all.push(repo.to_owned());
+            all.push(native_path(repo));
         }
         all.extend(args.iter().map(|a| (*a).to_owned()));
         ExecRequest::new(&self.program, all)
@@ -198,6 +289,9 @@ impl<'a, E: Exec + ?Sized> GitCli<'a, E> {
     ) -> Result<Vec<String>> {
         if roots.is_empty() {
             return Ok(Vec::new());
+        }
+        if self.exec.is_local() {
+            return detect_local(roots, depth, cancel).await;
         }
         let max = (u32::from(depth) + 1).to_string();
         let mut args: Vec<String> = roots.to_vec();

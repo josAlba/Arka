@@ -27,7 +27,8 @@ fn git(dir: &Path, args: &[&str]) {
 
 fn repo() -> (tempfile::TempDir, std::path::PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(tmp.path()).unwrap().join("shop");
+    // Without the `\\?\` prefix of Windows, which `git clone` takes for a host name.
+    let repo = dunce::canonicalize(tmp.path()).unwrap().join("shop");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     std::fs::write(repo.join("a.txt"), "a\n").unwrap();

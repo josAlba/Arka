@@ -104,6 +104,22 @@ fn unix_mode(meta: &std::fs::Metadata) -> Option<u32> {
     }
 }
 
+/// `root` followed by `rest`, the native tail of a path below it (`\a\b.txt` on Windows),
+/// with `/` as the separator.
+fn below(root: &str, rest: &str) -> String {
+    let rest = if cfg!(windows) {
+        rest.replace('\\', "/")
+    } else {
+        rest.to_owned()
+    };
+    let rest = rest.trim_start_matches('/');
+    if rest.is_empty() {
+        root.to_owned()
+    } else {
+        join(root, rest)
+    }
+}
+
 fn join(dir: &str, name: &str) -> String {
     if dir.ends_with(['/', '\\']) {
         format!("{dir}{name}")
@@ -140,17 +156,13 @@ impl FileSource for LocalConnector {
             .map_err(map_engine_error)
         })
         .await?;
-        // Read from a snapshot: the entries keep the paths of the source.
-        let original = native_path(root.as_str());
-        if read_root != original {
-            let (from, to) = (
-                read_root.to_string_lossy().into_owned(),
-                original.to_string_lossy().into_owned(),
-            );
-            for entry in &mut listing.entries {
-                if let Some(rest) = entry.path.strip_prefix(&from) {
-                    entry.path = format!("{to}{rest}");
-                }
+        // The entries get the form of the listed root (`/C:/x/a.txt` on Windows, like
+        // `read_dir`), not the native one; read from a snapshot, they keep the paths of the
+        // source.
+        let from = read_root.to_string_lossy().into_owned();
+        for entry in &mut listing.entries {
+            if let Some(rest) = entry.path.strip_prefix(&from) {
+                entry.path = below(root.as_str(), rest);
             }
         }
         Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
@@ -277,6 +289,8 @@ mod tests {
             .await;
         let names: Vec<_> = entries.iter().map(|e| e.relative.as_str()).collect();
         assert_eq!(names, vec!["a.txt", "sub"]);
+        // In the form of the root (`/C:/…/a.txt` on Windows), like `read_dir`.
+        assert_eq!(entries[0].path, format!("{}/a.txt", root.as_str()));
 
         let level = LocalConnector.read_dir(&conn(), &root).await.unwrap();
         assert_eq!(level.len(), 2);

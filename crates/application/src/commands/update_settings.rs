@@ -236,8 +236,10 @@ mod tests {
     #[test]
     fn updates_and_validates() {
         let env = TestEnv::new();
+        // An absolute path of this system (`/Volumes/…` is not one on Windows).
+        let root = std::env::temp_dir().join("Backup SSD").join("Arka");
         let cmd = UpdateSettings {
-            repository_root: Some("/Volumes/Backup SSD/Arka".into()),
+            repository_root: Some(root.to_string_lossy().into_owned()),
             max_concurrent_runs: Some(6),
             max_runs_per_server: Some(2),
             default_min_keep: Some(3),
@@ -245,7 +247,7 @@ mod tests {
         };
         block_on(env.commands().dispatch(cmd)).unwrap();
         let s = env.settings.current();
-        assert_eq!(s.repository_root, PathBuf::from("/Volumes/Backup SSD/Arka"));
+        assert_eq!(s.repository_root, root);
         assert_eq!(s.max_concurrent_runs, 6);
         assert_eq!(s.default_min_keep.get(), 3);
         assert_eq!(
@@ -376,10 +378,17 @@ mod tests {
         let server = env.seed_server("web-01", vec![mysql_access()]);
         let plan = env.seed_db_plan(&server, "shop");
         block_on(env.commands().dispatch(RunPlanNow::manual(plan.id()))).unwrap();
-        let err = block_on(env.commands().dispatch(UpdateSettings {
-            repository_root: Some("/elsewhere".into()),
-            ..Default::default()
-        }))
+        let err = block_on(
+            env.commands().dispatch(UpdateSettings {
+                repository_root: Some(
+                    std::env::temp_dir()
+                        .join("elsewhere")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                ..Default::default()
+            }),
+        )
         .unwrap_err();
         assert_eq!(err, AppError::Conflict(ConflictKind::RunsActive));
         // Concurrency can still change.

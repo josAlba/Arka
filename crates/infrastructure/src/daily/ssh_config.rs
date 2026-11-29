@@ -314,10 +314,18 @@ impl FileSshConfig {
         }
     }
 
+    /// `~/.ssh/config`: below the home, always with `/` (OpenSSH's own notation, also on
+    /// Windows, where a native join would give `~/.ssh\config`).
     fn display(&self) -> String {
         self.path.strip_prefix(&self.home).map_or_else(
             |_| self.path.display().to_string(),
-            |rest| format!("~/{}", rest.display()),
+            |rest| {
+                let parts: Vec<_> = rest
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect();
+                format!("~/{}", parts.join("/"))
+            },
         )
     }
 }

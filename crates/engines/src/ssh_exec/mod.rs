@@ -13,6 +13,7 @@ mod ssh;
 
 use std::time::Duration;
 
+pub(crate) use local::native as native_path;
 pub use local::run_local;
 pub use ssh::{EXEC_REFUSED, SshExec, connect};
 

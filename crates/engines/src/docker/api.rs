@@ -11,7 +11,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
 
 use super::allowlist::ActionEndpoint;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use super::socket_denied;
 use super::{Link, LogChunk, MAX_BODY, REQUEST_TIMEOUT, forwarding_refused, no_daemon};
 use crate::common::{EngineError, Result};
@@ -79,6 +79,10 @@ where
 pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 
+/// The standard socket of the engine (`SocketPath::DEFAULT`).
+#[cfg(windows)]
+const STANDARD_SOCKET: &str = "/var/run/docker.sock";
+
 /// Opens a connection to the socket of the engine.
 async fn connect(link: &Link, socket: &str) -> Result<Box<dyn Io>> {
     match link {
@@ -109,11 +113,33 @@ async fn connect(link: &Link, socket: &str) -> Result<Box<dyn Io>> {
                     })?;
                 Ok(Box::new(stream))
             }
-            #[cfg(not(unix))]
+            #[cfg(windows)]
+            {
+                // Docker Desktop answers on a named pipe, which the standard socket path
+                // stands for. Any other path is a Unix socket, which cannot exist here: the
+                // engine does not answer on it.
+                const PIPE: &str = r"\\.\pipe\docker_engine";
+                const ERROR_PIPE_BUSY: i32 = 231;
+                if socket != STANDARD_SOCKET {
+                    return Err(no_daemon(socket));
+                }
+                let pipe = tokio::net::windows::named_pipe::ClientOptions::new()
+                    .open(PIPE)
+                    .map_err(|e| match e.kind() {
+                        std::io::ErrorKind::PermissionDenied => socket_denied(PIPE),
+                        std::io::ErrorKind::NotFound => no_daemon(PIPE),
+                        _ if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                            EngineError::Network(format!("docker: {PIPE} is busy"))
+                        }
+                        _ => EngineError::from_io(&e, PIPE),
+                    })?;
+                Ok(Box::new(pipe))
+            }
+            #[cfg(not(any(unix, windows)))]
             {
                 let _ = socket;
                 Err(EngineError::InvalidInput(
-                    "docker: the local engine is only supported on macOS".to_owned(),
+                    "docker: the local engine is not supported on this system".to_owned(),
                 ))
             }
         }

@@ -245,10 +245,15 @@ async fn the_handlers_and_the_pipeline_work_against_sqlite() {
         ]
     );
     let newest = versions.items[0].clone();
+    // Joined with the separator of this system (a backslash on Windows).
     assert!(
-        newest
-            .absolute_path
-            .starts_with("/Users/test/ArkaBackups/web-01/db-shop/")
+        std::path::Path::new(&newest.absolute_path).starts_with(
+            std::path::Path::new("/Users/test/ArkaBackups")
+                .join("web-01")
+                .join("db-shop")
+        ),
+        "{}",
+        newest.absolute_path
     );
     assert_eq!(newest.server_name, "web-01");
     assert_eq!(

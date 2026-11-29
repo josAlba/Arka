@@ -255,7 +255,11 @@ mod tests {
         assert_eq!(lines[0].message, "Preparación: inicio");
         assert_eq!(lines[1].level, RunLogLevel::Warn);
         assert_eq!(lines[1].message, "a b c");
-        assert!(log.location(run).ends_with(&format!("runs/{run}.log")));
+        // A native path: `…\runs\<id>.log` on Windows.
+        assert!(
+            std::path::Path::new(&log.location(run))
+                .ends_with(std::path::Path::new("runs").join(format!("{run}.log")))
+        );
         assert!(parse_line("garbage").is_none());
     }
 

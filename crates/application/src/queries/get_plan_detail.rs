@@ -126,10 +126,12 @@ mod tests {
         assert_eq!(dto.server.name, "web-01");
         assert_eq!(dto.retention_label, "Últimas 7 copias");
         assert_eq!(dto.versions.len(), 1);
-        assert_eq!(
-            dto.versions[0].absolute_path,
-            "/Users/test/ArkaBackups/web-01/db-shop/2026-11-26_031500.zip"
-        );
+        // Joined with the separator of this system (a backslash on Windows).
+        let expected = std::path::Path::new("/Users/test/ArkaBackups")
+            .join("web-01")
+            .join("db-shop")
+            .join("2026-11-26_031500.zip");
+        assert_eq!(dto.versions[0].absolute_path, expected.to_string_lossy());
         assert_eq!(dto.breakdown.len(), 1);
     }
 

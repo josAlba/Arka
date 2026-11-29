@@ -326,19 +326,26 @@ fn deletions_are_previewed_with_the_backups_that_cover_them() {
     assert_eq!(t.queue.cancelled(), vec![job]);
 }
 
+/// A path of the user's home on this computer: `/Users/ana/…` is not absolute on Windows.
+fn home(rest: &str) -> String {
+    let base = if cfg!(windows) {
+        "C:/Users/ana"
+    } else {
+        "/Users/ana"
+    };
+    format!("{base}/{rest}")
+}
+
 #[test]
 fn uploads_and_downloads_are_queued_with_their_choices() {
     let (t, server) = setup();
-    t.local.add("/Users/ana/Desktop/index.php", false, 10, 1);
-    t.local.add("/Users/ana/Desktop/fotos", true, 2_000, 3);
+    t.local.add(&home("Desktop/index.php"), false, 10, 1);
+    t.local.add(&home("Desktop/fotos"), true, 2_000, 3);
     let preview = block_on(t.queries.ask(PreviewUpload {
         server_id: id(&server),
         access: None,
         remote_dir: "/var/www".into(),
-        local_paths: vec![
-            "/Users/ana/Desktop/index.php".into(),
-            "/Users/ana/Desktop/fotos".into(),
-        ],
+        local_paths: vec![home("Desktop/index.php"), home("Desktop/fotos")],
     }))
     .unwrap();
     assert!(preview.items[0].exists && !preview.items[1].exists);
@@ -349,11 +356,11 @@ fn uploads_and_downloads_are_queued_with_their_choices() {
         remote_dir: "/var/www".into(),
         items: vec![
             FsUploadChoiceDto {
-                local_path: "/Users/ana/Desktop/index.php".into(),
+                local_path: home("Desktop/index.php"),
                 conflict: FsConflictChoiceDto::KeepBoth,
             },
             FsUploadChoiceDto {
-                local_path: "/Users/ana/Desktop/fotos".into(),
+                local_path: home("Desktop/fotos"),
                 conflict: FsConflictChoiceDto::Overwrite,
             },
         ],
@@ -379,7 +386,7 @@ fn uploads_and_downloads_are_queued_with_their_choices() {
         server_id: id(&server),
         access: None,
         paths: vec!["/var/www/cache".into()],
-        local_dir: "/Users/ana/Downloads".into(),
+        local_dir: home("Downloads"),
     }))
     .unwrap();
     assert!(
