@@ -1,0 +1,463 @@
+//! The local index cache of one repository (ADR-013 §3 and §4): a SQLite file in the cache
+//! folder of this computer with the union of the segments (which chunk is in which pack),
+//! the reference counts of the chunks named by the trees present in the destination, and
+//! the packs this computer wrote but has not confirmed yet.
+//!
+//! **Confirmation per segment**: a pack recorded by a write ([`IndexCache::record_pack`])
+//! is *unconfirmed* until a segment that names it is in the destination
+//! ([`IndexCache::apply_segment`]). Lookups only see chunks of confirmed packs, and opening
+//! the cache drops whatever is still unconfirmed (a write cut in the middle): a run never
+//! deduplicates against a pack that a compaction could delete.
+//!
+//! The cache holds no file names, only keyed chunk ids, pack ids, positions and counts; it
+//! can always be rebuilt from the segments.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::keys::{ChunkId, KeyId, PackId};
+use crate::pack::PackEntry;
+use crate::segment::{Segment, SegmentKind};
+use crate::{DedupError, Result};
+
+/// `PRAGMA user_version` of the cache.
+pub const CACHE_VERSION: i64 = 1;
+
+const SCHEMA: &str = r#"
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE packs (
+    pack_id BLOB PRIMARY KEY, stored_size INTEGER NOT NULL, key_id BLOB NOT NULL,
+    missing INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE TABLE chunks (
+    id BLOB NOT NULL, pack_id BLOB NOT NULL, "offset" INTEGER NOT NULL,
+    stored_len INTEGER NOT NULL, raw_len INTEGER NOT NULL, flags INTEGER NOT NULL,
+    PRIMARY KEY (id, pack_id)
+) WITHOUT ROWID;
+CREATE INDEX chunks_by_pack ON chunks (pack_id);
+CREATE TABLE segments (name TEXT PRIMARY KEY, kind INTEGER NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE pack_segments (
+    pack_id BLOB NOT NULL, segment TEXT NOT NULL, PRIMARY KEY (pack_id, segment)
+) WITHOUT ROWID;
+CREATE INDEX pack_segments_by_segment ON pack_segments (segment);
+CREATE TABLE trees (name TEXT PRIMARY KEY, owner TEXT) WITHOUT ROWID;
+CREATE TABLE refs (id BLOB PRIMARY KEY, count INTEGER NOT NULL) WITHOUT ROWID;
+"#;
+
+/// Packs that a segment confirms and that are present.
+const LIVE_PACK: &str =
+    "p.missing = 0 AND EXISTS (SELECT 1 FROM pack_segments s WHERE s.pack_id = p.pack_id)";
+
+/// Where a chunk can be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkLocation {
+    pub pack_id: PackId,
+    pub key_id: KeyId,
+    pub offset: u32,
+    pub stored_len: u32,
+    pub raw_len: u32,
+    pub flags: u8,
+}
+
+/// Space of a repository according to the cache.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheStats {
+    /// Confirmed packs present in the destination.
+    pub packs: u64,
+    /// Bytes of those packs as stored.
+    pub physical_bytes: u64,
+    /// Distinct chunks in those packs.
+    pub chunks: u64,
+    /// Blob bytes of chunks some tree references (each id once).
+    pub referenced_bytes: u64,
+    /// Blob bytes nobody needs: unreferenced chunks and extra copies of referenced ones.
+    pub garbage_bytes: u64,
+    /// Trees counted.
+    pub trees: u64,
+}
+
+/// How much of a pack is alive (input of the compaction planner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackUsage {
+    pub pack_id: PackId,
+    pub stored_size: u64,
+    /// Blob bytes of all its chunks.
+    pub blob_bytes: u64,
+    /// Blob bytes of its referenced chunks.
+    pub live_bytes: u64,
+}
+
+/// The index cache of a repository.
+pub struct IndexCache {
+    conn: Connection,
+}
+
+impl IndexCache {
+    /// Opens (or creates) the cache of the repository `repo_id` at `path` and drops what
+    /// is unconfirmed. A cache of another repository is [`DedupError::CacheMismatch`]: the
+    /// caller deletes it and rebuilds it from the segments.
+    pub fn open(path: &Path, repo_id: [u8; 16]) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let repo_text = crate::repo::uuid_text(&repo_id);
+        if version == 0 {
+            conn.execute_batch(&format!(
+                "BEGIN; {SCHEMA} PRAGMA user_version = {CACHE_VERSION};"
+            ))?;
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('repo_id', ?1)",
+                [&repo_text],
+            )?;
+            conn.execute_batch("COMMIT")?;
+        } else if version != CACHE_VERSION {
+            return Err(DedupError::unsupported(
+                "index cache",
+                format!("version {version}"),
+            ));
+        }
+        let stored: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'repo_id'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if stored.as_deref() != Some(repo_text.as_str()) {
+            return Err(DedupError::CacheMismatch);
+        }
+        let mut cache = Self { conn };
+        cache.discard_unconfirmed()?;
+        Ok(cache)
+    }
+
+    /// Records a pack written (and uploaded) by this computer, still unconfirmed.
+    pub fn record_pack(
+        &mut self,
+        pack_id: &PackId,
+        stored_size: u64,
+        key_id: &KeyId,
+        entries: &[PackEntry],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        insert_pack(&tx, pack_id, stored_size, key_id, entries)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Takes in a segment that is in the destination (`name` is its file name): its packs
+    /// become confirmed. Idempotent. Also how a cache is rebuilt from the segments.
+    pub fn apply_segment(&mut self, name: &str, segment: &Segment) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let kind = match segment.kind {
+            SegmentKind::Write => 0,
+            SegmentKind::Consolidated => 1,
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO segments (name, kind, created_at) VALUES (?1, ?2, ?3)",
+            params![name, kind, segment.created_at],
+        )?;
+        for p in &segment.packs {
+            insert_pack(&tx, &p.pack_id, p.stored_size, &p.key_id, &p.entries)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO pack_segments (pack_id, segment) VALUES (?1, ?2)",
+                params![p.pack_id.0, name],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Names of the segments taken in.
+    pub fn segments(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name FROM segments ORDER BY name")?;
+        let names = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(names)
+    }
+
+    /// Forgets a segment deleted from the destination (by a compaction, after its
+    /// consolidated segment). Packs it was the only one to name become unconfirmed.
+    pub fn forget_segment(&mut self, name: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM pack_segments WHERE segment = ?1", [name])?;
+        tx.execute("DELETE FROM segments WHERE name = ?1", [name])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Forgets a pack deleted from the destination.
+    pub fn remove_pack(&mut self, pack_id: &PackId) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM chunks WHERE pack_id = ?1", [pack_id.0])?;
+        tx.execute("DELETE FROM pack_segments WHERE pack_id = ?1", [pack_id.0])?;
+        tx.execute("DELETE FROM packs WHERE pack_id = ?1", [pack_id.0])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Marks a pack as damaged or absent (the periodic check): its chunks are not found
+    /// there any more, and those with no other copy become *lost*.
+    pub fn mark_pack_missing(&mut self, pack_id: &PackId, missing: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE packs SET missing = ?2 WHERE pack_id = ?1",
+            params![pack_id.0, i64::from(missing)],
+        )?;
+        Ok(())
+    }
+
+    /// Drops the packs no segment confirms (and their chunks).
+    pub fn discard_unconfirmed(&mut self) -> Result<u64> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM chunks WHERE pack_id IN (SELECT pack_id FROM packs p
+                WHERE NOT EXISTS (SELECT 1 FROM pack_segments s WHERE s.pack_id = p.pack_id))",
+            [],
+        )?;
+        let n = tx.execute(
+            "DELETE FROM packs WHERE NOT EXISTS
+                (SELECT 1 FROM pack_segments s WHERE s.pack_id = packs.pack_id)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(n as u64)
+    }
+
+    /// Packs recorded but not confirmed yet.
+    pub fn unconfirmed_packs(&self) -> Result<Vec<PackId>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT pack_id FROM packs p WHERE NOT EXISTS
+                (SELECT 1 FROM pack_segments s WHERE s.pack_id = p.pack_id) ORDER BY pack_id",
+        )?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|b| PackId::from_slice(b)).collect())
+    }
+
+    /// Where a chunk can be read: a confirmed, present pack (the first by pack id).
+    pub fn locate(&self, id: &ChunkId) -> Result<Option<ChunkLocation>> {
+        let row = self
+            .conn
+            .query_row(
+                &format!(
+                    r#"SELECT c.pack_id, p.key_id, c."offset", c.stored_len, c.raw_len, c.flags
+                       FROM chunks c JOIN packs p ON p.pack_id = c.pack_id
+                       WHERE c.id = ?1 AND {LIVE_PACK} ORDER BY c.pack_id LIMIT 1"#
+                ),
+                [id.0],
+                |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, u32>(2)?,
+                        r.get::<_, u32>(3)?,
+                        r.get::<_, u32>(4)?,
+                        r.get::<_, u8>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((pack, key, offset, stored_len, raw_len, flags)) = row else {
+            return Ok(None);
+        };
+        let pack_id = PackId::from_slice(&pack)
+            .ok_or_else(|| DedupError::corrupt("index cache", "bad pack id"))?;
+        let key_id = KeyId::from_slice(&key)
+            .ok_or_else(|| DedupError::corrupt("index cache", "bad key id"))?;
+        Ok(Some(ChunkLocation {
+            pack_id,
+            key_id,
+            offset,
+            stored_len,
+            raw_len,
+            flags,
+        }))
+    }
+
+    /// Whether a chunk can be reused by a write (it is in a confirmed, present pack).
+    pub fn contains(&self, id: &ChunkId) -> Result<bool> {
+        Ok(self.locate(id)?.is_some())
+    }
+
+    /// Whether a chunk is known but cannot be read anywhere (its packs are damaged or
+    /// gone): a write must read again the files that use it (self-repair).
+    pub fn is_lost(&self, id: &ChunkId) -> Result<bool> {
+        let known: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chunks WHERE id = ?1)",
+            [id.0],
+            |r| r.get(0),
+        )?;
+        Ok(known && !self.contains(id)?)
+    }
+
+    /// Counts the references of a tree present in the destination (`name` is unique, e.g.
+    /// its path; `owner` is its task). Each distinct id counts once per tree. Returns
+    /// `false` (and changes nothing) if the tree was already counted.
+    pub fn add_tree(
+        &mut self,
+        name: &str,
+        owner: Option<&str>,
+        ids: impl IntoIterator<Item = ChunkId>,
+    ) -> Result<bool> {
+        let distinct: BTreeSet<ChunkId> = ids.into_iter().collect();
+        let tx = self.conn.transaction()?;
+        let added = tx.execute(
+            "INSERT OR IGNORE INTO trees (name, owner) VALUES (?1, ?2)",
+            params![name, owner],
+        )?;
+        if added == 1 {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO refs (id, count) VALUES (?1, 1)
+                 ON CONFLICT (id) DO UPDATE SET count = count + 1",
+            )?;
+            for id in &distinct {
+                stmt.execute([id.0])?;
+            }
+        }
+        tx.commit()?;
+        Ok(added == 1)
+    }
+
+    /// Uncounts a tree deleted from the destination, with the ids it named. Returns `false`
+    /// (and changes nothing) if the tree was not counted.
+    pub fn remove_tree(
+        &mut self,
+        name: &str,
+        ids: impl IntoIterator<Item = ChunkId>,
+    ) -> Result<bool> {
+        let distinct: BTreeSet<ChunkId> = ids.into_iter().collect();
+        let tx = self.conn.transaction()?;
+        let removed = tx.execute("DELETE FROM trees WHERE name = ?1", [name])?;
+        if removed == 1 {
+            let mut dec = tx.prepare_cached("UPDATE refs SET count = count - 1 WHERE id = ?1")?;
+            let mut del = tx.prepare_cached("DELETE FROM refs WHERE id = ?1 AND count <= 0")?;
+            for id in &distinct {
+                dec.execute([id.0])?;
+                del.execute([id.0])?;
+            }
+        }
+        tx.commit()?;
+        Ok(removed == 1)
+    }
+
+    /// Whether a tree is counted.
+    pub fn has_tree(&self, name: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM trees WHERE name = ?1)",
+            [name],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// How many counted trees reference a chunk.
+    pub fn refcount(&self, id: &ChunkId) -> Result<u64> {
+        Ok(self
+            .conn
+            .query_row("SELECT count FROM refs WHERE id = ?1", [id.0], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    /// Space according to the cache (confirmed, present packs only).
+    pub fn stats(&self) -> Result<CacheStats> {
+        let (packs, physical_bytes): (u64, u64) = self.conn.query_row(
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM(stored_size), 0) FROM packs p WHERE {LIVE_PACK}"
+            ),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        // One row per distinct chunk: its smallest copy, and whether something references it.
+        let (chunks, referenced_bytes, all_bytes): (u64, u64, u64) = self.conn.query_row(
+            &format!(
+                "WITH live AS (
+                    SELECT c.id, c.stored_len FROM chunks c JOIN packs p ON p.pack_id = c.pack_id
+                    WHERE {LIVE_PACK})
+                 SELECT
+                    (SELECT COUNT(DISTINCT id) FROM live),
+                    COALESCE((SELECT SUM(m) FROM (SELECT MIN(stored_len) AS m FROM live
+                        WHERE id IN (SELECT id FROM refs) GROUP BY id)), 0),
+                    COALESCE((SELECT SUM(stored_len) FROM live), 0)"
+            ),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let trees: u64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM trees", [], |r| r.get(0))?;
+        Ok(CacheStats {
+            packs,
+            physical_bytes,
+            chunks,
+            referenced_bytes,
+            garbage_bytes: all_bytes.saturating_sub(referenced_bytes),
+            trees,
+        })
+    }
+
+    /// How much of each confirmed, present pack is alive, by pack id. A chunk with copies
+    /// in several packs counts as alive in each of them (the compaction keeps one).
+    pub fn pack_usage(&self) -> Result<Vec<PackUsage>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT p.pack_id, p.stored_size,
+                COALESCE(SUM(c.stored_len), 0),
+                COALESCE(SUM(CASE WHEN c.id IN (SELECT id FROM refs) THEN c.stored_len ELSE 0 END), 0)
+             FROM packs p LEFT JOIN chunks c ON c.pack_id = p.pack_id
+             WHERE {LIVE_PACK} GROUP BY p.pack_id ORDER BY p.pack_id"
+        ))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, u64>(2)?,
+                    r.get::<_, u64>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(id, stored_size, blob_bytes, live_bytes)| {
+                Ok(PackUsage {
+                    pack_id: PackId::from_slice(&id)
+                        .ok_or_else(|| DedupError::corrupt("index cache", "bad pack id"))?,
+                    stored_size,
+                    blob_bytes,
+                    live_bytes,
+                })
+            })
+            .collect()
+    }
+}
+
+fn insert_pack(
+    tx: &rusqlite::Transaction<'_>,
+    pack_id: &PackId,
+    stored_size: u64,
+    key_id: &KeyId,
+    entries: &[PackEntry],
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO packs (pack_id, stored_size, key_id) VALUES (?1, ?2, ?3)
+         ON CONFLICT (pack_id) DO UPDATE SET stored_size = excluded.stored_size",
+        params![pack_id.0, stored_size, key_id.0],
+    )?;
+    let mut stmt = tx.prepare_cached(
+        r#"INSERT OR IGNORE INTO chunks (id, pack_id, "offset", stored_len, raw_len, flags)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
+    )?;
+    for e in entries {
+        stmt.execute(params![
+            e.id.0,
+            pack_id.0,
+            e.offset,
+            e.stored_len,
+            e.raw_len,
+            e.flags
+        ])?;
+    }
+    Ok(())
+}

@@ -1,8 +1,8 @@
 //! Architecture rules (AGENTS.md §4), checked on every `cargo test`.
 //!
 //! - **Dependency rule** (hexagonal / DIP): `domain` ← `application` ← `infrastructure` ← `app`,
-//!   with `engines` independent of the domain. Checked on the real dependency graph
-//!   (`cargo metadata`).
+//!   with `engines` and `dedup` independent of the domain (`infrastructure → dedup`).
+//!   Checked on the real dependency graph (`cargo metadata`).
 //! - **Pure domain** (DDD): no I/O, no async runtime, no clock, no serialization (pure value
 //!   types such as `std::net::IpAddr` are fine).
 //! - **Ports, not implementations** (DIP): the application layer never touches the file
@@ -149,6 +149,29 @@ fn engines_know_nothing_about_the_domain() {
             // Database clients (mysql_async, sqlx with Postgres) are fine: engines are the
             // low-level protocol layer. What they must never see is the domain or the app.
             "tauri",
+        ],
+    );
+}
+
+#[test]
+fn dedup_knows_nothing_about_the_domain() {
+    // ADR-013: the format of deduplicated repositories is a synchronous, network-free
+    // library (like `engines`) that `infrastructure` and the `arka-restore` CLI build on.
+    assert_none_of(
+        "arka-dedup",
+        &[
+            "arka-domain",
+            "arka-application",
+            "arka-infrastructure",
+            "arka-engines",
+            "arka-platform",
+            "arka-app",
+            "tauri",
+            // No async runtime and no network.
+            "tokio",
+            "hyper",
+            "russh",
+            "sqlx",
         ],
     );
 }

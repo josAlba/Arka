@@ -142,7 +142,9 @@ Tabla final
 
 - **Blob**: un *frame* zstd con el tamaño de contenido y la suma de comprobación del *frame* (xxHash64) activados, o los bytes sin comprimir si comprimir no ahorra al menos un 3 %.
 - **Id del paquete**: `pack_id = SHA-256 del fichero tal como está guardado` (después de cifrar, si el destino cifra). El nombre es `hex(pack_id)` con `.pack` o `.pack.age`. Así **cualquiera puede comprobar un paquete sin clave ni contraseña**: su SHA-256 tiene que ser su nombre.
-- Un mismo id de fragmento puede aparecer en más de un paquete (tras una compactación interrumpida); cualquiera de sus copias vale.
+- Un mismo id de fragmento puede aparecer en más de un paquete (tras una compactación interrumpida); cualquiera de sus copias vale. Dentro de un mismo paquete, un escritor no repite ids.
+- **Un lector debe rechazar** el paquete (no confiar en él) si: la cabecera no empieza por `ARKAPACK`, `version ≠ 1` o los bytes reservados no son cero; el final no es `ARKAEND1`, `table_len ≠ count × 48 + 16` o la tabla no cabe detrás de la cabecera; una entrada tiene `kind ≠ 1`, bits de `flags` distintos del 0, `reserved ≠ 0`, `raw_len` fuera de `1..=MAX`, `stored_len = 0`, o es un blob sin comprimir con `stored_len ≠ raw_len`; o los blobs no van **exactamente** uno tras otro desde el byte 36 hasta el inicio de la tabla (en el orden de la tabla, sin huecos ni solapes). Un paquete vacío (`count = 0`, 52 bytes) es válido.
+- Un *frame* zstd de un blob tiene que ser **un único** *frame* con su suma de comprobación y con un tamaño de contenido igual a `raw_len`.
 - Para leer un paquete cifrado se descifra con `age`. Para leer solo un trozo, el cuerpo STREAM de `age` va en bloques de 64 KiB de texto (65 552 bytes cifrados con la etiqueta), así que se puede descifrar solo el bloque que contiene `offset`.
 
 ## 6. Segmentos del índice (`.idx`)
@@ -165,10 +167,11 @@ Por cada paquete
   entradas     entries × 48 bytes    igual que la tabla final del paquete
 Final
   magic        "ARKAIEND"        8
-  sha256       [u8; 32]              SHA-256 de todo lo anterior (texto, sin cifrar)
+  sha256       [u8; 32]              SHA-256 de todo lo anterior, `ARKAIEND` incluido (texto, sin cifrar)
 ```
 
-- Nombre: `<AAAAMMDDThhmmssZ>-<uuid v7>.idx` (`.idx.age` si el destino cifra).
+- Nombre: `<AAAAMMDDThhmmssZ>-<uuid v7>.idx` (`.idx.age` si el destino cifra), con el UUID en minúsculas y con guiones: `20251201T031500Z-01937a2e-5c1f-7c3e-9a10-2b6f0d8e4c11.idx`.
+- Las entradas de cada paquete cumplen las mismas reglas que su tabla (§5), incluida la de ir una tras otra desde el byte 36; su último blob termina antes de `stored_size`. Un lector rechaza el segmento entero si la suma no cuadra, si sobran o faltan bytes o si `kind` no es 0 ni 1.
 - **El índice del repositorio es la unión de todos los segmentos.** Una entrada cuyo paquete ya no existe se ignora (otra copia del mismo fragmento puede estar en otro paquete).
 - Si se pierden los segmentos, el índice se reconstruye leyendo la tabla final de cada paquete (`arka-restore check --rebuild-index`).
 
@@ -180,8 +183,10 @@ El árbol **es** la versión: una base SQLite (el índice de la versión del SDD
   - `files.chunks BLOB`: los ids de sus fragmentos concatenados, en orden (`n × 32` bytes; vacío en un fichero vacío; `NULL` en carpetas, enlaces y ficheros no guardados);
   - `files.inode INTEGER`, `files.dev INTEGER`: solo en orígenes locales (detección de cambios);
   - `files.reused INTEGER`: 1 si se tomó del árbol anterior sin leerlo;
-  - tabla `dedup(repo_id TEXT, key_id TEXT, parent_version TEXT, chunker TEXT, chunks_total INTEGER, chunks_new INTEGER, logical_bytes INTEGER, new_raw_bytes INTEGER, new_stored_bytes INTEGER, files_read INTEGER, files_reused INTEGER)`;
-  - `backup.format = 'dedup'`.
+  - tabla `dedup(repo_id TEXT, key_id TEXT, parent_version TEXT, chunker TEXT, chunks_total INTEGER, chunks_new INTEGER, logical_bytes INTEGER, new_raw_bytes INTEGER, new_stored_bytes INTEGER, files_read INTEGER, files_reused INTEGER)`, con una sola fila: `repo_id` es el UUID con guiones de `repo.json`, `key_id` el `hex` de la clave (16 caracteres) y `chunker` el texto `fastcdc2020-keyed/524288/1048576/8388608`;
+  - columna `backup.format` (`'dedup'`).
+
+  El esquema completo (con los tipos de cada columna) es `arka_dedup::tree::SCHEMA`; las tablas y columnas del índice de §12.3 están en el mismo orden y con los mismos tipos, y las de este formato van al final de cada tabla.
 - `files.zip_entry`, `files.crc32` y `files.stored_size` son `NULL`. `files.sha256` es el SHA-256 del fichero entero, como en §12.3.
 - El `.sha256` de al lado es el SHA-256 del fichero tal como está guardado (`.tree.zst` o `.tree.zst.age`).
 - Un árbol presente en el destino es una versión **confirmada**: todo lo que nombra tiene que existir en algún paquete indexado (§9).
@@ -207,4 +212,47 @@ Comprobar el repositorio sin contraseña ni clave: el SHA-256 de cada paquete es
 
 ## 10. Vectores de prueba
 
-El repositorio de código incluye `crates/dedup/tests/vectors/` con una clave fija, ficheros de entrada y los cortes, ids de fragmento, paquetes, segmentos y árboles esperados. Toda implementación de este formato (incluida `arka-restore`) debe reproducirlos byte a byte.
+El repositorio de código incluye `crates/dedup/tests/vectors/`. Toda implementación de este formato (incluida `arka-restore`) debe reproducirlos; los ficheros están congelados y no se editan. La prueba `crates/dedup/tests/vectors.rs` los comprueba en cada `cargo test`.
+
+**Clave y entradas**:
+
+- `K` = los 32 bytes `00 01 02 … 1f`.
+- `repo_id` = `01937a2e-5c1f-7c3e-9a10-2b6f0d8e4c11`.
+- **Entrada A**: 5 255 225 bytes de SplitMix64 con semilla `0x0123456789abcdef`: en cada paso `s = s + 0x9e3779b97f4a7c15`, `z = s`, `z = (z ^ (z >> 30)) × 0xbf58476d1ce4e5b9`, `z = (z ^ (z >> 27)) × 0x94d049bb133111eb`, `z = z ^ (z >> 31)` (aritmética módulo 2⁶⁴); cada `z` se escribe en *little-endian* y el flujo se corta en la longitud pedida.
+- **Entrada B**: 16 777 316 bytes a cero (dos cortes forzados en `MAX`).
+
+**Claves derivadas** (§3):
+
+| | Valor |
+|---|---|
+| `id_key` | `585c92c162777f20e70e97b384b740a275b7a19a480bf80ddd2409278cdd9120` |
+| `key_id` | `32536346461b1e24` |
+| SHA-256 de los 2048 bytes de `gear` | `db28c49a5b4cdc725bece5b9867e7e15d2e2e09525c4060e5d04b2b71915eac5` |
+| `G[0]` · `G[255]` | `6f4e5bda4090aacb` · `2493837e8614c5c4` |
+
+**Troceado** (§4; posición, longitud e id de cada fragmento):
+
+| Entrada | Posición | Longitud | `chunk_id` |
+|---|---:|---:|---|
+| A | 0 | 813 728 | `ce566e1f75805cb81840c9887caf81e0f90710847068c403ce646944c1c15cfe` |
+| A | 813 728 | 963 094 | `e5f3bc20caf660cedcc6e7ea44093c841466d814867e75cd8c829c25caac4a4c` |
+| A | 1 776 822 | 1 106 334 | `82451f674b769eaacabf34f401927c816a5ed782e7b38530e865b1e3b33011ad` |
+| A | 2 883 156 | 1 395 220 | `5a9434d56e0b90a6a390b593c393b9a1f7d711dab98214007fa14f7ba51ea830` |
+| A | 4 278 376 | 976 849 | `64f3e50e4d4d88151490bea50282a25ca00a264269fd5eb9ef2b3543b5d216fa` |
+| B | 0 | 8 388 608 | `a0d8b83e52da296b5bcebd2f4285689d78f6a967bd71cbaa6ce26ebbca95b460` |
+| B | 8 388 608 | 8 388 608 | `a0d8b83e52da296b5bcebd2f4285689d78f6a967bd71cbaa6ce26ebbca95b460` |
+| B | 16 777 216 | 100 | `c79ace1e53291b13b474435c730c039acbcaab5f84a94069a5c9a0f2f58503ef` |
+
+Los SHA-256 de las entradas son `504f580a400c3f5a80caf6d6619bc64112924d1346569ba2e5ec27e812054b70` (A) y `1d8ac2fe04dccff30b99758721c84eb12c6d5b383a46b81f722be8fcf7ad5725` (B). Estos valores se calcularon con una implementación independiente escrita solo a partir de este documento, y coinciden con los de Arka (`chunking.txt`).
+
+**Paquete, segmento y árbol**:
+
+| Fichero | Bytes | SHA-256 | Qué contiene |
+|---|---:|---|---|
+| `pack-1.pack` | 3 175 | `9cac8df62f1eb7f9abdb3d6b4ac9a457bc1e532424d4c8b1275927256d31437b` | Cabecera con `key_id` y `repo_id` de arriba y dos fragmentos: `"Arka "` repetido 2000 veces (10 000 bytes, blob zstd de 27 bytes en la posición 36; id `07de6de2…52664372`) y 3000 bytes de SplitMix64 con semilla `0xfeedfacecafebeef` (sin comprimir, en la posición 63; id `83bfd409…cd121121`) |
+| `segment-1.idx` | 232 | `b8572596e988c3fd0b25f54a83d9b75e5255bfa99be5b18b8656677583213705` | Un segmento de escritura (`kind = 0`, `created_at = 1764558900`) que describe `pack-1.pack` (su `pack_id` es el SHA-256 de arriba) |
+| `tree-1.tree.zst` | 1 597 | `710e77d16d31b68fcc9fcdec25cfdcb494f6b253cde261e83ef327b669a3c7a0` | Un árbol con dos ficheros: `a.txt` (los dos fragmentos, 13 000 bytes) y `b/c.bin` (el segundo) |
+
+- El **segmento** es exacto byte a byte: un escritor debe producir esos mismos 232 bytes.
+- El **paquete** es exacto salvo el *frame* zstd: otra versión de zstd puede comprimir los 10 000 bytes de otra forma igual de válida, así que un escritor debe reproducir la cabecera, el blob sin comprimir y la estructura de la tabla, y un lector debe leer este fichero tal cual.
+- El **árbol** se comprueba por su **contenido** (filas de `backup`, `files` y `dedup`), no por sus bytes: un fichero SQLite depende de la versión de SQLite que lo escribió. Un lector debe abrir este fichero y restaurar `a.txt` desde `pack-1.pack` con el SHA-256 de su fila.

@@ -80,6 +80,8 @@ nix = { version = "0.31", default-features = false, features = ["hostname"] }
 
 [dev-dependencies]
 arka-application = { path = "../application", features = ["testing"] }
+# The version trees of deduplicated repositories extend the version index (ADR-013).
+arka-dedup = { path = "../dedup" }
 dunce = "1.0.5"
 tempfile = "3"
 tokio = { version = "1", features = ["full", "test-util"] }

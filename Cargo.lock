@@ -261,6 +261,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "arka-dedup"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.3.4",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zstd",
+]
+
+[[package]]
 name = "arka-domain"
 version = "0.2.0"
 dependencies = [
@@ -328,6 +347,7 @@ version = "0.2.0"
 dependencies = [
  "age",
  "arka-application",
+ "arka-dedup",
  "arka-domain",
  "arka-engines",
  "arka-platform",
