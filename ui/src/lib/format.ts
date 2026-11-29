@@ -10,6 +10,38 @@ const TB = 1e12;
 
 type ByteUnit = 'byte' | 'kilobyte' | 'megabyte' | 'gigabyte' | 'terabyte';
 
+// Building an `Intl` formatter costs ~100× a `format` call, and the schematic and the mock
+// format thousands of figures on their first render: the formatters are built once per
+// locale and options and then reused.
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
+
+function cached<F, O>(cache: Map<string, F>, make: new (locale: string, options: O) => F, locale: string, options: O): F {
+  const key = `${locale}|${JSON.stringify(options)}`;
+  let formatter = cache.get(key);
+  if (!formatter) {
+    formatter = new make(locale, options);
+    cache.set(key, formatter);
+  }
+  return formatter;
+}
+
+/** A shared `Intl.NumberFormat` for `locale` and `options`. */
+export function numberFormat(locale: string, options: Intl.NumberFormatOptions = {}): Intl.NumberFormat {
+  return cached(numberFormats, Intl.NumberFormat, locale, options);
+}
+
+/** A shared `Intl.DateTimeFormat` for `locale` and `options`. */
+export function dateTimeFormat(locale: string, options: Intl.DateTimeFormatOptions = {}): Intl.DateTimeFormat {
+  return cached(dateFormats, Intl.DateTimeFormat, locale, options);
+}
+
+/** A shared `Intl.RelativeTimeFormat` for `locale` and `options`. */
+export function relativeTimeFormat(locale: string, options: Intl.RelativeTimeFormatOptions = {}): Intl.RelativeTimeFormat {
+  return cached(relativeFormats, Intl.RelativeTimeFormat, locale, options);
+}
+
 export interface SplitValue {
   value: number;
   unit: string;
@@ -45,7 +77,7 @@ function byteUnit(bytes: number): [number, ByteUnit] {
 export function formatBytes(bytes: number, locale: string): string {
   const [div, unit] = byteUnit(bytes);
   const v = bytes / div;
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: 'unit',
     unit,
     unitDisplay: 'short',
@@ -57,7 +89,7 @@ export function formatBytes(bytes: number, locale: string): string {
 export function splitBytes(bytes: number, locale: string): SplitValue {
   const [div, unit] = byteUnit(bytes);
   const v = bytes / div;
-  const parts = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).formatToParts(1);
+  const parts = numberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).formatToParts(1);
   const label = parts.find((p) => p.type === 'unit')?.value ?? '';
   return { value: v, unit: label, digits: unit === 'byte' ? 0 : digitsFor(v) };
 }
@@ -65,7 +97,7 @@ export function splitBytes(bytes: number, locale: string): SplitValue {
 /** "48 MB/s" */
 export function formatThroughput(bps: number, locale: string): string {
   const mbps = bps / MB;
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: 'unit',
     unit: 'megabyte-per-second',
     unitDisplay: 'short',
@@ -74,12 +106,12 @@ export function formatThroughput(bps: number, locale: string): string {
 }
 
 export function formatNumber(n: number, locale: string, digits = 0): string {
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n);
+  return numberFormat(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n);
 }
 
 /** "62 %" */
 export function formatPercent(fraction: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(fraction);
+  return numberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(fraction);
 }
 
 /** "0:41" / "1:02:13" */
@@ -99,7 +131,7 @@ export function formatDuration(ms: number, locale: string): string {
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
   const fmt = (v: number, unit: 'hour' | 'minute' | 'second') =>
-    new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).format(v);
+    numberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).format(v);
   if (h > 0) return `${fmt(h, 'hour')} ${fmt(m, 'minute')}`;
   if (m > 0) return `${fmt(m, 'minute')} ${fmt(sec, 'second')}`;
   return fmt(sec, 'second');
@@ -118,7 +150,7 @@ const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
 /** "hace 2 h" / "dentro de 4 min" */
 export function formatRelative(iso: string, now: number, locale: string): string {
   let delta = (Date.parse(iso) - now) / 1000;
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' });
+  const rtf = relativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' });
   for (const [unit, size] of RELATIVE_STEPS) {
     // Compare what is shown (rounded): 59,6 min is "1 h", not "60 min".
     if (Math.abs(Math.round(delta)) < size) {
@@ -136,27 +168,27 @@ export function formatNextRun(iso: string, now: number, locale: string): string 
   const delta = at - now;
   if (delta < 60 * 60_000) return formatRelative(iso, now, locale);
   if (delta < 20 * 60 * 60_000) {
-    return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(at);
+    return dateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(at);
   }
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
+  return dateTimeFormat(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
 }
 
 /** "26/11/2026 03:15" */
 export function formatDateTime(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(Date.parse(iso));
+  return dateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(Date.parse(iso));
 }
 
 /** "10:42" */
 export function formatClock(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(Date.parse(iso));
+  return dateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(Date.parse(iso));
 }
 
 /** "26 nov" */
 export function formatShortDate(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(Date.parse(iso));
+  return dateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(Date.parse(iso));
 }
 
 /** "4 ms" */
 export function formatLatency(ms: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { style: 'unit', unit: 'millisecond', unitDisplay: 'short' }).format(ms);
+  return numberFormat(locale, { style: 'unit', unit: 'millisecond', unitDisplay: 'short' }).format(ms);
 }

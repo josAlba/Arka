@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatRelative, splitBytes } from './format';
+import { dateTimeFormat, formatBytes, formatDuration, formatRelative, numberFormat, splitBytes } from './format';
 
 describe('formatBytes', () => {
   it('moves to the next unit when rounding reaches 1000 (no "1000 kB")', () => {
@@ -28,5 +28,20 @@ describe('formatRelative', () => {
   });
   it('keeps sub-minute deltas as "this minute"', () => {
     expect(formatRelative(iso(20_000), NOW, 'en')).toBe('this minute');
+  });
+});
+
+describe('shared Intl formatters', () => {
+  it('reuses one formatter per locale and options', () => {
+    expect(numberFormat('es', { style: 'percent' })).toBe(numberFormat('es', { style: 'percent' }));
+    expect(numberFormat('es', { style: 'percent' })).not.toBe(numberFormat('en', { style: 'percent' }));
+    expect(numberFormat('es', { maximumFractionDigits: 1 })).not.toBe(numberFormat('es', { maximumFractionDigits: 2 }));
+    expect(dateTimeFormat('es', { hour: '2-digit' })).toBe(dateTimeFormat('es', { hour: '2-digit' }));
+  });
+  it('a reused formatter keeps each call independent', () => {
+    expect(formatBytes(1_380_000_000, 'es')).toBe('1,38 GB');
+    expect(formatBytes(1_386_000_000, 'en')).toBe('1.39 GB');
+    expect(formatBytes(1_380_000_000, 'es')).toBe('1,38 GB');
+    expect(formatDuration(151_000, 'es')).toBe(formatDuration(151_000, 'es'));
   });
 });
