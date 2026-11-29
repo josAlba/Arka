@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Añadido
 - **Destinos en la nube**: Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO y cualquier almacenamiento compatible con S3, y servidores **WebDAV** como Nextcloud. El asistente rellena el endpoint de cada proveedor, las claves se guardan en el llavero y las copias grandes se suben por partes; si una subida falla o se cancela, no queda nada a medias. Se pueden cifrar como cualquier otro destino, y en S3 se puede fijar un espacio máximo (S3 no informa del espacio libre).
 - **Pruebas de restauración**: Arka comprueba de vez en cuando que las copias se pueden recuperar de verdad. Una base de datos se convierte a una copia temporal (o se restaura en un servidor de pruebas, nunca en el original) y se comparan sus tablas y filas; de una copia de ficheros se extrae una muestra y se comprueba la huella de cada fichero. Por defecto cada 30 días por tarea, en las horas de poca actividad, o con «Probar restauración» en el Registro. Si una prueba falla, aparece una alerta.
@@ -93,6 +95,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/josAlba/Arka/compare/v0.1.4...v0.2.0
+[0.1.4]: https://github.com/josAlba/Arka/compare/v0.1.1...v0.1.4
 [0.1.1]: https://github.com/josAlba/Arka/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/josAlba/Arka/releases/tag/v0.1.0
