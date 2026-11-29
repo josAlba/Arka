@@ -553,12 +553,20 @@ impl DrillPipeline {
                 return Ok(None);
             }
         };
+        // The tree of a deduplicated version has no zip entries: its reader serves each
+        // file as `files/<path>`, like a zip version.
+        let dedup = version.format().is_dedup();
         let files: Vec<SampleFile> = all
             .into_iter()
             .filter(|f| f.kind == IndexFileKind::File && f.status.is_in_zip())
             .filter_map(|f| {
+                let zip_entry = match f.zip_entry {
+                    Some(entry) => entry,
+                    None if dedup => format!("files/{}", f.path),
+                    None => return None,
+                };
                 Some(SampleFile {
-                    zip_entry: f.zip_entry?,
+                    zip_entry,
                     sha256: f.sha256?,
                     size: f.size,
                     path: f.path,

@@ -214,6 +214,12 @@ export const commands = {
 	 */
 	compactRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("compact_repository", { destinationId }, options),
 	/**
+	 *  `RepairRepository` ("Reparar", SDD §10.8): writes again to the deduplicated repository
+	 *  of a destination the chunks its damaged packs held, copied from the other connected
+	 *  destinations that have them, and verifies again its corrupt copies.
+	 */
+	repairRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RepairOutcomeDto>("repair_repository", { destinationId }, options),
+	/**
 	 *  `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): a deduplicated version as a
 	 *  plain zip in a folder of this computer.
 	 */
@@ -3499,6 +3505,26 @@ export type RenameRemotePath = {
 	access: FsAccessDto | null,
 	path: string,
 	newName: string,
+};
+
+/**  What the repair did. */
+export type RepairOutcomeDto = {
+	/**  Chunks the trees name that the repository could not read. */
+	lostChunks: number,
+	/**  Of those, copied from other destinations. */
+	repairedChunks: number,
+	/**
+	 *  Still lost: no connected destination has them (the next copy of each plan stores
+	 *  again the ones its source still has).
+	 */
+	stillLost: number,
+	bytesWritten: number,
+	/**  The names of the destinations the chunks came from. */
+	sources: string[],
+	/**  The names of the destinations that may have them but are encrypted and locked. */
+	lockedSources: string[],
+	/**  Copies in this destination that are available again. */
+	restoredCopies: number,
 };
 
 export type ReportAlertDto = {

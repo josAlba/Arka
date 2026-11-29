@@ -298,48 +298,7 @@ impl DedupService {
             .await?;
         let pack_bytes: u64 = written.iter().map(|p| p.stored_size).sum();
         // 2. Their segment, and 3. every pack is there before anything names it.
-        let mut segment_bytes = 0u64;
-        if !written.is_empty() {
-            let now = self.d.clock.now();
-            let segment = Segment {
-                repo_id: target.repo_id,
-                kind: SegmentKind::Write,
-                created_at: now.timestamp(),
-                packs: written.clone(),
-            };
-            let bytes = segment.encode().map_err(|e| dst(dedup_error(e)))?;
-            let name = target.segment_name(now.timestamp());
-            let put = match key(&arka_dedup::repo::segment_path(&name)) {
-                Ok(k) => target.put_plain(&k, bytes).await,
-                Err(e) => Err(e),
-            };
-            match put {
-                Ok(n) => segment_bytes = n,
-                Err(e) => {
-                    discard(&target, &written, &BTreeMap::new()).await;
-                    return Err(dst(e));
-                }
-            }
-            let (cache, n) = (target.cache.clone(), name.clone());
-            blocking(move || {
-                lock(&cache)
-                    .apply_segment(&n, &segment)
-                    .map_err(dedup_error)
-            })
-            .await
-            .map_err(dst)?;
-            for pack in &written {
-                let k = target.pack_key(&pack.pack_id).map_err(dst)?;
-                match target.objects.stat(&k).await.map_err(dst)? {
-                    Some(o) if o.size.bytes() == pack.stored_size => {}
-                    _ => {
-                        return Err(dst(io(format!(
-                            "the pack {k} is not in the destination after its upload"
-                        ))));
-                    }
-                }
-            }
-        }
+        let segment_bytes = self.commit_packs(&target, &written).await.map_err(dst)?;
         if ctx.is_cancelled() {
             // Safe: the packs are indexed and no tree names them yet; the next copy reuses
             // them.
@@ -392,6 +351,59 @@ impl DedupService {
         })
     }
 
+    /// The segment of the packs `written` to `target` (taken in by its cache) and the
+    /// check that every one of them is in the destination. A failure writing the segment
+    /// deletes the packs (nothing names them). Returns the bytes of the segment (0 without
+    /// packs).
+    pub(super) async fn commit_packs(
+        &self,
+        target: &Repo,
+        written: &[SegmentPack],
+    ) -> Result<u64, StoreError> {
+        if written.is_empty() {
+            return Ok(0);
+        }
+        let now = self.d.clock.now();
+        let segment = Segment {
+            repo_id: target.repo_id,
+            kind: SegmentKind::Write,
+            created_at: now.timestamp(),
+            packs: written.to_vec(),
+        };
+        let bytes = segment.encode().map_err(dedup_error)?;
+        let name = target.segment_name(now.timestamp());
+        let put = match key(&arka_dedup::repo::segment_path(&name)) {
+            Ok(k) => target.put_plain(&k, bytes).await,
+            Err(e) => Err(e),
+        };
+        let segment_bytes = match put {
+            Ok(n) => n,
+            Err(e) => {
+                discard(target, written, &BTreeMap::new()).await;
+                return Err(e);
+            }
+        };
+        let (cache, n) = (target.cache.clone(), name.clone());
+        blocking(move || {
+            lock(&cache)
+                .apply_segment(&n, &segment)
+                .map_err(dedup_error)
+        })
+        .await?;
+        for pack in written {
+            let k = target.pack_key(&pack.pack_id)?;
+            match target.objects.stat(&k).await? {
+                Some(o) if o.size.bytes() == pack.stored_size => {}
+                _ => {
+                    return Err(io(format!(
+                        "the pack {k} is not in the destination after its upload"
+                    )));
+                }
+            }
+        }
+        Ok(segment_bytes)
+    }
+
     /// Counts the references of a tree of the destination (space and compaction).
     async fn count_tree(
         &self,
@@ -422,7 +434,7 @@ impl DedupService {
     /// Reads `missing` from the source and writes them to new packs of `target` (one per
     /// key epoch), each verified and uploaded as it fills. On a failure or a cancellation
     /// the packs already uploaded are deleted (no segment names them).
-    async fn copy_chunks(
+    pub(super) async fn copy_chunks(
         &self,
         source: &Repo,
         from: &Destination,

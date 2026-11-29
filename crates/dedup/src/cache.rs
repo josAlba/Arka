@@ -328,6 +328,71 @@ impl IndexCache {
         Ok(known && !self.contains(id)?)
     }
 
+    /// The SQL condition of a lost chunk `{col}`: no confirmed, present pack holds it and,
+    /// unless `strict`, some pack the cache knows (even damaged) does. `strict` is for a
+    /// cache that took in every segment of the destination: a chunk it does not know at all
+    /// is lost too. Without every segment (encrypted ones left out while locked) only the
+    /// chunks of known, damaged packs count, never the unknown ones.
+    fn lost_condition(col: &str, strict: bool) -> String {
+        let known = if strict {
+            String::new()
+        } else {
+            format!("EXISTS (SELECT 1 FROM chunks k WHERE k.id = {col}) AND ")
+        };
+        format!(
+            "{known}NOT EXISTS (SELECT 1 FROM chunks c JOIN packs p ON p.pack_id = c.pack_id
+                WHERE c.id = {col} AND {LIVE_PACK})"
+        )
+    }
+
+    /// The chunks some counted tree names that cannot be read anywhere (their packs are
+    /// damaged or gone), by id. See [`Self::lost_condition`] for `strict`.
+    pub fn lost_chunks(&self, strict: bool) -> Result<Vec<ChunkId>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT r.id FROM refs r WHERE r.count > 0 AND {} ORDER BY r.id",
+            Self::lost_condition("r.id", strict)
+        ))?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|b| ChunkId::from_slice(b)).collect())
+    }
+
+    /// The counted trees that name lost chunks, with how many, by name.
+    pub fn damaged_trees(&self, strict: bool) -> Result<Vec<(String, u64)>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT t.name, COUNT(*) FROM tree_chunks tc JOIN trees t ON t.tree = tc.tree
+             WHERE {} GROUP BY t.name ORDER BY t.name",
+            Self::lost_condition("tc.id", strict)
+        ))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// How many lost chunks the counted tree `name` names (`None`: it is not counted).
+    pub fn tree_lost(&self, name: &str, strict: bool) -> Result<Option<u64>> {
+        let tree: Option<i64> = self
+            .conn
+            .query_row("SELECT tree FROM trees WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(tree) = tree else {
+            return Ok(None);
+        };
+        let n: u64 = self.conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM tree_chunks tc WHERE tc.tree = ?1 AND {}",
+                Self::lost_condition("tc.id", strict)
+            ),
+            [tree],
+            |r| r.get(0),
+        )?;
+        Ok(Some(n))
+    }
+
     /// Counts the references of a tree present in the destination (`name` is unique, e.g.
     /// its path; `owner` is its task). Each distinct id counts once per tree. Returns
     /// `false` (and changes nothing) if the tree was already counted.
@@ -644,9 +709,11 @@ fn insert_pack(
     key_id: &KeyId,
     entries: &[PackEntry],
 ) -> Result<()> {
+    // A pack written again (the same chunks in the same order give the same pack: the
+    // self-repair or a repair of a damaged one) is present again.
     tx.execute(
         "INSERT INTO packs (pack_id, stored_size, key_id) VALUES (?1, ?2, ?3)
-         ON CONFLICT (pack_id) DO UPDATE SET stored_size = excluded.stored_size",
+         ON CONFLICT (pack_id) DO UPDATE SET stored_size = excluded.stored_size, missing = 0",
         params![pack_id.0, stored_size, key_id.0],
     )?;
     let mut stmt = tx.prepare_cached(

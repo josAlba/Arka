@@ -618,12 +618,52 @@ impl BackupVersion {
         if !copy.state().holds_file() {
             return Err(DomainError::CopyNotFound);
         }
+        let before = copy.state().clone();
         copy.set_state(state);
         if !matches!(copy.state(), CopyState::Missing) {
             copy.set_verified_at(now);
         }
+        let after = copy.state().clone();
+        let status = self.status;
         self.summarize(now);
+        if self.status == status && before != after {
+            // The version is still readable from another copy, but this one changed: said
+            // anyway (the registry shows each copy and the alert names the version).
+            self.copy_check_changed(&after, now);
+        }
         Ok(())
+    }
+
+    /// The event of a copy whose state changed while the version's did not.
+    fn copy_check_changed(&mut self, state: &CopyState, now: DateTime<Utc>) {
+        let (version_id, plan_id) = (self.id, self.plan);
+        let event = match state {
+            CopyState::Corrupt => DomainEvent::VersionCorruptDetected {
+                version_id,
+                plan_id,
+                occurred_at: now,
+            },
+            CopyState::Missing => DomainEvent::VersionMissingDetected {
+                version_id,
+                plan_id,
+                occurred_at: now,
+            },
+            // Healthy again: only when no other copy is damaged (it resolves the alert).
+            CopyState::Available
+                if !self
+                    .copies
+                    .iter()
+                    .any(|c| matches!(c.state(), CopyState::Corrupt | CopyState::Missing)) =>
+            {
+                DomainEvent::VersionVerified {
+                    version_id,
+                    plan_id,
+                    occurred_at: now,
+                }
+            }
+            _ => return,
+        };
+        self.events.push(event);
     }
 
     /// Recomputes `status` from the copies; emits `VersionVerified`, `VersionCorruptDetected`
@@ -1094,6 +1134,27 @@ mod tests {
                 "VersionVerified"
             ]
         );
+    }
+
+    #[test]
+    fn a_damaged_copy_is_said_even_when_another_one_keeps_the_version_available() {
+        let mut v = version();
+        let to = DestinationId::new();
+        v.copy_transferred(
+            THIS_MAC_DESTINATION,
+            to,
+            (ByteSize::new(212_000_000), sha('a')),
+            now(),
+        )
+        .unwrap();
+        v.pull_events();
+        v.mark_copy_corrupt(THIS_MAC_DESTINATION, now()).unwrap();
+        assert!(v.status().is_available(), "the other copy is fine");
+        v.mark_copy_corrupt(THIS_MAC_DESTINATION, now()).unwrap();
+        v.mark_copy_verified(to, now()).unwrap();
+        v.mark_copy_verified(THIS_MAC_DESTINATION, now()).unwrap();
+        let names: Vec<_> = v.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(names, vec!["VersionCorruptDetected", "VersionVerified"]);
     }
 
     #[test]

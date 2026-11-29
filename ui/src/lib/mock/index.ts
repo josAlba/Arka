@@ -563,6 +563,16 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     deliverPendingCopies: (id) => delay(latency, () => destinations.deliver(id, allVersions(), engine.listPlans(Date.now()))),
     // The mock has no deduplicated repositories: nothing to compact.
     compactRepository: () => delay(latency, () => undefined),
+    repairRepository: () =>
+      delay(latency * 2, () => ({
+        lostChunks: 0,
+        repairedChunks: 0,
+        stillLost: 0,
+        bytesWritten: 0,
+        sources: [],
+        lockedSources: [],
+        restoredCopies: 0,
+      })),
     exportVersionAsZip: (versionId, folder) =>
       delay(latency * 3, () => ({
         path: `${folder}/${versionId}.zip`,

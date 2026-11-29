@@ -97,6 +97,7 @@ export function createTauriDestinations(): DestinationsBackend {
     compactRepository: async (id) => {
       await call(commands.compactRepository(id));
     },
+    repairRepository: (id) => call(commands.repairRepository(id)),
     exportVersionAsZip: (versionId, folder) => call(commands.exportVersionAsZip(versionId, folder)),
     previewDestinationTransfer: async (r) => dropNulls(await call(commands.previewDestinationTransfer(r.fromId, r.toId, r.mode, r.planIds ?? null))),
     transferDestination: (r) =>

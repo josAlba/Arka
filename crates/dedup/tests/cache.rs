@@ -210,3 +210,33 @@ fn trees_remember_their_chunks_and_the_packs_are_listed() {
         Some("2026-11-30T03:00:00Z")
     );
 }
+
+#[test]
+fn lost_chunks_and_the_trees_that_name_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = IndexCache::open(&dir.path().join("index.sqlite"), VECTOR_REPO_ID).unwrap();
+    c.apply_segment("s1.idx", &seg(&[(1, &[10, 11]), (2, &[12, 13])]))
+        .unwrap();
+    c.add_tree("a.tree.zst", None, [id(10), id(11)]).unwrap();
+    c.add_tree("b.tree.zst", None, [id(11), id(12), id(99)])
+        .unwrap();
+    // 99 is unknown (a segment left out): lost only when the cache has every segment.
+    assert!(c.lost_chunks(false).unwrap().is_empty());
+    assert_eq!(c.lost_chunks(true).unwrap(), vec![id(99)]);
+    assert_eq!(c.tree_lost("a.tree.zst", false).unwrap(), Some(0));
+    assert_eq!(c.tree_lost("nope", false).unwrap(), None);
+
+    // Pack 2 is damaged: the tree that uses 12 is damaged, the other one is not.
+    c.mark_pack_missing(&PackId([2; 32]), true).unwrap();
+    assert_eq!(c.lost_chunks(false).unwrap(), vec![id(12)]);
+    assert_eq!(
+        c.damaged_trees(false).unwrap(),
+        vec![("b.tree.zst".to_owned(), 1)]
+    );
+    assert_eq!(c.tree_lost("b.tree.zst", true).unwrap(), Some(2));
+
+    // A new pack holds 12 again (the next copy, or a repair): nothing is lost.
+    c.apply_segment("s2.idx", &seg(&[(3, &[12])])).unwrap();
+    assert!(c.lost_chunks(false).unwrap().is_empty());
+    assert!(c.damaged_trees(false).unwrap().is_empty());
+}

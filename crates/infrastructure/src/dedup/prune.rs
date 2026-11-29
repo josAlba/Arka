@@ -72,14 +72,14 @@ fn io(message: impl Into<String>) -> StoreError {
 }
 
 /// What the listing of the root of a destination holds.
-struct Listing {
-    trees: Vec<StoredObject>,
-    packs: BTreeMap<PackId, StoredObject>,
-    segments: Vec<StoredObject>,
+pub(super) struct Listing {
+    pub(super) trees: Vec<StoredObject>,
+    pub(super) packs: BTreeMap<PackId, StoredObject>,
+    pub(super) segments: Vec<StoredObject>,
 }
 
 impl Listing {
-    fn of(objects: Vec<StoredObject>) -> Self {
+    pub(super) fn of(objects: Vec<StoredObject>) -> Self {
         let mut listing = Self {
             trees: Vec::new(),
             packs: BTreeMap::new(),
@@ -135,7 +135,7 @@ impl DedupService {
     /// Counts the trees present in the destination that the cache does not know and
     /// forgets the ones that are gone. Returns the trees present. A tree that cannot be
     /// read is an error: nobody can say which chunks it needs.
-    async fn reconcile_trees(
+    pub(super) async fn reconcile_trees(
         &self,
         repo: &Repo,
         trees: &[StoredObject],

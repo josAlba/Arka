@@ -329,6 +329,87 @@ impl ReplicateError {
     }
 }
 
+/// How much of a repository one pass of the periodic verification reads (ADR-013 §7): at
+/// least `share_percent` of its packs and, while there are packs left, at least
+/// `min_bytes`; the next pass goes on where this one stopped, so with the default (5 %)
+/// every pack has been read after 20 passes at most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackSample {
+    pub share_percent: u8,
+    pub min_bytes: u64,
+}
+
+impl Default for PackSample {
+    fn default() -> Self {
+        Self {
+            share_percent: 5,
+            min_bytes: 2 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+/// What a check of the packs of a repository found (SDD §10.8).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackCheck {
+    /// Packs the index names.
+    pub packs: u64,
+    /// Packs read in this pass (the rotating sample).
+    pub checked: u64,
+    /// Bytes of those packs, as stored.
+    pub bytes: u64,
+    /// Their content was checked too (tables, zstd and HMAC): the repository is in clear or
+    /// its destination is unlocked. Otherwise only their SHA-256 and size.
+    pub deep: bool,
+    /// Packs found damaged or absent in this pass (they were fine before).
+    pub damaged: Vec<PackId>,
+    /// Packs marked damaged that are still damaged.
+    pub still_damaged: u64,
+    /// Packs marked damaged that are fine again.
+    pub recovered: Vec<PackId>,
+    /// Chunks some tree names that no present pack holds.
+    pub lost_chunks: u64,
+    /// The trees (as stored: `<server>/<task>/<version>.tree.zst[.age]`) that name lost
+    /// chunks: their copies are corrupt.
+    pub damaged_trees: Vec<String>,
+    /// The rotation reached the end of the packs in this pass (a whole cycle ended).
+    pub cycle_complete: bool,
+}
+
+/// The state of the tree of a deduplicated copy (`VerifyVersion`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeHealth {
+    /// The tree matches its SHA-256 and every chunk it names can be read.
+    Intact,
+    /// The tree is not in the destination.
+    Missing,
+    /// The tree does not match the SHA-256 of the copy (`actual`).
+    Corrupt { actual: Sha256 },
+    /// The tree is fine but it names chunks no present pack holds.
+    Damaged { lost_chunks: u64 },
+}
+
+/// What a repair of a repository from other destinations did ("Reparar", SDD §10.8).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepairOutcome {
+    /// Chunks the trees of the repository name that it could not read.
+    pub lost_chunks: u64,
+    /// Of those, copied from other destinations.
+    pub repaired_chunks: u64,
+    /// Bytes written to the repository (packs and segments).
+    pub bytes_written: u64,
+    /// The destinations the chunks came from.
+    pub sources: Vec<arka_domain::shared::DestinationId>,
+    /// Destinations that could have them but are encrypted and locked.
+    pub locked_sources: Vec<arka_domain::shared::DestinationId>,
+}
+
+impl RepairOutcome {
+    #[must_use]
+    pub fn still_lost(&self) -> u64 {
+        self.lost_chunks.saturating_sub(self.repaired_chunks)
+    }
+}
+
 /// A deduplicated version written as a plain zip (`ExportVersionAsZip`, SDD §16.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportedZip {
@@ -447,6 +528,48 @@ pub trait DedupRepositories: Send + Sync {
         Err(ReplicateError::Target(DedupOpenError::Format(
             "copias incrementales no disponibles".into(),
         )))
+    }
+
+    /// Checks the packs of the repository of `destination` (the periodic verification,
+    /// SDD §10.8): the presence and size of every indexed pack, and a rotating sample read
+    /// back (SHA-256 against its name; tables, zstd and HMAC too when it can be decrypted).
+    /// A damaged or absent pack is marked in the local cache, so the next copy writes its
+    /// chunks again (self-repair). `None`: the destination has no repository.
+    async fn check_packs(
+        &self,
+        destination: &Destination,
+        sample: PackSample,
+        ctx: &TransferContext,
+    ) -> Result<Option<PackCheck>, StoreError> {
+        let _ = (destination, sample, ctx);
+        Ok(None)
+    }
+
+    /// The state of the tree `file` (as stored, `.age` included) of a copy in
+    /// `destination` whose SHA-256 must be `expected`: the tree itself and whether every
+    /// chunk it names can be read. `None`: the destination has no repository.
+    async fn verify_tree(
+        &self,
+        destination: &Destination,
+        file: &RepositoryPath,
+        expected: &Sha256,
+        ctx: &TransferContext,
+    ) -> Result<Option<TreeHealth>, StoreError> {
+        let _ = (destination, file, expected, ctx);
+        Ok(None)
+    }
+
+    /// Writes again to the repository of `target` the chunks its trees name and it cannot
+    /// read, copied from the repositories of `sources` that have them (in the safe order:
+    /// packs → segment → presence check).
+    async fn repair(
+        &self,
+        target: &Destination,
+        sources: &[Destination],
+        ctx: &TransferContext,
+    ) -> Result<RepairOutcome, ReplicateError> {
+        let _ = (target, sources, ctx);
+        Ok(RepairOutcome::default())
     }
 
     /// Writes the version `tree` of `destination` as a plain zip named `name` (or

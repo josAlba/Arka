@@ -3,7 +3,7 @@
  * encryption slot and the actions Probar, Entregar ahora, Expulsar (volumes), Editar, Mover
  * carpeta and Eliminar (with confirmation; "in use" explains why it cannot go).
  */
-import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Shrink, Trash2, TrendingDown } from 'lucide-react';
+import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Shrink, Trash2, TrendingDown, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, ConfirmDialog, Dialog, TextInput } from '@/design-system/primitives';
@@ -15,6 +15,7 @@ import { formatBytes, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import {
   useCompactRepository,
+  useRepairRepository,
   useDeliverPendingCopies,
   useDestinationDetail,
   useOpenTransfers,
@@ -63,6 +64,7 @@ export function DestinationDetail() {
   const test = useTestDestination();
   const deliver = useDeliverPendingCopies();
   const compact = useCompactRepository();
+  const repair = useRepairRepository();
   const eject = useEjectDestination();
   const remove = useRemoveDestination();
   const move = useMoveDestinationRoot();
@@ -200,6 +202,31 @@ export function DestinationDetail() {
               data-testid="destination-compact"
             >
               {t('actions.compact')}
+            </Button>
+            <Button
+              icon={<Wrench size={14} aria-hidden />}
+              disabled={d.status !== 'connected' || repair.isPending}
+              title={t('actions.repairHint')}
+              onClick={() =>
+                repair.mutate(d.id, {
+                  onSuccess: (r) =>
+                    toast({
+                      tone: r.stillLost === 0 ? 'ok' : 'warn',
+                      text:
+                        r.lostChunks === 0
+                          ? t('toast.repairNothing', { name: d.name })
+                          : r.stillLost === 0
+                            ? t('toast.repaired', { count: r.restoredCopies, name: d.name })
+                            : r.lockedSources.length > 0
+                              ? t('toast.repairLocked', { names: r.lockedSources.join(', ') })
+                              : t('toast.repairPartial', { count: r.stillLost }),
+                    }),
+                  onError: fail,
+                })
+              }
+              data-testid="destination-repair"
+            >
+              {t('actions.repair')}
             </Button>
             {d.location.kind === 'volume' && d.mounted && (
               <Button

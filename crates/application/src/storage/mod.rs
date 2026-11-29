@@ -115,6 +115,9 @@ pub fn register_catalog_overrides(
 ) -> CommandBusBuilder {
     use crate::commands::{DeleteVersion, DeleteVersionHandler};
     use crate::ops::commands::{VerifyVersion, VerifyVersionHandler};
+    use commands::{
+        CheckRepositories, CheckRepositoriesHandler, RepairRepository, RepairRepositoryHandler,
+    };
     builder
         .handler::<DeleteVersion>(Arc::new(
             DeleteVersionHandler::new(app).with_storage(ctx.clone()),
@@ -122,6 +125,11 @@ pub fn register_catalog_overrides(
         .handler::<VerifyVersion>(Arc::new(
             VerifyVersionHandler::new(app, ops).with_storage(ctx.clone()),
         ))
+        .handler::<RepairRepository>(Arc::new(RepairRepositoryHandler::new(
+            ctx,
+            Arc::new(VerifyVersionHandler::new(app, ops).with_storage(ctx.clone())),
+        )))
+        .handler::<CheckRepositories>(Arc::new(CheckRepositoriesHandler::new(ctx)))
 }
 
 /// `StartRestore` and `OpenDataExplorer` refuse an encrypted version whose destinations are

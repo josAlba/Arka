@@ -9,6 +9,7 @@
 //! - [`KeychainDedupKeys`]: the deduplication key of this installation, in the keychain.
 //! - [`FormatVersionReader`]: reads a version whatever its format.
 
+mod check;
 mod export;
 mod keyring;
 mod keys;

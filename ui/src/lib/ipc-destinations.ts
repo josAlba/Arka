@@ -237,6 +237,19 @@ export function useCompactRepository() {
   return useMutation({ mutationFn: (id: string) => getBackend().compactRepository(id), onSettled: invalidate });
 }
 
+/** `RepairRepository` ("Reparar"): the chunks of the damaged packs, from other destinations. */
+export function useRepairRepository() {
+  const invalidate = useInvalidateDestinations();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => getBackend().repairRepository(id),
+    onSettled: async () => {
+      await invalidate();
+      await client.invalidateQueries({ queryKey: ['versions'] });
+    },
+  });
+}
+
 export function useDeliverPendingCopies() {
   const invalidate = useInvalidateDestinations();
   return useMutation({ mutationFn: (id?: string) => getBackend().deliverPendingCopies(id), onSettled: invalidate });

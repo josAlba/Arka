@@ -606,6 +606,19 @@ impl DedupRepositories for DedupService {
             return Ok(out);
         };
         let dir = self.scratch_dir(destination.id());
+        // The references of every tree present (the cache of another computer, or one
+        // rebuilt after "Recuperar Arka"): best effort, an encrypted tree needs the identity.
+        match repo.objects.list(&ObjectPrefix::root()).await {
+            Ok(all) => {
+                let listing = super::prune::Listing::of(all);
+                if let Err(e) = self.reconcile_trees(&repo, &listing.trees, &dir).await {
+                    tracing::info!(destination = %destination.id(), error = %e, "trees not counted while scanning");
+                }
+            }
+            Err(e) => {
+                tracing::info!(destination = %destination.id(), error = %e, "trees not counted while scanning")
+            }
+        }
         let mut seen = HashSet::new();
         for folder in folders {
             let Ok(prefix) = ObjectPrefix::new(folder) else {
@@ -734,6 +747,38 @@ impl DedupRepositories for DedupService {
         arka_application::storage::dedup::ReplicateError,
     > {
         self.replicate_impl(from, to, request, ctx).await
+    }
+
+    async fn check_packs(
+        &self,
+        destination: &Destination,
+        sample: arka_application::storage::dedup::PackSample,
+        ctx: &TransferContext,
+    ) -> Result<Option<arka_application::storage::dedup::PackCheck>, StoreError> {
+        self.check_packs_impl(destination, sample, ctx).await
+    }
+
+    async fn verify_tree(
+        &self,
+        destination: &Destination,
+        file: &RepositoryPath,
+        expected: &Sha256,
+        ctx: &TransferContext,
+    ) -> Result<Option<arka_application::storage::dedup::TreeHealth>, StoreError> {
+        self.verify_tree_impl(destination, file, expected, ctx)
+            .await
+    }
+
+    async fn repair(
+        &self,
+        target: &Destination,
+        sources: &[Destination],
+        ctx: &TransferContext,
+    ) -> Result<
+        arka_application::storage::dedup::RepairOutcome,
+        arka_application::storage::dedup::ReplicateError,
+    > {
+        self.repair_impl(target, sources, ctx).await
     }
 
     async fn export_zip(

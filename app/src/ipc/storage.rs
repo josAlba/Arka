@@ -6,9 +6,10 @@ use arka_application::storage::commands::{
     AddDestination, CancelDestinationTransfer, ChangeDestinationPassword, ChangePlanTargets,
     CompactRepository, DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption,
     EjectDestination, EjectVolume, EnableDestinationEncryption, ExportVersionAsZip, ExportedZipDto,
-    LockDestination, MoveDestinationRoot, OpenRecoverySource, RemoveDestination,
-    ResumeDestinationTransfer, RotateDestinationKey, SetDestinationQuota, TestDestination,
-    TransferDestination, TrustDestinationHostKey, UnlockDestination, UpdateDestination,
+    LockDestination, MoveDestinationRoot, OpenRecoverySource, RemoveDestination, RepairOutcomeDto,
+    RepairRepository, ResumeDestinationTransfer, RotateDestinationKey, SetDestinationQuota,
+    TestDestination, TransferDestination, TrustDestinationHostKey, UnlockDestination,
+    UpdateDestination,
 };
 use arka_application::storage::dto::{
     DeliveryProgressDto, DeliveryRequestDto, DestinationDetailDto, DestinationDto,
@@ -253,6 +254,21 @@ pub async fn compact_repository(
         .dispatch(CompactRepository { destination_id })
         .await?;
     Ok(())
+}
+
+/// `RepairRepository` ("Reparar", SDD §10.8): writes again to the deduplicated repository
+/// of a destination the chunks its damaged packs held, copied from the other connected
+/// destinations that have them, and verifies again its corrupt copies.
+#[tauri::command]
+#[specta::specta]
+pub async fn repair_repository(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<RepairOutcomeDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(RepairRepository { destination_id })
+        .await?)
 }
 
 /// `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): a deduplicated version as a
