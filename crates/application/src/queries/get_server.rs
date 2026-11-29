@@ -48,6 +48,8 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
         auth_source: None,
         redis_copy: None,
         has_password: None,
+        folder: None,
+        login_from: server.login_source(access.kind()).map(Into::into),
     };
     let auth_of = |auth: &SshAuth| match auth {
         SshAuth::Password(_) => ("password".to_owned(), None),
@@ -150,7 +152,11 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
             dto.has_password = Some(secret.is_some());
             dto.redis_copy = Some(if copy.is_ssh() { "ssh" } else { "network" }.to_owned());
         }
-        Access::Local => {}
+        Access::Local { folder } => {
+            dto.folder = folder
+                .as_ref()
+                .map(crate::commands::inputs::LocalFolderInput::from);
+        }
     }
     dto
 }

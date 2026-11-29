@@ -7,6 +7,7 @@ import type {
   AccessKind,
   BackupOptionsDto,
   DockerVolumeSourceDto,
+  LocalFolderDto,
   PlanDto,
   PlanInputDto,
   PlanTargetDto,
@@ -93,6 +94,11 @@ export function initialDraft(serverId: string | null = null): WizardDraft {
     nameTouched: false,
     enabled: true,
   };
+}
+
+/** «Crear tarea de esta carpeta»: a files task of this computer at the folder of the server. */
+export function draftFromFolder(serverId: string | null, folder: LocalFolderDto): WizardDraft {
+  return { ...initialDraft(serverId), kind: 'files', root: folder.path, volume: folder.volume ? { ...folder.volume } : null };
 }
 
 /** Resource kinds a server can provide, from its accesses. */

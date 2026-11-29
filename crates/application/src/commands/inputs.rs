@@ -6,8 +6,8 @@ use std::time::Duration;
 use arka_domain::DomainError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, FtpSecurity, Host, HostKeyFingerprint, KeyFilePath,
-    MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel, TlsMode, TunnelHost,
-    TunnelLogin, Username,
+    LocalFolder, MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel,
+    TlsMode, TunnelHost, TunnelLogin, Username,
 };
 use arka_domain::shared::{ByteSize, ServerId};
 use arka_domain::storage::{RelativePath, VolumeUuid};
@@ -141,6 +141,10 @@ pub struct SshTunnelInput {
 )]
 pub enum AccessInput {
     Mysql {
+        /// Log in with the user and password of this other access of the server (SFTP, or
+        /// FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        login_from: Option<AccessKindDto>,
         #[cfg_attr(feature = "ipc", serde(default))]
         port: Option<u16>,
         user: String,
@@ -154,6 +158,10 @@ pub enum AccessInput {
         tunnel: Option<SshTunnelInput>,
     },
     Postgres {
+        /// Log in with the user and password of this other access of the server (SFTP, or
+        /// FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        login_from: Option<AccessKindDto>,
         #[cfg_attr(feature = "ipc", serde(default))]
         port: Option<u16>,
         user: String,
@@ -171,6 +179,10 @@ pub enum AccessInput {
         auth: SshAuthInput,
     },
     Ftp {
+        /// Log in with the user and password of this other access of the server (SFTP, or
+        /// FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        login_from: Option<AccessKindDto>,
         /// Default: 21, or 990 with implicit TLS.
         #[cfg_attr(feature = "ipc", serde(default))]
         port: Option<u16>,
@@ -180,7 +192,12 @@ pub enum AccessInput {
         #[cfg_attr(feature = "ipc", serde(default))]
         security: Option<FtpSecurityInput>,
     },
-    Local,
+    /// `folder`: where the task wizard and the file explorer of the server start (none
+    /// when absent).
+    Local {
+        #[cfg_attr(feature = "ipc", serde(default))]
+        folder: Option<LocalFolderInput>,
+    },
     /// The Docker engine (read-only, Containers tab).
     Docker {
         transport: DockerTransportInput,
@@ -191,6 +208,10 @@ pub enum AccessInput {
     /// MongoDB (RF-56). `tls`: `disabled`, `required` (no certificate check) or
     /// `verifyIdentity`; `preferred` counts as `disabled` (the tools have no "prefer").
     Mongo {
+        /// Log in with the user and password of this other access of the server (SFTP, or
+        /// FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        login_from: Option<AccessKindDto>,
         #[cfg_attr(feature = "ipc", serde(default))]
         port: Option<u16>,
         user: String,
@@ -206,6 +227,10 @@ pub enum AccessInput {
     },
     /// Redis (RF-57). Without a user, `requirepass`; without a password, no `AUTH`.
     Redis {
+        /// Log in with the user and password of this other access of the server (SFTP, or
+        /// FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        login_from: Option<AccessKindDto>,
         #[cfg_attr(feature = "ipc", serde(default))]
         port: Option<u16>,
         #[cfg_attr(feature = "ipc", serde(default))]
@@ -469,6 +494,13 @@ struct DbDraft {
     tunnel: Option<SshTunnel>,
 }
 
+/// Whether a login is borrowed now (`loginFrom`) or the stored one was (SDD §6.2).
+#[derive(Debug, Clone, Copy)]
+struct Shared {
+    borrowing: bool,
+    stored_is_shared: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_db(
     server: ServerId,
@@ -480,6 +512,7 @@ fn build_db(
     password: Option<&SecretString>,
     tls: Option<TlsModeInput>,
     tunnel: Option<&SshTunnelInput>,
+    shared: Shared,
     secrets: &mut Vec<(SecretRef, SecretString)>,
 ) -> Result<DbDraft, AppError> {
     let stored = existing.filter(|a| a.kind() == kind);
@@ -488,7 +521,10 @@ fn build_db(
             Access::MySql { secret, tunnel, .. }
             | Access::Postgres { secret, tunnel, .. }
             | Access::Mongo { secret, tunnel, .. },
-        ) => (Some(secret.clone()), tunnel.as_ref()),
+        ) => (
+            (!shared.stored_is_shared).then(|| secret.clone()),
+            tunnel.as_ref(),
+        ),
         _ => (None, None),
     };
     let reference = match &old_secret {
@@ -497,7 +533,7 @@ fn build_db(
     };
     match password {
         Some(pw) => secrets.push((reference.clone(), pw.clone())),
-        None if old_secret.is_some() => {}
+        None if old_secret.is_some() || shared.borrowing => {}
         None => return Err(missing_secret("password")),
     }
     let tunnel = tunnel
@@ -520,7 +556,7 @@ impl AccessInput {
             Self::Postgres { .. } => AccessKind::Postgres,
             Self::Sftp { .. } => AccessKind::Sftp,
             Self::Ftp { .. } => AccessKind::Ftp,
-            Self::Local => AccessKind::Local,
+            Self::Local { .. } => AccessKind::Local,
             Self::Docker { .. } => AccessKind::Docker,
             Self::Mongo { .. } => AccessKind::Mongo,
             Self::Redis { .. } => AccessKind::Redis,
@@ -599,9 +635,39 @@ impl AccessInput {
                     Username::new(u)?;
                 }
             }
-            Self::Local => {}
+            Self::Local { folder } => {
+                if let Some(folder) = folder {
+                    folder.parse()?;
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The access whose user and password this one uses (`loginFrom`), if any.
+    #[must_use]
+    pub fn login_from(&self) -> Option<AccessKind> {
+        match self {
+            Self::Mysql { login_from, .. }
+            | Self::Postgres { login_from, .. }
+            | Self::Ftp { login_from, .. }
+            | Self::Mongo { login_from, .. }
+            | Self::Redis { login_from, .. } => login_from.map(AccessKind::from),
+            _ => None,
+        }
+    }
+
+    /// Reaches only this computer (`Local`, the Docker of this Mac): see `Host::of_server`.
+    #[must_use]
+    pub const fn is_on_this_machine(&self) -> bool {
+        matches!(
+            self,
+            Self::Local { .. }
+                | Self::Docker {
+                    transport: DockerTransportInput::Local { .. },
+                    ..
+                }
+        )
     }
 
     /// Builds the domain access for `server`. `existing` is the stored access of the same
@@ -612,6 +678,20 @@ impl AccessInput {
         server: ServerId,
         existing: Option<&Access>,
     ) -> Result<AccessDraft, AppError> {
+        self.build_with(server, existing, false)
+    }
+
+    /// [`Self::build`] where `stored_is_shared` says that the stored password of `existing` is
+    /// the one of another access (it borrowed its login): it is never kept nor overwritten.
+    /// With `loginFrom`, no password is needed: `Server::borrow_login` sets the shared one.
+    pub(crate) fn build_with(
+        &self,
+        server: ServerId,
+        existing: Option<&Access>,
+        stored_is_shared: bool,
+    ) -> Result<AccessDraft, AppError> {
+        let borrowing = self.login_from().is_some();
+        let own = |secret: &SecretRef| (!stored_is_shared).then(|| secret.clone());
         let mut secrets = Vec::new();
         let access = match self {
             Self::Mysql {
@@ -620,6 +700,7 @@ impl AccessInput {
                 password,
                 tls,
                 tunnel,
+                ..
             } => {
                 let d = build_db(
                     server,
@@ -628,9 +709,13 @@ impl AccessInput {
                     existing,
                     *p,
                     user,
-                    password.as_ref(),
+                    password.as_ref().filter(|_| !borrowing),
                     *tls,
                     tunnel.as_ref(),
+                    Shared {
+                        borrowing,
+                        stored_is_shared,
+                    },
                     &mut secrets,
                 )?;
                 Access::MySql {
@@ -647,6 +732,7 @@ impl AccessInput {
                 password,
                 tls,
                 tunnel,
+                ..
             } => {
                 let d = build_db(
                     server,
@@ -655,9 +741,13 @@ impl AccessInput {
                     existing,
                     *p,
                     user,
-                    password.as_ref(),
+                    password.as_ref().filter(|_| !borrowing),
                     *tls,
                     tunnel.as_ref(),
+                    Shared {
+                        borrowing,
+                        stored_is_shared,
+                    },
                     &mut secrets,
                 )?;
                 Access::Postgres {
@@ -700,6 +790,7 @@ impl AccessInput {
                 user,
                 password,
                 security,
+                ..
             } => {
                 let security: FtpSecurity = security.unwrap_or_default().into();
                 let default_port = if security == FtpSecurity::ImplicitTls {
@@ -717,7 +808,7 @@ impl AccessInput {
                         security: old_security,
                         ..
                     }) => (
-                        Some(secret.clone()),
+                        own(secret),
                         certificate
                             .clone()
                             .filter(|_| *old_port == new_port && *old_security == security),
@@ -728,9 +819,9 @@ impl AccessInput {
                     Some(r) => r.clone(),
                     None => secret_ref(server, AccessKind::Ftp, "password")?,
                 };
-                match password {
+                match password.as_ref().filter(|_| !borrowing) {
                     Some(pw) => secrets.push((reference.clone(), pw.clone())),
-                    None if old_secret.is_some() => {}
+                    None if old_secret.is_some() || borrowing => {}
                     None => return Err(missing_secret("password")),
                 }
                 Access::Ftp {
@@ -741,7 +832,9 @@ impl AccessInput {
                     certificate: certificate.filter(|_| security != FtpSecurity::Plain),
                 }
             }
-            Self::Local => Access::Local,
+            Self::Local { folder } => Access::Local {
+                folder: folder.as_ref().map(LocalFolderInput::parse).transpose()?,
+            },
             Self::Docker {
                 transport,
                 monitoring,
@@ -812,6 +905,7 @@ impl AccessInput {
                 tls,
                 tunnel,
                 auth_source,
+                ..
             } => {
                 let d = build_db(
                     server,
@@ -820,9 +914,13 @@ impl AccessInput {
                     existing,
                     *p,
                     user,
-                    password.as_ref(),
+                    password.as_ref().filter(|_| !borrowing),
                     *tls,
                     tunnel.as_ref(),
+                    Shared {
+                        borrowing,
+                        stored_is_shared,
+                    },
                     &mut secrets,
                 )?;
                 let tls = match d.tls {
@@ -849,12 +947,16 @@ impl AccessInput {
                 user,
                 password,
                 copy,
+                ..
             } => {
                 let old_secret = match existing {
-                    Some(Access::Redis { secret, .. }) => secret.clone(),
+                    Some(Access::Redis {
+                        secret: Some(secret),
+                        ..
+                    }) => own(secret),
                     _ => None,
                 };
-                let secret = match password {
+                let secret = match password.as_ref().filter(|_| !borrowing) {
                     Some(pw) if pw.expose_secret().is_empty() => None,
                     Some(pw) => {
                         let reference = match &old_secret {
@@ -998,6 +1100,41 @@ impl From<&arka_domain::tasks::DockerVolumeSource> for DockerVolumeInput {
 #[cfg(feature = "ipc")]
 const fn default_true() -> bool {
     true
+}
+
+/// The starting folder of a `Local` access: its absolute path and, on a removable volume, the
+/// volume (as `LocateVolume` describes it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct LocalFolderInput {
+    pub path: String,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub volume: Option<VolumeRefInput>,
+}
+
+impl LocalFolderInput {
+    pub fn parse(&self) -> Result<LocalFolder, AppError> {
+        Ok(LocalFolder::new(
+            RemotePath::new(&self.path)?,
+            self.volume
+                .as_ref()
+                .map(VolumeRefInput::parse)
+                .transpose()?,
+        ))
+    }
+}
+
+impl From<&LocalFolder> for LocalFolderInput {
+    fn from(f: &LocalFolder) -> Self {
+        Self {
+            path: f.path().as_str().to_owned(),
+            volume: f.volume().map(VolumeRefInput::from),
+        }
+    }
 }
 
 /// A folder of a removable volume: its UUID, the path relative to its root and its name.
@@ -1574,6 +1711,7 @@ mod tests {
     #[test]
     fn mysql_access_needs_a_password_when_new() {
         let input = AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: None,
@@ -1583,6 +1721,7 @@ mod tests {
         assert!(input.check().is_ok());
         assert!(input.build(ServerId::new(), None).is_err());
         let input = AccessInput::Mysql {
+            login_from: None,
             port: Some(3307),
             user: "backup".into(),
             password: Some("s3cret".into()),
@@ -1598,6 +1737,7 @@ mod tests {
         );
         // Editing without a password keeps the reference and stores nothing.
         let edit = AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "other".into(),
             password: None,
@@ -1626,6 +1766,7 @@ mod tests {
     fn a_tunnel_through_the_server_itself_with_the_sftp_login_needs_no_ssh_fields() {
         let id = ServerId::new();
         let input = AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: Some("pw".into()),
@@ -1645,6 +1786,7 @@ mod tests {
         assert_eq!(t.db_host(), None, "127.0.0.1 by default");
         // Its own login on the server itself: user and auth are required.
         let own = |user: Option<&str>| AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: Some("pw".into()),
@@ -1686,6 +1828,7 @@ mod tests {
     fn postgres_through_a_tunnel_keeps_its_host_key_while_the_bastion_is_the_same() {
         let id = ServerId::new();
         let input = AccessInput::Postgres {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: Some("pw".into()),
@@ -1720,6 +1863,7 @@ mod tests {
             ))),
         };
         let edit = |host: &str| AccessInput::Postgres {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: None,
@@ -1738,6 +1882,7 @@ mod tests {
         );
         // Without a tunnel any more.
         let direct = AccessInput::Postgres {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: None,
@@ -1755,6 +1900,7 @@ mod tests {
         // A tunnel needs its password when new, and a valid bastion.
         assert!(edit("bastion.example.com").build(id, None).is_err());
         let bad = AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "u".into(),
             password: None,
@@ -1768,6 +1914,7 @@ mod tests {
     fn ftp_defaults_and_its_pinned_certificate() {
         let id = ServerId::new();
         let implicit = AccessInput::Ftp {
+            login_from: None,
             port: None,
             user: "web".into(),
             password: Some("pw".into()),
@@ -1778,6 +1925,7 @@ mod tests {
             matches!(draft.access, Access::Ftp { port, security: FtpSecurity::ImplicitTls, .. } if port.get() == 990)
         );
         let plain = AccessInput::Ftp {
+            login_from: None,
             port: None,
             user: "web".into(),
             password: Some("pw".into()),
@@ -1794,6 +1942,7 @@ mod tests {
             certificate: Some(HostKeyFingerprint::new(crate::testing::FINGERPRINT).unwrap()),
         };
         let edit = |security| AccessInput::Ftp {
+            login_from: None,
             port: None,
             user: "web".into(),
             password: None,

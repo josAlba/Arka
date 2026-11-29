@@ -34,6 +34,18 @@ impl Host {
         Ok(Self(HostKind::Name(raw.to_ascii_lowercase())))
     }
 
+    /// The host of a server: an empty `raw` is `localhost` when every access reaches only
+    /// this computer (`Local`, the Docker of this Mac); with a network access it is required.
+    pub fn of_server(raw: &str, accesses: &[super::Access]) -> Result<Self, DomainError> {
+        if raw.trim().is_empty()
+            && !accesses.is_empty()
+            && accesses.iter().all(super::Access::is_on_this_machine)
+        {
+            return Ok(Self::localhost());
+        }
+        Self::parse(raw)
+    }
+
     #[must_use]
     pub const fn localhost() -> Self {
         Self(HostKind::Localhost)
@@ -110,6 +122,32 @@ impl TryFrom<&str> for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::{Access, DockerTransport, MonitoringMode, SocketPath};
+
+    #[test]
+    fn an_empty_host_is_this_machine_only_with_local_accesses() {
+        let docker_here = Access::Docker {
+            transport: DockerTransport::Local {
+                socket: SocketPath::standard(),
+            },
+            monitoring: MonitoringMode::OnDemand,
+        };
+        let local = [Access::local(), docker_here];
+        assert_eq!(Host::of_server("  ", &local).unwrap(), Host::localhost());
+        assert_eq!(
+            Host::of_server("mac.lan", &local).unwrap().to_string(),
+            "mac.lan"
+        );
+        // With a network access (or none yet) the host is required.
+        let docker_ssh = Access::Docker {
+            transport: DockerTransport::SftpCredentials {
+                socket: SocketPath::standard(),
+            },
+            monitoring: MonitoringMode::OnDemand,
+        };
+        assert!(Host::of_server("", &[Access::local(), docker_ssh]).is_err());
+        assert!(Host::of_server("", &[]).is_err());
+    }
 
     #[test]
     fn parses_ips_names_and_localhost() {

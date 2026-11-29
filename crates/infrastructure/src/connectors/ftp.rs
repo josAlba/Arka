@@ -520,7 +520,7 @@ mod tests {
         let local = ResolvedAccess::new(
             ServerId::new(),
             Host::parse("localhost").unwrap(),
-            Access::Local,
+            Access::local(),
             Duration::from_secs(1),
             vec![],
         );

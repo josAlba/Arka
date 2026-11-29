@@ -215,6 +215,11 @@ fn access(el: &El) -> Result<AccessNode, ConfigFormatError> {
         tunnel,
         secrets,
         auth_source: el.attr("auth-source"),
+        folder: el.attr("folder"),
+        credentials: el.attr("credentials"),
+        volume_uuid: el.attr("volume-uuid"),
+        volume_root: el.attr("volume-root"),
+        volume_label: el.attr("volume-label"),
     })
 }
 

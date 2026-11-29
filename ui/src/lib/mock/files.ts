@@ -244,6 +244,11 @@ export class MockFiles {
     const places: FilePlaceDto[] = this.world.plans
       .filter((p) => p.resource.serverId === serverId && p.source.kind === 'files')
       .map((p) => ({ kind: 'plan' as const, label: p.name, path: p.source.kind === 'files' ? p.source.root : '/', planId: p.resource.id }));
+    // The folder of the `Local` access opens first (SDD §14.12).
+    const local = server.accessConfigs.find((a) => a.kind === 'local');
+    if (access === 'local' && local?.kind === 'local' && local.folder) {
+      places.unshift({ kind: 'folder', label: local.folder.path, path: local.folder.path });
+    }
     places.push({ kind: 'home', label: '/home/deploy', path: '/home/deploy' });
     if (this.tree(serverId).has('/var/www') && !places.some((p) => p.path === '/var/www')) places.push({ kind: 'web', label: '/var/www', path: '/var/www' });
     places.push({ kind: 'root', label: '/', path: '/' });

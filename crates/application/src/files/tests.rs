@@ -29,7 +29,7 @@ fn setup() -> (FilesTestEnv, Server) {
     t.env.secrets.insert("arka/web-01/sftp", "pw");
     let server = t.env.seed_server(
         "web-01",
-        vec![sftp_access(Some(FINGERPRINT)), Access::Local],
+        vec![sftp_access(Some(FINGERPRINT)), Access::local()],
     );
     t.sftp.put("/var/www/index.php", b"<?php echo 1;\n");
     t.sftp.put("/var/www/.env", b"DB_PASSWORD=secret\n");
@@ -75,6 +75,36 @@ fn explorer_prefers_sftp_and_lists_its_places() {
     }))
     .unwrap_err();
     assert_eq!(err.code(), "validation");
+}
+
+#[test]
+fn the_local_access_opens_at_its_folder() {
+    let t = FilesTestEnv::new();
+    let folder = arka_domain::inventory::LocalFolder::new(
+        arka_domain::tasks::RemotePath::new("/Users/ana/Fotos").unwrap(),
+        None,
+    );
+    let server = t.env.seed_server(
+        "mac",
+        vec![Access::Local {
+            folder: Some(folder),
+        }],
+    );
+    // Not there (an unplugged volume): the explorer opens as before.
+    let dto = block_on(t.queries.ask(GetFileExplorer {
+        server_id: id(&server),
+        access: Some(FsAccessDto::Local),
+    }))
+    .unwrap();
+    assert!(dto.places.iter().all(|p| p.kind != FsPlaceKindDto::Folder));
+    t.local_fs.mkdir_p("/Users/ana/Fotos");
+    let dto = block_on(t.queries.ask(GetFileExplorer {
+        server_id: id(&server),
+        access: Some(FsAccessDto::Local),
+    }))
+    .unwrap();
+    assert_eq!(dto.start_path, "/Users/ana/Fotos");
+    assert_eq!(dto.places[0].kind, FsPlaceKindDto::Folder);
 }
 
 #[test]

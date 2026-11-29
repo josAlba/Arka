@@ -15,6 +15,8 @@ const KNOWN = [
   'name_taken',
   'access_missing',
   'access_in_use',
+  'access_required_by',
+  'login_not_shareable',
   'invalid_schedule',
   'invalid_retention',
   'invalid_input',

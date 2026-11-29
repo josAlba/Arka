@@ -868,7 +868,7 @@ async fn sftp_backup_end_to_end_with_a_vanishing_file() {
 #[cfg(unix)]
 async fn local_files_plan(h: &Harness, root: &Path) -> BackupPlan {
     use arka_domain::tasks::{CronExpr, MisfirePolicy, NewPlan, PlanName, Schedule, Source};
-    let server = h.server("mac", vec![Access::Local]).await;
+    let server = h.server("mac", vec![Access::local()]).await;
     let mut plan = BackupPlan::create(
         NewPlan {
             id: arka_domain::shared::PlanId::new(),

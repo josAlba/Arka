@@ -193,7 +193,10 @@
       mysql/postgres (port, user, tls, tunnel), sftp (port, user, auth, key-path, host-key),
       ftp (port, user, security, certificate), docker (transport, socket, monitoring and, over
       ssh, port, user, auth, key-path, host-key), mongo (port, user, tls, tunnel, auth-source),
-      redis (port, optional user and password, transport sftp|network), local (none).</xs:documentation></xs:annotation>
+      redis (port, optional user and password, transport sftp|network), local (optional folder
+      and, on a removable volume, volume-uuid, volume-root and volume-label). mysql, postgres,
+      mongo, redis and ftp may say credentials="sftp" (or "ftp"): they use the user and password
+      of that access of the same server (a reference: no secret of their own).</xs:documentation></xs:annotation>
     <xs:sequence>
       <xs:element name="secret" type="Secret" minOccurs="0" maxOccurs="2"/>
       <xs:element name="tunnel" type="Tunnel" minOccurs="0"/>
@@ -211,6 +214,11 @@
     <xs:attribute name="socket" type="xs:string"/>
     <xs:attribute name="monitoring" type="Monitoring"/>
     <xs:attribute name="auth-source" type="xs:string"/>
+    <xs:attribute name="folder" type="xs:string"/>
+    <xs:attribute name="credentials" type="AccessKind"/>
+    <xs:attribute name="volume-uuid" type="xs:string"/>
+    <xs:attribute name="volume-root" type="xs:string"/>
+    <xs:attribute name="volume-label" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="Server">

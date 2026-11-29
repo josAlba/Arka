@@ -255,6 +255,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
             tags: vec![],
             group_id: None,
             accesses: vec![AccessInput::Mysql {
+                login_from: None,
                 port: Some(mysql_port),
                 user: "root".into(),
                 password: Some(ROOT_PW.into()),

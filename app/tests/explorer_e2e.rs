@@ -169,13 +169,14 @@ async fn explore_a_dump_while_backups_run() {
             group_id: None,
             accesses: vec![
                 AccessInput::Mysql {
+                    login_from: None,
                     port: Some(port),
                     user: "root".into(),
                     password: Some(ROOT_PW.into()),
                     tls: None,
                     tunnel: None,
                 },
-                AccessInput::Local,
+                AccessInput::Local { folder: None },
             ],
         })
         .await

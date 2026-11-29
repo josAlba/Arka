@@ -117,6 +117,7 @@ impl App {
                 tags: vec!["prod".into()],
                 group_id: None,
                 accesses: vec![AccessInput::Mysql {
+                    login_from: None,
                     port: None,
                     user: "backup".into(),
                     password: Some(SecretString::from("s3cret")),
@@ -560,6 +561,7 @@ async fn a_slow_keychain_does_not_block_other_writers() {
                     tags: vec![],
                     group_id: None,
                     accesses: vec![AccessInput::Mysql {
+                        login_from: None,
                         port: None,
                         user: "backup".into(),
                         password: Some(SecretString::from("pw")),

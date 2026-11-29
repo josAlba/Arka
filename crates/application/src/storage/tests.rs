@@ -193,7 +193,7 @@ fn an_unavailable_primary_fails_in_preparing() {
 #[test]
 fn an_absent_source_volume_skips_the_run() {
     let env = TestEnv::new();
-    let server = env.seed_server("Este Mac", vec![Access::Local]);
+    let server = env.seed_server("Este Mac", vec![Access::local()]);
     let fakes = StorageFakes::new(&env);
     let source = Source::Files {
         access: arka_domain::inventory::AccessKind::Local,
@@ -388,7 +388,7 @@ fn targets_are_validated() {
 #[test]
 fn a_source_volume_cannot_be_a_destination_of_its_plan() {
     let env = TestEnv::new();
-    let server = env.seed_server("Este Mac", vec![Access::Local]);
+    let server = env.seed_server("Este Mac", vec![Access::local()]);
     let fakes = StorageFakes::new(&env);
     let (usb, _) = fakes.seed_usb(&env, "FOTOS", "F0705");
     let source = Source::Files {

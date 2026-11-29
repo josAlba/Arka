@@ -254,6 +254,11 @@ export function useDownload() {
   });
 }
 
+/** The folder dialog of the system (`null` if cancelled): «Elegir carpeta…». */
+export function usePickFolder() {
+  return useMutation({ mutationFn: () => getBackend().pickDownloadFolder() });
+}
+
 export function useTransferActions() {
   return {
     cancel: (id: string) => getBackend().cancelTransfer(id),

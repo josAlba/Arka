@@ -14,6 +14,7 @@ import type {
   SshTunnelInput,
   TunnelDetailDto,
   IpcError,
+  LocalFolderInput,
   RegisterServer,
   ServerDetailDto,
   ServerGroupDto as BServerGroupDto,
@@ -27,6 +28,8 @@ import type {
   AccessTestResultDto,
   AppearanceDto,
   FtpSecurity,
+  LocalFolderDto,
+  LoginLender,
   GroupRunResultDto,
   ServerDto,
   ServerGroupDto,
@@ -87,6 +90,23 @@ function tunnelToBackend(t: TunnelInputDto | undefined): SshTunnelInput | null {
   return { ...where, useSftpCredentials: false, port: t.port, user: t.user, auth };
 }
 
+/** The access whose login another one borrows (SDD §6.2): only SFTP and FTP lend it. */
+function lenderFromBackend(k: AccessKindDto | null | undefined): { loginFrom?: LoginLender } {
+  return k === 'sftp' || k === 'ftp' ? { loginFrom: k } : {};
+}
+
+function lenderToBackend(k: LoginLender | undefined): { loginFrom?: AccessKindDto } {
+  return k ? { loginFrom: k } : {};
+}
+
+function localFolderFromBackend(f: LocalFolderInput): LocalFolderDto {
+  return { path: f.path, ...(f.volume ? { volume: f.volume } : {}) };
+}
+
+function localFolderToBackend(f: LocalFolderDto): LocalFolderInput {
+  return { path: f.path, volume: f.volume ?? null };
+}
+
 /**
  * A stored access as the form sees it. Secrets never travel: the backend does
  * not say whether one is stored, so `hasSecret` is derived from the kind (a
@@ -95,7 +115,7 @@ function tunnelToBackend(t: TunnelInputDto | undefined): SshTunnelInput | null {
 export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | null {
   switch (a.kind) {
     case 'local':
-      return { kind: 'local' };
+      return a.folder ? { kind: 'local', folder: localFolderFromBackend(a.folder) } : { kind: 'local' };
     case 'mysql':
     case 'postgres': {
       const tunnel = tunnelFromBackend(a.tunnel);
@@ -106,6 +126,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         tls: tlsFromBackend(a.tls),
         hasSecret: true,
         ...(tunnel ? { tunnel } : {}),
+        ...lenderFromBackend(a.loginFrom),
       };
     }
     case 'ftp':
@@ -116,6 +137,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         security: ftpSecurityFromBackend(a.ftpSecurity),
         hasSecret: true,
         ...some('certificate', a.hostKey),
+        ...lenderFromBackend(a.loginFrom),
       };
     case 'sftp': {
       const key = a.authMethod === 'privateKey';
@@ -155,6 +177,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         hasSecret: true,
         authSource: a.authSource ?? 'admin',
         ...(tunnel ? { tunnel } : {}),
+        ...lenderFromBackend(a.loginFrom),
       };
     }
     case 'redis':
@@ -164,6 +187,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         ...some('user', a.user),
         hasSecret: a.hasPassword ?? false,
         copy: a.redisCopy === 'network' ? 'network' : 'ssh',
+        ...lenderFromBackend(a.loginFrom),
       };
     default:
       return null;
@@ -174,7 +198,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
 export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto): AccessInput {
   switch (a.kind) {
     case 'local':
-      return { kind: 'local' };
+      return a.folder ? { kind: 'local', folder: localFolderToBackend(a.folder) } : { kind: 'local' };
     case 'mysql':
     case 'postgres':
       return {
@@ -184,9 +208,10 @@ export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto
         password: a.password || null,
         tls: tlsToBackend(a.tls, stored?.tls),
         tunnel: tunnelToBackend(a.tunnel),
+        ...lenderToBackend(a.loginFrom),
       };
     case 'ftp':
-      return { kind: 'ftp', port: a.port, user: a.user, password: a.password || null, security: a.security };
+      return { kind: 'ftp', port: a.port, user: a.user, password: a.password || null, security: a.security, ...lenderToBackend(a.loginFrom) };
     case 'sftp':
       return a.auth === 'password'
         ? { kind: 'sftp', port: a.port, user: a.user, auth: { method: 'password', password: a.password || null } }
@@ -205,6 +230,7 @@ export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto
         tls: tlsToBackend(a.tls, stored?.tls),
         tunnel: tunnelToBackend(a.tunnel),
         authSource: a.authSource?.trim() || null,
+        ...lenderToBackend(a.loginFrom),
       };
     case 'redis':
       return {
@@ -214,6 +240,7 @@ export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto
         // `''` removes the stored password; absent keeps it.
         password: a.password === undefined ? null : a.password,
         copy: a.copy,
+        ...lenderToBackend(a.loginFrom),
       };
     case 'docker': {
       const monitoring = a.monitoring ?? null;
@@ -322,12 +349,15 @@ export interface ServerEdit {
 export function serverEditToBackend(current: ServerDetailDto, input: ServerInputDto): ServerEdit {
   const stored = new Map(current.accesses.map((a) => [a.kind, a]));
   const wanted = new Set<AccessKindDto>(input.accesses.map((a) => a.kind));
-  // Docker with the SFTP credentials needs the SFTP access: added after it, removed before it.
+  // Docker with the SFTP credentials needs the SFTP access, and an access that borrows the
+  // login of SFTP or FTP needs it (SDD §6.2): added after them, removed before them.
   const dockerLast = (a: { kind: string }) => (a.kind === 'docker' ? 1 : 0);
+  const borrowerLast = (a: AccessInputDto) => ('loginFrom' in a && a.loginFrom ? 2 : 0) + dockerLast(a);
+  const lenderLast = (k: string) => (k === 'sftp' ? 2 : k === 'ftp' ? 1 : 0) - dockerLast({ kind: k });
   return {
     add: input.accesses
       .filter((a) => !stored.has(a.kind))
-      .sort((a, b) => dockerLast(a) - dockerLast(b))
+      .sort((a, b) => borrowerLast(a) - borrowerLast(b))
       .map((a) => accessInputToBackend(a)),
     update: {
       serverId: current.summary.id,
@@ -341,7 +371,7 @@ export function serverEditToBackend(current: ServerDetailDto, input: ServerInput
       .filter((a) => accessConfigFromBackend(a) !== null)
       .map((a) => a.kind)
       .filter((k) => !wanted.has(k))
-      .sort((a, b) => dockerLast({ kind: b }) - dockerLast({ kind: a })),
+      .sort((a, b) => lenderLast(a) - lenderLast(b)),
     ...(input.groupId !== undefined && (input.groupId ?? null) !== (current.summary.groupId ?? null) ? { moveTo: input.groupId } : {}),
   };
 }

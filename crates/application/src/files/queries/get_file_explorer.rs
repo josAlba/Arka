@@ -1,6 +1,6 @@
 //! `GetFileExplorer`: what the explorer can do on a server (SDD §14.12): its accesses with
 //! their locks, where it opens and the quick places (the roots of its files tasks, the home
-//! folder, `/var/www` and `/`). Git repositories are added by the Git view (SDD §6.14).
+//! folder, `/var/www` and `/`). With the `Local` access, it opens at its folder if it has one. Git repositories are added by the Git view (SDD §6.14).
 
 use async_trait::async_trait;
 
@@ -10,6 +10,7 @@ use crate::error::AppError;
 use crate::files::FilesContext;
 use crate::files::dto::{FsAccessDto, FsAccessInfoDto, FsExplorerDto, FsPlaceDto, FsPlaceKindDto};
 use crate::files::support::{connect, parse_path};
+use arka_domain::inventory::Access;
 use arka_domain::tasks::Source;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +64,18 @@ impl QueryHandler<GetFileExplorer> for GetFileExplorerHandler {
             })
             .collect();
         let mut places = Vec::new();
+        // The folder of the `Local` access, when it is there (an unplugged volume is not).
+        if access == FsAccessDto::Local
+            && let Some(folder) = server.access(access.kind()).and_then(Access::local_folder)
+            && matches!(fs.stat(&conn, folder.path()).await, Ok(Some(s)) if s.is_dir)
+        {
+            places.push(FsPlaceDto {
+                kind: FsPlaceKindDto::Folder,
+                label: folder.path().to_string(),
+                path: folder.path().to_string(),
+                plan_id: None,
+            });
+        }
         for plan in self.ctx.plans.list_by_server(server.id()).await? {
             if let Source::Files {
                 access: a, root, ..
@@ -113,7 +126,8 @@ impl QueryHandler<GetFileExplorer> for GetFileExplorerHandler {
         });
         let start_path = places
             .iter()
-            .find(|p| p.kind == FsPlaceKindDto::Plan)
+            .find(|p| p.kind == FsPlaceKindDto::Folder)
+            .or_else(|| places.iter().find(|p| p.kind == FsPlaceKindDto::Plan))
             .map(|p| p.path.clone())
             .or_else(|| home.map(|h| h.to_string()))
             .unwrap_or_else(|| "/".to_owned());

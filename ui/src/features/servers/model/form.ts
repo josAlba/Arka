@@ -12,7 +12,9 @@ import type {
   SftpLoginDto,
   TlsMode,
   TunnelConfigDto,
+  LoginLender,
   TunnelInputDto,
+  VolumeRefDto,
 } from '@/lib/contracts';
 import { DEFAULT_DOCKER_SOCKET, type DockerVia, type MonitoringMode } from '@/lib/contracts-containers';
 
@@ -86,6 +88,15 @@ export interface AccessForm {
   redisCopy: RedisCopy;
   /** Redis only: remove the stored password (Redis without `requirepass`). */
   clearPassword: boolean;
+  /**
+   * Databases, FTP and Redis: log in with the user and password of this access of the server
+   * (SDD §6.2, «Usar el usuario y la contraseña de SFTP»), or `null` for their own.
+   */
+  loginFrom: LoginLender | null;
+  /** Local only: the folder the server starts at ('' = none). */
+  folder: string;
+  /** Local only: the removable volume of `folder`, as `LocateVolume` found it. */
+  folderVolume: VolumeRefDto | null;
 }
 
 export interface ServerForm {
@@ -169,6 +180,9 @@ export function emptyAccess(kind: FormAccessKind): AccessForm {
     authSource: 'admin',
     redisCopy: 'ssh',
     clearPassword: false,
+    folder: '',
+    folderVolume: null,
+    loginFrom: null,
     ...(kind === 'mongo' ? { tls: 'disabled' as const } : {}),
   };
 }
@@ -203,33 +217,59 @@ function tunnelFromConfig(t: TunnelConfigDto | undefined): TunnelForm {
   };
 }
 
+/** A borrowed login has no password of its own: turning it off asks for one. */
+function ownSecret(hasSecret: boolean, loginFrom: LoginLender | undefined): Pick<AccessForm, 'hasSecret' | 'loginFrom'> {
+  return { hasSecret: loginFrom ? false : hasSecret, loginFrom: loginFrom ?? null };
+}
+
+/** The kinds that can borrow the user and password of another access (SDD §6.2). */
+export function canBorrowLogin(kind: FormAccessKind): boolean {
+  return kind === 'mysql' || kind === 'postgres' || kind === 'mongo' || kind === 'redis' || kind === 'ftp';
+}
+
+/**
+ * The access whose user and password `kind` can use: SFTP with a password, else FTP (not for
+ * FTP itself). `null` if the form has none.
+ */
+export function loginLender(form: Pick<ServerForm, 'accesses'>, kind: FormAccessKind): AccessForm | null {
+  if (!canBorrowLogin(kind)) return null;
+  const sftp = form.accesses.find((a) => a.kind === 'sftp' && a.auth === 'password');
+  if (sftp) return sftp;
+  return kind === 'ftp' ? null : (form.accesses.find((a) => a.kind === 'ftp' && !a.loginFrom) ?? null);
+}
+
+/** The access `a` borrows its login from, if it does and it is in the form. */
+export function lenderOf(form: Pick<ServerForm, 'accesses'>, a: AccessForm): AccessForm | null {
+  return a.loginFrom ? (form.accesses.find((x) => x.kind === a.loginFrom) ?? null) : null;
+}
+
 export function accessFromConfig(c: AccessConfigDto): AccessForm {
   const base = emptyAccess(c.kind);
   switch (c.kind) {
     case 'local':
-      return base;
+      return { ...base, folder: c.folder?.path ?? '', folderVolume: c.folder?.volume ?? null };
     case 'mysql':
     case 'postgres':
-      return { ...base, port: c.port, user: c.user, tls: c.tls, hasSecret: c.hasSecret, tunnel: tunnelFromConfig(c.tunnel) };
+      return { ...base, port: c.port, user: c.user, tls: c.tls, ...ownSecret(c.hasSecret, c.loginFrom), tunnel: tunnelFromConfig(c.tunnel) };
     case 'mongo':
       return {
         ...base,
         port: c.port,
         user: c.user,
         tls: c.tls === 'preferred' ? 'disabled' : c.tls,
-        hasSecret: c.hasSecret,
+        ...ownSecret(c.hasSecret, c.loginFrom),
         tunnel: tunnelFromConfig(c.tunnel),
         authSource: c.authSource,
       };
     case 'redis':
-      return { ...base, port: c.port, user: c.user ?? '', hasSecret: c.hasSecret, redisCopy: c.copy };
+      return { ...base, port: c.port, user: c.user ?? '', ...ownSecret(c.hasSecret, c.loginFrom), redisCopy: c.copy };
     case 'ftp':
       return {
         ...base,
         port: c.port,
         user: c.user,
         ftpSecurity: c.security,
-        hasSecret: c.hasSecret,
+        ...ownSecret(c.hasSecret, c.loginFrom),
         ...(c.certificate ? { hostKey: c.certificate } : {}),
       };
     case 'sftp':
@@ -278,9 +318,17 @@ export function toTunnelInput(t: TunnelForm): TunnelInputDto | undefined {
   return { ...login, auth: 'key', privateKeyPath: t.privateKeyPath.trim(), ...(t.passphrase ? { passphrase: t.passphrase } : {}) };
 }
 
-/** Form → `AccessInputDto`. Empty secrets are omitted (keep the stored one). */
-export function toAccessInput(a: AccessForm): AccessInputDto {
-  if (a.kind === 'local') return { kind: 'local' };
+/**
+ * Form → `AccessInputDto`. Empty secrets are omitted (keep the stored one). With a borrowed
+ * login (`lender`), the user is the lender's and no password travels.
+ */
+export function toAccessInput(form: AccessForm, lender?: AccessForm | null): AccessInputDto {
+  const a = form.loginFrom && lender ? { ...form, user: lender.user, password: '', clearPassword: false } : form;
+  const shared = form.loginFrom && lender ? { loginFrom: form.loginFrom } : {};
+  if (a.kind === 'local') {
+    const path = a.folder.trim();
+    return path ? { kind: 'local', folder: { path, ...(a.folderVolume ? { volume: { ...a.folderVolume } } : {}) } } : { kind: 'local' };
+  }
   if (a.kind === 'docker') {
     const base = { kind: 'docker' as const, socket: a.docker.socket.trim() || DEFAULT_DOCKER_SOCKET, monitoring: a.docker.monitoring };
     if (a.docker.via !== 'ssh') return { ...base, via: a.docker.via };
@@ -292,7 +340,7 @@ export function toAccessInput(a: AccessForm): AccessInputDto {
   const password = a.password ? { password: a.password } : {};
   if (a.kind === 'mysql' || a.kind === 'postgres') {
     const tunnel = toTunnelInput(a.tunnel);
-    return { kind: a.kind, port: a.port, user, tls: a.tls, ...password, ...(tunnel ? { tunnel } : {}) };
+    return { kind: a.kind, port: a.port, user, tls: a.tls, ...password, ...(tunnel ? { tunnel } : {}), ...shared };
   }
   if (a.kind === 'mongo') {
     const tunnel = toTunnelInput(a.tunnel);
@@ -305,6 +353,7 @@ export function toAccessInput(a: AccessForm): AccessInputDto {
       ...password,
       ...(tunnel ? { tunnel } : {}),
       ...(authSource ? { authSource } : {}),
+      ...shared,
     };
   }
   if (a.kind === 'redis') {
@@ -315,9 +364,10 @@ export function toAccessInput(a: AccessForm): AccessInputDto {
       // `''` removes the stored password; absent keeps it.
       ...(a.clearPassword ? { password: '' } : password),
       copy: a.redisCopy,
+      ...shared,
     };
   }
-  if (a.kind === 'ftp') return { kind: 'ftp', port: a.port, user, security: a.ftpSecurity, ...password };
+  if (a.kind === 'ftp') return { kind: 'ftp', port: a.port, user, security: a.ftpSecurity, ...password, ...shared };
   if (a.auth === 'password') {
     return { kind: 'sftp', port: a.port, user, auth: 'password', ...password };
   }
@@ -331,11 +381,20 @@ export function toAccessInput(a: AccessForm): AccessInputDto {
   };
 }
 
+/**
+ * Only accesses of this computer (Local, the Docker of this Mac): the host is optional and an
+ * empty one is `localhost` (SDD §6.2).
+ */
+export function hostIsOptional(form: Pick<ServerForm, 'accesses'>): boolean {
+  return form.accesses.length > 0 && form.accesses.every((a) => a.kind === 'local' || (a.kind === 'docker' && a.docker.via === 'local'));
+}
+
 export function toServerInput(form: ServerForm): ServerInputDto {
+  const host = form.host.trim();
   return {
     name: form.name.trim(),
-    host: form.host.trim(),
-    accesses: form.accesses.map(toAccessInput),
+    host: host || (hostIsOptional(form) ? 'localhost' : ''),
+    accesses: form.accesses.map((a) => toAccessInput(a, lenderOf(form, a))),
     ...(form.groupId !== undefined ? { groupId: form.groupId } : {}),
   };
 }

@@ -235,7 +235,7 @@ fn availability_follows_the_accesses() {
     let f = fixture();
     let check =
         |name: &str, accesses: Vec<Access>| terminal_access(&f.env.seed_server(name, accesses));
-    assert_eq!(check("mac", vec![Access::Local]), Ok(AccessKind::Local));
+    assert_eq!(check("mac", vec![Access::local()]), Ok(AccessKind::Local));
     assert_eq!(
         check("web", vec![mysql_access(), sftp_access(Some(FINGERPRINT))]),
         Ok(AccessKind::Sftp)
@@ -254,7 +254,7 @@ fn availability_follows_the_accesses() {
 #[test]
 fn targets_list_every_server_with_its_reason() {
     let f = fixture();
-    let mac = f.env.seed_server("mac", vec![Access::Local]);
+    let mac = f.env.seed_server("mac", vec![Access::local()]);
     let ftp = f.env.seed_server("ftp", vec![ftp_access()]);
     let targets = block_on(f.queries.ask(ListTerminalTargets)).unwrap();
     let of = |id: String| targets.iter().find(|t| t.server_id == id).unwrap().clone();
@@ -350,7 +350,7 @@ fn a_session_echoes_resizes_and_closes_with_one_activity_entry() {
 #[test]
 fn a_shell_that_exits_leaves_the_registry() {
     let f = fixture();
-    let server = f.env.seed_server("mac", vec![Access::Local]);
+    let server = f.env.seed_server("mac", vec![Access::local()]);
     let ui = Arc::new(UiSink::default());
     let opened = block_on(
         f.commands
@@ -370,7 +370,7 @@ fn a_shell_that_exits_leaves_the_registry() {
 #[test]
 fn a_session_that_ends_while_opening_is_not_registered() {
     let f = fixture();
-    let server = f.env.seed_server("mac", vec![Access::Local]);
+    let server = f.env.seed_server("mac", vec![Access::local()]);
     *f.host.end_at_once.lock().unwrap() = true;
     let ui = Arc::new(UiSink::default());
     let opened = block_on(
@@ -443,7 +443,7 @@ fn servers_without_a_shell_are_refused_with_their_reason() {
 #[test]
 fn invalid_input_is_refused_before_connecting() {
     let f = fixture();
-    let server = f.env.seed_server("mac", vec![Access::Local]);
+    let server = f.env.seed_server("mac", vec![Access::local()]);
     let ui = Arc::new(UiSink::default());
     for cwd in ["relative/path", "/tmp/../etc", "/tmp\nreboot"] {
         let err = block_on(f.commands.dispatch(open(
@@ -462,7 +462,7 @@ fn invalid_input_is_refused_before_connecting() {
 #[test]
 fn the_number_of_sessions_is_bounded() {
     let f = fixture();
-    let server = f.env.seed_server("mac", vec![Access::Local]);
+    let server = f.env.seed_server("mac", vec![Access::local()]);
     for _ in 0..MAX_SESSIONS {
         block_on(f.commands.dispatch(open(
             server.id().to_string(),

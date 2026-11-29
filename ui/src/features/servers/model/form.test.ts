@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerDto } from '@/lib/contracts';
 import { chunkFingerprint, shortFingerprint } from './fingerprint';
-import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, toAccessInput, toServerInput, withTrustedKey, withTunnelMode } from './form';
+import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, loginLender, toAccessInput, toServerInput, withTrustedKey, withTunnelMode } from './form';
 import { hasErrors, validateAccess, validateHost, validateServerForm } from './validation';
 
 const existing = [
@@ -55,6 +55,38 @@ describe('validateServerForm', () => {
 
   it('local accesses have no fields to validate', () => {
     expect(hasErrors(validateServerForm({ name: 'mac', host: 'localhost', accesses: [emptyAccess('local')] }, existing, 'create'))).toBe(false);
+  });
+
+  it('with only local accesses the host is optional and saved as localhost', () => {
+    const local = { name: 'mac', host: '', accesses: [emptyAccess('local')] };
+    expect(validateServerForm(local, existing, 'create').host).toBeUndefined();
+    expect(toServerInput(local).host).toBe('localhost');
+    const dockerHere = { ...emptyAccess('docker'), docker: { ...emptyAccess('docker').docker, via: 'local' as const } };
+    expect(validateServerForm({ ...local, accesses: [emptyAccess('local'), dockerHere] }, existing, 'create').host).toBeUndefined();
+    // A network access makes it required again.
+    const sftp = { ...local, accesses: [emptyAccess('local'), { ...emptyAccess('sftp'), user: 'u' }] };
+    expect(validateServerForm(sftp, existing, 'create').host).toBe('required');
+    expect(toServerInput(sftp).host).toBe('');
+  });
+
+  it('the local folder is optional, absolute and keeps its volume', () => {
+    const volume = { uuid: 'ABCD-1234', relativeRoot: 'Fotos', label: 'FOTOS' };
+    const a = { ...emptyAccess('local'), folder: ' /Volumes/FOTOS/Fotos ', folderVolume: volume };
+    expect(toAccessInput(a)).toEqual({ kind: 'local', folder: { path: '/Volumes/FOTOS/Fotos', volume } });
+    expect(toAccessInput(emptyAccess('local'))).toEqual({ kind: 'local' });
+    expect(validateAccess({ ...a, folder: 'Fotos' }, 'create')).toEqual({ folder: 'invalid' });
+    expect(validateAccess({ ...a, folder: 'C:\\Users\\ana' }, 'create')).toEqual({});
+    const server = formFromServer({
+      id: 's',
+      name: 'mac',
+      host: 'localhost',
+      health: 'online',
+      accesses: ['local'],
+      identity: { hue: 163, source: 'accent' },
+      planIds: [],
+      accessConfigs: [{ kind: 'local', folder: { path: '/Users/ana', volume } }],
+    });
+    expect(server.accesses[0]).toMatchObject({ folder: '/Users/ana', folderVolume: volume });
   });
 
   it('validates hosts', () => {
@@ -230,5 +262,47 @@ describe('fingerprints', () => {
     expect(chunkFingerprint('SHA256:abcdefghij')).toEqual({ hash: 'SHA256', groups: ['abcd', 'efgh', 'ij'] });
     expect(shortFingerprint('SHA256:abcdefghijkl')).toBe('SHA256:abcd…ijkl');
     expect(chunkFingerprint('abcd1234').hash).toBe('');
+  });
+});
+
+describe('a login borrowed from another access (SDD §6.2)', () => {
+  const sftp = { ...emptyAccess('sftp'), user: 'deploy', auth: 'password' as const, password: 'pw' };
+  const mysql = { ...emptyAccess('mysql'), loginFrom: 'sftp' as const };
+
+  it('SFTP with a password lends its login, then FTP; never to itself', () => {
+    const ftp = { ...emptyAccess('ftp'), user: 'web', password: 'x' };
+    expect(loginLender({ accesses: [sftp, ftp] }, 'mysql')?.kind).toBe('sftp');
+    expect(loginLender({ accesses: [{ ...sftp, auth: 'key' as const }, ftp] }, 'mysql')?.kind).toBe('ftp');
+    expect(loginLender({ accesses: [ftp] }, 'ftp')).toBeNull();
+    expect(loginLender({ accesses: [sftp] }, 'docker')).toBeNull();
+  });
+
+  it('sends the reference with the lender user and no password, and needs no fields of its own', () => {
+    const form = { name: 'web', host: 'web.lan', accesses: [sftp, mysql] };
+    expect(hasErrors(validateServerForm(form, existing, 'create'))).toBe(false);
+    expect(toServerInput(form).accesses[1]).toEqual({ kind: 'mysql', port: 3306, user: 'deploy', tls: 'preferred', loginFrom: 'sftp' });
+  });
+
+  it('without the lender (or with a key) the access says why', () => {
+    expect(validateServerForm({ name: 'web', host: 'web.lan', accesses: [mysql] }, existing, 'create').access.mysql).toEqual({ loginFrom: 'missing' });
+    const key = { ...sftp, auth: 'key' as const, privateKeyPath: '~/.ssh/id' };
+    expect(validateServerForm({ name: 'web', host: 'web.lan', accesses: [key, mysql] }, existing, 'create').access.mysql).toEqual({ loginFrom: 'missing' });
+  });
+
+  it('a stored borrowed login has no password of its own', () => {
+    const form = formFromServer({
+      id: 's',
+      name: 'web',
+      host: 'web.lan',
+      health: 'online',
+      accesses: ['sftp', 'ftp'],
+      identity: { hue: 163, source: 'accent' },
+      planIds: [],
+      accessConfigs: [
+        { kind: 'sftp', port: 22, user: 'deploy', auth: 'password', hasSecret: true },
+        { kind: 'ftp', port: 21, user: 'deploy', security: 'explicitTls', hasSecret: true, loginFrom: 'sftp' },
+      ],
+    });
+    expect(form.accesses[1]).toMatchObject({ loginFrom: 'sftp', hasSecret: false });
   });
 });

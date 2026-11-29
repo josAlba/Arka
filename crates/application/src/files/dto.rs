@@ -88,13 +88,14 @@ fs_struct!(
 );
 
 fs_enum!(
-    /// Kind of a quick place of the sidebar.
+    /// Kind of a quick place of the sidebar (`Folder`: the folder of the `Local` access).
     FsPlaceKindDto {
         Root,
         Home,
         Web,
         Plan,
-        Repository
+        Repository,
+        Folder
     }
 );
 

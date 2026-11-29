@@ -2,14 +2,16 @@
 
 use arka_application::ports::RepoError;
 use arka_domain::inventory::{
-    Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, KeyFilePath, MonitoringMode,
-    Port, RedisCopy, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel, TunnelHost, TunnelLogin,
-    Username,
+    Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, KeyFilePath, LocalFolder,
+    MonitoringMode, Port, RedisCopy, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel,
+    TunnelHost, TunnelLogin, Username,
 };
 use serde::{Deserialize, Serialize};
 
 use super::enums;
+use super::tasks::VolumeRefJson;
 use crate::persistence::codec::{corrupt, valid};
+use arka_domain::tasks::RemotePath;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
@@ -132,6 +134,14 @@ fn fingerprint(raw: Option<String>) -> Result<Option<HostKeyFingerprint>, RepoEr
     raw.map(|k| valid(HostKeyFingerprint::new(k))).transpose()
 }
 
+/// The starting folder of a `Local` access.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct LocalFolderJson {
+    path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume: Option<VolumeRefJson>,
+}
+
 /// One access of a server. Only references to secrets are stored, never secrets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -165,7 +175,11 @@ pub(crate) enum AccessJson {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         certificate: Option<String>,
     },
-    Local,
+    /// `folder` is absent in rows written before the starting folder (and without one).
+    Local {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<LocalFolderJson>,
+    },
     /// The Docker engine (ADR-010).
     Docker {
         transport: DockerTransportJson,
@@ -328,7 +342,12 @@ impl From<&Access> for AccessJson {
                 security: security.as_str().to_owned(),
                 certificate: certificate.as_ref().map(|k| k.as_str().to_owned()),
             },
-            Access::Local => Self::Local,
+            Access::Local { folder } => Self::Local {
+                folder: folder.as_ref().map(|f| LocalFolderJson {
+                    path: f.path().as_str().to_owned(),
+                    volume: f.volume().map(VolumeRefJson::from),
+                }),
+            },
             Access::Docker {
                 transport,
                 monitoring,
@@ -387,7 +406,7 @@ impl AccessJson {
             Self::Postgres { .. } => AccessKind::Postgres,
             Self::Sftp { .. } => AccessKind::Sftp,
             Self::Ftp { .. } => AccessKind::Ftp,
-            Self::Local => AccessKind::Local,
+            Self::Local { .. } => AccessKind::Local,
             Self::Docker { .. } => AccessKind::Docker,
             Self::Mongo { .. } => AccessKind::Mongo,
             Self::Redis { .. } => AccessKind::Redis,
@@ -446,7 +465,16 @@ impl AccessJson {
                 security: enums::ftp_security(&security)?,
                 certificate: fingerprint(certificate)?,
             },
-            Self::Local => Access::Local,
+            Self::Local { folder } => Access::Local {
+                folder: folder
+                    .map(|f| -> Result<LocalFolder, RepoError> {
+                        Ok(LocalFolder::new(
+                            valid(RemotePath::new(f.path))?,
+                            f.volume.map(VolumeRefJson::into_domain).transpose()?,
+                        ))
+                    })
+                    .transpose()?,
+            },
             Self::Docker {
                 transport,
                 monitoring,
@@ -531,5 +559,40 @@ mod tunnel_compat_tests {
             .into_domain()
             .unwrap();
         assert_eq!(back, t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arka_domain::storage::{RelativePath, VolumeUuid};
+    use arka_domain::tasks::VolumeRef;
+
+    use super::*;
+
+    #[test]
+    fn a_local_access_without_a_folder_still_loads() {
+        let json: AccessJson = serde_json::from_str(r#"{"kind":"local"}"#).unwrap();
+        assert_eq!(json.into_domain().unwrap(), Access::local());
+        let written = serde_json::to_string(&AccessJson::from(&Access::local())).unwrap();
+        assert_eq!(written, r#"{"kind":"local"}"#);
+    }
+
+    #[test]
+    fn the_local_folder_and_its_volume_round_trip() {
+        let volume = VolumeRef::new(
+            VolumeUuid::new("6F1C2A3B-1111-2222-3333-444455556666").unwrap(),
+            RelativePath::new("Fotos").unwrap(),
+            "FOTOS",
+        )
+        .unwrap();
+        let access = Access::Local {
+            folder: Some(LocalFolder::new(
+                RemotePath::new("/Volumes/FOTOS/Fotos").unwrap(),
+                Some(volume),
+            )),
+        };
+        let json = serde_json::to_string(&AccessJson::from(&access)).unwrap();
+        let back: AccessJson = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.into_domain().unwrap(), access);
     }
 }

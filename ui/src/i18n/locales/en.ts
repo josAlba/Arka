@@ -365,6 +365,8 @@ export const en: Translation = {
       name_taken: 'another one already has that name',
       access_missing: 'the server has no such access',
       access_in_use: 'a task uses that access',
+      access_required_by: 'another access of the server depends on this one (it uses its user and password, or its SFTP credentials)',
+      login_not_shareable: 'that access has no user and password that can be shared',
       invalid_schedule: 'the schedule is not valid',
       invalid_retention: 'the retention is not valid',
       invalid_input: 'some data is not valid',

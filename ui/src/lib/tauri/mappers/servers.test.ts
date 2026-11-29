@@ -171,6 +171,14 @@ const detail: ServerDetailDto = {
   plans: [{ id: 'p1' } as ServerDetailDto['plans'][number]],
 };
 
+describe('a borrowed login', () => {
+  it('travels as loginFrom both ways', () => {
+    const detail = { kind: 'mysql', port: 3306, user: 'deploy', tls: 'preferred', loginFrom: 'sftp' } as const;
+    expect(accessConfigFromBackend(detail)).toMatchObject({ kind: 'mysql', loginFrom: 'sftp' });
+    expect(accessInputToBackend({ kind: 'ftp', port: 21, user: 'deploy', security: 'explicitTls', loginFrom: 'sftp' })).toMatchObject({ loginFrom: 'sftp' });
+  });
+});
+
 describe('servers', () => {
   it('maps GetServer to ServerDto', () => {
     expect(serverFromBackend(detail)).toEqual({
@@ -227,7 +235,8 @@ describe('servers', () => {
     const form = serverFromBackend(withPostgres);
     expect(form.accessConfigs.some((c) => c.kind === 'postgres')).toBe(true);
     const edit = serverEditToBackend(withPostgres, { name: 'web-02', host: '10.0.0.6', accesses: [{ kind: 'mysql', port: 3306, user: 'root', tls: 'required' }] });
-    expect(edit.remove).toEqual(['sftp', 'postgres']);
+    // SFTP last: an access may borrow its login (SDD §6.2).
+    expect(edit.remove).toEqual(['postgres', 'sftp']);
   });
 
   it('finds the fingerprint an access already trusts', () => {

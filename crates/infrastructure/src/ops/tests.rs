@@ -450,7 +450,7 @@ async fn a_server_without_catalog_is_walked_like_a_volume() {
     let store = crate::destinations::RemoteDestinationStore::new(
         arka_domain::shared::DestinationId::new(),
         Host::parse("localhost").unwrap(),
-        Access::Local,
+        Access::local(),
         RemotePath::new(if cfg!(windows) {
             format!("/{}", root.to_string_lossy().replace('\\', "/"))
         } else {

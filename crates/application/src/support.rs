@@ -224,3 +224,20 @@ pub fn is_database_entry(path: &str) -> bool {
             .iter()
             .any(|ext| path.ends_with(ext))
 }
+
+/// `access` logging in with the user and password of the access `from` of `accesses`, if it
+/// asked to (`loginFrom`, SDD §6.2): a reference to the same keychain item.
+pub(crate) fn share_login(
+    access: arka_domain::inventory::Access,
+    from: Option<arka_domain::inventory::AccessKind>,
+    accesses: &[arka_domain::inventory::Access],
+) -> Result<arka_domain::inventory::Access, AppError> {
+    let Some(from) = from else {
+        return Ok(access);
+    };
+    let lender = accesses
+        .iter()
+        .find(|a| a.kind() == from)
+        .ok_or(arka_domain::DomainError::AccessNotFound(from.as_str()))?;
+    Ok(access.sharing_login_of(lender)?)
+}

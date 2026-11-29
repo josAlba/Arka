@@ -635,7 +635,7 @@ mod storage {
         www.pull_events();
         block_on(env.plans.save(&mut www)).unwrap();
 
-        let mac = env.seed_server("este-mac", vec![Access::Local]);
+        let mac = env.seed_server("este-mac", vec![Access::local()]);
         let taken = block_on(env.plans.taken_subdirs()).unwrap();
         let mut photos = arka_domain::tasks::BackupPlan::create(
             NewPlan {
@@ -966,4 +966,53 @@ mod storage {
         assert_eq!(result.tasks.skipped, 1);
         assert_eq!(result.tasks.created, 1, "fotos");
     }
+}
+
+#[test]
+fn a_shared_login_is_exported_as_a_reference_and_imported_as_one() {
+    let (a, b) = (TestEnv::new(), TestEnv::new());
+    let ops = OpsFakes::new();
+    let sftp = Access::Sftp {
+        port: Port::SSH,
+        user: Username::new("deploy").unwrap(),
+        auth: SshAuth::Password(SecretRef::new("k/sftp").unwrap()),
+        host_key: None,
+    };
+    let mysql = mysql_access().sharing_login_of(&sftp).unwrap();
+    a.seed_server("web-01", vec![sftp, mysql]);
+    a.secrets.insert("k/sftp", "sftp-pw");
+    let xml = export(
+        &a,
+        &ops,
+        SecretsModeInput::Encrypt {
+            password: pw("una contraseña"),
+        },
+    );
+    let doc = ops.codec.last().unwrap();
+    let node = doc.servers[0]
+        .accesses
+        .iter()
+        .find(|n| n.kind == "mysql")
+        .unwrap();
+    assert_eq!(node.credentials.as_deref(), Some("sftp"));
+    assert!(node.secrets.is_empty(), "no password of its own");
+    let result = import(
+        &b,
+        &ops,
+        &xml,
+        Some("una contraseña"),
+        ImportActionDto::Replace,
+    )
+    .unwrap();
+    assert!(result.missing_secrets.is_empty());
+    let server = &b.servers.all()[0];
+    assert_eq!(
+        server.login_source(arka_domain::inventory::AccessKind::MySql),
+        Some(arka_domain::inventory::AccessKind::Sftp)
+    );
+    let (user, _) = server
+        .access(arka_domain::inventory::AccessKind::MySql)
+        .and_then(Access::password_login)
+        .unwrap();
+    assert_eq!(user.as_str(), "deploy");
 }

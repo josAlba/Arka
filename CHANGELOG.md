@@ -7,10 +7,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 - **La configuración exportada lleva los destinos**: los discos, pendrives, NAS, servidores SFTP/FTP, buckets S3 y carpetas WebDAV, con su espacio máximo y, si cifran, sus claves públicas (las contraseñas, como las de los servidores, no viajan o viajan cifradas). Cada tarea lleva sus destinos (el principal y las copias, con su retención), sus scripts antes y después de la copia y sus condiciones de ejecución; los ajustes llevan las condiciones generales. También viajan las tareas «Al conectarlo» de un pendrive o disco externo. Al importar, un destino que ya existe en el mismo sitio se reutiliza en vez de duplicarse, y un destino cifrado sigue abriéndose con su contraseña. «Recuperar desde mis copias» recupera todo esto.
+- **Carpeta en el acceso «Este equipo»**: al dar de alta un servidor local se puede elegir allí mismo la carpeta (con «Elegir carpeta…» o escribiendo la ruta), también en un pendrive o disco externo, que se reconoce aunque se conecte con otro nombre. La tarjeta y el detalle del servidor la muestran, el asistente de tareas y el explorador de ficheros empiezan en ella, y al guardar un servidor nuevo se ofrece «Crear tarea de esta carpeta». La exportación de la configuración y «Recuperar Arka» la conservan.
+- **Usar el usuario y la contraseña de otro acceso**: al añadir o editar un acceso MySQL, PostgreSQL, MongoDB, Redis o FTP en un servidor que ya tiene SFTP (o FTP) con contraseña, se ofrece «Usar el usuario y la contraseña de SFTP», activado por defecto, con la opción de escribir otros. Es una referencia, no una copia: un solo elemento en el llavero (menos avisos de macOS) y, si cambias la contraseña de SFTP, cambia para los dos. No se puede quitar el acceso del que dependen otros, y la exportación de la configuración y «Recuperar Arka» conservan la referencia.
 
 ### Corregido
 - **Reconstruir el registro** desde un destino SFTP o FTP ya no depende de su catálogo (`.arka/catalog.json`): si falta o no se puede leer, Arka recorre sus carpetas y describe cada copia con su índice o, si no lo tiene, con el manifiesto de la copia, como ya hacía en discos y pendrives. Las copias cifradas sin entrada en el catálogo siguen saliendo como ilegibles.
 - Los **scripts antes y después de la copia** y las **condiciones de ejecución** propias de una tarea no se guardaban en la base de datos: al reiniciar Arka la tarea volvía a no tenerlos.
+- Un servidor con solo accesos de este equipo (carpetas locales y Docker local) ya no exige un host: si se deja vacío, es este equipo. En cuanto se añade un acceso de red, vuelve a ser obligatorio.
 
 ## [0.2.0] - 2026-11-29
 
