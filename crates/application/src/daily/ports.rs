@@ -519,8 +519,18 @@ pub trait SshConfigSource: Send + Sync {
 
 // --- Open files on Windows (SDD §11.7, RF-59) ------------------------------------------------
 
-/// Keeps a snapshot of a local volume alive; dropping it releases the snapshot.
-pub struct SnapshotGuard(pub Box<dyn Send + Sync>);
+/// Where one run reads its local source from while its snapshot lives.
+pub trait SnapshotView: Send + Sync {
+    /// The path to read `native` (a path of the local file system, as the adapter writes
+    /// it) from inside the snapshot, or `None` to read it where it is (another volume).
+    fn read_path(&self, native: &str) -> Option<String>;
+}
+
+/// Keeps the snapshot of a local volume **of one run** alive; dropping it releases the
+/// snapshot. The run hands it to its connector with [`crate::ports::ResolvedAccess::reading_through`]:
+/// a snapshot is never shared with another run (one that started later would read files
+/// older than its own start) nor found by volume (a preview would read a run's snapshot).
+pub struct SnapshotGuard(pub std::sync::Arc<dyn SnapshotView>);
 
 impl std::fmt::Debug for SnapshotGuard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

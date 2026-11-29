@@ -88,7 +88,8 @@ async fn task(backend: &Backend, server_id: &str, site: &Path, name: &str) -> St
         .to_string()
 }
 
-async fn run(backend: &Backend, plan_id: &str) -> RunStateDto {
+/// Runs the task now and waits for its end; the detail (error and log) explains a failure.
+async fn run(backend: &Backend, plan_id: &str) -> arka_application::dto::RunDetailDto {
     let run = eventually("the run to be queued", 30, || async {
         backend
             .dispatch(RunPlanNow {
@@ -107,7 +108,7 @@ async fn run(backend: &Backend, plan_id: &str) -> RunStateDto {
             })
             .await
             .ok()?;
-        matches!(detail.state, RunStateDto::Succeeded | RunStateDto::Failed).then_some(detail.state)
+        matches!(detail.state, RunStateDto::Succeeded | RunStateDto::Failed).then_some(detail)
     })
     .await
 }
@@ -149,7 +150,7 @@ async fn measures_run_alongside_the_backups_of_the_same_server() {
     let mut tasks = Vec::new();
     for plan in [shop.clone(), crm.clone(), shop.clone(), crm.clone()] {
         let b = backend.clone();
-        tasks.push(tokio::spawn(async move { Some(run(&b, &plan).await) }));
+        tasks.push(tokio::spawn(async move { run(&b, &plan).await }));
     }
     let mut checks = Vec::new();
     for _ in 0..8 {
@@ -162,7 +163,8 @@ async fn measures_run_alongside_the_backups_of_the_same_server() {
         }));
     }
     for task in tasks {
-        assert_eq!(task.await.unwrap(), Some(RunStateDto::Succeeded));
+        let done = task.await.unwrap();
+        assert_eq!(done.state, RunStateDto::Succeeded, "{:?}", done.error);
     }
     let mut measured = 0;
     for check in checks {
@@ -220,7 +222,8 @@ async fn a_failed_copy_opens_one_alert_notified_once_and_the_next_one_resolves_i
     // The folder disappears: the copy fails.
     let moved = site.path().with_extension("moved");
     std::fs::rename(site.path(), &moved).unwrap();
-    assert_eq!(run(&backend, &plan).await, RunStateDto::Failed);
+    let failed = run(&backend, &plan).await;
+    assert_eq!(failed.state, RunStateDto::Failed, "{failed:#?}");
     let open = AlertFilterInput {
         open_only: true,
         ..AlertFilterInput::default()
@@ -281,7 +284,14 @@ async fn a_failed_copy_opens_one_alert_notified_once_and_the_next_one_resolves_i
 
     // The folder is back: the next copy resolves the alert by itself.
     std::fs::rename(&moved, site.path()).unwrap();
-    assert_eq!(run(&backend, &plan).await, RunStateDto::Succeeded);
+    let done = run(&backend, &plan).await;
+    assert_eq!(
+        done.state,
+        RunStateDto::Succeeded,
+        "error: {:?}\nlog: {:#?}",
+        done.error,
+        done.log
+    );
     eventually("the resolution", 30, || async {
         page(open.clone()).await.items.is_empty().then_some(())
     })

@@ -37,6 +37,9 @@ pub struct ResolvedAccess {
     /// A database inside a container of this Docker access (RF-33), with its password among
     /// the secrets.
     container: Option<arka_domain::tasks::DbContainer>,
+    /// The snapshot of the local volume this run reads from (SDD §11.7). Weak: the run's
+    /// [`crate::daily::ports::SnapshotGuard`] decides how long it lives.
+    snapshot: Option<std::sync::Weak<dyn crate::daily::ports::SnapshotView>>,
 }
 
 impl ResolvedAccess {
@@ -55,7 +58,25 @@ impl ResolvedAccess {
             connect_timeout,
             secrets,
             container: None,
+            snapshot: None,
         }
+    }
+
+    /// Local reads of this access go through the snapshot of `guard` while it lives.
+    #[must_use]
+    pub fn reading_through(mut self, guard: &crate::daily::ports::SnapshotGuard) -> Self {
+        self.snapshot = Some(Arc::downgrade(&guard.0));
+        self
+    }
+
+    /// Where a local adapter reads `native` from: inside the snapshot of this run, if it has
+    /// one alive that covers the path; `None` reads the path itself.
+    #[must_use]
+    pub fn snapshot_read_path(&self, native: &str) -> Option<String> {
+        self.snapshot
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .and_then(|view| view.read_path(native))
     }
 
     /// The database container a dump or a restore of this Docker access reaches, with the

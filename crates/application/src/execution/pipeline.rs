@@ -523,6 +523,11 @@ impl BackupPipeline {
         let conn = crate::support::with_source_container(&*self.d.secrets, conn, snapshot.source())
             .await?;
         self.snapshot_source(exec, snapshot.source()).await;
+        // This run reads its local source from its own snapshot, never from another's.
+        let conn = match &exec.snapshot {
+            Some(guard) => conn.reading_through(guard),
+            None => conn,
+        };
         let work = self.prepare(exec, &conn, snapshot.source()).await?;
         let (needed, items) = match &work {
             Work::Database { estimate, .. } => (*estimate, 0),

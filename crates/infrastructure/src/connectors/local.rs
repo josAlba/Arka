@@ -60,14 +60,14 @@ pub fn native_path(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// Like [`native_path`], for reads of a copy: on Windows a file of a volume with a live VSS
-/// snapshot (SDD §11.7) is read from the snapshot. Writes never use it.
+/// Like [`native_path`], for reads of a copy: on Windows a run with its own VSS snapshot
+/// (SDD §11.7, carried by `conn`) reads the file from that snapshot. Writes never use it.
 #[must_use]
-pub fn native_read_path(path: &str) -> PathBuf {
+pub fn native_read_path(conn: &ResolvedAccess, path: &str) -> PathBuf {
     if cfg!(windows)
         && let Some(native) = drive_native(path)
     {
-        return PathBuf::from(crate::daily::snapshots::read_path(&native).unwrap_or(native));
+        return PathBuf::from(conn.snapshot_read_path(&native).unwrap_or(native));
     }
     PathBuf::from(path)
 }
@@ -136,13 +136,13 @@ impl FileSource for LocalConnector {
 
     async fn list(
         &self,
-        _conn: &ResolvedAccess,
+        conn: &ResolvedAccess,
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
     ) -> Result<FileListing, ConnectorError> {
         let (include, exclude, options) = engine_filter(filter);
-        let read_root = native_read_path(root.as_str());
+        let read_root = native_read_path(conn, root.as_str());
         let ignore = IgnoreCollector::for_filter(filter);
         let mut listing = cancellable(cancel, async {
             local_fs::list_ignoring(
@@ -220,10 +220,10 @@ impl FileSource for LocalConnector {
 
     async fn open(
         &self,
-        _conn: &ResolvedAccess,
+        conn: &ResolvedAccess,
         path: &str,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError> {
-        let file = local_fs::open(&native_read_path(path))
+        let file = local_fs::open(&native_read_path(conn, path))
             .await
             .map_err(map_engine_error)?;
         Ok(Box::new(TokioRead(file)))
