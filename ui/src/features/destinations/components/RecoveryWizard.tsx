@@ -144,6 +144,7 @@ export function RecoveryWizard() {
         groups: snapshot.preview.items.filter((i) => i.kind === 'group').length,
         servers: snapshot.preview.items.filter((i) => i.kind === 'server').length,
         tasks: snapshot.preview.items.filter((i) => i.kind === 'task').length,
+        destinations: snapshot.preview.items.filter((i) => i.kind === 'destination').length,
       }
     : null;
   const index = STEPS.indexOf(step);
@@ -289,12 +290,13 @@ export function RecoveryWizard() {
               <div className="flex flex-col gap-4" data-testid="recovery-preview">
                 <h3 className="font-semibold">{t('recovery.previewTitle')}</h3>
                 {counts ? (
-                  <ul className="grid grid-cols-4 gap-3">
+                  <ul className="grid grid-cols-5 gap-3">
                     {(
                       [
                         ['groups', counts.groups],
                         ['servers', counts.servers],
                         ['tasks', counts.tasks],
+                        ['destinations', counts.destinations],
                         ['versions', snapshot.versions],
                       ] as const
                     ).map(([k, n]) => (

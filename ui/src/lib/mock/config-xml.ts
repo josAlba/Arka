@@ -7,6 +7,7 @@
  * password is detected the same way the real `age` identity would refuse it.
  */
 import type { AccessConfigDto, AppearanceDto, IconRef, IdentityColor, PaletteColor, SettingsDto } from '../contracts';
+import { THIS_MAC_DESTINATION } from '../contracts-destinations';
 import { MAX_CONFIG_BYTES, type ConfigCountsDto, type ConfigSelectionDto, type SecretsModeDto } from '../contracts-ops';
 import { EngineError } from './engine';
 import type { MockGroup, MockPlan, MockServer, MockWorld } from './world';
@@ -180,6 +181,9 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
   for (const icon of used) {
     if (icon?.kind === 'image' && world.images[icon.id]) images.set(icon.id, world.images[icon.id]?.key ?? icon.id);
   }
+  // The mock world keeps the targets of the plans elsewhere: only the ones picked by hand count here.
+  const destinationIds = new Set<string>(selection.destinationIds ?? []);
+  destinationIds.delete(THIS_MAC_DESTINATION);
   let secretCount = 0;
   const w = new Writer();
   w.raw('<?xml version="1.0" encoding="UTF-8"?>');
@@ -335,7 +339,7 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
   w.close('arka-config');
   return {
     xml: w.toString(),
-    counts: { groups: groups.length, servers: servers.length, tasks: plans.length, destinations: 0, images: images.size, secrets: secretCount, settings: selection.settings },
+    counts: { groups: groups.length, servers: servers.length, tasks: plans.length, destinations: destinationIds.size, images: images.size, secrets: secretCount, settings: selection.settings },
   };
 }
 

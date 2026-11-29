@@ -137,6 +137,33 @@ test('config · "Exportar este grupo…" from the menu of a group', async ({ pag
   expect(xml).not.toContain('<settings');
 });
 
+test('config · the export tree picks destinations no task uses and locks the ones a task brings', async ({ page }) => {
+  await open(page, '#/settings');
+  await section(page, 'Configuración');
+  await page.getByRole('button', { name: 'Exportar…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Exportar la configuración' });
+  const destinations = dialog.getByTestId('export-destinations');
+  await expect(destinations).toBeVisible();
+  // Este Mac always travels with the settings: it is not listed.
+  await expect(destinations.getByRole('checkbox', { name: 'Macintosh HD' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Nada' }).click();
+  await dialog.getByRole('checkbox', { name: 'Ajustes de la app' }).uncheck();
+  const nas = destinations.getByRole('checkbox', { name: 'NAS oficina' });
+  await expect(nas).toBeEnabled();
+  await nas.click();
+  await expect(dialog.getByRole('status')).toContainText('1 destinos');
+  // A selected task brings its destinations: they are ticked and cannot be unticked.
+  await dialog.getByRole('checkbox', { name: 'Producción' }).click();
+  const usb = destinations.getByRole('checkbox', { name: 'Pendrive azul' });
+  await expect(usb).toHaveAttribute('aria-checked', 'true');
+  await expect(usb).toBeDisabled();
+  await expect(destinations.getByText('Lo usa una tarea marcada').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${OUT}/8x-config-export-destinations.png` });
+  await dialog.getByRole('button', { name: 'Guardar…' }).click();
+  await expect(page.getByText(/Configuración exportada en/)).toBeVisible();
+});
+
 test('registro · "Verificar ahora", the damaged line and "Reconstruir el registro"', async ({ page }) => {
   await open(page, '#/catalog');
   const row = page.locator('[data-status="available"]').first();

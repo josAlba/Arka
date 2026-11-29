@@ -3,6 +3,7 @@
  * tree groups → servers → tasks, and the decisions of an import.
  */
 import type { CheckState } from '@/design-system/primitives';
+import { THIS_MAC_DESTINATION } from '@/lib/contracts-destinations';
 import type { PlanDto, ServerDto, ServerGroupDto } from '@/lib/contracts';
 import type { ConfigSelectionDto, ImportActionDto, ImportItemDto, ImportPreviewDto } from '@/lib/contracts-ops';
 import type { ExportPreselection } from '../store/opsDialogs';
@@ -12,10 +13,15 @@ export interface TreeServer { id: string; name: string; host: string; tasks: Tre
 /** `id = null`: the servers without a group. */
 export interface TreeGroup { id: string | null; name: string; servers: TreeServer[] }
 
+/** A destination of the tree (never Este Mac) and the tasks that use it. */
+export interface TreeDestination { id: string; name: string; planIds: string[] }
+
 export interface Selection {
   groups: ReadonlySet<string>;
   servers: ReadonlySet<string>;
   plans: ReadonlySet<string>;
+  /** Destinations picked by hand (the ones a selected task uses travel anyway). */
+  destinations: ReadonlySet<string>;
   settings: boolean;
 }
 
@@ -39,22 +45,44 @@ export function buildTree(groups: readonly ServerGroupDto[], servers: readonly S
   return out;
 }
 
-export function selectAll(tree: readonly TreeGroup[]): Selection {
+/** The destinations that can be picked: every one but Este Mac, which travels with the settings. */
+export function buildDestinations(destinations: readonly { id: string; name: string }[], plans: readonly PlanDto[]): TreeDestination[] {
+  return destinations
+    .filter((d) => d.id !== THIS_MAC_DESTINATION)
+    .map((d) => ({ id: d.id, name: d.name, planIds: plans.filter((p) => p.targets?.some((x) => x.destinationId === d.id)).map((p) => p.id) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A destination used by a selected task travels anyway and cannot be unticked. */
+export function isDestinationForced(sel: Selection, dest: TreeDestination): boolean {
+  return dest.planIds.some((id) => sel.plans.has(id));
+}
+
+export function destinationState(sel: Selection, dest: TreeDestination): boolean {
+  return sel.destinations.has(dest.id) || isDestinationForced(sel, dest);
+}
+
+export function toggleDestination(sel: Selection, id: string, on: boolean): Selection {
+  return { ...sel, destinations: withIds(sel.destinations, [id], on) };
+}
+
+export function selectAll(tree: readonly TreeGroup[], dests: readonly TreeDestination[] = []): Selection {
   return {
     groups: new Set(tree.flatMap((g) => (g.id ? [g.id] : []))),
     servers: new Set(tree.flatMap((g) => g.servers.map((s) => s.id))),
     plans: new Set(tree.flatMap((g) => g.servers.flatMap((s) => s.tasks.map((t) => t.id)))),
+    destinations: new Set(dests.map((d) => d.id)),
     settings: true,
   };
 }
 
 export function selectNone(): Selection {
-  return { groups: new Set(), servers: new Set(), plans: new Set(), settings: false };
+  return { groups: new Set(), servers: new Set(), plans: new Set(), destinations: new Set(), settings: false };
 }
 
 /** "Exportar este grupo / servidor…": the group or server with everything below it. */
-export function preselect(tree: readonly TreeGroup[], pre: ExportPreselection | null): Selection {
-  if (!pre) return selectAll(tree);
+export function preselect(tree: readonly TreeGroup[], pre: ExportPreselection | null, dests: readonly TreeDestination[] = []): Selection {
+  if (!pre) return selectAll(tree, dests);
   let sel = selectNone();
   for (const g of tree) if (g.id && pre.groupIds?.includes(g.id)) sel = toggleGroup(sel, g, true);
   for (const g of tree) for (const s of g.servers) if (pre.serverIds?.includes(s.id)) sel = toggleServer(sel, g, s, true);
@@ -111,7 +139,7 @@ export function serverState(sel: Selection, server: TreeServer): CheckState {
 }
 
 /** What ends up in the file: a task brings its server, a server its group (the backend's closure). */
-export function closure(sel: Selection, tree: readonly TreeGroup[]): { groups: number; servers: number; tasks: number } {
+export function closure(sel: Selection, tree: readonly TreeGroup[], dests: readonly TreeDestination[] = []): { groups: number; servers: number; tasks: number; destinations: number } {
   let groups = 0;
   let servers = 0;
   let tasks = 0;
@@ -127,18 +155,19 @@ export function closure(sel: Selection, tree: readonly TreeGroup[]): { groups: n
     }
     if (groupUsed && g.id !== null) groups++;
   }
-  return { groups, servers, tasks };
+  const destinations = dests.filter((d) => destinationState(sel, d)).length;
+  return { groups, servers, tasks, destinations };
 }
 
-export function isEmpty(sel: Selection, tree: readonly TreeGroup[]): boolean {
-  const c = closure(sel, tree);
-  return c.groups + c.servers + c.tasks === 0 && !sel.settings;
+export function isEmpty(sel: Selection, tree: readonly TreeGroup[], dests: readonly TreeDestination[] = []): boolean {
+  const c = closure(sel, tree, dests);
+  return c.groups + c.servers + c.tasks + c.destinations === 0 && !sel.settings;
 }
 
-export function toRequest(sel: Selection, tree: readonly TreeGroup[]): ConfigSelectionDto {
-  const all = selectAll(tree);
-  const everything = all.servers.size === sel.servers.size && all.plans.size === sel.plans.size && all.groups.size === sel.groups.size && sel.settings;
-  return { all: everything, groupIds: [...sel.groups], serverIds: [...sel.servers], planIds: [...sel.plans], settings: sel.settings };
+export function toRequest(sel: Selection, tree: readonly TreeGroup[], dests: readonly TreeDestination[] = []): ConfigSelectionDto {
+  const all = selectAll(tree, dests);
+  const everything = all.destinations.size === sel.destinations.size && all.servers.size === sel.servers.size && all.plans.size === sel.plans.size && all.groups.size === sel.groups.size && sel.settings;
+  return { all: everything, groupIds: [...sel.groups], serverIds: [...sel.servers], planIds: [...sel.plans], destinationIds: dests.filter((d) => sel.destinations.has(d.id) && !isDestinationForced(sel, d)).map((d) => d.id), settings: sel.settings };
 }
 
 export type PasswordIssue = 'tooShort' | 'mismatch';

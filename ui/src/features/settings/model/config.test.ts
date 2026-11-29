@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { ImportItemDto, ImportPreviewDto } from '@/lib/contracts-ops';
 import {
   applyToAll,
+  destinationState,
   closure,
   decisionList,
   effectiveAction,
   groupState,
   importChangesSomething,
+  isDestinationForced,
   isEmpty,
+  toggleDestination,
+  type TreeDestination,
   passwordIssue,
   preselect,
   selectAll,
@@ -33,6 +37,36 @@ const tree: TreeGroup[] = [
   { id: null, name: 'Sin grupo', servers: [{ id: 's3', name: 'nas', host: 'nas.local', tasks: [] }] },
 ];
 
+const dests: TreeDestination[] = [
+  { id: 'd-usb', name: 'Pendrive', planIds: ['p1', 'p2'] },
+  { id: 'd-free', name: 'Disco libre', planIds: [] },
+];
+
+describe('export destinations', () => {
+  it('a destination no task uses can be picked by hand and counts', () => {
+    const sel = toggleDestination(selectNone(), 'd-free', true);
+    expect(isEmpty(sel, tree, dests)).toBe(false);
+    expect(closure(sel, tree, dests).destinations).toBe(1);
+    expect(toRequest(sel, tree, dests).destinationIds).toEqual(['d-free']);
+  });
+
+  it('a destination of a selected task is forced and not sent as picked', () => {
+    let sel = toggleDestination(selectNone(), 'd-usb', true);
+    sel = togglePlan(sel, 'p1', true);
+    expect(isDestinationForced(sel, dests[0] as TreeDestination)).toBe(true);
+    expect(destinationState(sel, dests[0] as TreeDestination)).toBe(true);
+    expect(toRequest(sel, tree, dests).destinationIds).toEqual([]);
+    expect(closure(sel, tree, dests).destinations).toBe(1);
+    sel = togglePlan(sel, 'p1', false);
+    expect(isDestinationForced(sel, dests[0] as TreeDestination)).toBe(false);
+  });
+
+  it('"everything" includes every destination', () => {
+    expect(toRequest(selectAll(tree, dests), tree, dests).all).toBe(true);
+    expect(toRequest(toggleDestination(selectAll(tree, dests), 'd-free', false), tree, dests).all).toBe(false);
+  });
+});
+
 describe('export selection', () => {
   it('selects everything, nothing, or a preselected group / server with what is below', () => {
     expect(toRequest(selectAll(tree), tree).all).toBe(true);
@@ -49,7 +83,7 @@ describe('export selection', () => {
 
   it('a task brings its server and a server its group', () => {
     const sel = togglePlan(selectNone(), 'p2', true);
-    expect(closure(sel, tree)).toEqual({ groups: 1, servers: 1, tasks: 1 });
+    expect(closure(sel, tree)).toEqual({ groups: 1, servers: 1, tasks: 1, destinations: 0 });
     expect(groupState(sel, tree[0] as TreeGroup)).toBe('mixed');
     const first = tree[0] as TreeGroup;
     expect(serverState(sel, first.servers[0] as TreeGroup['servers'][number])).toBe('mixed');
