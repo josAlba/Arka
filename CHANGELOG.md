@@ -5,10 +5,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
 ### Añadido
 - **La configuración exportada lleva los destinos**: los discos, pendrives, NAS, servidores SFTP/FTP, buckets S3 y carpetas WebDAV, con su espacio máximo y, si cifran, sus claves públicas (las contraseñas, como las de los servidores, no viajan o viajan cifradas). Cada tarea lleva sus destinos (el principal y las copias, con su retención), sus scripts antes y después de la copia y sus condiciones de ejecución; los ajustes llevan las condiciones generales. También viajan las tareas «Al conectarlo» de un pendrive o disco externo. Al importar, un destino que ya existe en el mismo sitio se reutiliza en vez de duplicarse, y un destino cifrado sigue abriéndose con su contraseña. «Recuperar desde mis copias» recupera todo esto.
 - **Carpeta en el acceso «Este equipo»**: al dar de alta un servidor local se puede elegir allí mismo la carpeta (con «Elegir carpeta…» o escribiendo la ruta), también en un pendrive o disco externo, que se reconoce aunque se conecte con otro nombre. La tarjeta y el detalle del servidor la muestran, el asistente de tareas y el explorador de ficheros empiezan en ella, y al guardar un servidor nuevo se ofrece «Crear tarea de esta carpeta». La exportación de la configuración y «Recuperar Arka» la conservan.
 - **Usar el usuario y la contraseña de otro acceso**: al añadir o editar un acceso MySQL, PostgreSQL, MongoDB, Redis o FTP en un servidor que ya tiene SFTP (o FTP) con contraseña, se ofrece «Usar el usuario y la contraseña de SFTP», activado por defecto, con la opción de escribir otros. Es una referencia, no una copia: un solo elemento en el llavero (menos avisos de macOS) y, si cambias la contraseña de SFTP, cambia para los dos. No se puede quitar el acceso del que dependen otros, y la exportación de la configuración y «Recuperar Arka» conservan la referencia.
+- **Esquema en modo Radial**: con el conmutador *Convergente | Radial* de la esquina, Este Mac pasa al centro y los servidores se colocan en círculo a su alrededor, con sus recursos como satélites entre ellos y el Mac. Los grupos se ven como sectores del anillo en su color, con su etiqueta para plegarlos, y los destinos en un arco a la derecha. Las líneas, partículas, candados y estados son los de siempre. Ideal para pocos servidores y para presentarlo en una pantalla. El modo elegido se recuerda, y cada modo guarda su propia disposición (lo que muevas, lo que pliegues y el encuadre), con su botón *Restablecer*.
 
 ### Cambiado
 - Al **editar una tarea de ficheros** ya se pueden cambiar sus filtros (incluir y excluir) y si usa los `.arkaignore` y los `.gitignore` del origen, con la misma vista previa de lo que se copiará que al crearla. La carpeta no cambia; las copias en curso terminan con los filtros de antes.
@@ -20,7 +23,6 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Los **scripts antes y después de la copia** y las **condiciones de ejecución** propias de una tarea no se guardaban en la base de datos: al reiniciar Arka la tarea volvía a no tenerlos.
 - Un servidor con solo accesos de este equipo (carpetas locales y Docker local) ya no exige un host: si se deja vacío, es este equipo. En cuanto se añade un acceso de red, vuelve a ser obligatorio.
 - **Calendario de copias**: una copia de pocos minutos ya no sale como una pastilla con el icono cortado. Cada bloque tiene un ancho mínimo con su icono entero y centrado (empieza a su hora exacta), muestra el nombre de la tarea cuando cabe (si no, en la descripción emergente) y los bloques que se tocarían se apilan en otra fila en vez de taparse.
-- **Esquema en modo Radial**: con el conmutador *Convergente | Radial* de la esquina, Este Mac pasa al centro y los servidores se colocan en círculo a su alrededor, con sus recursos como satélites entre ellos y el Mac. Los grupos se ven como sectores del anillo en su color, con su etiqueta para plegarlos, y los destinos en un arco a la derecha. Las líneas, partículas, candados y estados son los de siempre. Ideal para pocos servidores y para presentarlo en una pantalla. El modo elegido se recuerda, y cada modo guarda su propia disposición (lo que muevas, lo que pliegues y el encuadre), con su botón *Restablecer*.
 
 ## [0.2.0] - 2026-11-29
 
@@ -112,7 +114,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/josAlba/Arka/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/josAlba/Arka/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/josAlba/Arka/compare/v0.1.1...v0.1.4
 [0.1.1]: https://github.com/josAlba/Arka/compare/v0.1.0...v0.1.1
