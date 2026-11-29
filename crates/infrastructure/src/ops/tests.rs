@@ -362,3 +362,146 @@ async fn an_unavailable_repository_interrupts_the_pass() {
     );
     assert!(activity.keys().is_empty());
 }
+
+/// A sidecar index of a version (what the pipeline writes next to it).
+async fn write_index(path: &Path, version: VersionId, plan: &str) {
+    use arka_application::ports::{
+        IndexBackup, IndexMeta, IndexPlan, IndexServer, VersionIndexWriter,
+    };
+    let sink = crate::version_index::SqliteIndexWriter
+        .create(path)
+        .await
+        .unwrap();
+    sink.finish(IndexMeta {
+        backup: IndexBackup {
+            version_id: version.to_string(),
+            run_id: arka_domain::shared::RunId::new().to_string(),
+            created_at: Some(chrono::Utc::now()),
+            kind: "database".into(),
+            original_bytes: 4096,
+            ..IndexBackup::default()
+        },
+        plan: IndexPlan {
+            id: plan.to_owned(),
+            name: "shop (MySQL)".into(),
+            ..IndexPlan::default()
+        },
+        server: IndexServer {
+            id: "01936f6e-0000-7000-8000-000000000001".into(),
+            name: "web-01".into(),
+            ..IndexServer::default()
+        },
+        ..IndexMeta::default()
+    })
+    .await
+    .unwrap();
+}
+
+/// A destination on a server (here, this computer through its `RemoteFs`) without
+/// `.arka/catalog.json` is walked like a volume: from the sidecar index, from the manifest
+/// (the zip brought to a temporary folder) or hashed when it has no `.sha256`; encrypted
+/// copies stay unreadable. With a catalog, the catalog is what counts.
+#[tokio::test]
+async fn a_server_without_catalog_is_walked_like_a_volume() {
+    use arka_application::ports::DestinationStore;
+    use arka_domain::inventory::{Access, Host};
+    use arka_domain::tasks::RemotePath;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap().join("arka");
+    let plan = arka_domain::shared::PlanId::new();
+    let plan_dir = root.join("web-01").join("db-shop");
+    let run = arka_domain::shared::RunId::new();
+    // 1. With its sidecar index.
+    let indexed = write_zip(
+        &plan_dir,
+        "2026-11-25_031500.zip",
+        &manifest(&run.to_string(), &plan.to_string()),
+        b"I",
+    );
+    let version = VersionId::new();
+    write_index(
+        &plan_dir.join("2026-11-25_031500.index.sqlite"),
+        version,
+        &plan.to_string(),
+    )
+    .await;
+    // 2. Only its manifest.
+    write_zip(
+        &plan_dir,
+        "2026-11-26_031500.zip",
+        &manifest(&run.to_string(), &plan.to_string()),
+        b"J",
+    );
+    // 3. Without its .sha256: hashed.
+    let bare = write_zip(
+        &plan_dir,
+        "2026-11-27_031500.zip",
+        &manifest(&run.to_string(), &plan.to_string()),
+        b"K",
+    );
+    std::fs::remove_file(format!("{}.sha256", bare.display())).unwrap();
+    // 4. Encrypted, 5. not a version of Arka, 6. hidden and temporary files.
+    std::fs::write(plan_dir.join("2026-11-28_031500.zip.age"), b"age").unwrap();
+    std::fs::write(plan_dir.join("notes.zip"), b"not a zip").unwrap();
+    std::fs::write(plan_dir.join(".2026-11-29_031500.zip.arka-1.partial"), b"x").unwrap();
+    std::fs::create_dir_all(root.join(".arka")).unwrap();
+
+    let store = crate::destinations::RemoteDestinationStore::new(
+        arka_domain::shared::DestinationId::new(),
+        Host::parse("localhost").unwrap(),
+        Access::Local,
+        RemotePath::new(if cfg!(windows) {
+            format!("/{}", root.to_string_lossy().replace('\\', "/"))
+        } else {
+            root.to_string_lossy().into_owned()
+        })
+        .unwrap(),
+        Arc::new(crate::connectors::LocalConnector::new()),
+        None,
+        Arc::new(crate::secrets::MemorySecretStore::new()),
+    );
+    let scan = store.scan().await.unwrap();
+    let files: Vec<&str> = scan.versions.iter().map(|v| v.file.as_str()).collect();
+    assert_eq!(
+        files,
+        vec![
+            "web-01/db-shop/2026-11-25_031500.zip",
+            "web-01/db-shop/2026-11-26_031500.zip",
+            "web-01/db-shop/2026-11-27_031500.zip",
+        ]
+    );
+    let first = &scan.versions[0];
+    assert_eq!(first.origin, ScanOrigin::Index);
+    assert_eq!(first.version_id, Some(version));
+    assert_eq!(
+        first.sha256.as_str(),
+        hex(&std::fs::read(&indexed).unwrap())
+    );
+    assert_eq!(scan.versions[1].origin, ScanOrigin::Manifest);
+    assert_eq!(scan.versions[1].run_id, Some(run));
+    assert_eq!(
+        scan.versions[2].sha256.as_str(),
+        hex(&std::fs::read(&bare).unwrap()),
+        "hashed after bringing it here"
+    );
+    let unreadable: Vec<&str> = scan.unreadable.iter().map(|u| u.file.as_str()).collect();
+    assert_eq!(
+        unreadable,
+        vec![
+            "web-01/db-shop/2026-11-28_031500.zip.age",
+            "web-01/db-shop/notes.zip"
+        ]
+    );
+    assert!(scan.unreadable[0].reason.contains("catalog.json"));
+
+    // An unreadable catalog is no catalog: walked too.
+    std::fs::write(root.join(".arka").join("catalog.json"), b"{ not json").unwrap();
+    assert_eq!(store.scan().await.unwrap().versions.len(), 3);
+    // A catalog that reads: it describes what is kept (here, nothing).
+    use arka_application::storage::ports::CatalogSnapshotCodec as _;
+    let empty = crate::storage::JsonCatalogSnapshot.encode(&[]).unwrap();
+    std::fs::write(root.join(".arka").join("catalog.json"), empty).unwrap();
+    let scan = store.scan().await.unwrap();
+    assert!(scan.versions.is_empty() && scan.unreadable.is_empty());
+}

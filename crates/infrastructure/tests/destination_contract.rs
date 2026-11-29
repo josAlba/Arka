@@ -255,6 +255,121 @@ async fn contract(store: &dyn DestinationStore, back: &dyn Backdoor, scans: bool
     ));
 }
 
+fn hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A version zip with its `manifest.json`, as the pipeline writes it.
+fn version_zip(plan: &str) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("manifest.json", options).unwrap();
+    zip.write_all(
+        format!(
+            r#"{{"format":"arka-backup","format_version":1,"run_id":"{}",
+                "plan":{{"id":"{plan}","name":"shop (MySQL)"}},
+                "server":{{"id":"{}","name":"web-01","host":"10.0.0.12"}},
+                "kind":"database","created_at":"2026-11-26T03:15:00Z",
+                "source":{{"engine":"mysql","database":"shop","tables":1,"rows":1}},
+                "original_size":5000,"entries":[]}}"#,
+            arka_domain::shared::RunId::new(),
+            ServerId::new()
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+/// The sidecar index of a version.
+async fn sidecar_index(version: arka_domain::shared::VersionId, plan: &str) -> Vec<u8> {
+    use arka_application::ports::{IndexBackup, IndexMeta, IndexPlan, VersionIndexWriter};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    let sink = arka_infrastructure::version_index::SqliteIndexWriter
+        .create(&path)
+        .await
+        .unwrap();
+    sink.finish(IndexMeta {
+        backup: IndexBackup {
+            version_id: version.to_string(),
+            run_id: arka_domain::shared::RunId::new().to_string(),
+            kind: "database".into(),
+            ..IndexBackup::default()
+        },
+        plan: IndexPlan {
+            id: plan.to_owned(),
+            name: "shop (MySQL)".into(),
+            ..IndexPlan::default()
+        },
+        ..IndexMeta::default()
+    })
+    .await
+    .unwrap();
+    std::fs::read(path).unwrap()
+}
+
+/// `RebuildCatalog` on a server without `.arka/catalog.json`: its folders are walked and each
+/// version is described from its sidecar index or from the manifest of its zip.
+async fn scans_without_a_catalog(store: &dyn DestinationStore, back: &dyn Backdoor) {
+    assert!(!back.has(".arka/catalog.json").await);
+    let plan = arka_domain::shared::PlanId::new().to_string();
+    let version = arka_domain::shared::VersionId::new();
+    let indexed = version_zip(&plan);
+    back.put("web-01/db-shop/2026-11-30_031500.zip", &indexed)
+        .await;
+    back.put(
+        "web-01/db-shop/2026-11-30_031500.zip.sha256",
+        format!("{}  2026-11-30_031500.zip\n", hex(&indexed)).as_bytes(),
+    )
+    .await;
+    back.put(
+        "web-01/db-shop/2026-11-30_031500.index.sqlite",
+        &sidecar_index(version, &plan).await,
+    )
+    .await;
+    // Only the zip: its manifest, and hashed.
+    let bare = version_zip(&plan);
+    back.put("web-01/db-shop/2026-12-01_031500.zip", &bare)
+        .await;
+    back.put("web-01/db-shop/2026-12-02_031500.zip.age", b"age")
+        .await;
+    let scan = store.scan().await.unwrap();
+    let indexed_version = scan
+        .versions
+        .iter()
+        .find(|v| v.file.as_str() == "web-01/db-shop/2026-11-30_031500.zip")
+        .expect("described from its index");
+    assert_eq!(
+        indexed_version.origin,
+        arka_application::ops::ports::ScanOrigin::Index
+    );
+    assert_eq!(indexed_version.version_id, Some(version));
+    assert_eq!(indexed_version.sha256.as_str(), hex(&indexed));
+    let bare_version = scan
+        .versions
+        .iter()
+        .find(|v| v.file.as_str() == "web-01/db-shop/2026-12-01_031500.zip")
+        .expect("described from its manifest");
+    assert_eq!(
+        bare_version.origin,
+        arka_application::ops::ports::ScanOrigin::Manifest
+    );
+    assert_eq!(bare_version.sha256.as_str(), hex(&bare));
+    assert!(
+        scan.unreadable
+            .iter()
+            .any(|u| u.file == "web-01/db-shop/2026-12-02_031500.zip.age"),
+        "an encrypted copy without its catalog entry: {:?}",
+        scan.unreadable
+    );
+}
+
 fn usb(watcher: &StaticVolumeWatcher, uuid: &str, mount: &Path, fs: FileSystemKind) {
     let mut volume =
         StaticVolumeWatcher::volume(uuid, "USB", mount, VolumeKind::Removable).unwrap();
@@ -553,7 +668,8 @@ async fn sftp_follows_the_contract() {
         conn: resolved(id, access(key), &pairs),
         root: "/upload/arka".into(),
     };
-    contract(&store, &back, false).await;
+    contract(&store, &back, true).await;
+    scans_without_a_catalog(&store, &back).await;
     assert!(back.has(".arka-repository.json").await);
     let entries = store.browse("/upload").await.unwrap();
     assert!(entries.iter().any(|e| e.name == "arka" && e.is_repository));
@@ -617,7 +733,8 @@ async fn ftp_follows_the_contract() {
         conn: resolved(id, access, &pairs),
         root: "/home/arka/backups".into(),
     };
-    contract(&store, &back, false).await;
+    contract(&store, &back, true).await;
+    scans_without_a_catalog(&store, &back).await;
     drop(container);
 }
 
