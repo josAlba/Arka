@@ -562,7 +562,7 @@ pub enum Schedule { Manual, Cron(CronExpr), Interval(Duration), WhenConnected { 
 - **Al terminar**: la notificación "Copia de *Pendrive fotos* terminada · ya puedes expulsarlo" (con el botón **Expulsar**, `VolumeWatcher::eject`) solo para las tareas «Al conectarlo». Arka **nunca escribe** en un volumen de origen; solo lo lee.
 - **En el esquema**: el recurso muestra el icono `usb` o `hard-drive` y su línea pasa a *Sin conexión* con "Pendrive no conectado · última copia hace 3 días"; con «Al conectarlo», la insignia dice "Se copiará al conectarlo". Al enchufarlo, la línea vuelve a su estado con `stateCrossfade` y, si toca copia, empiezan las partículas.
 - **Invariantes**: `WhenConnected` exige un origen con `volume`; un volumen de origen no puede ser a la vez la raíz de un destino de la misma tarea (copiaría el destino dentro de sí mismo).
-- **Implementado**: `Source::Files.volume: Option<VolumeRef>` (solo con acceso `Local`), `Schedule::WhenConnected { min_interval }` (≥ 5 min, 12 h por defecto; `is_scheduled` es `false`: no dispara por tiempo), `SkipReason::SourceVolumeAbsent` (el pipeline lo decide **antes** de empezar). La consulta `LocateVolume(path)` dice si una carpeta está en un volumen extraíble; la notificación lleva el destino `EjectSource(plan)` y el comando `EjectVolume` expulsa el volumen. La exportación XML (formato 1) aún no lleva volúmenes: una tarea «Al conectarlo» se exporta como manual.
+- **Implementado**: `Source::Files.volume: Option<VolumeRef>` (solo con acceso `Local`), `Schedule::WhenConnected { min_interval }` (≥ 5 min, 12 h por defecto; `is_scheduled` es `false`: no dispara por tiempo), `SkipReason::SourceVolumeAbsent` (el pipeline lo decide **antes** de empezar). La consulta `LocateVolume(path)` dice si una carpeta está en un volumen extraíble; la notificación lleva el destino `EjectSource(plan)` y el comando `EjectVolume` expulsa el volumen. La exportación XML (§9.5) lleva el volumen del origen (`<volume uuid root label>` dentro de `<source>`) y «Al conectarlo» como `kind="manual"` con un hijo `<when-connected min-interval-secs>`, así que un Arka anterior la importa como manual.
 - **Origen y destino en volúmenes distintos** (USB → USB, disco → pendrive) es simplemente un origen extraíble con un destino de volumen (§6.11): cada uno con su estado y sus avisos.
 
 
@@ -1331,13 +1331,16 @@ Sirve para hacer copia de la configuración, migrar Arka a otro equipo o compart
 
 **API**: la consulta `ExportConfig(selection, secrets)` → el XML (la app lo guarda con el diálogo del sistema y lo anota en la actividad, `config.exported`); la consulta `PreviewImport(xml, password?)` → plan de importación (con una contraseña incorrecta, `wrong_password`); el comando `ImportConfig(xml, password?, decisions, defaultAction)` → resultado. Todo en el contexto `application::ops` (puertos `ConfigCodec`, `ConfigCipher`), con el XML en `infrastructure::config_xml` (`quick-xml` para leer y un escritor propio).
 
-- **Selección**: todo, o una selección de grupos, servidores y tareas. Al marcar una tarea se incluye su servidor, y al marcar un servidor, su grupo. Opcionalmente, los ajustes de la app.
+- **Selección**: todo, o una selección de grupos, servidores y tareas. Al marcar una tarea se incluye su servidor y sus destinos, y al marcar un servidor, su grupo (`destinationIds` añade destinos que no usa ninguna tarea elegida). Opcionalmente, los ajustes de la app.
 - **Secretos** (contraseñas, frases de paso de claves):
   - `Exclude` (por defecto): el XML no lleva ningún secreto y, al importar, esos accesos quedan marcados como "falta la contraseña".
   - `EncryptWith(password)` (8 caracteres como mínimo): se genera una identidad `age` X25519 aleatoria, se cifra **una vez** con la contraseña ([`age`](https://age-encryption.org) en modo contraseña, scrypt: la parte lenta, ~1 s) y va en `<encryption scheme="age-scrypt-x25519" key="…"/>`; cada secreto va cifrado con `age` para esa identidad y en base64. Una contraseña incorrecta falla al abrir la identidad (`wrong_password`), antes de tocar nada. Con la CLI `age` y la contraseña se descifra igual.
-  - Secretos: `password`, `passphrase`, `tunnel-password`, `tunnel-passphrase` (dentro de `<tunnel>`) y la URL del webhook (`url`). Uno que no viaja aparece como `<secret ref="…"/>` vacío.
+  - Secretos: `password`, `passphrase`, `tunnel-password`, `tunnel-passphrase` (dentro de `<tunnel>`), la URL del webhook (`url`) y, en los destinos, los de su acceso SFTP/FTP, la clave secreta de S3 (`secret-key`) y la contraseña de WebDAV (`password`). Uno que no viaja aparece como `<secret ref="…"/>` vacío.
   - Los ficheros de clave privada **nunca** se incluyen: solo su ruta.
 - **Imágenes** de la apariencia: incrustadas en base64 (son PNG de 256 × 256, unos 20–60 KB) dentro de `<images>`, referenciadas por su SHA-256.
+- **Destinos** (§6.11) en `<destinations>`: tipo, nombre, si está activado, su ubicación (`<volume uuid root share>`, `<remote host root>` con el `<access>` escrito como el de un servidor, `<s3>` o `<webdav>`), los datos **públicos** de su cifrado (`<encryption recipient key>` y sus `<previous>`: la identidad vive, sellada con la contraseña, en el propio destino, §16.1) y su espacio máximo (`<quota max-bytes when-full warn-at-percent>`). Su estado de conexión es de cada equipo y no viaja. *Este Mac* viaja con su nombre y su cuota, pero su carpeta es de cada equipo.
+- **Tareas**: además, sus destinos (`<targets>`: un `<target destination role>` por destino, con su `<retention>` propia si la tiene; sin `<targets>` = solo *Este Mac*), sus scripts (`<hooks>` con `<before>`/`<after program timeout-s on-failure>` y sus `<arg>`, §10.12), sus condiciones (`<conditions ac-power-only avoid-metered>` con sus `<ssid>`, §10.13), el volumen extraíble de su origen y «Al conectarlo» (§6.3.1). Los ajustes llevan las condiciones generales y el despertar (`<conditions … wake-for-copies>`).
+- **Compatibilidad**: el formato 1 crece solo con elementos y atributos **opcionales** (el XSD los describe), así que todo fichero anterior sigue siendo válido e importándose; un Arka anterior los ignora (lee «Al conectarlo» como manual y la tarea solo con *Este Mac*).
 
 **Formato** (versionado, con su esquema publicado en [`docs/schema/arka-config-1.xsd`](schema/arka-config-1.xsd) y un fichero de la versión 1 guardado como *fixture* en `app/tests/fixtures/arka-config-1.xml`, que toda versión futura debe seguir importando):
 
@@ -1368,6 +1371,21 @@ Sirve para hacer copia de la configuración, migrar Arka a otro equipo o compart
       <access kind="docker" transport="sftp" socket="/var/run/docker.sock" monitoring="on_demand"/>
     </server>
   </servers>
+  <destinations>
+    <destination id="00000000-0000-7000-8000-000000000001" name="Este Mac" kind="thisMac" enabled="true"/>
+    <destination id="01936f…d1" name="NAS oficina" kind="sftp" enabled="true">
+      <remote host="nas.example.com" root="/backups/arka">
+        <access kind="sftp" port="22" user="arka" auth="password" host-key="SHA256:Kx9…">
+          <secret ref="password" encrypted="age">YWdlLWVu…</secret>
+        </access>
+      </remote>
+    </destination>
+    <destination id="01936f…d2" name="Pendrive azul" kind="usbStick" enabled="true">
+      <volume uuid="1234-ABCD" root="Arka"/>
+      <encryption recipient="age1…" key="ab12cd34ef56ab78"/>
+      <quota max-bytes="500000000000" when-full="freeOldest" warn-at-percent="90"/>
+    </destination>
+  </destinations>
   <tasks>
     <task id="01936f…" server="01936f…" name="shop (MySQL)" enabled="true" misfire="runOnce"
           folder="web-01/db-shop">
@@ -1377,6 +1395,15 @@ Sirve para hacer copia de la configuración, migrar Arka a otro equipo o compart
       <schedule kind="cron" expression="15 3 * * *"/>
       <retention keep-last="7" min-keep="1"><gfs daily="7" weekly="4" monthly="6" yearly="1"/></retention>
       <options compression="deflate" level="6" retries="3" connect-timeout-s="10" run-timeout-s="7200"/>
+      <targets>
+        <target destination="01936f…d1" role="primary"/>
+        <target destination="01936f…d2" role="copy"><retention keep-last="4" min-keep="1"/></target>
+      </targets>
+      <hooks>
+        <before program="/usr/local/bin/maintenance" timeout-s="60" on-failure="abortRun"><arg>on</arg></before>
+        <after program="/usr/local/bin/maintenance" on-failure="warnAndContinue"><arg>off</arg><arg>{outcome}</arg></after>
+      </hooks>
+      <conditions ac-power-only="true" avoid-metered="true"><ssid>Oficina</ssid></conditions>
     </task>
   </tasks>
   <settings max-concurrent-runs="4" max-runs-per-server="1" default-min-keep="1" run-log-retention-days="90">
@@ -1395,11 +1422,13 @@ Sirve para hacer copia de la configuración, migrar Arka a otro equipo o compart
 
 1. Se **analiza el XML de forma segura**: sin DTD ni entidades externas (protección contra XXE), con un tamaño máximo de 20 MB y la versión comprobada. Una versión mayor que la soportada se rechaza con un mensaje claro.
 2. Cada elemento se valida con los **constructores del dominio** (los mismos que al crear desde la UI), así que un XML editado a mano nunca crea datos inválidos.
-3. `PreviewImport` devuelve un **plan**: qué es nuevo, qué ya existe (por nombre o por id) y qué es inválido (con el motivo).
+3. `PreviewImport` devuelve un **plan**: qué es nuevo, qué ya existe (por nombre o por id) y qué es inválido (con el motivo). Un destino ya existe si tiene el mismo id, el **mismo sitio** (el mismo volumen y carpeta, el mismo servidor, protocolo, puerto y ruta, el mismo bucket y prefijo, o la misma colección WebDAV) o el mismo nombre. Una tarea es inválida si uno de sus destinos no está en el fichero o no es válido, si sus destinos no tienen exactamente un principal, si uno es el volumen de su origen, o si tiene scripts y su servidor no tiene SSH (SFTP) ni acceso local. *Este Mac* no es un elemento: el del fichero es siempre el de este equipo.
 4. El usuario decide por cada conflicto: **Saltar**, **Reemplazar** o **Importar como copia** (renombrando "web-01 (2)"). Hay atajos para aplicar la misma decisión a todos.
 5. `ImportConfig` lo aplica **en una sola transacción**: o entra todo o no entra nada. La parte lenta (abrir la identidad con scrypt y normalizar las imágenes) va antes; después, en la transacción, los grupos, servidores, tareas y ajustes, y los secretos al llavero al final (si uno no se puede escribir, se deshace la transacción y se borran los ya escritos). Los ids nuevos se regeneran y las referencias internas (grupo, servidor, imagen) se reasignan. Las tareas nuevas o importadas como copia entran **en pausa**, para que no empiecen a copiar antes de revisar los accesos y las contraseñas; conservan su carpeta del repositorio (`folder`) si está libre, para que un Arka recuperado encuentre sus versiones. **Reemplazar** mantiene el id y el estado del elemento existente (un servidor actualiza sus datos y sus accesos, sin quitar los que no vienen; una tarea, su nombre, recurso, programación, retención y opciones). Las tareas de un servidor nuevo o copiado son siempre nuevas; las de un servidor que se salta van al existente si este puede ejecutarlas, y si no, se saltan. Los elementos inválidos siempre se saltan. Los ajustes siempre "existen": se reemplazan o se saltan.
-   - **Qué ajustes viajan**: concurrencia (global, por servidor y los límites de cada servidor, reasignados), `min_keep` por defecto, días de los logs, notificaciones y webhook (como secreto) y la verificación. Las rutas del equipo (repositorio y staging) no viajan.
-   - Los accesos sin su contraseña se listan en el resultado (`missingSecrets`).
+   - **Destinos**: se aplican antes que las tareas, que apuntan a los destinos con el id que toman aquí (*Este Mac* al de este equipo). Uno nuevo (o como copia, "Pendrive azul (2)") se da de alta con sus secretos al llavero bajo su id nuevo (`arka/<destino>/…`, como el asistente), los datos públicos de su cifrado, su cuota y si está activado; las claves privadas siguen en el propio destino, así que un destino cifrado se abre con su contraseña igual que antes. **Saltar** usa el existente; **Reemplazar** le aplica el nombre (si está libre), el tipo, la ubicación, la cuota y si está activado, conserva sus secretos si no vienen en el fichero y **nunca cambia su cifrado** si ya cifraba (solo lo activa si no lo hacía). Un destino del **mismo sitio** nunca se importa como copia (serían dos destinos escribiendo en la misma carpeta): "Importar como copia" lo trata como Saltar. Así "Recuperar desde mis copias", que importa como copia, reutiliza el destino que acaba de abrir. Su estado de conexión lo pone el equipo (el monitor de destinos o el siguiente arranque).
+   - **Tareas**: con sus destinos, sus scripts y sus condiciones; **Reemplazar** también los sustituye. Si al aplicarlas un destino no se importó o ya no encaja (el volumen de su origen), la tarea se salta.
+   - **Qué ajustes viajan**: concurrencia (global, por servidor y los límites de cada servidor, reasignados), `min_keep` por defecto, días de los logs, notificaciones y webhook (como secreto), la verificación, las condiciones generales y el despertar (§10.13), y el nombre y la cuota de *Este Mac*. Las rutas del equipo (repositorio y staging) no viajan.
+   - Los accesos sin su contraseña se listan en el resultado (`missingSecrets`), y los destinos sin su contraseña o clave en `missingDestinationSecrets`.
 6. Las huellas SSH importadas se conservan, pero el primer acceso real las vuelve a comprobar (TOFU).
 7. Todo queda en el registro de actividad (categoría `config`): los eventos de cada elemento creado o cambiado y un resumen (`config.imported`).
 
@@ -1668,7 +1697,8 @@ Guarda **lo que necesita atención**, a diferencia del registro de actividad (§
 - **Ejecución** (`daily::hooks::HookRunner` sobre `RemoteCommands`): el acceso SFTP del servidor (o `Local`) en el momento de ejecutarse, con `ExecLimits { timeout, max_output: 64 KB }`; nunca a través de un *shell*. La salida va línea a línea al log de la ejecución y nunca a la actividad.
 - **En el *pipeline***: el previo se ejecuta dentro de `Preparing`, tras comprobar el espacio; con `AbortRun` un fallo es `Permanent(HookFailed)` (no se reintenta, para no repetir el script) y no se extrae nada; con `WarnAndContinue` es un aviso de la versión. El posterior se ejecuta al terminar **cada intento** en el que se ejecutó el previo —correcto, fallido, cancelado o abandonado por el tiempo máximo— con un *token* propio y `{outcome}`; su fallo solo deja un aviso en el log, sea cual sea su política, porque la copia ya está hecha (o ya falló). Sin `HookRunner` una tarea con scripts falla en `Preparing` (`HookUnavailable`).
 - **"Probar"** (`TestHook`): ejecuta el script una vez con valores de ejemplo (`{run_id}` = `test`, `{outcome}` = `succeeded`) y devuelve código, salida, duración y si superó el tiempo.
-- **Pendiente**: exportar la configuración (§9.5) todavía no lleva los scripts ni las condiciones.
+- **Se guardan** con las opciones de la tarea (`options_json`: `hook_before`, `hook_after` y `conditions`, ausentes en las filas anteriores).
+- **Exportar e importar** (§9.5): los scripts viajan en `<hooks>` de cada tarea (programa, argumentos, tiempo y política: no llevan secretos, el dominio los rechaza) y las condiciones en `<conditions>` de la tarea y de los ajustes (con `wake-for-copies`).
 
 ### 10.13 Condiciones de ejecución
 
@@ -2921,7 +2951,7 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 1. **Todo lo necesario viaja con las copias.** Cada destino guarda, además de las versiones, una carpeta `.arka/`:
    - `repository.json`: el id del repositorio y la clave pública;
    - `keys/identity.age` y `keys/identity.recovery.age`: la identidad privada, cifrada (§16.1);
-   - `config/arka-config.xml`: una **instantánea automática de la configuración** (el mismo formato que la exportación de §9.5: grupos, servidores, apariencia, tareas y ajustes), actualizada tras cada cambio de configuración y tras cada copia. En un destino cifrado, la instantánea va cifrada con su clave pública (`arka-config.xml.age`) e **incluye las contraseñas de los servidores**. Se cifra con la clave pública, así que las copias programadas no necesitan la contraseña. En un destino sin cifrar la instantánea **nunca** incluye secretos.
+   - `config/arka-config.xml`: una **instantánea automática de la configuración** (el mismo formato que la exportación de §9.5: grupos, servidores, apariencia, destinos, tareas con sus destinos, scripts y condiciones, y ajustes), actualizada tras cada cambio de configuración y tras cada copia. En un destino cifrado, la instantánea va cifrada con su clave pública (`arka-config.xml.age`) e **incluye las contraseñas de los servidores**. Se cifra con la clave pública, así que las copias programadas no necesitan la contraseña. En un destino sin cifrar la instantánea **nunca** incluye secretos.
    - Las propias versiones, con su `manifest.json` y su `.sha256`, para reconstruir el registro (RF-25).
 2. **Asistente "Recuperar Arka"**: en el primer arranque (o desde Ajustes) se ofrece *Empezar de cero* o *Recuperar desde mis copias*:
    1. Elegir dónde están: un disco o carpeta (se detectan solos los volúmenes con `.arka/`) o un destino remoto (SFTP, S3…, con sus credenciales).

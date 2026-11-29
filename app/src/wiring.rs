@@ -512,6 +512,7 @@ impl Backend {
                 notifications: config.notifications.clone(),
                 scope: scope.clone(),
                 email: Some(daily_early.channel.clone()),
+                daily: daily_early.store.clone(),
             },
         );
         // The data explorer of a dump (SDD §14.13): sandbox, workspace and conversions.

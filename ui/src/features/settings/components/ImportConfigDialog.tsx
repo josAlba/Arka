@@ -3,7 +3,7 @@
  * encrypted) → preview (new, existing, invalid) → a decision per conflict (skip,
  * replace or import as a copy, with "aplicar a todos") → result. All or nothing.
  */
-import { CircleAlert, CircleCheck, FileDown, FileText, Folder, KeyRound, ListTodo, Lock, PauseCircle, Server, Settings2, TriangleAlert } from 'lucide-react';
+import { CircleAlert, CircleCheck, FileDown, FileText, Folder, HardDrive, KeyRound, ListTodo, Lock, PauseCircle, Server, Settings2, TriangleAlert } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,7 +20,7 @@ import { applyToAll, decisionList, effectiveAction, importChangesSomething, sort
 import { useOpsDialogs } from '../store/opsDialogs';
 
 const STATUS_TONE: Record<ImportItemDto['status'], Tone> = { new: 'ok', conflict: 'warn', invalid: 'err' };
-const KIND_ICON = { group: Folder, server: Server, task: ListTodo, settings: Settings2 } as const;
+const KIND_ICON = { group: Folder, server: Server, destination: HardDrive, task: ListTodo, settings: Settings2 } as const;
 
 export function ImportConfigDialog() {
   const { t } = useTranslation();
@@ -291,6 +291,7 @@ function ResultView({ result, onDone }: { result: ImportResultDto; onDone: () =>
   const rows: [string, ImportResultDto['groups']][] = [
     [t('ops.config.result.groups'), result.groups],
     [t('ops.config.result.servers'), result.servers],
+    [t('ops.config.result.destinations'), result.destinations],
     [t('ops.config.result.tasks'), result.tasks],
   ];
   return (
@@ -331,6 +332,21 @@ function ResultView({ result, onDone }: { result: ImportResultDto; onDone: () =>
             {result.missingSecrets.map((m) => (
               <li key={`${m.server}-${m.access}`}>
                 <Badge className="h-[22px]">{`${m.server} · ${t(`access.${m.access}`)}`}</Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {result.missingDestinationSecrets.length > 0 && (
+        <div className="rounded-md border border-border-1 bg-tint-warn px-4 py-3">
+          <p className="flex items-center gap-2 text-sm font-medium text-warn">
+            <KeyRound size={14} aria-hidden />
+            {t('ops.config.result.missingDestinations')}
+          </p>
+          <ul className="mt-1.5 flex flex-wrap gap-1.5">
+            {result.missingDestinationSecrets.map((name) => (
+              <li key={name}>
+                <Badge className="h-[22px]">{name}</Badge>
               </li>
             ))}
           </ul>

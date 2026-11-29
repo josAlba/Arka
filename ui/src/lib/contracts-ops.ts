@@ -132,6 +132,7 @@ export interface ConfigCountsDto {
   groups: number;
   servers: number;
   tasks: number;
+  destinations: number;
   images: number;
   secrets: number;
   settings: boolean;
@@ -143,11 +144,11 @@ export interface ExportConfigResultDto {
   counts: ConfigCountsDto;
 }
 
-export type ImportItemKind = 'group' | 'server' | 'task' | 'settings';
+export type ImportItemKind = 'group' | 'server' | 'destination' | 'task' | 'settings';
 export type ImportItemStatus = 'new' | 'conflict' | 'invalid';
 
 export interface ImportItemDto {
-  /** `group:<id>` | `server:<id>` | `task:<id>` | `settings`. */
+  /** `group:<id>` | `server:<id>` | `destination:<id>` | `task:<id>` | `settings`. */
   key: string;
   kind: ImportItemKind;
   name: string;
@@ -192,11 +193,14 @@ export interface ImportTallyDto {
 export interface ImportResultDto {
   groups: ImportTallyDto;
   servers: ImportTallyDto;
+  destinations: ImportTallyDto;
   tasks: ImportTallyDto;
   settings: boolean;
   images: number;
   pausedTasks: number;
   missingSecrets: { server: string; access: AccessKind }[];
+  /** Imported destinations whose password or key did not travel. */
+  missingDestinationSecrets: string[];
 }
 
 /** Largest configuration XML the backend reads (SDD §9.5). */
