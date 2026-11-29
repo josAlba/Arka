@@ -340,8 +340,14 @@ export interface PlanInputDto {
   /** `ChangePlanTargets` after saving (absent: unchanged / only Este Mac). */
   targets?: PlanTargetDto[];
 }
-/** `UpdatePlan`: the server and the source of a task can not change (domain rule). */
-export type PlanUpdateDto = Omit<PlanInputDto, 'serverId' | 'source'>;
+/**
+ * What can change in the files selection of an existing task (SDD §6.3.2): its globs and which
+ * ignore files it respects. The folder (the resource) never changes.
+ */
+export interface FileSelectionEditDto { include: string[]; exclude: string[]; respectArkaignore: boolean; respectGitignore: boolean }
+
+/** `UpdatePlan`: the server and the resource of a task can not change (domain rule); a files task may change its selection. */
+export type PlanUpdateDto = Omit<PlanInputDto, 'serverId' | 'source'> & { fileSelection?: FileSelectionEditDto };
 
 // --- Servers (`ListServers`, `RegisterServer`, `TestAccess`, `TrustHostKey`, …) ---
 

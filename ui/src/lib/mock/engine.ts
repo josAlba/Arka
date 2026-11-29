@@ -48,6 +48,7 @@ import type {
   RunPhase,
   RunProgressDto,
   RunStateEvent,
+  SourceDto,
   ScheduleDto,
   SchematicDto,
   ServerDto,
@@ -394,7 +395,14 @@ export class MockEngine {
   updatePlan(planId: string, input: PlanUpdateDto, now: number): void {
     const plan = this.plan(planId);
     const server = this.server(plan.resource.serverId);
-    this.validatePlan({ ...input, serverId: server.id, source: plan.source }, now, server, planId);
+    // A files task may change its selection (SDD §6.3.2); the folder stays.
+    const sel = input.fileSelection;
+    const source: SourceDto =
+      sel && plan.source.kind === 'files'
+        ? { ...plan.source, include: [...sel.include], exclude: [...sel.exclude], respectArkaignore: sel.respectArkaignore, respectGitignore: sel.respectGitignore }
+        : plan.source;
+    this.validatePlan({ ...input, serverId: server.id, source }, now, server, planId);
+    plan.source = source;
     const before = { ...plan.retention };
     const retentionChanged = JSON.stringify(before) !== JSON.stringify(input.retention);
     plan.name = input.name.trim();

@@ -182,6 +182,65 @@ mod tests {
         );
     }
 
+    fn files_input(root: &str, exclude: &[&str], arkaignore: bool, gitignore: bool) -> SourceInput {
+        SourceInput::Files {
+            access: AccessKindDto::Sftp,
+            root: root.into(),
+            include: vec![],
+            exclude: exclude.iter().map(|g| (*g).to_owned()).collect(),
+            follow_symlinks: false,
+            preserve_metadata: true,
+            volume: None,
+            respect_arkaignore: arkaignore,
+            respect_gitignore: gitignore,
+            docker_volume: None,
+        }
+    }
+
+    #[test]
+    fn changes_the_filters_and_ignore_files_of_a_files_task() {
+        use arka_domain::tasks::Source;
+
+        let env = TestEnv::new();
+        let server = env.seed_server("web-01", vec![crate::testing::sftp_access(None)]);
+        let plan = env.seed_files_plan(&server, "/var/www");
+        let before = env.outbox.count("PlanUpdated");
+
+        let mut cmd = empty(plan.id());
+        cmd.source = Some(files_input("/var/www", &["cache/", "*.log"], false, true));
+        block_on(env.commands().dispatch(cmd.clone())).unwrap();
+        let stored = env.plan(plan.id());
+        let Source::Files {
+            exclude, selection, ..
+        } = stored.source()
+        else {
+            panic!("still a files source");
+        };
+        let globs: Vec<_> = exclude.iter().map(ToString::to_string).collect();
+        assert_eq!(globs, ["cache/", "*.log"]);
+        assert!(!selection.respect_arkaignore());
+        assert!(selection.respect_gitignore());
+        assert_eq!(env.outbox.count("PlanUpdated"), before + 1, "audited");
+        assert_eq!(stored.repo_subdir(), plan.repo_subdir());
+
+        // The same filters again: nothing changes, nothing is audited.
+        block_on(env.commands().dispatch(cmd)).unwrap();
+        assert_eq!(env.outbox.count("PlanUpdated"), before + 1);
+
+        // A bad glob is rejected before touching the task; the folder cannot change.
+        let mut bad = empty(plan.id());
+        bad.source = Some(files_input("/var/www", &["[unclosed"], true, false));
+        assert!(block_on(env.commands().dispatch(bad)).is_err());
+        let mut moved = empty(plan.id());
+        moved.source = Some(files_input("/srv", &[], true, false));
+        let err = block_on(env.commands().dispatch(moved)).unwrap_err();
+        assert_eq!(
+            err.message_key(),
+            "errors.validation.resourceIdentityChanged"
+        );
+        assert_eq!(env.plan(plan.id()).source(), stored.source());
+    }
+
     #[test]
     fn deleted_plan_is_not_found() {
         let env = TestEnv::new();

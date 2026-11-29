@@ -260,6 +260,16 @@ export function draftToInput(draft: WizardDraft, server: Pick<ServerDto, 'id' | 
 
 export function draftToUpdate(draft: WizardDraft): PlanUpdateDto {
   return {
+    ...(canEditSelection(draft)
+      ? {
+          fileSelection: {
+            include: draft.include.filter((g) => g.trim() !== ''),
+            exclude: draft.exclude.filter((g) => g.trim() !== ''),
+            respectArkaignore: draft.respectArkaignore,
+            respectGitignore: draft.respectGitignore,
+          },
+        }
+      : {}),
     name: draft.name.trim(),
     schedule: draftToSchedule(draft.schedule),
     retention: draft.retention,
@@ -267,6 +277,14 @@ export function draftToUpdate(draft: WizardDraft): PlanUpdateDto {
     enabled: draft.enabled,
     targets: draft.targets.map((t) => ({ ...t })),
   };
+}
+
+/**
+ * An existing task whose files selection can be edited (SDD §6.3.2): a folder of SFTP, FTP or this
+ * computer. The folder itself, a database or a Docker volume stay as they are.
+ */
+export function canEditSelection(draft: Pick<WizardDraft, 'kind' | 'dockerVolume'>): boolean {
+  return draft.kind === 'files' && draft.dockerVolume === null;
 }
 
 /** Loads an existing task into the wizard (edit mode). */

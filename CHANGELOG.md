@@ -6,6 +6,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Unreleased]
 
 ### Cambiado
+- Al **editar una tarea de ficheros** ya se pueden cambiar sus filtros (incluir y excluir) y si usa los `.arkaignore` y los `.gitignore` del origen, con la misma vista previa de lo que se copiará que al crearla. La carpeta no cambia; las copias en curso terminan con los filtros de antes.
 - La pestaña **Bases de datos** muestra también las bases de datos de **MongoDB** (con la instancia entera), las instancias de **Redis** y los **ficheros SQLite** que copian tus tareas, cada uno con el icono de su motor, su tamaño y si alguna tarea lo copia. «Crear tarea» abre el asistente con ese motor (o ese fichero) ya elegido.
 
 ## [0.2.0] - 2026-11-29

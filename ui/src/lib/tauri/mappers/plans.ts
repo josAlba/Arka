@@ -19,6 +19,7 @@ import type {
 } from '@/bindings';
 import type {
   BackupOptionsDto,
+  FileSelectionEditDto,
   PlanDto,
   PlanInputDto,
   PlanTargetDto,
@@ -282,6 +283,25 @@ export interface PlanEdit {
 }
 
 /** Diff between the stored definition and the form: only what changed is sent. */
+/**
+ * The whole source of a files task with a new selection (SDD §6.3.2), or `null` if nothing
+ * changed. Everything else (folder, volume, Docker volume, flags) is kept as stored.
+ */
+export function fileSelectionToBackend(current: SourceInput, edit: FileSelectionEditDto | undefined): SourceInput | null {
+  if (!edit || current.kind !== 'files') return null;
+  const before = sourceFromBackend(current);
+  if (before.kind !== 'files') return null;
+  const after: SourceDto = {
+    ...before,
+    include: edit.include.filter((g) => g.trim() !== ''),
+    exclude: edit.exclude.filter((g) => g.trim() !== ''),
+    respectArkaignore: edit.respectArkaignore,
+    respectGitignore: edit.respectGitignore,
+  };
+  const next = sourceToBackend(after);
+  return JSON.stringify(next) === JSON.stringify(sourceToBackend(before)) ? null : next;
+}
+
 export function planEditToBackend(current: PlanDefinitionDto, next: PlanUpdateDto): PlanEdit {
   const name = next.name.trim();
   const schedule = scheduleToBackend(next.schedule);
@@ -289,14 +309,16 @@ export function planEditToBackend(current: PlanDefinitionDto, next: PlanUpdateDt
   // Both sides through the same mapper: same key order.
   const sameSchedule = JSON.stringify(schedule) === JSON.stringify(scheduleToBackend(scheduleFromBackend(current.schedule)));
   const sameOptions = JSON.stringify(optionsFromBackend(options)) === JSON.stringify(optionsFromBackend(current.options));
+  const source = fileSelectionToBackend(current.source, next.fileSelection);
   const update: UpdatePlan | null =
-    name === current.name && sameSchedule && sameOptions
+    name === current.name && sameSchedule && sameOptions && !source
       ? null
       : {
           planId: current.id,
           ...(name !== current.name ? { name } : {}),
           ...(sameSchedule ? {} : { schedule }),
           ...(sameOptions ? {} : { options }),
+          ...(source ? { source } : {}),
         };
   const retention = sameRetention(next.retention, retentionFromBackend(current.retention)) ? null : retentionToBackend(next.retention);
   return { update, retention, enabled: next.enabled === current.enabled ? null : next.enabled };
