@@ -1,10 +1,10 @@
 /** One access of the server editor: its fields, its host key and "Probar acceso". */
-import { LockOpen, PlugZap, X } from 'lucide-react';
+import { LockOpen, PlugZap, ShieldAlert, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, spring } from '@/design-system/motion';
-import { Button, IconButton, Segmented, Tooltip } from '@/design-system/primitives';
+import { Button, IconButton, Segmented, Switch, Tooltip } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { FtpSecurity, SftpLoginDto } from '@/lib/contracts';
 import { shortFingerprint } from '../model/fingerprint';
@@ -39,6 +39,80 @@ export interface AccessFieldsProps {
   hasSftp?: boolean;
   /** Its login, for a database tunnel that borrows it ("Probar SSH" in the mock backend). */
   sftp?: SftpLoginDto;
+}
+
+/** Redis (RF-57): optional ACL user and password, and how the RDB is copied. */
+function RedisFields({
+  access: a,
+  onChange,
+  err,
+  kept,
+  hasSftp,
+}: {
+  access: AccessForm;
+  onChange: (patch: Partial<AccessForm>) => void;
+  err: (key: keyof AccessIssues, text: string) => string | null;
+  kept: boolean;
+  hasSftp: boolean;
+}) {
+  const { t } = useTranslation();
+  const { t: ts } = useTranslation('sources');
+  return (
+    <>
+      <PortUserFields
+        port={a.port}
+        user={a.user}
+        onPort={(port) => onChange({ port })}
+        onUser={(user) => onChange({ user })}
+        portError={err('port', t('servers.editor.errors.portRange'))}
+        userError={null}
+        userLabel={ts('redis.user')}
+      />
+      <PasswordField
+        label={ts('redis.password')}
+        value={a.password}
+        kept={kept && !a.clearPassword}
+        error={null}
+        onChange={(password) => onChange({ password, clearPassword: false })}
+      />
+      {kept && (
+        <div className="flex items-center gap-2 text-xs text-fg-2">
+          <Switch
+            checked={a.clearPassword}
+            onCheckedChange={(clearPassword) => onChange({ clearPassword, password: '' })}
+            label={ts('redis.clearPassword')}
+          />
+          <span aria-hidden>{ts('redis.clearPassword')}</span>
+        </div>
+      )}
+      <div className="flex flex-col items-start gap-1.5">
+        <span className="text-xs font-medium text-fg-2">{ts('redis.copy')}</span>
+        <Segmented
+          label={ts('redis.copy')}
+          size="sm"
+          value={a.redisCopy}
+          onChange={(redisCopy) => onChange({ redisCopy })}
+          options={[
+            { value: 'ssh', label: ts('redis.copySsh') },
+            { value: 'network', label: ts('redis.copyNetwork') },
+          ]}
+        />
+        {a.redisCopy === 'ssh' && <p className="text-xs leading-relaxed text-fg-3">{ts('redis.copySshHint')}</p>}
+        {a.redisCopy === 'ssh' && !hasSftp && (
+          <p role="alert" className="flex items-start gap-1.5 text-xs leading-relaxed text-warn">
+            <ShieldAlert size={13} className="mt-px shrink-0" aria-hidden />
+            {ts('redis.sftpMissing')}
+          </p>
+        )}
+        {a.redisCopy === 'network' && (
+          <p role="note" className="flex items-start gap-1.5 text-xs leading-relaxed text-warn">
+            <LockOpen size={13} className="mt-px shrink-0" aria-hidden />
+            {ts('redis.copyNetworkHint')}
+          </p>
+        )}
+      </div>
+    </>
+  );
 }
 
 export function AccessFields({
@@ -77,7 +151,8 @@ export function AccessFields({
       disabled={
         saving ||
         !host.trim() ||
-        (a.kind !== 'local' && !(a.kind === 'docker' && a.docker.via !== 'ssh') && !a.user.trim()) ||
+        (a.kind !== 'local' && a.kind !== 'redis' && !(a.kind === 'docker' && a.docker.via !== 'ssh') && !a.user.trim()) ||
+        (a.kind === 'redis' && a.redisCopy === 'ssh' && !hasSftp) ||
         (a.kind === 'docker' && a.docker.via === 'sftp' && !hasSftp) ||
         (tunnel !== null &&
           ((tunnel.mode === 'bastion' && !tunnel.host.trim()) || (usesSftpLogin(tunnel) ? !hasSftp : !tunnel.user.trim())))
@@ -192,6 +267,8 @@ export function AccessFields({
               </>
             }
           />
+        ) : a.kind === 'redis' ? (
+          <RedisFields access={a} onChange={onChange} err={err} kept={keptSecret} hasSftp={hasSftp} />
         ) : (
           <>
             <PortUserFields

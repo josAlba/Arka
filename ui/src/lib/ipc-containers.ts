@@ -319,6 +319,17 @@ export function useListContainerDatabases() {
   });
 }
 
+/** `ListDockerVolumes` (RF-58): the volumes a task can copy, live (the task wizard). */
+export function useDockerVolumesQuery(serverId: string | null) {
+  return useQuery({
+    queryKey: ['containers', 'volumes', serverId ?? ''],
+    queryFn: () => getBackend().listDockerVolumes(serverId ?? ''),
+    enabled: serverId !== null,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
 /** `SetContainerDbCredentials`: the password goes to the keychain. */
 export function useSetContainerDbCredentials() {
   return useMutation({

@@ -215,7 +215,17 @@ impl Writer<'_> {
                 tls: mode,
                 tunnel,
                 ..
+            }
+            | Access::Mongo {
+                user,
+                secret,
+                tls: mode,
+                tunnel,
+                ..
             } => {
+                if let Access::Mongo { auth_source, .. } = access {
+                    node.auth_source = Some(auth_source.as_str().to_owned());
+                }
                 node.user = Some(user.as_str().to_owned());
                 node.tls = Some(tls(*mode).to_owned());
                 node.secrets.push(self.secret("password", secret).await?);
@@ -279,6 +289,15 @@ impl Writer<'_> {
                 node.secrets.push(self.secret("password", secret).await?);
             }
             Access::Local => {}
+            Access::Redis {
+                user, secret, copy, ..
+            } => {
+                node.user = user.as_ref().map(|u| u.as_str().to_owned());
+                node.transport = Some(if copy.is_ssh() { "sftp" } else { "network" }.to_owned());
+                if let Some(secret) = secret {
+                    node.secrets.push(self.secret("password", secret).await?);
+                }
+            }
             Access::Docker {
                 transport,
                 monitoring,
@@ -368,6 +387,15 @@ fn task(plan: &BackupPlan) -> TaskNode {
             respect_gitignore: selection
                 .respect_gitignore()
                 .then(|| yes_no(true).to_owned()),
+            docker_volume: plan
+                .source()
+                .docker_volume()
+                .map(|v| v.name().as_str().to_owned()),
+            pause_containers: plan
+                .source()
+                .docker_volume()
+                .filter(|v| v.pause_containers())
+                .map(|_| yes_no(true).to_owned()),
             ..SourceNode::default()
         },
     };

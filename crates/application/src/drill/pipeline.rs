@@ -200,7 +200,8 @@ const fn access_of(engine: DbEngine) -> Option<AccessKind> {
     match engine {
         DbEngine::Mysql => Some(AccessKind::MySql),
         DbEngine::Postgres => Some(AccessKind::Postgres),
-        DbEngine::Sqlite => None,
+        // A SQLite file has no server; MongoDB and Redis are only checked as an archive.
+        DbEngine::Sqlite | DbEngine::Mongodb | DbEngine::Redis => None,
     }
 }
 
@@ -573,13 +574,12 @@ impl DrillPipeline {
     ) -> Result<(), Stop> {
         let manifest = archive.manifest().await.ok().flatten().unwrap_or_default();
         let expected = expected_tables(report, &manifest);
+        // The `.sql` dump, the consistent copy of a SQLite file, or a MongoDB / Redis dump.
         let Some((index, entry)) = archive.entries().iter().enumerate().find(|(_, e)| {
-            e.kind == ArchiveEntryKind::File
-                && e.path.starts_with("db/")
-                && e.path.ends_with(".sql")
+            e.kind == ArchiveEntryKind::File && crate::support::is_database_entry(&e.path)
         }) else {
             return Err(Stop::Failed(
-                "La versión no contiene un volcado `.sql`".into(),
+                "La versión no contiene un volcado de base de datos".into(),
             ));
         };
         let total_sql = entry.size;

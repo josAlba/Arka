@@ -357,6 +357,7 @@ function mockOptionsFromUrl() {
     calm: params.get('calm') === '1',
     paused: params.get('paused') === '1',
     localServer: params.get('localServer') === '1',
+    newSources: params.get('newSources') === '1',
     battery: params.get('battery') === '1',
     recovery: params.get('recovery') === '1',
     seed: params.has('seed') ? Number(params.get('seed')) : undefined,

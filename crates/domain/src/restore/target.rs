@@ -199,7 +199,10 @@ impl RestoreTarget {
                 }
                 Ok(())
             }
-            Self::ServerFiles { access, .. } if !access.supports_files() => {
+            // A Docker volume (RF-58) is written through the SSH login of the Docker access.
+            Self::ServerFiles { access, .. }
+                if !access.supports_files() && *access != AccessKind::Docker =>
+            {
                 Err(DomainError::IncompatibleAccess {
                     source_kind: "files",
                     access: access.as_str(),
@@ -443,6 +446,7 @@ mod tests {
             preserve_metadata: true,
             volume: None,
             selection: crate::tasks::FileSelectionOptions::default(),
+            docker_volume: None,
         };
         assert!(db(a, "shop", DbRestoreMode::CreateNew).writes_into(a, &shop));
         assert!(!db(a, "shop", DbRestoreMode::CreateNew).writes_into(b, &shop));

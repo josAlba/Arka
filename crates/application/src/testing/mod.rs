@@ -552,6 +552,26 @@ impl TestEnv {
     }
 
     /// An SFTP files plan over `root` (needs an SFTP access on the server).
+    /// A Docker volume source (RF-58) through the Docker access of `server`.
+    pub fn seed_volume_plan(&self, server: &Server, volume: &str, pause: bool) -> BackupPlan {
+        let docker_volume = arka_domain::tasks::DockerVolumeSource::new(
+            arka_domain::containers::DockerVolumeName::new(volume).unwrap(),
+            pause,
+        );
+        let source = Source::Files {
+            access: AccessKind::Docker,
+            root: docker_volume.default_mountpoint().unwrap(),
+            include: vec![],
+            exclude: vec![],
+            follow_symlinks: false,
+            preserve_metadata: true,
+            volume: None,
+            selection: arka_domain::tasks::FileSelectionOptions::default(),
+            docker_volume: Some(docker_volume),
+        };
+        self.seed_plan(server, volume, source, RetentionPolicy::basic())
+    }
+
     pub fn seed_files_plan(&self, server: &Server, root: &str) -> BackupPlan {
         let source = Source::Files {
             access: AccessKind::Sftp,
@@ -562,6 +582,7 @@ impl TestEnv {
             preserve_metadata: true,
             volume: None,
             selection: arka_domain::tasks::FileSelectionOptions::default(),
+            docker_volume: None,
         };
         self.seed_plan(server, root, source, RetentionPolicy::basic())
     }

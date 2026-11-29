@@ -39,7 +39,8 @@ pub use repo_subdir::RepoSubdir;
 pub use retention::{Gfs, RetentionPolicy};
 pub use schedule::{Schedule, ScheduleInterval};
 pub use source::{
-    ContainerDbEngine, DbContainer, SQLITE_EXTENSIONS, Source, SourceKind, SqliteFile, VolumeRef,
+    ContainerDbEngine, DbContainer, DockerVolumeSource, SQLITE_EXTENSIONS, Source, SourceKind,
+    SqliteFile, VolumeRef,
 };
 pub use table_selection::{TableFilter, TableSelection};
 pub use targets::{PlanTarget, PlanTargets, TargetRole};

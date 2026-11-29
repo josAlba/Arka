@@ -517,6 +517,11 @@ export const commands = {
 	 *  what each task keeps there now and when it fills up at the current pace.
 	 */
 	getStorageGrowth: (destinationId: string | null, range: StatsRangeDto, options?: InvokeOptions) => __TAURI_INVOKE<StorageGrowthDto>("get_storage_growth", { destinationId, range }, options),
+	/**
+	 *  `ListDockerVolumes` (RF-58): the volumes of the Docker engine of a server and the
+	 *  containers that mount them, for the task wizard.
+	 */
+	listDockerVolumes: (serverId: string, options?: InvokeOptions) => __TAURI_INVOKE<DockerVolumeDto[]>("list_docker_volumes", { serverId }, options),
 };
 
 /** Events */
@@ -560,6 +565,12 @@ export type AccessDetailDto = {
 	 *  its own, fills `port`, `user`, `authMethod`, `keyPath` and `hostKey`).
 	 */
 	docker?: DockerDetailDto | null,
+	/**  `--authenticationDatabase` of a MongoDB access. */
+	authSource?: string | null,
+	/**  How the RDB of a Redis access is copied: `ssh` or `network`. */
+	redisCopy?: string | null,
+	/**  Whether a Redis access has a password in the keychain. */
+	hasPassword?: boolean | null,
 };
 
 /**
@@ -576,12 +587,32 @@ port?: number | null; user: string; password?: string | null; security?: FtpSecu
 /**  The Docker engine (read-only, Containers tab). */
 { kind: "docker"; transport: DockerTransportInput; 
 /**  `None`: keep the stored mode (`OnDemand` for a new access). */
-monitoring?: MonitoringModeDto | null };
+monitoring?: MonitoringModeDto | null } | 
+/**
+ *  MongoDB (RF-56). `tls`: `disabled`, `required` (no certificate check) or
+ *  `verifyIdentity`; `preferred` counts as `disabled` (the tools have no "prefer").
+ */
+{ kind: "mongo"; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null; 
+/**  `--authenticationDatabase` (default `admin`). */
+authSource?: string | null } | 
+/**  Redis (RF-57). Without a user, `requirepass`; without a password, no `AUTH`. */
+{ kind: "redis"; port?: number | null; user?: string | null; 
+/**
+ *  `None` keeps the stored password when editing (and means "none" for a new
+ *  access); `Some("")` removes it.
+ */
+password?: string | null; 
+/**  `ssh` (the SFTP login of the server) or `network` (`redis-cli --rdb`). */
+copy: RedisCopyInput };
 
 /**  `'mysql' | 'postgres' | 'sftp' | 'ftp' | 'local' | 'docker'`. */
 export type AccessKindDto = "mysql" | "postgres" | "sftp" | "ftp" | "local" | 
-/**  Docker engine (Containers tab, read-only). */
-"docker";
+/**  Docker engine (Containers tab, read-only) and its volumes (RF-58). */
+"docker" | 
+/**  MongoDB (RF-56). */
+"mongo" | 
+/**  Redis (RF-57). */
+"redis";
 
 /**  Output of `TestAccess` (the "handshake" result). */
 export type AccessTestDto = {
@@ -1202,7 +1233,11 @@ export type DbContainerInput = {
 };
 
 /**  `'mysql' | 'postgres' | 'sqlite'`. */
-export type DbEngine = "mysql" | "postgres" | "sqlite";
+export type DbEngine = "mysql" | "postgres" | "sqlite" | 
+/**  MongoDB (`mongodump --archive --gzip`). */
+"mongodb" | 
+/**  Redis (an RDB file). */
+"redis";
 
 /**  `'createNew' | 'replaceExisting'`. */
 export type DbRestoreModeDto = "createNew" | "replaceExisting";
@@ -1591,6 +1626,21 @@ socket?: string | null } |
 
 /**  How the Docker access travels: its own SSH login, the SFTP one, or this Mac. */
 export type DockerViaDto = "ssh" | "sftp" | "local";
+
+/**  A volume of the Docker engine of a server (RF-58, task wizard). */
+export type DockerVolumeDto = {
+	name: string,
+	driver: string,
+	mountpoint: string,
+	users: VolumeUserDto[],
+};
+
+/**  The Docker volume of a files source (RF-58). */
+export type DockerVolumeInput = {
+	name: string,
+	/**  Pause the running containers that use it during the copy (always resumed). */
+	pauseContainers?: boolean,
+};
 
 /**  A finished drill (`ListDrills`). */
 export type DrillDto = {
@@ -3349,6 +3399,9 @@ export type RecoverySourceDto = {
 	connected: boolean,
 };
 
+/**  How the RDB of Redis is copied. */
+export type RedisCopyInput = "ssh" | "network";
+
 export type RegisterServer = {
 	name: string,
 	host: string,
@@ -4372,7 +4425,12 @@ volume?: VolumeRefInput | null;
 /**  Respect the `.arkaignore` files of the source (SDD §6.3.2). On by default. */
 respectArkaignore?: boolean; 
 /**  Respect its `.gitignore` files too. Off by default. */
-respectGitignore?: boolean };
+respectGitignore?: boolean; 
+/**
+ *  A Docker volume (`access: docker`, RF-58); `root` may then be empty (its default
+ *  mount point is used).
+ */
+dockerVolume?: DockerVolumeInput | null };
 
 /**  `'database' | 'files'`. */
 export type SourceKindDto = "database" | "files";
@@ -4607,7 +4665,9 @@ export type TableEntryDto = {
 };
 
 /**  Table or view (database browser). */
-export type TableKind = "table" | "view";
+export type TableKind = "table" | "view" | 
+/**  A MongoDB collection (or a Redis logical database). */
+"collection";
 
 /**  A destination of a plan (SDD §6.3): its role and, optionally, a retention of its own. */
 export type TargetInput = {
@@ -5219,6 +5279,12 @@ export type VolumeRefInput = {
 	uuid: string,
 	relativeRoot: string,
 	label: string,
+};
+
+/**  A container that mounts a volume. */
+export type VolumeUserDto = {
+	name: string,
+	running: boolean,
 };
 
 export type WakeSupportDto = "unknown" | "supported" | "needsPermission" | "unsupported";

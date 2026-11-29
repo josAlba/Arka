@@ -121,6 +121,43 @@ impl ResolvedAccess {
         self.access.kind()
     }
 
+    /// The same server and secrets reached through another access built from this one (the
+    /// SSH login of a Docker access read as SFTP, RF-58).
+    #[must_use]
+    pub fn with_access(mut self, access: Access) -> Self {
+        self.access = access;
+        self
+    }
+
+    /// The files access of a Docker access: its SSH login as SFTP, or this Mac. `None` for
+    /// any other access (or the SFTP credentials not yet resolved).
+    #[must_use]
+    pub fn docker_files_access(&self) -> Option<Access> {
+        match &self.access {
+            Access::Docker {
+                transport:
+                    arka_domain::inventory::DockerTransport::Ssh {
+                        port,
+                        user,
+                        auth,
+                        host_key,
+                        ..
+                    },
+                ..
+            } => Some(Access::Sftp {
+                port: *port,
+                user: user.clone(),
+                auth: auth.clone(),
+                host_key: host_key.clone(),
+            }),
+            Access::Docker {
+                transport: arka_domain::inventory::DockerTransport::Local { .. },
+                ..
+            } => Some(Access::Local),
+            _ => None,
+        }
+    }
+
     /// The secret behind a reference of [`Self::access`] (password, key passphrase…).
     #[must_use]
     pub fn secret(&self, reference: &SecretRef) -> Option<&SecretString> {
@@ -146,7 +183,9 @@ pub fn secret_refs(access: &Access) -> Vec<SecretRef> {
     }
     let mut out = Vec::new();
     match access {
-        Access::MySql { secret, tunnel, .. } | Access::Postgres { secret, tunnel, .. } => {
+        Access::MySql { secret, tunnel, .. }
+        | Access::Postgres { secret, tunnel, .. }
+        | Access::Mongo { secret, tunnel, .. } => {
             out.push(secret.clone());
             // A tunnel with the SFTP credentials is resolved (`Server::effective_access`) into
             // its own login before it gets here.
@@ -155,6 +194,12 @@ pub fn secret_refs(access: &Access) -> Vec<SecretRef> {
                 .map(arka_domain::inventory::SshTunnel::login)
             {
                 ssh(&login.auth, &mut out);
+            }
+        }
+        Access::Redis { secret, copy, .. } => {
+            out.extend(secret.iter().cloned());
+            if let arka_domain::inventory::RedisCopy::Ssh { auth, .. } = copy {
+                ssh(auth, &mut out);
             }
         }
         Access::Sftp { auth, .. } => ssh(auth, &mut out),
@@ -325,11 +370,6 @@ pub struct DumpWarning {
 #[async_trait]
 pub trait DatabaseDumper: Send + Sync {
     fn supports(&self, access: AccessKind) -> bool;
-    /// Extension of the file the dump writes (`sql`; a SQLite source keeps the consistent
-    /// database itself, `sqlite`). The version stores it as `db/<name>.<extension>`.
-    fn file_extension(&self) -> &'static str {
-        "sql"
-    }
     async fn list_databases(
         &self,
         conn: &ResolvedAccess,
@@ -346,6 +386,12 @@ pub trait DatabaseDumper: Send + Sync {
         db: &DbName,
         selection: &TableSelection,
     ) -> Result<ByteSize, ConnectorError>;
+    /// The name of the dump in the staging and in the version (`db/<name>`): `<db>.sql` for
+    /// SQL dumps, `<db>.archive.gz` for MongoDB, `dump.rdb` for Redis and `<db>.sqlite` for
+    /// the consistent copy of a SQLite database.
+    fn dump_file_name(&self, db: &DbName) -> String {
+        format!("{db}.sql")
+    }
     /// Consistent dump to `out` (SDD §11.3). Reports bytes written and tables done.
     async fn dump(
         &self,
@@ -573,6 +619,57 @@ pub trait AccessTester: Send + Sync {
     }
 }
 
+// --- Docker volumes (RF-58) ------------------------------------------------------------------
+
+/// A container that mounts a volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeUserInfo {
+    /// 64 hex.
+    pub id: String,
+    pub name: String,
+    /// `running`, `paused`, `exited`…
+    pub state: String,
+}
+
+impl VolumeUserInfo {
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.state == "running"
+    }
+}
+
+/// A volume of the Docker engine of a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockerVolumeInfo {
+    pub name: String,
+    pub driver: String,
+    /// Where its files are on the server.
+    pub mountpoint: String,
+    /// The containers that mount it.
+    pub users: Vec<VolumeUserInfo>,
+}
+
+/// The volumes of a Docker access: listed and located through the read-only allowlist
+/// (`GET /volumes`, `/volumes/{name}`), paused and resumed through the actions one
+/// (`POST /containers/{id}/pause|unpause`). Over SSH, only to a trusted host key.
+#[async_trait]
+pub trait DockerVolumes: Send + Sync {
+    async fn list(&self, conn: &ResolvedAccess) -> Result<Vec<DockerVolumeInfo>, ConnectorError>;
+    /// One volume with its real mount point and its users. Missing → `NotFound`.
+    async fn locate(
+        &self,
+        conn: &ResolvedAccess,
+        name: &str,
+    ) -> Result<DockerVolumeInfo, ConnectorError>;
+    /// `docker pause` (`true`) or `docker unpause` (`false`).
+    async fn set_paused(
+        &self,
+        conn: &ResolvedAccess,
+        container_id: &str,
+        paused: bool,
+    ) -> Result<(), ConnectorError>;
+}
+
 // --- Registry ------------------------------------------------------------------------------
 
 /// Resolves the connector of an access kind (OCP: new protocols are registered, no `match`).
@@ -581,9 +678,23 @@ pub struct ConnectorRegistry {
     dumpers: Vec<Arc<dyn DatabaseDumper>>,
     file_sources: Vec<Arc<dyn FileSource>>,
     testers: Vec<Arc<dyn AccessTester>>,
+    docker_volumes: Option<Arc<dyn DockerVolumes>>,
 }
 
 impl ConnectorRegistry {
+    /// The volumes of Docker accesses (RF-58).
+    #[must_use]
+    pub fn with_docker_volumes(mut self, volumes: Arc<dyn DockerVolumes>) -> Self {
+        self.docker_volumes = Some(volumes);
+        self
+    }
+
+    pub fn docker_volumes(&self) -> Result<Arc<dyn DockerVolumes>, ConnectorError> {
+        self.docker_volumes
+            .clone()
+            .ok_or_else(|| unsupported("docker volumes", AccessKind::Docker))
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()

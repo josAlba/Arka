@@ -87,7 +87,15 @@ export function confirmNameOf(lane: Pick<RestoreLaneDto, 'kind' | 'access' | 'ti
   return isSqliteLane(lane) ? fileName(lane.title) : lane.title;
 }
 
-export function defaultTarget(lane: Pick<RestoreLaneDto, 'kind' | 'title'> & Partial<Pick<RestoreLaneDto, 'access'>>, serverId: string, version: Pick<RestoreVersionPointDto, 'createdAt'> | undefined): TargetDraft {
+export function defaultTarget(
+  lane: Pick<RestoreLaneDto, 'kind' | 'title'> & Partial<Pick<RestoreLaneDto, 'access'>>,
+  serverId: string,
+  version: Pick<RestoreVersionPointDto, 'createdAt'> | undefined,
+): TargetDraft {
+  // Redis (RF-57): a guided restore that overwrites nothing (the RDB goes next to the live one).
+  if (lane.kind === 'database' && lane.access === 'redis') {
+    return { kind: 'database', mode: 'createNew', serverId, newName: lane.title, nameTouched: true, allTables: true, tables: [] };
+  }
   if (lane.kind === 'database') {
     const createdAt = version?.createdAt ?? new Date().toISOString();
     return {
@@ -267,7 +275,7 @@ export function draftToItems(
                 kind: 'serverFiles',
                 serverId: draft.serverId,
                 access: lane.access,
-                root: target.where === 'original' ? lane.title : target.otherPath.trim(),
+                root: target.where === 'original' ? originalRoot(lane) : target.otherPath.trim(),
                 conflict: target.conflict,
                 subset,
               },
@@ -275,6 +283,11 @@ export function draftToItems(
     }
   }
   return out;
+}
+
+/** Where the files of a lane were read: its root, or the folder of a Docker volume (RF-58). */
+export function originalRoot(lane: Pick<RestoreLaneDto, 'access' | 'title'>): string {
+  return lane.access === 'docker' ? `/var/lib/docker/volumes/${lane.title}/_data` : lane.title;
 }
 
 /** Whether something is replaced or overwritten ("Restaurar" in red, copia previa by default). */

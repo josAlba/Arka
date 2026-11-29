@@ -25,6 +25,8 @@ pub struct DockerLab {
     pub ssh: ContainerAsync<GenericImage>,
     pub ssh_port: u16,
     volume: String,
+    /// The `/var/lib/docker` of dind, also mounted (read-only) in sshd (`start_with`).
+    data: Option<String>,
 }
 
 pub async fn exec(container: &ContainerAsync<GenericImage>, script: &str) -> (i64, String, String) {
@@ -46,10 +48,17 @@ pub async fn exec_ok(container: &ContainerAsync<GenericImage>, script: &str) -> 
 impl DockerLab {
     /// Starts dind + sshd. `with_cli`: the `docker` CLI is also available over SSH.
     pub async fn start(with_cli: bool) -> Self {
+        Self::start_with(with_cli, false).await
+    }
+
+    /// Like [`Self::start`]; `share_data`: the volumes of dind are visible in sshd at the
+    /// same path (`/var/lib/docker`), for the copies of Docker volumes (RF-58).
+    pub async fn start_with(with_cli: bool, share_data: bool) -> Self {
         let tag = format!("{}-{}", std::process::id(), rand_suffix());
         let volume = format!("arka-docker-run-{tag}");
         let network = format!("arka-docker-{tag}");
-        let dind = GenericImage::new("docker", "dind")
+        let data = share_data.then(|| format!("arka-docker-data-{tag}"));
+        let mut dind = GenericImage::new("docker", "dind")
             .with_wait_for(WaitFor::message_on_stderr(
                 "API listen on /var/run/docker.sock",
             ))
@@ -57,10 +66,11 @@ impl DockerLab {
             .with_network(&network)
             .with_env_var("DOCKER_TLS_CERTDIR", "")
             .with_mount(Mount::volume_mount(&volume, "/var/run"))
-            .with_startup_timeout(Duration::from_secs(180))
-            .start()
-            .await
-            .expect("start docker:dind");
+            .with_startup_timeout(Duration::from_secs(180));
+        if let Some(data) = &data {
+            dind = dind.with_mount(Mount::volume_mount(data, "/var/lib/docker"));
+        }
+        let dind = dind.start().await.expect("start docker:dind");
         // The ssh user is not in the socket's group: open it (only inside this lab).
         exec_ok(
             &dind,
@@ -73,7 +83,7 @@ impl DockerLab {
             "tar -C / -cf /tmp/mini.tar bin lib && docker import /tmp/mini.tar arka/mini:1 >/dev/null",
         )
         .await;
-        let ssh = GenericImage::new("linuxserver/openssh-server", "latest")
+        let mut ssh = GenericImage::new("linuxserver/openssh-server", "latest")
             .with_exposed_port(2222.tcp())
             .with_wait_for(WaitFor::message_on_stdout("[ls.io-init] done."))
             .with_network(&network)
@@ -83,10 +93,11 @@ impl DockerLab {
             .with_env_var("USER_NAME", SSH_USER)
             .with_env_var("USER_PASSWORD", SSH_PASSWORD)
             .with_env_var("PASSWORD_ACCESS", "true")
-            .with_startup_timeout(Duration::from_secs(120))
-            .start()
-            .await
-            .expect("start sshd");
+            .with_startup_timeout(Duration::from_secs(120));
+        if let Some(data) = &data {
+            ssh = ssh.with_mount(Mount::volume_mount(data, "/var/lib/docker"));
+        }
+        let ssh = ssh.start().await.expect("start sshd");
         let ssh_port = ssh.get_host_port_ipv4(2222).await.unwrap();
         // The image forbids forwarding (OpenSSH also checks `AllowTcpForwarding` for sockets).
         exec_ok(
@@ -109,6 +120,7 @@ impl DockerLab {
             ssh,
             ssh_port,
             volume,
+            data,
         }
     }
 
@@ -157,6 +169,11 @@ impl DockerLab {
         let _ = std::process::Command::new("docker")
             .args(["volume", "rm", "-f", &self.volume])
             .output();
+        if let Some(data) = &self.data {
+            let _ = std::process::Command::new("docker")
+                .args(["volume", "rm", "-f", data])
+                .output();
+        }
     }
 }
 

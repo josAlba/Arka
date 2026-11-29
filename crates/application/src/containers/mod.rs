@@ -41,7 +41,8 @@ use self::commands::{
 use self::queries::{
     GetContainerDetail, GetContainerDetailHandler, GetContainerMap, GetContainerMapHandler,
     GetContainerMetricsHistory, GetContainerMetricsHistoryHandler, ListContainerDatabases,
-    ListContainerDatabasesHandler, PreviewGroupMembership, PreviewGroupMembershipHandler,
+    ListContainerDatabasesHandler, ListDockerVolumes, ListDockerVolumesHandler,
+    PreviewGroupMembership, PreviewGroupMembershipHandler,
 };
 use crate::bus::{CommandBus, CommandBusBuilder, QueryBusBuilder};
 use crate::error::AppError;
@@ -84,6 +85,7 @@ pub fn register_queries(builder: QueryBusBuilder, ctx: &ContainersContext) -> Qu
             ctx,
         )))
         .handler::<ListContainerDatabases>(Arc::new(ListContainerDatabasesHandler::new(ctx)))
+        .handler::<ListDockerVolumes>(Arc::new(ListDockerVolumesHandler::new(ctx)))
 }
 
 /// React-query keys to refetch after a container event (`['containers', …]` is the tab,

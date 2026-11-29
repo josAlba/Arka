@@ -119,6 +119,41 @@ impl fmt::Display for ContainerName {
     }
 }
 
+/// Name of a Docker volume (`shop_data`), as `docker volume create` accepts it (RF-58).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DockerVolumeName(String);
+
+impl DockerVolumeName {
+    pub fn new(raw: impl AsRef<str>) -> Result<Self, DomainError> {
+        let raw = raw.as_ref().trim();
+        let valid_first = raw
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        let valid_rest = raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+        if !valid_first || !valid_rest || raw.len() > 255 {
+            return Err(DomainError::invalid(
+                "docker_volume",
+                "must be 1..=255 characters [a-zA-Z0-9_.-] starting with a letter or digit",
+            ));
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for DockerVolumeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 text_newtype!(
     /// Image of a container as Docker reports it (`mysql:8.4`, `ghcr.io/acme/api:2.1`).
     ImageRef,

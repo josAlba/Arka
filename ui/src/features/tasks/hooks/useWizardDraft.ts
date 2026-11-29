@@ -3,7 +3,7 @@
  * direction (for the slide), and whether anything changed (discard prompt).
  */
 import { useCallback, useReducer } from 'react';
-import type { BackupOptionsDto, PlanTargetDto, ResourceKind, RetentionPolicyDto, VolumeRefDto } from '@/lib/contracts';
+import type { AccessKind, BackupOptionsDto, DockerVolumeSourceDto, PlanTargetDto, ResourceKind, RetentionPolicyDto, VolumeRefDto } from '@/lib/contracts';
 import type { HooksInput, RunConditionsInput } from '@/lib/contracts-daily';
 import type { ScheduleDraft } from '@/lib/schedule';
 import { fileNameOf, STEPS, type StepId, type WizardDraft } from '../model/draft';
@@ -26,6 +26,10 @@ export type DraftAction =
   | { type: 'options'; options: Partial<BackupOptionsDto> }
   | { type: 'targets'; targets: PlanTargetDto[] }
   | { type: 'volume'; volume: VolumeRefDto | null }
+  /** The database engine of a server with several (MySQL, MongoDB, Redis…). */
+  | { type: 'dbAccess'; access: AccessKind }
+  /** A Docker volume as the source (RF-58); `null`: a folder again. */
+  | { type: 'dockerVolume'; volume: DockerVolumeSourceDto | null }
   /** Scripts before and after (empty: none). */
   | { type: 'hooks'; hooks: HooksInput }
   /** Own run conditions (`null`: the general ones). */
@@ -38,9 +42,21 @@ export function draftReducer(draft: WizardDraft, action: DraftAction): WizardDra
     case 'server':
       if (draft.serverId === action.serverId) return draft;
       // Another server: the resource chosen on the previous one no longer applies.
-      return { ...draft, serverId: action.serverId, database: null, sqlitePath: '', allTables: true, tables: [], structureOnly: [], root: '', volume: null };
+      return {
+        ...draft,
+        serverId: action.serverId,
+        database: null,
+        sqlitePath: '',
+        allTables: true,
+        tables: [],
+        structureOnly: [],
+        root: '',
+        volume: null,
+        dockerVolume: null,
+        dbAccess: null,
+      };
     case 'kind':
-      return { ...draft, kind: action.kind };
+      return { ...draft, kind: action.kind, dockerVolume: action.kind === 'database' ? null : draft.dockerVolume };
     case 'sqlite':
       if (draft.sqlite === action.on) return draft;
       return { ...draft, sqlite: action.on, database: null, sqlitePath: '', allTables: true, tables: [], structureOnly: [], volume: null };
@@ -48,6 +64,17 @@ export function draftReducer(draft: WizardDraft, action: DraftAction): WizardDra
       const name = fileNameOf(action.path);
       return { ...draft, sqlitePath: action.path, database: name || null, allTables: true, tables: [], structureOnly: [] };
     }
+    case 'dbAccess':
+      if (draft.dbAccess === action.access) return draft;
+      return { ...draft, dbAccess: action.access, database: null, allTables: true, tables: [], structureOnly: [] };
+    case 'dockerVolume':
+      return {
+        ...draft,
+        kind: action.volume ? 'files' : draft.kind,
+        dockerVolume: action.volume,
+        volume: action.volume ? null : draft.volume,
+        root: action.volume ? '' : draft.root,
+      };
     case 'database':
       if (draft.database === action.database) return draft;
       return { ...draft, database: action.database, allTables: true, tables: [], structureOnly: [] };

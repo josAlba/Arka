@@ -138,6 +138,8 @@ export const serversEs = {
       ftp: 'Ficheros por FTP o FTPS',
       local: 'Carpetas de este Mac',
       docker: 'Contenedores Docker (solo lectura)',
+      mongo: 'Bases de datos MongoDB (con mongodump)',
+      redis: 'El RDB de Redis (BGSAVE por SSH o redis-cli)',
     },
     ftpSecurity: 'Seguridad',
     ftpSecurityOptions: {
@@ -410,6 +412,8 @@ export const serversEn: DeepString<typeof serversEs> = {
       ftp: 'Files over FTP or FTPS',
       local: 'Folders on this Mac',
       docker: 'Docker containers (read-only)',
+      mongo: 'MongoDB databases (with mongodump)',
+      redis: 'The RDB of Redis (BGSAVE over SSH or redis-cli)',
     },
     ftpSecurity: 'Security',
     ftpSecurityOptions: {

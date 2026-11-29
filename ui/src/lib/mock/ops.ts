@@ -717,5 +717,7 @@ function configToInput(c: MockWorld['servers'][number]['accessConfigs'][number])
     const ssh = { kind: 'docker' as const, via: 'ssh' as const, socket: c.socket, monitoring: c.monitoring, port: c.port ?? 22, user: c.user ?? 'root' };
     return c.auth === 'key' ? { ...ssh, auth: 'key', privateKeyPath: c.privateKeyPath ?? '' } : { ...ssh, auth: 'password' };
   }
+  if (c.kind === 'mongo') return { kind: 'mongo', port: c.port, user: c.user, tls: c.tls, authSource: c.authSource };
+  if (c.kind === 'redis') return { kind: 'redis', port: c.port, ...(c.user ? { user: c.user } : {}), copy: c.copy };
   return c.auth === 'key' ? { kind: 'sftp', port: c.port, user: c.user, auth: 'key', privateKeyPath: c.privateKeyPath ?? '' } : { kind: 'sftp', port: c.port, user: c.user, auth: 'password' };
 }

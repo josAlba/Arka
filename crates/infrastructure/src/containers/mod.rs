@@ -12,6 +12,7 @@ mod probe;
 mod projector;
 mod reader;
 mod repos;
+mod volumes;
 
 pub use actuator::DockerActuator;
 pub use history::{
@@ -28,3 +29,4 @@ pub use reader::SqliteContainerMapReader;
 pub use repos::{
     SqliteContainerGroupRepository, SqliteContainerInventoryRepository, SqliteMonitoringSwitch,
 };
+pub use volumes::DockerVolumeConnector;

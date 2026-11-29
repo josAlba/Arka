@@ -7,7 +7,8 @@
  */
 import type { Unsubscribe } from './ipc';
 
-export type ExplorerEngine = 'mysql' | 'postgres' | 'sqlite';
+/** MongoDB and Redis versions are never explored: the backend refuses them. */
+export type ExplorerEngine = 'mysql' | 'postgres' | 'sqlite' | 'mongodb' | 'redis';
 export type ExplorerState = 'queued' | 'preparing' | 'ready' | 'failed' | 'cancelled';
 export type ExplorerTableState = 'pending' | 'converting' | 'done';
 export type ColumnKind =

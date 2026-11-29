@@ -195,6 +195,7 @@ async fn scenario(security: FtpSecurity, pasv: u16) {
             preserve_metadata: true,
             volume: None,
             selection: arka_domain::tasks::FileSelectionOptions::default(),
+            docker_volume: None,
         },
     );
 

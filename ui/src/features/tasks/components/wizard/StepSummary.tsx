@@ -20,7 +20,7 @@ import { useLocale } from '@/lib/hooks';
 import { useSchedulePreview } from '@/lib/ipc';
 import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule, draftToSchedule } from '@/lib/schedule';
-import { accessFor, type StepId, type WizardDraft } from '../../model/draft';
+import { draftAccess, type StepId, type WizardDraft } from '../../model/draft';
 import '../../tasks.css';
 
 export function StepSummary({
@@ -49,8 +49,8 @@ export function StepSummary({
   const locale = useLocale();
   const schedule = draftToSchedule(draft.schedule);
   const next = useSchedulePreview(draft.enabled ? schedule : null);
-  const access = server ? accessFor(draft.kind, server.accesses, draft.sqlite) : null;
-  const title = draft.kind === 'database' ? (draft.database ?? '') : draft.root;
+  const access = server ? draftAccess(draft, server.accesses) : null;
+  const title = draft.kind === 'database' ? (draft.database ?? '') : (draft.dockerVolume?.name ?? draft.root);
   const resourceValue =
     draft.kind === 'database'
       ? t('tasks.wizard.summary.tablesValue', {

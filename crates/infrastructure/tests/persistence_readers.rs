@@ -141,6 +141,7 @@ async fn fixture() -> Fixture {
             preserve_metadata: true,
             volume: None,
             selection: arka_domain::tasks::FileSelectionOptions::default(),
+            docker_volume: None,
         },
     );
     let mut crm_db = plan(&crm, "crm", db_source("crm"));

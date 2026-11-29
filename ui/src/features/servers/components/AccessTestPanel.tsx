@@ -86,7 +86,7 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
   const state: HandshakeState = test.isPending ? 'testing' : result ? (result.ok ? 'ok' : 'error') : 'idle';
   // Whose key it is: the SSH host of a database tunnel (the server itself or a bastion, with
   // its own login or the SFTP one), or the server itself (SSH / FTPS).
-  const tunnel = (access.kind === 'mysql' || access.kind === 'postgres') && access.tunnel ? resolveTunnel(access.tunnel, host, sftp) : null;
+  const tunnel = (access.kind === 'mysql' || access.kind === 'postgres' || access.kind === 'mongo') && access.tunnel ? resolveTunnel(access.tunnel, host, sftp) : null;
   const keyHost = tunnel ? tunnel.host : host;
   const port = tunnel ? tunnel.port : access.kind === 'local' ? 0 : access.kind === 'docker' ? (access.via === 'ssh' ? access.port : 22) : access.port;
   const hostKey = result?.hostKey ?? null;

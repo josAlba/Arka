@@ -28,7 +28,7 @@ import { useDestinations, useLocateVolume } from '@/lib/ipc-destinations';
 import { draftToSchedule } from '@/lib/schedule';
 import { useToasts } from '@/shell/toasts';
 import { useWizardDraft } from '../../hooks/useWizardDraft';
-import { accessFor, draftToInput, draftToUpdate, STEPS, suggestName, uniqueName, type StepId, type WizardDraft } from '../../model/draft';
+import { accessFor, draftAccess, draftToInput, draftToUpdate, STEPS, suggestName, uniqueName, type StepId, type WizardDraft } from '../../model/draft';
 import { estimateStoredBytes } from '../../model/estimate';
 import { firstInvalidStep, stepIssues, type ValidationContext } from '../../model/validation';
 import { selectedTables } from '../../model/selection';
@@ -61,7 +61,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   const editing = plan !== undefined;
   const server = servers.find((s) => s.id === draft.serverId);
   const accesses = useMemo(() => server?.accesses ?? [], [server]);
-  const access = accessFor(draft.kind, accesses, draft.sqlite);
+  const access = draftAccess(draft, accesses);
   const schematic = useSchematic();
   const create = useCreatePlan();
   const update = useUpdatePlan();
@@ -70,14 +70,14 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
 
   // A kind the server can not provide → switch to the one it can.
   useEffect(() => {
-    if (!server || editing) return;
+    if (!server || editing || draft.dockerVolume) return;
     if (!accessFor(draft.kind, server.accesses, draft.sqlite)) {
       // A server without a database server starts on its files; choosing "Base de datos" there
       // opens its SQLite files (StepResource, ADR-007).
       const other = draft.kind === 'database' ? 'files' : 'database';
       if (accessFor(other, server.accesses)) dispatch({ type: 'kind', kind: other });
     }
-  }, [server, draft.kind, draft.sqlite, editing, dispatch]);
+  }, [server, draft.kind, draft.sqlite, draft.dockerVolume, editing, dispatch]);
 
   // Suggested name until the user types one.
   const suggestion = uniqueName(
@@ -91,7 +91,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   // Live data the steps and estimates need.
   const root = useDeferredValue(draft.root.trim());
   const filesReq =
-    draft.kind === 'files' && server && access && root.startsWith('/')
+    draft.kind === 'files' && !draft.dockerVolume && server && access && root.startsWith('/')
       ? {
           serverId: server.id,
           access,

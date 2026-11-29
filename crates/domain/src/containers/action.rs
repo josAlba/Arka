@@ -15,10 +15,22 @@ pub enum ContainerAction {
     Restart,
     /// Opening its logs (read-only, never stored): audited, not confirmed.
     ViewLogs,
+    /// Paused by a backup of a volume it uses (RF-58, `pause_containers`): never a user
+    /// action, always undone by [`Self::Unpause`] when the copy ends.
+    Pause,
+    /// Resumed after the copy of the volume (also when it failed or was cancelled).
+    Unpause,
 }
 
 impl ContainerAction {
-    pub const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Restart, Self::ViewLogs];
+    pub const ALL: [Self; 6] = [
+        Self::Start,
+        Self::Stop,
+        Self::Restart,
+        Self::ViewLogs,
+        Self::Pause,
+        Self::Unpause,
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -27,6 +39,8 @@ impl ContainerAction {
             Self::Stop => "stop",
             Self::Restart => "restart",
             Self::ViewLogs => "view_logs",
+            Self::Pause => "pause",
+            Self::Unpause => "unpause",
         }
     }
 

@@ -7,6 +7,7 @@ use super::{
     SshTunnel, TlsMode,
 };
 use crate::shared::text::text_newtype;
+use crate::tasks::DbName;
 
 text_newtype!(
     /// User name for a protocol login.
@@ -54,6 +55,53 @@ pub enum Access {
         transport: DockerTransport,
         monitoring: MonitoringMode,
     },
+    /// MongoDB (RF-56): dumped with `mongodump --archive --gzip`, directly (optional TLS) or
+    /// through an SSH tunnel like MySQL and PostgreSQL. `Preferred` TLS is not offered: the
+    /// tools only know "TLS" or "no TLS".
+    Mongo {
+        port: Port,
+        user: Username,
+        secret: SecretRef,
+        tls: TlsMode,
+        tunnel: Option<SshTunnel>,
+        /// The database the user is defined in (`--authenticationDatabase`, `admin`).
+        auth_source: DbName,
+    },
+    /// Redis (RF-57) with `requirepass` (no user) or an ACL user. The RDB comes through SSH
+    /// (`BGSAVE` + copy of `dump.rdb`) or over the network (`redis-cli --rdb`).
+    Redis {
+        port: Port,
+        /// The ACL user (`None`: the `default` user, `requirepass`).
+        user: Option<Username>,
+        /// `None`: Redis without a password.
+        secret: Option<SecretRef>,
+        copy: RedisCopy,
+    },
+}
+
+/// How the RDB of a Redis access reaches this Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RedisCopy {
+    /// `redis-cli --rdb` over the network (the replication protocol): no SSH needed.
+    Network,
+    /// With the login, secrets and trusted host key of the server's SFTP access: `BGSAVE`
+    /// through an SSH tunnel to `127.0.0.1:<port>` and the copy of `dump.rdb` by SFTP. The SFTP
+    /// access cannot be removed while this uses it.
+    SftpCredentials,
+    /// The same, with the SFTP login already resolved (`Server::effective_access`).
+    Ssh {
+        port: Port,
+        user: Username,
+        auth: SshAuth,
+        host_key: Option<HostKeyFingerprint>,
+    },
+}
+
+impl RedisCopy {
+    #[must_use]
+    pub const fn is_ssh(&self) -> bool {
+        !matches!(self, Self::Network)
+    }
 }
 
 impl Access {
@@ -66,6 +114,8 @@ impl Access {
             Self::Ftp { .. } => AccessKind::Ftp,
             Self::Local => AccessKind::Local,
             Self::Docker { .. } => AccessKind::Docker,
+            Self::Mongo { .. } => AccessKind::Mongo,
+            Self::Redis { .. } => AccessKind::Redis,
         }
     }
 
@@ -96,6 +146,19 @@ impl Access {
             } => None,
             Self::Docker { .. } => Some(TransitChannel::Ssh),
             Self::Local => None,
+            Self::Mongo { tls, tunnel, .. } => Some(if tunnel.is_some() {
+                TransitChannel::SshTunnel
+            } else {
+                match tls {
+                    TlsMode::Disabled | TlsMode::Preferred => TransitChannel::PlainDatabase,
+                    TlsMode::Required | TlsMode::VerifyIdentity => TransitChannel::Tls,
+                }
+            }),
+            Self::Redis { copy, .. } => Some(if copy.is_ssh() {
+                TransitChannel::Ssh
+            } else {
+                TransitChannel::PlainDatabase
+            }),
         }
     }
 
@@ -103,7 +166,9 @@ impl Access {
     #[must_use]
     pub const fn tunnel(&self) -> Option<&SshTunnel> {
         match self {
-            Self::MySql { tunnel, .. } | Self::Postgres { tunnel, .. } => tunnel.as_ref(),
+            Self::MySql { tunnel, .. }
+            | Self::Postgres { tunnel, .. }
+            | Self::Mongo { tunnel, .. } => tunnel.as_ref(),
             _ => None,
         }
     }
@@ -115,6 +180,8 @@ impl Access {
             | Self::Postgres { port, .. }
             | Self::Sftp { port, .. }
             | Self::Ftp { port, .. }
+            | Self::Mongo { port, .. }
+            | Self::Redis { port, .. }
             | Self::Docker {
                 transport: DockerTransport::Ssh { port, .. },
                 ..
@@ -160,18 +227,24 @@ pub enum AccessKind {
     Sftp,
     Ftp,
     Local,
-    /// Docker engine (containers, read-only). Not a backup resource in phase 2.
+    /// Docker engine (containers, read-only), and its volumes as a files source (RF-58).
     Docker,
+    /// MongoDB (RF-56).
+    Mongo,
+    /// Redis (RF-57).
+    Redis,
 }
 
 impl AccessKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::MySql,
         Self::Postgres,
         Self::Sftp,
         Self::Ftp,
         Self::Local,
         Self::Docker,
+        Self::Mongo,
+        Self::Redis,
     ];
 
     #[must_use]
@@ -183,6 +256,8 @@ impl AccessKind {
             Self::Ftp => "ftp",
             Self::Local => "local",
             Self::Docker => "docker",
+            Self::Mongo => "mongo",
+            Self::Redis => "redis",
         }
     }
 
@@ -190,7 +265,10 @@ impl AccessKind {
     /// SQLite files (phase 3) will extend this.
     #[must_use]
     pub const fn supports_databases(self) -> bool {
-        matches!(self, Self::MySql | Self::Postgres)
+        matches!(
+            self,
+            Self::MySql | Self::Postgres | Self::Mongo | Self::Redis
+        )
     }
 
     /// Can back up files (SFTP, FTP or Local).

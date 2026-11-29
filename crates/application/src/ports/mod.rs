@@ -19,6 +19,7 @@ pub use connectors::{
     IgnoredEntry, RemoteEntry, ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo,
     Transfer, TransferContext, secret_refs,
 };
+pub use connectors::{DockerVolumeInfo, DockerVolumes, VolumeUserInfo};
 pub use errors::{
     ArchiveError, ConnectorError, ConnectorErrorKind, RepoError, SecretError, StoreError,
 };

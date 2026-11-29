@@ -437,3 +437,17 @@ pub async fn set_container_db_credentials(
         )
         .await?)
 }
+
+/// `ListDockerVolumes` (RF-58): the volumes of the Docker engine of a server and the
+/// containers that mount them, for the task wizard.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_docker_volumes(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<Vec<arka_application::containers::dto::DockerVolumeDto>, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(arka_application::containers::queries::ListDockerVolumes { server_id })
+        .await?)
+}

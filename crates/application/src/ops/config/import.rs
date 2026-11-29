@@ -361,6 +361,69 @@ fn build_access(
             }
         }
         AccessKind::Local => Access::Local,
+        AccessKind::Mongo => {
+            let tunnel = node
+                .tunnel
+                .as_ref()
+                .map(|t| -> Result<SshTunnel, DomainError> {
+                    let auth = ssh_auth(
+                        t.auth.as_ref(),
+                        t.key_path.as_ref(),
+                        has("tunnel-passphrase"),
+                        server,
+                        kind,
+                        "tunnel-",
+                        &mut needed,
+                    )?;
+                    Ok(SshTunnel::new(
+                        Host::parse(required("host", t.host.as_ref())?)?,
+                        port(t.port.as_ref(), Port::SSH)?,
+                        Username::new(required("user", t.user.as_ref())?)?,
+                        auth,
+                        fingerprint(t.host_key.as_ref())?,
+                    ))
+                })
+                .transpose()?;
+            Access::Mongo {
+                port: port(node.port.as_ref(), Port::MONGO)?,
+                user: user()?,
+                secret: password(&mut needed)?,
+                tls: parse_tls(node.tls.as_ref())?,
+                tunnel,
+                auth_source: DbName::new(
+                    node.auth_source
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|a| !a.is_empty())
+                        .unwrap_or("admin"),
+                )?,
+            }
+        }
+        AccessKind::Redis => {
+            let secret = if has("password") {
+                Some(password(&mut needed)?)
+            } else {
+                None
+            };
+            Access::Redis {
+                port: port(node.port.as_ref(), Port::REDIS)?,
+                user: node
+                    .user
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
+                    .map(Username::new)
+                    .transpose()?,
+                secret,
+                copy: match node.transport.as_deref().map(str::trim) {
+                    Some("sftp" | "ssh") => arka_domain::inventory::RedisCopy::SftpCredentials,
+                    None | Some("network") => arka_domain::inventory::RedisCopy::Network,
+                    Some(other) => {
+                        return Err(invalid("transport", format!("unknown transport '{other}'")));
+                    }
+                },
+            }
+        }
         AccessKind::Docker => {
             let socket = node
                 .socket
@@ -463,6 +526,17 @@ fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
         },
         "files" => Source::Files {
             access,
+            docker_volume: node
+                .docker_volume
+                .as_deref()
+                .map(|name| -> Result<_, DomainError> {
+                    Ok(arka_domain::tasks::DockerVolumeSource::new(
+                        arka_domain::containers::DockerVolumeName::new(name)?,
+                        boolean("pause-containers", node.pause_containers.as_ref())?
+                            .unwrap_or(false),
+                    ))
+                })
+                .transpose()?,
             root: RemotePath::new(required("root", node.root.as_ref())?)?,
             include: node
                 .include

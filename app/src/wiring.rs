@@ -780,7 +780,11 @@ impl Backend {
         .with_storage(storage_parts.ctx.clone())
         // Scripts before and after the copy (SDD §10.12) and VSS on Windows (SDD §11.7).
         .with_hooks(daily.hooks.clone())
-        .with_snapshots(daily_early.snapshots.clone());
+        .with_snapshots(daily_early.snapshots.clone())
+        // Pausing the containers of a copied Docker volume stays in the activity (RF-58).
+        .with_container_audit(Arc::new(
+            arka_infrastructure::containers::SqliteContainerInventoryRepository::new(p.db.clone()),
+        ));
         executor.bind(Arc::new(pipeline))?;
         executor.set_adopter(Arc::new(ZipVersionAdopter::new(
             destination.clone(),

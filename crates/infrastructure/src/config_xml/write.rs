@@ -123,6 +123,7 @@ impl Out {
             ("certificate", a.certificate.as_deref()),
             ("socket", a.socket.as_deref()),
             ("monitoring", a.monitoring.as_deref()),
+            ("auth-source", a.auth_source.as_deref()),
         ];
         let (tunnel_secrets, own): (Vec<&SecretNode>, Vec<&SecretNode>) = a
             .secrets
@@ -184,6 +185,8 @@ impl Out {
             ("respect-arkaignore", s.respect_arkaignore.as_deref()),
             ("respect-gitignore", s.respect_gitignore.as_deref()),
             ("file", s.file.as_deref()),
+            ("docker-volume", s.docker_volume.as_deref()),
+            ("pause-containers", s.pause_containers.as_deref()),
         ];
         let has_children = s.tables_mode.is_some()
             || !s.exclude_data.is_empty()

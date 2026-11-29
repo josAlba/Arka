@@ -14,6 +14,18 @@ pub(crate) fn valid_id(id: &str) -> bool {
     (id.len() == 64 || id.len() == 12) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// A volume name as the engine accepts it (`[A-Za-z0-9][A-Za-z0-9_.-]*`, ≤ 255).
+pub(crate) fn valid_volume(name: &str) -> bool {
+    name.len() <= 255
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
 /// The endpoints of the API Arka may call (all `GET`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
@@ -25,6 +37,10 @@ pub enum Endpoint {
     ContainerInspect(String),
     /// `GET /containers/{id}/stats?stream=false&one-shot=true`.
     ContainerStats(String),
+    /// `GET /volumes` (RF-58: the volumes a task can copy).
+    VolumesList,
+    /// `GET /volumes/{name}` (its `Mountpoint`).
+    VolumeInspect(String),
 }
 
 impl Endpoint {
@@ -39,6 +55,8 @@ impl Endpoint {
             Self::ContainerStats(id) => {
                 format!("/containers/{id}/stats?stream=false&one-shot=true")
             }
+            Self::VolumesList => "/volumes".to_owned(),
+            Self::VolumeInspect(name) => format!("/volumes/{name}"),
         }
     }
 
@@ -58,7 +76,11 @@ impl Endpoint {
             "/version" => return Some(Self::Version),
             "/info" => return Some(Self::Info),
             "/containers/json?all=true" => return Some(Self::ContainersList),
+            "/volumes" => return Some(Self::VolumesList),
             _ => {}
+        }
+        if let Some(name) = path.strip_prefix("/volumes/") {
+            return valid_volume(name).then(|| Self::VolumeInspect(name.to_owned()));
         }
         let rest = path.strip_prefix("/containers/")?;
         let (id, tail) = rest.split_once('/')?;
@@ -99,6 +121,10 @@ pub enum CliCommand {
     /// Whether the socket exists and the user may open it (`test -S`, `-r`, `-w`): to explain
     /// a refused forwarding. The path is quoted and may not contain quotes.
     ProbeSocket(String),
+    /// `docker volume ls` (RF-58).
+    VolumeLs,
+    /// `docker volume inspect` of a validated name.
+    VolumeInspect(String),
 }
 
 fn quoted_path(path: &str) -> Result<String> {
@@ -139,6 +165,15 @@ impl CliCommand {
                 "docker container inspect --format '{INSPECT_TEMPLATE}' {}",
                 id(c)?
             ),
+            Self::VolumeLs => "docker volume ls --format '{{json .}}'".to_owned(),
+            Self::VolumeInspect(name) => {
+                if !valid_volume(name) {
+                    return Err(EngineError::InvalidInput(format!(
+                        "docker: invalid volume name {name:?}"
+                    )));
+                }
+                format!("docker volume inspect --format '{{{{json .}}}}' {name}")
+            }
             Self::ProbeSocket(path) => {
                 let p = quoted_path(path)?;
                 format!(
@@ -157,10 +192,19 @@ impl CliCommand {
                 .filter_map(|c| c.command_line().ok())
                 .collect::<Vec<_>>()
         };
-        let fixed = [Self::Version, Self::Info, Self::Ps]
+        let fixed = [Self::Version, Self::Info, Self::Ps, Self::VolumeLs]
             .into_iter()
             .filter_map(|c| c.command_line().ok());
         if fixed.into_iter().any(|c| c == line) {
+            return true;
+        }
+        if let Some(name) = line.strip_prefix("docker volume inspect --format '{{json .}}' ")
+            && Self::VolumeInspect(name.to_owned())
+                .command_line()
+                .ok()
+                .as_deref()
+                == Some(line)
+        {
             return true;
         }
         if let Some(path) = line
@@ -190,6 +234,10 @@ pub enum ContainerOp {
     Start,
     Stop,
     Restart,
+    /// RF-58: freezes a container while a volume it uses is copied.
+    Pause,
+    /// Always after a [`Self::Pause`].
+    Unpause,
 }
 
 impl ContainerOp {
@@ -199,8 +247,23 @@ impl ContainerOp {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Restart => "restart",
+            Self::Pause => "pause",
+            Self::Unpause => "unpause",
         }
     }
+
+    /// Takes the `?t=` of the stop timeout.
+    const fn has_timeout(self) -> bool {
+        matches!(self, Self::Stop | Self::Restart)
+    }
+
+    const ALL: [Self; 5] = [
+        Self::Start,
+        Self::Stop,
+        Self::Restart,
+        Self::Pause,
+        Self::Unpause,
+    ];
 }
 
 /// Options of a log request.
@@ -238,7 +301,7 @@ impl ActionEndpoint {
     #[must_use]
     pub fn path(&self) -> String {
         match self {
-            Self::Op(ContainerOp::Start, id) => format!("/containers/{id}/start"),
+            Self::Op(op, id) if !op.has_timeout() => format!("/containers/{id}/{}", op.as_str()),
             Self::Op(op, id) => format!("/containers/{id}/{}?t={STOP_TIMEOUT_SECS}", op.as_str()),
             Self::Logs(id, o) => format!(
                 "/containers/{id}/logs?stdout=1&stderr=1&tail={}&follow={}&timestamps={}",
@@ -258,7 +321,7 @@ impl ActionEndpoint {
             return None;
         }
         let candidates: Vec<Self> = if method == "POST" {
-            [ContainerOp::Start, ContainerOp::Stop, ContainerOp::Restart]
+            ContainerOp::ALL
                 .into_iter()
                 .map(|op| Self::Op(op, id.to_owned()))
                 .collect()
@@ -326,7 +389,9 @@ impl ActionCli {
             }
         };
         Ok(match self {
-            Self::Op(ContainerOp::Start, id) => format!("docker start {}", checked(id)?),
+            Self::Op(op, id) if !op.has_timeout() => {
+                format!("docker {} {}", op.as_str(), checked(id)?)
+            }
             Self::Op(op, id) => format!(
                 "docker {} --time {STOP_TIMEOUT_SECS} {}",
                 op.as_str(),
@@ -356,7 +421,7 @@ impl ActionCli {
         if !valid_id(id) {
             return false;
         }
-        let ops = [ContainerOp::Start, ContainerOp::Stop, ContainerOp::Restart]
+        let ops = ContainerOp::ALL
             .into_iter()
             .map(|op| Self::Op(op, id.to_owned()));
         if ops.filter_map(|c| c.command_line().ok()).any(|c| c == line) {
@@ -400,9 +465,36 @@ mod tests {
             Endpoint::ContainersList,
             Endpoint::ContainerInspect(ID.into()),
             Endpoint::ContainerStats(ID.into()),
+            Endpoint::VolumesList,
+            Endpoint::VolumeInspect("shop_data".into()),
         ] {
             assert_eq!(check_request("GET", &e.path()).unwrap(), e);
         }
+        for path in [
+            "/volumes/../containers",
+            "/volumes/a b",
+            "/volumes/x?force=1",
+            "/volumes/",
+        ] {
+            assert!(check_request("GET", path).is_err(), "{path}");
+        }
+        assert!(check_request("DELETE", "/volumes/shop_data").is_err());
+        assert!(check_request("POST", "/volumes/prune").is_err());
+        let ls = CliCommand::VolumeLs.command_line().unwrap();
+        assert!(CliCommand::is_allowed(&ls));
+        let inspect = CliCommand::VolumeInspect("shop_data".into())
+            .command_line()
+            .unwrap();
+        assert!(CliCommand::is_allowed(&inspect));
+        assert!(
+            CliCommand::VolumeInspect("x; reboot".into())
+                .command_line()
+                .is_err()
+        );
+        assert!(!CliCommand::is_allowed(
+            "docker volume inspect --format '{{json .}}' x;reboot"
+        ));
+        assert!(!CliCommand::is_allowed("docker volume rm shop_data"));
         assert!(check_request("GET", "/v1.47/version").is_ok());
         for (method, path) in [
             ("POST", "/containers/json?all=true"),
@@ -429,6 +521,8 @@ mod tests {
             ActionEndpoint::Op(ContainerOp::Start, id.into()),
             ActionEndpoint::Op(ContainerOp::Stop, id.into()),
             ActionEndpoint::Op(ContainerOp::Restart, id.into()),
+            ActionEndpoint::Op(ContainerOp::Pause, id.into()),
+            ActionEndpoint::Op(ContainerOp::Unpause, id.into()),
         ];
         for (follow, timestamps) in [(false, false), (true, true), (true, false)] {
             out.push(ActionEndpoint::Logs(

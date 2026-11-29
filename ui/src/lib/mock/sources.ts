@@ -101,6 +101,39 @@ const DB_SPECS: Record<string, DbSpec[]> = {
     },
     { name: 'api_test', tables: 28, bytes: 38 * MB },
   ],
+  // `?newSources=1`: MongoDB collections and the logical databases of Redis.
+  'srv-data-01': [
+    {
+      name: 'shop',
+      tables: 5,
+      bytes: 1.25 * GB,
+      fixed: [
+        { name: 'orders', bytes: 820 * MB, rows: 2_410_000 },
+        { name: 'customers', bytes: 210 * MB, rows: 312_000 },
+        { name: 'events', bytes: 160 * MB, rows: 5_200_000 },
+        { name: 'products', bytes: 44 * MB, rows: 18_200 },
+        { name: 'carts', bytes: 12 * MB, rows: 9_800 },
+      ],
+    },
+    {
+      name: 'analytics',
+      tables: 2,
+      bytes: 2.3 * GB,
+      fixed: [
+        { name: 'pageviews', bytes: 1.9 * GB, rows: 41_000_000 },
+        { name: 'sessions', bytes: 380 * MB, rows: 6_100_000 },
+      ],
+    },
+    {
+      name: 'redis',
+      tables: 2,
+      bytes: 180 * MB,
+      fixed: [
+        { name: 'db0', bytes: 150 * MB, rows: 48_210 },
+        { name: 'db1', bytes: 30 * MB, rows: 1_904 },
+      ],
+    },
+  ],
   'srv-crm-db': [
     {
       name: 'crm',

@@ -18,7 +18,7 @@ import type { DestinationDto, VersionCopyDto } from './contracts-destinations';
 // ---------------------------------------------------------------------------
 
 export type Health = 'online' | 'degraded' | 'offline' | 'unknown';
-export type AccessKind = 'mysql' | 'postgres' | 'sftp' | 'ftp' | 'local' | 'docker';
+export type AccessKind = 'mysql' | 'postgres' | 'sftp' | 'ftp' | 'local' | 'docker' | 'mongo' | 'redis';
 /**
  * `restoring` (SDD §14.3, phase R): the schematic already draws it (reversed particles, ⟲);
  * the backend starts sending it with the restore pipeline.
@@ -44,7 +44,9 @@ export interface ResourceNodeDto {
   id: string;                 // = planId
   serverId: string; kind: 'database' | 'files'; access: AccessKind;
   title: string;              // "shop" | "/var/www"
-  engine?: 'mysql' | 'postgres' | 'sqlite'; engineVersion?: string;
+  engine?: 'mysql' | 'postgres' | 'sqlite' | 'mongodb' | 'redis'; engineVersion?: string;
+  /** A Docker volume copied as files (RF-58; `access: 'docker'`, `title` = its name). */
+  dockerVolume?: boolean;
   sizeBytes?: number; itemCount?: number;          // tablas o ficheros
   lastRun?: { at: string; outcome: 'succeeded' | 'failed' | 'warnings'; durationMs: number; error?: string };
   nextRunAt?: string; scheduleLabel: string;       // "Cada día a las 03:15"
@@ -256,14 +258,14 @@ export interface TableSelectionDto { all: boolean; tables: string[]; structureOn
 
 export type SourceDto =
   | {
-      kind: 'database'; access: 'mysql' | 'postgres' | 'docker' | 'local' | 'sftp'; database: string; selection: TableSelectionDto;
+      kind: 'database'; access: 'mysql' | 'postgres' | 'docker' | 'mongo' | 'redis' | 'local' | 'sftp'; database: string; selection: TableSelectionDto;
       /** A database inside a Docker container, dumped with `docker exec` (RF-33; `access: 'docker'`). */
       container?: DbContainerDto;
       /** A SQLite database file of this computer or of an SFTP server (ADR-007; `access: 'local' | 'sftp'`, `database` = its file name). */
       file?: SqliteFileDto;
     }
   | {
-      kind: 'files'; access: 'sftp' | 'ftp' | 'local'; root: string;
+      kind: 'files'; access: 'sftp' | 'ftp' | 'local' | 'docker'; root: string;
       include: string[]; exclude: string[]; followSymlinks: boolean; preserveMetadata: boolean;
       /** The removable volume of a local source (SDD §6.3.1). */
       volume?: VolumeRefDto;
@@ -271,7 +273,18 @@ export type SourceDto =
       respectArkaignore?: boolean;
       /** Respect its `.gitignore` files too. Absent = no. */
       respectGitignore?: boolean;
+      /** A Docker volume of the server (RF-58; `access: 'docker'`, `root` its mount point). */
+      dockerVolume?: DockerVolumeSourceDto;
     };
+
+/** The Docker volume of a files source and whether its containers are paused during the copy. */
+export interface DockerVolumeSourceDto { name: string; pauseContainers: boolean }
+/** A volume of the Docker engine of a server (`ListDockerVolumes`). */
+export interface DockerVolumeDto { name: string; driver: string; mountpoint: string; users: { name: string; running: boolean }[] }
+/** Name of a MongoDB source that copies every database (the whole instance, `--oplog` on a replica set). */
+export const MONGO_ALL_DATABASES = '*';
+/** Name of a Redis source: the whole RDB. */
+export const REDIS_SOURCE = 'redis';
 
 /** A folder of a removable volume: its UUID, the path relative to its root and its name. */
 export interface VolumeRefDto { uuid: string; relativeRoot: string; label: string }
@@ -400,7 +413,14 @@ export type AccessConfigDto =
     }
   | { kind: 'local' }
   /** Docker (Containers tab, read-only; `contracts-containers.ts`). */
-  | DockerAccessConfigDto;
+  | DockerAccessConfigDto
+  /** MongoDB (RF-56): like a database, plus its authentication database. */
+  | (Omit<DbAccessConfigDto, 'kind'> & { kind: 'mongo'; authSource: string })
+  /** Redis (RF-57): optional ACL user and password; the RDB by SSH or over the network. */
+  | { kind: 'redis'; port: number; user?: string; hasSecret: boolean; copy: RedisCopy };
+
+/** How the RDB of Redis reaches this Mac: SSH (the SFTP login of the server) or `redis-cli --rdb`. */
+export type RedisCopy = 'ssh' | 'network';
 
 /** Access as sent by the server form. A missing `password`/`passphrase` keeps the stored secret. */
 export type AccessInputDto =
@@ -410,7 +430,10 @@ export type AccessInputDto =
   | { kind: 'sftp'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string }
   | { kind: 'ftp'; port: number; user: string; security: FtpSecurity; password?: string }
   | { kind: 'local' }
-  | DockerAccessInputDto;
+  | DockerAccessInputDto
+  | (Omit<DbAccessInputDto, 'kind'> & { kind: 'mongo'; authSource?: string })
+  /** `password: ''` removes the stored one; absent keeps it. */
+  | { kind: 'redis'; port: number; user?: string; password?: string; copy: RedisCopy };
 
 export interface ServerDto extends ServerNodeDto {
   accessConfigs: AccessConfigDto[];

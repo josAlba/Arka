@@ -91,6 +91,8 @@ export const en: Translation = {
     ftp: 'FTP',
     local: 'Local',
     docker: 'Docker',
+    mongo: 'MongoDB',
+    redis: 'Redis',
   },
   platform: {
     windows: {

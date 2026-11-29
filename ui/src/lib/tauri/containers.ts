@@ -5,7 +5,7 @@
  */
 import { Channel } from '@tauri-apps/api/core';
 import { commands, events, type ContainerMetricsDto as BindingsMetrics, type ContainerLogsEndDto as BindingsLogsEnd } from '@/bindings';
-import type { IconRef, IdentityColor } from '@/lib/contracts';
+import type { DockerVolumeDto, IconRef, IdentityColor } from '@/lib/contracts';
 import type {
   ContainerMetricsDto,
   ContainerConnectionEvent,
@@ -145,6 +145,7 @@ export function createTauriContainers(subscribe: (listen: () => Promise<() => vo
     setContainerDbCredentials: async (serverId, containerName, user, password) => {
       await call(commands.setContainerDbCredentials(serverId, containerName, user, password));
     },
+    listDockerVolumes: async (serverId): Promise<DockerVolumeDto[]> => withoutNulls(await call(commands.listDockerVolumes(serverId))),
   };
 }
 

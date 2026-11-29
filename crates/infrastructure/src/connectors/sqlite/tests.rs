@@ -94,7 +94,7 @@ async fn dump_and_restore_round_trip_keeps_rows_and_checksums() {
         .dump(&conn, &db, &TableSelection::all(), &mut writer, &ctx())
         .await
         .unwrap();
-    assert_eq!(connector.file_extension(), "sqlite");
+    assert!(connector.dump_file_name(&db).ends_with(".sqlite"));
     assert_eq!(stats.tables, 2);
     assert_eq!(stats.rows, 202);
     assert!(stats.warnings.is_empty());

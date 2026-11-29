@@ -120,7 +120,7 @@ describe('form → DTO', () => {
       ],
       groupId: null,
     });
-    expect(addableKinds(form)).toEqual(['postgres', 'ftp', 'local', 'docker']);
+    expect(addableKinds(form)).toEqual(['postgres', 'ftp', 'local', 'docker', 'mongo', 'redis']);
     // The group travels with the form (a change moves the server).
     expect(toServerInput(formFromServer({ ...server, groupId: 'g1' })).groupId).toBe('g1');
   });

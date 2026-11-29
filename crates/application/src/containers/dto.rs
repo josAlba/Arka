@@ -1079,3 +1079,29 @@ pub struct ContainerLogsEndDto {
 pub struct ContainerLogsOpenedDto {
     pub logs_id: String,
 }
+
+/// A volume of the Docker engine of a server (RF-58, task wizard).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct DockerVolumeDto {
+    pub name: String,
+    pub driver: String,
+    pub mountpoint: String,
+    pub users: Vec<VolumeUserDto>,
+}
+
+/// A container that mounts a volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct VolumeUserDto {
+    pub name: String,
+    pub running: bool,
+}

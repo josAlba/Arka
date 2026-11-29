@@ -196,9 +196,29 @@ pub struct HealthReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountInfo {
     pub kind: String,
+    /// The name of a `volume` mount.
+    pub volume: Option<String>,
     pub source: String,
     pub destination: String,
     pub read_only: bool,
+}
+
+/// A volume of the engine (RF-58).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeSummary {
+    pub name: String,
+    pub driver: String,
+    /// Where its files are on the server (`/var/lib/docker/volumes/<name>/_data`).
+    pub mountpoint: String,
+}
+
+/// A container that mounts a volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeUser {
+    pub id: String,
+    pub name: String,
+    /// `running`, `paused`, `exited`…
+    pub state: String,
 }
 
 /// `GET /containers/{id}/json` **without environment variables**.
@@ -501,6 +521,86 @@ impl DockerClient {
             Transport::Cli => self.cli_out(&CliCommand::Inspect(id)).await?,
         };
         Ok(model::parse::<model::InspectJson>("inspect", &raw)?.into())
+    }
+
+    /// The volumes of the engine, by name.
+    pub async fn volumes(&self) -> Result<Vec<VolumeSummary>> {
+        self.check_open()?;
+        let mut out: Vec<VolumeSummary> = match self.transport {
+            Transport::Api => model::parse::<model::VolumesJson>(
+                "volumes",
+                &self.api_json(&Endpoint::VolumesList).await?,
+            )?
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+            Transport::Cli => {
+                let raw = self.cli_out(&CliCommand::VolumeLs).await?;
+                raw.split(|b| *b == b'\n')
+                    .filter(|l| !l.iter().all(u8::is_ascii_whitespace))
+                    .map(|l| model::parse::<model::VolumeJson>("volume ls", l).map(Into::into))
+                    .collect::<Result<_>>()?
+            }
+        };
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
+    }
+
+    /// One volume (its real `Mountpoint`). A volume that does not exist is `NotFound`.
+    pub async fn volume(&self, name: &str) -> Result<VolumeSummary> {
+        self.check_open()?;
+        if !allowlist::valid_volume(name) {
+            return Err(EngineError::InvalidInput(format!(
+                "docker: invalid volume name {name:?}"
+            )));
+        }
+        let raw = match self.transport {
+            Transport::Api => self
+                .api_json(&Endpoint::VolumeInspect(name.to_owned()))
+                .await
+                .map_err(|e| match e {
+                    EngineError::Protocol(m) if m.contains("404") => {
+                        EngineError::NotFound(format!("docker: volume {name} does not exist"))
+                    }
+                    other => other,
+                })?,
+            Transport::Cli => self
+                .cli_out(&CliCommand::VolumeInspect(name.to_owned()))
+                .await
+                .map_err(|e| match e {
+                    EngineError::Protocol(m)
+                        if m.to_ascii_lowercase().contains("no such volume") =>
+                    {
+                        EngineError::NotFound(format!("docker: volume {name} does not exist"))
+                    }
+                    other => other,
+                })?,
+        };
+        Ok(model::parse::<model::VolumeJson>("volume", &raw)?.into())
+    }
+
+    /// The containers that mount `volume` (every state), by name.
+    pub async fn volume_users(&self, volume: &str) -> Result<Vec<VolumeUser>> {
+        let mut out = Vec::new();
+        for c in self.list().await? {
+            let Ok(detail) = self.inspect(&c.id).await else {
+                continue;
+            };
+            if detail
+                .mounts
+                .iter()
+                .any(|m| m.kind == "volume" && m.volume.as_deref() == Some(volume))
+            {
+                out.push(VolumeUser {
+                    id: c.id,
+                    name: c.name,
+                    state: c.state,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// One stats sample (`one-shot`).

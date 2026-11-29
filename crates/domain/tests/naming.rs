@@ -75,6 +75,7 @@ fn repo_subdir_is_deterministic() {
         preserve_metadata: true,
         volume: None,
         selection: arka_domain::tasks::FileSelectionOptions::default(),
+        docker_volume: None,
     };
     assert_eq!(
         RepoSubdir::derive("web-01", &db).unwrap().as_str(),

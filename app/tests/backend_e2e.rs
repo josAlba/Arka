@@ -344,6 +344,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
                 volume: None,
                 respect_arkaignore: true,
                 respect_gitignore: false,
+                docker_volume: None,
             },
             schedule: ScheduleInput::Manual,
             misfire: None,

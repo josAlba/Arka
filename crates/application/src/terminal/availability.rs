@@ -33,7 +33,11 @@ pub fn terminal_access(server: &Server) -> Result<AccessKind, Unavailable> {
     if server.has_access(AccessKind::Ftp) {
         return Err(Unavailable::FtpOnly);
     }
-    if server.has_access(AccessKind::MySql) || server.has_access(AccessKind::Postgres) {
+    if server
+        .accesses()
+        .iter()
+        .any(|a| a.kind().supports_databases())
+    {
         return Err(Unavailable::DatabaseOnly);
     }
     Err(Unavailable::NoShell)

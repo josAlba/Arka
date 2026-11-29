@@ -7,7 +7,7 @@
  *   count of files that already exist (`PreviewRestore`).
  */
 import { RestoreSpaceNote } from '@/features/alerts/space/RestoreSpaceNote';
-import { CircleAlert, CircleCheck, Database, Folder, FolderInput, HardDrive, LoaderCircle, Plus, RefreshCcw, Server } from 'lucide-react';
+import { CircleAlert, CircleCheck, Database, Folder, FolderInput, HardDrive, Info, LoaderCircle, Plus, RefreshCcw, Server } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,7 +20,7 @@ import type { RestoreItemPreviewDto, RestoreLaneDto, RestoreVersionPointDto, Ser
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { problemKeyPath } from '../../i18n';
-import { isSqliteLane, targetDatabase, type DbTargetDraft, type FilesTargetDraft, type FilesWhere, type TargetDraft } from '../../model/draft';
+import { isSqliteLane, originalRoot, targetDatabase, type DbTargetDraft, type FilesTargetDraft, type FilesWhere, type TargetDraft } from '../../model/draft';
 import { formatMoment } from '../../model/format';
 import { isValidDbName, isValidSqlitePath } from '../../model/naming';
 import { isAbsolutePath } from '../../model/validation';
@@ -201,6 +201,7 @@ function DbTarget({
   // A SQLite file (ADR-007): a new file is a path, not a database name.
   const sqlite = isSqliteLane(lane);
   const p = item.preview;
+  if (lane.access === 'redis') return <RedisGuided />;
   const nameError =
     target.mode === 'createNew' && (showIssues || target.nameTouched) && !(sqlite ? isValidSqlitePath(target.newName) : isValidDbName(target.newName))
       ? t('restore.wizard.issues.dbName')
@@ -303,6 +304,21 @@ function DbTarget({
   );
 }
 
+/** Redis (RF-57): the RDB is uploaded next to the live one; the user replaces it. */
+function RedisGuided() {
+  const { t: ts } = useTranslation('sources');
+  return (
+    <div className="flex items-start gap-3 rounded-md border border-border-1 bg-tint-info px-4 py-3" data-testid="redis-guided" role="note">
+      <Info size={16} className="mt-0.5 shrink-0 text-info" aria-hidden />
+      <div>
+        <p className="text-sm font-semibold text-fg-1">{ts('restore.redisGuidedTitle')}</p>
+        <p className="mt-1 max-w-[70ch] text-xs leading-relaxed text-fg-2">{ts('restore.redisGuided')}</p>
+        <p className="mt-1 max-w-[70ch] text-xs leading-relaxed text-fg-3">{ts('restore.redisNeedsSsh')}</p>
+      </div>
+    </div>
+  );
+}
+
 function FilesTarget({
   item,
   target,
@@ -334,7 +350,7 @@ function FilesTarget({
           onSelect={() => set('original')}
           icon={<Server size={14} aria-hidden />}
           title={t('restore.wizard.where.files.original')}
-          hint={t('restore.wizard.where.files.originalHint', { server: server.name, path: lane.title })}
+          hint={t('restore.wizard.where.files.originalHint', { server: server.name, path: originalRoot(lane) })}
           mono
         />
         <OptionTile

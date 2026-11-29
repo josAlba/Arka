@@ -95,7 +95,10 @@ export function sourceFromBackend(s: SourceInput): SourceDto {
     const file = s.file ?? null;
     return {
       kind: 'database',
-      access: s.access === 'postgres' || s.access === 'docker' || s.access === 'local' || s.access === 'sftp' ? s.access : 'mysql',
+      access:
+        s.access === 'postgres' || s.access === 'docker' || s.access === 'mongo' || s.access === 'redis' || s.access === 'local' || s.access === 'sftp'
+          ? s.access
+          : 'mysql',
       database: s.database,
       selection: { all: tables === null, tables: tables ?? [], structureOnly: s.excludeData ?? [] },
       // A database inside a container (RF-33).
@@ -106,7 +109,7 @@ export function sourceFromBackend(s: SourceInput): SourceDto {
   }
   return {
     kind: 'files',
-    access: s.access === 'sftp' || s.access === 'ftp' ? s.access : 'local',
+    access: s.access === 'sftp' || s.access === 'ftp' || s.access === 'docker' ? s.access : 'local',
     root: s.root,
     include: s.include ?? [],
     exclude: s.exclude ?? [],
@@ -115,6 +118,8 @@ export function sourceFromBackend(s: SourceInput): SourceDto {
     ...(s.volume ? { volume: { uuid: s.volume.uuid, relativeRoot: s.volume.relativeRoot, label: s.volume.label } } : {}),
     respectArkaignore: s.respectArkaignore ?? true,
     respectGitignore: s.respectGitignore ?? false,
+    // A Docker volume (RF-58).
+    ...(s.dockerVolume ? { dockerVolume: { name: s.dockerVolume.name, pauseContainers: s.dockerVolume.pauseContainers ?? false } } : {}),
   };
 }
 
@@ -141,6 +146,7 @@ export function sourceToBackend(s: SourceDto): SourceInput {
     ...(s.volume ? { volume: { ...s.volume } } : {}),
     respectArkaignore: s.respectArkaignore ?? true,
     respectGitignore: s.respectGitignore ?? false,
+    ...(s.dockerVolume ? { dockerVolume: { ...s.dockerVolume } } : {}),
   };
 }
 

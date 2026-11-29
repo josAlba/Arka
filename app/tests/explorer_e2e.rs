@@ -222,6 +222,7 @@ async fn explore_a_dump_while_backups_run() {
                 volume: None,
                 respect_arkaignore: true,
                 respect_gitignore: false,
+                docker_volume: None,
             },
         ))
         .await

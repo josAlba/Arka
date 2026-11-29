@@ -1,10 +1,12 @@
 /** Step 2 — what is copied: a database (tables) or files (folder + globs). Read-only when editing. */
-import { Copy, Database, FileBox, Folder, Lock, Server } from 'lucide-react';
+import { Copy, Database, FileBox, Folder, HardDrive, Lock, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, Segmented } from '@/design-system/primitives';
 import type { FileSelectionPreviewDto, ServerDto } from '@/lib/contracts';
 import type { DraftAction } from '../../hooks/useWizardDraft';
-import { accessFor, canDbServer, canSqlite, kindsOf, type WizardDraft } from '../../model/draft';
+import { canDbServer, canSqlite, databaseAccesses, draftAccess, hasDockerVolumes, kindsOf, type WizardDraft } from '../../model/draft';
+import { RedisSource } from '@/features/sources/components/RedisSource';
+import { VolumeSource } from '@/features/sources/components/VolumeSource';
 import { DbExplorer } from './DbExplorer';
 import { SqliteSource } from './SqliteSource';
 import { FilesSource } from './FilesSource';
@@ -26,10 +28,13 @@ export function StepResource({
   onDuplicate?: () => void;
 }) {
   const { t } = useTranslation();
+  const { t: ts } = useTranslation('sources');
   if (!server) return null;
   const kinds = kindsOf(server.accesses);
-  const access = accessFor(draft.kind, server.accesses, draft.sqlite);
+  const access = draftAccess(draft, server.accesses);
   const both = canDbServer(server.accesses) && canSqlite(server.accesses);
+  const mode = draft.kind === 'files' && draft.dockerVolume ? 'volume' : draft.kind;
+  const engines = draft.sqlite ? [] : databaseAccesses(server.accesses);
 
   if (readOnly) return <ReadOnlyResource draft={draft} onDuplicate={onDuplicate} />;
 
@@ -40,11 +45,15 @@ export function StepResource({
         aside={
           <Segmented
             label={t('tasks.wizard.resource.kindLabel')}
-            value={draft.kind}
-            onChange={(kind) => {
-              dispatch({ type: 'kind', kind });
-              // Without a database server, a database is a SQLite file.
-              if (kind === 'database' && !canDbServer(server.accesses)) dispatch({ type: 'sqlite', on: true });
+            value={mode}
+            onChange={(next) => {
+              if (next === 'volume') dispatch({ type: 'dockerVolume', volume: { name: '', pauseContainers: false } });
+              else {
+                if (draft.dockerVolume) dispatch({ type: 'dockerVolume', volume: null });
+                dispatch({ type: 'kind', kind: next });
+                // Without a database server, a database is a SQLite file.
+                if (next === 'database' && !canDbServer(server.accesses)) dispatch({ type: 'sqlite', on: true });
+              }
             }}
             options={[
               {
@@ -59,19 +68,20 @@ export function StepResource({
                 icon: <Folder size={14} aria-hidden />,
                 disabled: !kinds.includes('files'),
               },
+              // RF-58: a Docker volume of the server.
+              ...(hasDockerVolumes(server.accesses)
+                ? [{ value: 'volume' as const, label: ts('engine.volume'), icon: <HardDrive size={14} aria-hidden /> }]
+                : []),
             ]}
           />
         }
       />
-      {!access ? (
-        <p className="text-sm text-fg-3">{t('tasks.wizard.issues.kindUnavailable')}</p>
-      ) : draft.kind === 'database' ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {mode === 'database' && (both || (engines.length > 1 && access)) && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
           {both && (
             <Segmented
               label={t('tasks.wizard.resource.engineLabel')}
               size="sm"
-              className="self-start"
               value={draft.sqlite ? 'sqlite' : 'server'}
               onChange={(v) => dispatch({ type: 'sqlite', on: v === 'sqlite' })}
               options={[
@@ -80,10 +90,32 @@ export function StepResource({
               ]}
             />
           )}
+          {engines.length > 1 && access && (
+            <>
+              <span className="text-xs font-medium text-fg-2">{t('tasks.wizard.resource.engine')}</span>
+              <Segmented
+                size="sm"
+                label={t('tasks.wizard.resource.engine')}
+                value={access}
+                onChange={(a) => dispatch({ type: 'dbAccess', access: a })}
+                options={engines.map((a) => ({ value: a, label: t(`access.${a}`) }))}
+              />
+            </>
+          )}
+        </div>
+      )}
+      {!access ? (
+        <p className="text-sm text-fg-3">{t('tasks.wizard.issues.kindUnavailable')}</p>
+      ) : mode === 'volume' ? (
+        <VolumeSource key={server.id} serverId={server.id} draft={draft} dispatch={dispatch} />
+      ) : access === 'redis' ? (
+        <RedisSource key={server.id} serverId={server.id} draft={draft} dispatch={dispatch} />
+      ) : draft.kind === 'database' ? (
+        <div className="flex min-h-0 flex-1 flex-col">
           {draft.sqlite ? (
             <SqliteSource key={`${server.id}:${access}`} serverId={server.id} access={access} draft={draft} dispatch={dispatch} />
           ) : (
-            <DbExplorer key={server.id} serverId={server.id} access={access} draft={draft} dispatch={dispatch} />
+            <DbExplorer key={`${server.id}-${access}`} serverId={server.id} access={access} draft={draft} dispatch={dispatch} />
           )}
         </div>
       ) : (
@@ -95,7 +127,7 @@ export function StepResource({
 
 function ReadOnlyResource({ draft, onDuplicate }: { draft: WizardDraft; onDuplicate: (() => void) | undefined }) {
   const { t } = useTranslation();
-  const Icon = draft.kind === 'database' ? Database : Folder;
+  const Icon = draft.kind === 'database' ? Database : draft.dockerVolume ? HardDrive : Folder;
   return (
     <div>
       <StepHeader title={t('tasks.wizard.resource.title')} />
@@ -105,7 +137,7 @@ function ReadOnlyResource({ draft, onDuplicate }: { draft: WizardDraft; onDuplic
         </span>
         <div className="min-w-0">
           <p className={draft.kind === 'files' || draft.sqlite ? 'num text-lg font-semibold' : 'text-xl font-semibold tracking-[-0.02em]'}>
-            {draft.kind === 'database' ? (draft.sqlite ? draft.sqlitePath : draft.database) : draft.root}
+            {draft.kind === 'database' ? (draft.sqlite ? draft.sqlitePath : draft.database) : (draft.dockerVolume?.name ?? draft.root)}
           </p>
           <p className="mt-0.5 text-sm text-fg-3">
             {draft.kind === 'database'

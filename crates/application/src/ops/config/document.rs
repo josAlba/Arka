@@ -94,6 +94,8 @@ pub struct AccessNode {
     pub monitoring: Option<String>,
     pub tunnel: Option<TunnelNode>,
     pub secrets: Vec<SecretNode>,
+    /// MongoDB: `--authenticationDatabase` (absent = `admin`).
+    pub auth_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -128,6 +130,9 @@ pub struct SourceNode {
     pub respect_gitignore: Option<String>,
     /// The path of a SQLite database file (a database source of a `local` / `sftp` access).
     pub file: Option<String>,
+    /// A Docker volume (`access="docker"`, RF-58) and whether its containers are paused.
+    pub docker_volume: Option<String>,
+    pub pause_containers: Option<String>,
 }
 
 /// `manual`, `cron` (`expression`) or `interval` (`every-secs`).

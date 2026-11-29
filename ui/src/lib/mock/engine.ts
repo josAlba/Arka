@@ -90,6 +90,7 @@ import { DEFAULT_OPTIONS, failureMessage, hostKeyOf, nextRunAt, planFromSeed } f
 import { resolveTunnel } from '../tunnel';
 import type { CoveredDatabaseDto, CoveringPlanDto, DatabaseAccessDto, DatabaseListDto } from '../contracts-databases';
 import { filesBreakdown, listDatabases, listDirectory, listSqliteTables, listTables, previewFiles } from './sources';
+import { mockNewSourceDatabases, mockNewSourceTables } from './new-sources';
 import {
   availableVersions,
   DAY,
@@ -809,8 +810,15 @@ export class MockEngine {
     }
     if (a.kind === 'local') return { result: { ok: true, latencyMs: 0, serverVersion: 'macOS 26 · APFS' }, delayMs: 600 };
     if (a.kind === 'docker') return dockerTest(input, existing, this.world.knownHosts, random, delayMs);
-    const product = { mysql: 'MySQL', postgres: 'PostgreSQL', ftp: 'FTP', sftp: 'SSH' }[a.kind];
-    const tunnelInput = (a.kind === 'mysql' || a.kind === 'postgres') && a.tunnel ? a.tunnel : undefined;
+    if (a.kind === 'redis') {
+      if (a.password === 'wrong') return fail('auth', 'Redis rechazó la contraseña (WRONGPASS).');
+      return {
+        result: { ok: true, latencyMs: Math.round(between(random, 2, 9)), serverVersion: `Redis 7.4.1 · ${a.copy === 'ssh' ? 'RDB por SSH' : 'redis-cli 7.4.1'}` },
+        delayMs,
+      };
+    }
+    const product = { mysql: 'MySQL', postgres: 'PostgreSQL', ftp: 'FTP', sftp: 'SSH', mongo: 'MongoDB' }[a.kind];
+    const tunnelInput = (a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && a.tunnel ? a.tunnel : undefined;
     // The tunnel resolved like the domain does: the server itself or the bastion, its own login
     // or the SFTP one (the form's, or the stored one).
     const storedSftp = existing?.accessConfigs.find((c) => c.kind === 'sftp');
@@ -905,7 +913,7 @@ export class MockEngine {
       for (const c of server.accessConfigs) {
         if (kind === 'sftp' && c.kind === 'sftp' && c.port === input.port) c.hostKey = input.fingerprint;
         if (kind === 'ftp' && c.kind === 'ftp') c.certificate = input.fingerprint;
-        if ((c.kind === 'mysql' || c.kind === 'postgres') && c.kind === kind && c.tunnel) c.tunnel.hostKey = input.fingerprint;
+        if ((c.kind === 'mysql' || c.kind === 'postgres' || c.kind === 'mongo') && c.kind === kind && c.tunnel) c.tunnel.hostKey = input.fingerprint;
       }
     }
     this.log.add({
@@ -1016,6 +1024,8 @@ export class MockEngine {
     for (const p of plans) {
       if (p.source.kind !== 'database') continue;
       const src = p.source;
+      // MySQL / PostgreSQL servers and databases in containers, like `ListDatabases`.
+      if (src.file || (src.access !== 'mysql' && src.access !== 'postgres' && src.access !== 'docker')) continue;
       const engine = src.container ? src.container.engine : src.access === 'postgres' ? 'postgres' : 'mysql';
       const plan: CoveringPlanDto = {
         id: p.id,
@@ -1154,6 +1164,12 @@ export class MockEngine {
       const tables = listSqliteTables(server.id, req.sqliteFile);
       if (!tables) throw new EngineError('not_found');
       return { kind: 'tables', database: req.sqliteFile.split('/').pop() ?? req.sqliteFile, tables: structuredClone(tables) };
+    }
+    if (req.access === 'mongo' || req.access === 'redis') {
+      if (!req.path) return { kind: 'databases', databases: mockNewSourceDatabases(req.access) };
+      const tables = mockNewSourceTables(req.access, req.path);
+      if (!tables) throw new EngineError('not_found');
+      return { kind: 'tables', database: req.path, tables };
     }
     if (req.access === 'mysql' || req.access === 'postgres') {
       if (!req.path) return { kind: 'databases', databases: listDatabases(server.id) };
@@ -1508,6 +1524,26 @@ export class MockEngine {
     if (a.kind === 'local') return { kind: 'local' };
     const prevSecret = previous && previous.kind !== 'local' ? previous.hasSecret : false;
     if (a.kind === 'docker') return dockerConfig(host, a, previous, this.world.knownHosts);
+    // MongoDB (a database with its authentication database) and Redis.
+    if (a.kind === 'redis') {
+      return {
+        kind: 'redis',
+        port: a.port,
+        ...(a.user?.trim() ? { user: a.user.trim() } : {}),
+        hasSecret: a.password === undefined ? prevSecret : a.password !== '',
+        copy: a.copy,
+      };
+    }
+    if (a.kind === 'mongo') {
+      return {
+        kind: 'mongo',
+        port: a.port,
+        user: a.user.trim(),
+        tls: a.tls,
+        hasSecret: a.password ? true : prevSecret,
+        authSource: a.authSource?.trim() || 'admin',
+      };
+    }
     if (a.kind === 'mysql' || a.kind === 'postgres') {
       const t = a.tunnel;
       const sftpConfig = sftp?.kind === 'sftp' ? sftp : undefined;
@@ -1563,6 +1599,10 @@ export class MockEngine {
       if (a.kind === 'local') continue;
       if (a.kind === 'docker') {
         if (!validDockerInput(a, kinds)) throw new EngineError('invalid_input');
+        continue;
+      }
+      if (a.kind === 'redis') {
+        if (a.port < 1 || a.port > 65535 || (a.copy === 'ssh' && !kinds.includes('sftp'))) throw new EngineError('invalid_input');
         continue;
       }
       if (!a.user.trim() || a.port < 1 || a.port > 65535) throw new EngineError('invalid_input');

@@ -54,7 +54,11 @@ fn plan_for(server: &Server) -> Option<(AccessKind, SpaceMethod)> {
 
 /// Why nothing can be measured on a server without a file access.
 fn no_access_reason(server: &Server) -> SpaceUnavailable {
-    if server.has_access(AccessKind::MySql) || server.has_access(AccessKind::Postgres) {
+    if server
+        .accesses()
+        .iter()
+        .any(|a| a.kind().supports_databases())
+    {
         SpaceUnavailable::DatabaseOnly
     } else {
         SpaceUnavailable::NoFileAccess

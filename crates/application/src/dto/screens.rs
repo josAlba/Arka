@@ -122,6 +122,27 @@ pub struct AccessDetailDto {
         specta(optional)
     )]
     pub docker: Option<crate::containers::dto::DockerDetailDto>,
+    /// `--authenticationDatabase` of a MongoDB access.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub auth_source: Option<String>,
+    /// How the RDB of a Redis access is copied: `ssh` or `network`.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub redis_copy: Option<String>,
+    /// Whether a Redis access has a password in the keychain.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub has_password: Option<bool>,
 }
 
 /// The SSH tunnel of a database access, without secrets.

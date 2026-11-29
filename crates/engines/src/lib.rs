@@ -5,6 +5,7 @@
 //! SDD §11.1.
 
 pub mod archive;
+pub mod cli_tools;
 pub mod cloud;
 pub mod common;
 pub mod docker;
@@ -15,9 +16,11 @@ pub mod git_cli;
 pub mod git_readonly;
 pub mod local_fs;
 pub mod local_write;
+pub mod mongo;
 pub mod mysql_dump;
 pub mod mysql_restore;
 pub mod postgres;
+pub mod redis;
 pub mod sftp;
 pub mod sftp_fs;
 pub mod sftp_write;

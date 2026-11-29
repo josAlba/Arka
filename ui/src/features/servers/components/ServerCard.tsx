@@ -197,7 +197,7 @@ function AccessRow({ access: a }: { access: AccessConfigDto }) {
   const pin =
     a.kind === 'sftp' || (a.kind === 'docker' && a.via === 'ssh')
       ? { key: a.hostKey, trusted: t('servers.card.trusted'), untrusted: t('servers.card.untrusted') }
-      : (a.kind === 'mysql' || a.kind === 'postgres') && a.tunnel
+      : (a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && a.tunnel
         ? { key: a.tunnel.hostKey, trusted: t('servers.card.trusted'), untrusted: t('servers.card.untrusted') }
         : a.kind === 'ftp' && a.security !== 'plain' && a.certificate
           ? { key: a.certificate, trusted: t('servers.card.certTrusted'), untrusted: t('servers.card.certUntrusted') }

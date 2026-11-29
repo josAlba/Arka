@@ -48,14 +48,17 @@ export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIs
     if (a.docker.via !== 'ssh') return issues;
   }
   if (!Number.isInteger(a.port) || a.port < 1 || a.port > 65_535) issues.port = 'range';
+  // Redis: the ACL user and the password are optional (`requirepass` or none).
+  if (a.kind === 'redis') return issues;
   if (!a.user.trim()) issues.user = 'required';
   const ssh = a.kind === 'sftp' || a.kind === 'docker';
   if (ssh && a.auth === 'key' && !a.privateKeyPath.trim()) issues.keyPath = 'required';
-  const needsPassword = a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'ftp' || (ssh && a.auth === 'password');
+  const needsPassword =
+    a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo' || a.kind === 'ftp' || (ssh && a.auth === 'password');
   // A new access needs its secret; an existing one keeps the keychain entry.
   if (needsPassword && !a.password && !(mode === 'edit' && a.hasSecret)) issues.password = 'required';
   const t = a.tunnel;
-  if ((a.kind === 'mysql' || a.kind === 'postgres') && tunnelOn(t)) {
+  if ((a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && tunnelOn(t)) {
     if (t.mode === 'bastion') {
       const host = validateHost(t.host);
       if (host) issues.tunnelHost = host;
@@ -88,7 +91,9 @@ export function validateServerForm(
     const issues = validateAccess(a, mode);
     const hasSftp = form.accesses.some((x) => x.kind === 'sftp');
     if (a.kind === 'docker' && a.docker.via === 'sftp' && !hasSftp) issues.dockerSftp = 'missing';
-    if ((a.kind === 'mysql' || a.kind === 'postgres') && usesSftpLogin(a.tunnel) && !hasSftp) issues.tunnelSftp = 'missing';
+    if ((a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && usesSftpLogin(a.tunnel) && !hasSftp) issues.tunnelSftp = 'missing';
+    // Redis through SSH borrows the login of the SFTP access.
+    if (a.kind === 'redis' && a.redisCopy === 'ssh' && !hasSftp) issues.dockerSftp = 'missing';
     if (Object.keys(issues).length > 0) errors.access[a.kind] = issues;
   }
   return errors;

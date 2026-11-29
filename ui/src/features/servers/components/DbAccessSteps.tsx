@@ -1,5 +1,5 @@
 /**
- * A MySQL or PostgreSQL access as a short series of steps (SDD §14.4): how to reach the database
+ * A MySQL, PostgreSQL or MongoDB access as a short series of steps (SDD §14.4): how to reach the database
  * (directly, through this same server or through a bastion), the SSH login with "Probar SSH"
  * (only through a tunnel), the database credentials and TLS, and "Guardar y probar". Each step
  * says in one line why it is there and shows when it is complete; later steps stay visible
@@ -23,6 +23,8 @@ import { KeyStatus, PasswordField, PortUserFields, SshAuthFields } from './Acces
 import { AccessTestPanel } from './AccessTestPanel';
 
 const TLS: TlsMode[] = ['disabled', 'preferred', 'required'];
+/** The MongoDB tools only know "TLS" or "no TLS". */
+const MONGO_TLS: TlsMode[] = ['disabled', 'required'];
 const MODES: TunnelMode[] = ['server', 'bastion', 'none'];
 
 export interface DbAccessStepsProps {
@@ -50,6 +52,7 @@ export interface DbAccessStepsProps {
 export function DbAccessSteps(props: DbAccessStepsProps) {
   const { access: a, issues, showErrors, mode, host, hasSftp, onChange } = props;
   const { t } = useTranslation();
+  const { t: ts } = useTranslation('sources');
   const { reduced } = useMotionPreference();
   const err = (key: keyof AccessIssues, text: string) => (showErrors && issues?.[key] ? text : null);
   const tunnel = a.tunnel;
@@ -127,6 +130,20 @@ export function DbAccessSteps(props: DbAccessStepsProps) {
           error={err('password', t('servers.editor.errors.passwordRequired'))}
           onChange={(password) => onChange({ password })}
         />
+        {a.kind === 'mongo' && (
+          <Field label={ts('mongo.authSource')} hint={ts('mongo.authSourceHint')}>
+            {({ id, describedBy }) => (
+              <TextInput
+                id={id}
+                mono
+                spellCheck={false}
+                aria-describedby={describedBy}
+                value={a.authSource}
+                onChange={(e) => onChange({ authSource: e.target.value })}
+              />
+            )}
+          </Field>
+        )}
         <div className="flex flex-col items-start gap-1.5">
           <span className="text-xs font-medium text-fg-2">{t('servers.editor.tls')}</span>
           <Segmented
@@ -134,9 +151,11 @@ export function DbAccessSteps(props: DbAccessStepsProps) {
             size="sm"
             value={a.tls}
             onChange={(tls) => onChange({ tls })}
-            options={TLS.map((v) => ({ value: v, label: t(`servers.editor.tlsOptions.${v}`) }))}
+            options={(a.kind === 'mongo' ? MONGO_TLS : TLS).map((v) => ({ value: v, label: t(`servers.editor.tlsOptions.${v}`) }))}
           />
+          {a.kind === 'mongo' && <p className="text-xs leading-relaxed text-fg-3">{ts('mongo.tlsHint')}</p>}
         </div>
+        {a.kind === 'mongo' && <p className="text-xs leading-relaxed text-fg-3">{ts('mongo.toolsHint')}</p>}
         {a.kind === 'postgres' && <p className="text-xs leading-relaxed text-fg-3">{t('servers.editor.pgDumpHint')}</p>}
       </div>
     ),

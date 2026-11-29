@@ -202,6 +202,21 @@ struct Exec {
     /// Warnings of the attempt that are not about a file (a failed script before the copy):
     /// they count as warnings of the version too.
     run_warnings: u32,
+    /// Containers paused for the copy of a Docker volume (RF-58), with the Docker access
+    /// that paused them: always resumed, also when the attempt fails or is abandoned.
+    paused: Vec<PausedContainer>,
+}
+
+/// A container paused (or maybe paused) for the copy of a Docker volume (RF-58).
+struct PausedContainer {
+    /// The Docker access that paused it.
+    conn: ResolvedAccess,
+    id: String,
+    name: String,
+    /// `false` while the pause request has not answered (the attempt may be abandoned in
+    /// the middle of it) or when it failed in a way that may still have paused it: the
+    /// container is resumed anyway, and a failure to resume it is not a warning.
+    confirmed: bool,
 }
 
 /// What Preparing found.
@@ -266,6 +281,8 @@ pub struct BackupPipeline {
     hooks: Option<HookRunner>,
     /// Snapshots of local volumes (VSS on Windows, SDD §11.7).
     snapshots: Option<Arc<dyn SourceSnapshots>>,
+    /// Where pausing and resuming containers for a volume copy is audited (RF-58).
+    container_audit: Option<Arc<dyn crate::containers::ports::ContainerInventoryRepository>>,
 }
 
 impl BackupPipeline {
@@ -277,7 +294,19 @@ impl BackupPipeline {
             storage: None,
             hooks: None,
             snapshots: None,
+            container_audit: None,
         }
+    }
+
+    /// Pausing and resuming the containers of a copied Docker volume stays in the activity
+    /// (`ContainerActionPerformed` of their inventory, RF-58).
+    #[must_use]
+    pub fn with_container_audit(
+        mut self,
+        inventories: Arc<dyn crate::containers::ports::ContainerInventoryRepository>,
+    ) -> Self {
+        self.container_audit = Some(inventories);
+        self
     }
 
     /// Delivers every version to the destinations of its plan (ADR-011, SDD §10.2).
@@ -364,6 +393,7 @@ impl BackupPipeline {
             hook_before_ran: false,
             snapshot: None,
             run_warnings: 0,
+            paused: Vec::new(),
         };
         // Every event inside this span goes to the run log (`runs/<run_id>.log`).
         let span = tracing::info_span!(RUN_LOG_SPAN, run_id = %run_id);
@@ -418,7 +448,21 @@ impl BackupPipeline {
             exec.committing.store(false, Ordering::SeqCst);
             exec.hook_before_ran = false;
             exec.run_warnings = 0;
-            let attempt = self.attempt_guarded(exec).await;
+            // A panic of the attempt still resumes the paused containers before going on
+            // to the executor, which marks the run as failed.
+            let attempt = match futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
+                self.attempt_guarded(exec),
+            ))
+            .await
+            {
+                Ok(attempt) => attempt,
+                Err(payload) => {
+                    self.resume_paused(exec).await;
+                    std::panic::resume_unwind(payload);
+                }
+            };
+            // Paused containers are resumed whatever happened (RF-58).
+            self.resume_paused(exec).await;
             // The script after the copy runs whenever the one before ran, also when the copy
             // failed or was cancelled (a "maintenance mode" never stays on).
             if exec.hook_before_ran {
@@ -531,6 +575,11 @@ impl BackupPipeline {
             ),
             None => conn,
         };
+        // A Docker volume is read over the SSH login of the Docker access (RF-58).
+        let conn = match snapshot.source().docker_volume() {
+            Some(volume) => self.open_docker_volume(exec, conn, volume).await?,
+            None => conn,
+        };
         self.snapshot_source(exec, snapshot.source()).await;
         // This run reads its local source from its own snapshot, never from another's.
         let conn = match &exec.snapshot {
@@ -601,7 +650,7 @@ impl BackupPipeline {
                         "database work for a file source".into(),
                     )));
                 };
-                let sql_name = format!("{}.{}", database.as_str(), dumper.file_extension());
+                let sql_name = dumper.dump_file_name(database);
                 self.begin(exec, RunPhase::Extracting).await?;
                 let mut out = self.d.staging.writer(run_id, &sql_name).await?;
                 let ctx = self.transfer(exec, RunPhase::Extracting, 0, None);
@@ -712,6 +761,8 @@ impl BackupPipeline {
                 .await?
             }
         };
+        // The copy of a Docker volume is done: its containers can go on (RF-58).
+        self.resume_paused(exec).await;
         check(exec)?;
 
         // --- Verifying -------------------------------------------------------------------
@@ -839,9 +890,16 @@ impl BackupPipeline {
                 exclude,
                 follow_symlinks,
                 selection,
+                docker_volume,
                 ..
             } => {
-                let source = self.d.connectors.file_source(*access)?;
+                // A Docker volume is listed with the files access built from Docker.
+                let kind = if docker_volume.is_some() {
+                    conn.kind()
+                } else {
+                    *access
+                };
+                let source = self.d.connectors.file_source(kind)?;
                 let filter = FileFilter {
                     include: include.clone(),
                     exclude: exclude.clone(),
@@ -907,6 +965,192 @@ impl BackupPipeline {
                     skipped,
                     ignore,
                 })
+            }
+        }
+    }
+
+    /// Locates a Docker volume (its real mount point becomes the root of the copy), pauses
+    /// its running containers when the plan asks for it, and returns the files access to
+    /// read it with (SFTP with the SSH login of Docker, or this Mac).
+    async fn open_docker_volume(
+        &self,
+        exec: &mut Exec,
+        conn: ResolvedAccess,
+        volume: &arka_domain::tasks::DockerVolumeSource,
+    ) -> Result<ResolvedAccess, Failure> {
+        let volumes = self.d.connectors.docker_volumes()?;
+        let info = volumes.locate(&conn, volume.name().as_str()).await?;
+        let root = RemotePath::new(&info.mountpoint).map_err(|e| {
+            Failure::Run(RunError::permanent(
+                code("DockerVolumeNotLocal"),
+                format!(
+                    "El volumen {} no tiene una carpeta en el servidor ({}): {e}",
+                    volume.name(),
+                    info.mountpoint
+                ),
+            ))
+        })?;
+        let files = conn.docker_files_access().ok_or_else(|| {
+            Failure::Internal(AppError::Internal(
+                "a Docker volume needs the resolved SSH login of the Docker access".into(),
+            ))
+        })?;
+        tracing::info!(volume = %volume.name(), mountpoint = %info.mountpoint, "docker volume located");
+        exec.source_root = Some(root);
+        if volume.pause_containers() {
+            for user in info.users.iter().filter(|u| u.is_running()) {
+                check(exec)?;
+                // Tracked before asking: if the attempt is abandoned while Docker answers,
+                // the container is still resumed.
+                exec.paused.push(PausedContainer {
+                    conn: conn.clone(),
+                    id: user.id.clone(),
+                    name: user.name.clone(),
+                    confirmed: false,
+                });
+                let result = volumes.set_paused(&conn, &user.id, true).await;
+                self.audit_pause(&conn, &user.id, &user.name, true, result.as_ref().err())
+                    .await;
+                match result {
+                    Ok(()) => {
+                        tracing::info!(container = %user.name, "container paused for the copy");
+                        exec.journal.log(
+                            self.now(),
+                            "info",
+                            format!("Contenedor {} en pausa durante la copia", user.name),
+                        );
+                        if let Some(last) = exec.paused.last_mut() {
+                            last.confirmed = true;
+                        }
+                    }
+                    Err(e) => {
+                        // A definite refusal did not pause it; a timeout or a cut may have.
+                        if !e.is_transient() {
+                            exec.paused.pop();
+                        }
+                        return Err(Failure::Run(RunError::transient(
+                            code("ContainerPauseFailed"),
+                            format!("No se pudo pausar {}: {}", user.name, e.message),
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(conn.clone().with_access(files))
+    }
+
+    /// Resumes every container paused by this attempt (idempotent). Never cancelled: a
+    /// container must not stay paused.
+    async fn resume_paused(&self, exec: &mut Exec) {
+        let paused = std::mem::take(&mut exec.paused);
+        if paused.is_empty() {
+            return;
+        }
+        let Ok(volumes) = self.d.connectors.docker_volumes() else {
+            return;
+        };
+        for PausedContainer {
+            conn,
+            id,
+            name,
+            confirmed,
+        } in paused
+        {
+            let mut result = volumes.set_paused(&conn, &id, false).await;
+            if confirmed
+                && let Err(e) = &result
+                && e.is_transient()
+            {
+                // One more try after a network blip.
+                self.d.sleeper.sleep(Duration::from_secs(2)).await;
+                result = volumes.set_paused(&conn, &id, false).await;
+            }
+            if !confirmed {
+                // The pause never confirmed: resuming is only a precaution.
+                match result {
+                    Ok(()) => {
+                        self.audit_pause(&conn, &id, &name, false, None).await;
+                        tracing::info!(container = %name, "container resumed after an unconfirmed pause");
+                    }
+                    Err(e) => {
+                        tracing::debug!(container = %name, error = %e, "precautionary resume not needed");
+                    }
+                }
+                continue;
+            }
+            self.audit_pause(&conn, &id, &name, false, result.as_ref().err())
+                .await;
+            match result {
+                Ok(()) => {
+                    tracing::info!(container = %name, "container resumed after the copy");
+                    exec.journal.log(
+                        self.now(),
+                        "info",
+                        format!("Contenedor {name} reanudado tras la copia"),
+                    );
+                }
+                Err(e) => {
+                    tracing::error!(container = %name, error = %e, "the container could not be resumed");
+                    exec.journal.warn(
+                        self.now(),
+                        "ContainerResumeFailed",
+                        None,
+                        format!(
+                            "No se pudo reanudar {name}: {}. Reanúdalo a mano (docker unpause {name})",
+                            e.message
+                        ),
+                    );
+                    exec.run_warnings = exec.run_warnings.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// `ContainerActionPerformed` (pause / unpause) in the inventory of the server. Best
+    /// effort: the action already happened.
+    async fn audit_pause(
+        &self,
+        conn: &ResolvedAccess,
+        id: &str,
+        name: &str,
+        paused: bool,
+        error: Option<&crate::ports::ConnectorError>,
+    ) {
+        let Some(inventories) = &self.container_audit else {
+            return;
+        };
+        let (Ok(id), Ok(name)) = (
+            arka_domain::containers::ContainerId::new(id),
+            arka_domain::containers::ContainerName::new(name),
+        ) else {
+            return;
+        };
+        let outcome = error.map_or(arka_domain::containers::ActionOutcome::Done, |e| {
+            arka_domain::containers::ActionOutcome::failed(&e.message)
+        });
+        for _ in 0..3 {
+            let mut inventory = match inventories.get(conn.server_id).await {
+                Ok(Some(inventory)) => inventory,
+                Ok(None) => arka_domain::containers::ContainerInventory::new(conn.server_id),
+                Err(e) => {
+                    tracing::warn!(error = %e, "container audit: inventory not read");
+                    return;
+                }
+            };
+            inventory.record_backup_pause(
+                id.clone(),
+                name.clone(),
+                paused,
+                outcome.clone(),
+                self.now(),
+            );
+            match inventories.save(&mut inventory).await {
+                Ok(()) => return,
+                Err(crate::ports::RepoError::Conflict { .. }) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, "container audit not stored");
+                    return;
+                }
             }
         }
     }

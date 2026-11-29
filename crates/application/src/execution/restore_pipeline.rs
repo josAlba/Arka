@@ -497,7 +497,9 @@ impl RestorePipeline {
         {
             return Ok(conn.with_sqlite_file(file.clone()));
         }
-        if kind != AccessKind::Docker {
+        // Files into a Docker volume (RF-58) are written by the Docker volume writer with
+        // the SSH login of the Docker access: no container to resolve.
+        if kind != AccessKind::Docker || matches!(target, RestoreTarget::ServerFiles { .. }) {
             return Ok(conn);
         }
         // A database in a container goes back into the container of its version: the
@@ -896,7 +898,7 @@ impl RestorePipeline {
             .ok_or_else(|| {
                 permanent(
                     "NotADatabaseVersion",
-                    "La versión no contiene un volcado `.sql` ni una base de datos SQLite",
+                    "La versión no contiene un volcado de base de datos",
                 )
             })?;
         let total = entry.size;

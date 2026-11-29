@@ -882,6 +882,7 @@ async fn local_files_plan(h: &Harness, root: &Path) -> BackupPlan {
                 preserve_metadata: true,
                 volume: None,
                 selection: arka_domain::tasks::FileSelectionOptions::default(),
+                docker_volume: None,
             },
             schedule: Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
             misfire: MisfirePolicy::RunOnce,

@@ -547,8 +547,8 @@ impl DatabaseDumper for SqliteConnector {
         matches!(access, AccessKind::Local | AccessKind::Sftp)
     }
 
-    fn file_extension(&self) -> &'static str {
-        "sqlite"
+    fn dump_file_name(&self, db: &DbName) -> String {
+        format!("{db}.sqlite")
     }
 
     /// A file access has no list of databases: the wizard picks a file.

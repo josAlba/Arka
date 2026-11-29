@@ -3,7 +3,7 @@
  * access of a server, the container map, the user groups and the telemetry. Everything is
  * read-only on the servers: there is no command that acts on a container.
  */
-import type { IconRef as IconRefDto, IdentityColor, IdentityDto } from './contracts';
+import type { DockerVolumeDto, IconRef as IconRefDto, IdentityColor, IdentityDto } from './contracts';
 import type { Unsubscribe } from './ipc';
 
 // --- The Docker access of a server ---------------------------------------------------------
@@ -367,4 +367,6 @@ export interface ContainersBackend {
   listContainerDatabases(serverId: string, containerName: string, engine: ContainerDbEngine, user: string, password: string): Promise<ContainerDatabaseDto[]>;
   /** `SetContainerDbCredentials` — the password goes to the keychain (never the container's env). */
   setContainerDbCredentials(serverId: string, containerName: string, user: string, password: string): Promise<void>;
+  /** `ListDockerVolumes` (RF-58) — the volumes of the Docker engine of a server and their users. */
+  listDockerVolumes(serverId: string): Promise<DockerVolumeDto[]>;
 }

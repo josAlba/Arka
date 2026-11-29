@@ -644,6 +644,7 @@ mod tests {
             preserve_metadata: true,
             volume: None,
             selection: crate::tasks::FileSelectionOptions::default(),
+            docker_volume: None,
         };
         let plan = BackupPlan::create(new_plan(files), &server, &[], now()).unwrap();
         assert_eq!(plan.repo_subdir().as_str(), "web-01/files-var-www");

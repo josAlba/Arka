@@ -3,12 +3,14 @@
 mod get_container_detail;
 mod get_container_map;
 mod list_databases;
+mod list_volumes;
 mod metrics_history;
 mod preview_membership;
 
 pub use get_container_detail::{GetContainerDetail, GetContainerDetailHandler};
 pub use get_container_map::{GetContainerMap, GetContainerMapHandler};
 pub use list_databases::{ListContainerDatabases, ListContainerDatabasesHandler};
+pub use list_volumes::{ListDockerVolumes, ListDockerVolumesHandler};
 pub use metrics_history::{
     GetContainerMetricsHistory, GetContainerMetricsHistoryHandler, window as history_window,
 };

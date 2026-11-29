@@ -159,7 +159,11 @@ impl GitMode {
             } else {
                 Self::ReadOnly
             }),
-            AccessKind::MySql | AccessKind::Postgres | AccessKind::Docker => None,
+            AccessKind::MySql
+            | AccessKind::Postgres
+            | AccessKind::Docker
+            | AccessKind::Mongo
+            | AccessKind::Redis => None,
         }
     }
 }

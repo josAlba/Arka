@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 
 use super::{
-    Access, AccessKind, DockerTransport, Host, MonitoringMode, ServerHealth, ServerName, SshTunnel,
-    Tag, TunnelHost,
+    Access, AccessKind, DockerTransport, Host, MonitoringMode, RedisCopy, ServerHealth, ServerName,
+    SshTunnel, Tag, TunnelHost,
 };
 use crate::containers::ContainerEvent;
 use crate::shared::{Appearance, DomainError, DomainEvent, ServerGroupId, ServerId};
@@ -335,11 +335,50 @@ impl Server {
                 tls: *tls,
                 tunnel: resolve_tunnel(tunnel.as_ref(), &self.host, sftp)?,
             }),
+            Access::Mongo {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel,
+                auth_source,
+            } => Some(Access::Mongo {
+                port: *port,
+                user: user.clone(),
+                secret: secret.clone(),
+                tls: *tls,
+                tunnel: resolve_tunnel(tunnel.as_ref(), &self.host, sftp)?,
+                auth_source: auth_source.clone(),
+            }),
+            Access::Redis {
+                port,
+                user,
+                secret,
+                copy: RedisCopy::SftpCredentials,
+            } => match self.access(AccessKind::Sftp)? {
+                Access::Sftp {
+                    port: ssh_port,
+                    user: ssh_user,
+                    auth,
+                    host_key,
+                } => Some(Access::Redis {
+                    port: *port,
+                    user: user.clone(),
+                    secret: secret.clone(),
+                    copy: RedisCopy::Ssh {
+                        port: *ssh_port,
+                        user: ssh_user.clone(),
+                        auth: auth.clone(),
+                        host_key: host_key.clone(),
+                    },
+                }),
+                _ => None,
+            },
             other => Some(other.clone()),
         }
     }
 
-    /// The access that borrows the SFTP login (Docker, or a database tunnel), if any.
+    /// The access that borrows the SFTP login (Docker, a database tunnel or the Redis copy), if any.
     fn sftp_credentials_user(&self) -> Option<AccessKind> {
         self.accesses.iter().find_map(|a| match a {
             Access::Docker {
@@ -351,7 +390,14 @@ impl Server {
             }
             | Access::Postgres {
                 tunnel: Some(t), ..
+            }
+            | Access::Mongo {
+                tunnel: Some(t), ..
             } if t.uses_sftp_credentials() => Some(a.kind()),
+            Access::Redis {
+                copy: RedisCopy::SftpCredentials,
+                ..
+            } => Some(AccessKind::Redis),
             _ => None,
         })
     }
@@ -538,7 +584,16 @@ fn check_docker_dependency(accesses: &[Access]) -> Result<(), DomainError> {
         } => t.uses_sftp_credentials(),
         _ => false,
     });
-    if needs_sftp && !accesses.iter().any(|a| a.kind() == AccessKind::Sftp) {
+    let redis_needs_sftp = accesses.iter().any(|a| {
+        matches!(
+            a,
+            Access::Redis {
+                copy: RedisCopy::SftpCredentials,
+                ..
+            }
+        )
+    });
+    if (needs_sftp || redis_needs_sftp) && !accesses.iter().any(|a| a.kind() == AccessKind::Sftp) {
         return Err(DomainError::AccessNotFound(AccessKind::Sftp.as_str()));
     }
     Ok(())
@@ -704,6 +759,52 @@ mod tests {
                 if accesses == &vec![AccessKind::MySql, AccessKind::Sftp]
         ));
         assert!(s.pull_events().is_empty());
+    }
+
+    fn redis(copy: RedisCopy) -> Access {
+        Access::Redis {
+            port: Port::REDIS,
+            user: None,
+            secret: Some(SecretRef::new("arka/web-01/redis").unwrap()),
+            copy,
+        }
+    }
+
+    #[test]
+    fn redis_over_ssh_borrows_the_sftp_login() {
+        assert_eq!(
+            server(vec![redis(RedisCopy::SftpCredentials)]).unwrap_err(),
+            DomainError::AccessNotFound("sftp")
+        );
+        let mut s = server(vec![redis(RedisCopy::SftpCredentials), sftp()]).unwrap();
+        let Some(Access::Redis {
+            copy: RedisCopy::Ssh { user, port, .. },
+            ..
+        }) = s.effective_access(AccessKind::Redis)
+        else {
+            panic!("the SFTP login is resolved");
+        };
+        assert_eq!((user.as_str(), port), ("deploy", Port::SSH));
+        assert!(matches!(
+            s.remove_access(AccessKind::Sftp, 0, now()),
+            Err(DomainError::AccessRequiredBy { by: "redis", .. })
+        ));
+        // Over the network it needs nothing else.
+        let s = server(vec![redis(RedisCopy::Network)]).unwrap();
+        assert_eq!(
+            s.effective_access(AccessKind::Redis),
+            Some(redis(RedisCopy::Network))
+        );
+        assert_eq!(
+            redis(RedisCopy::Network).transit(),
+            Some(crate::inventory::TransitChannel::PlainDatabase)
+        );
+        assert!(
+            redis(RedisCopy::SftpCredentials)
+                .transit()
+                .unwrap()
+                .is_encrypted()
+        );
     }
 
     #[test]

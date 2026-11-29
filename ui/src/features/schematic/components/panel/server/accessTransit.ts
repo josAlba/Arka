@@ -25,7 +25,7 @@ export function accessTransit(config: AccessConfigDto): TransitDto | undefined {
 }
 
 /** Order of the access list: files first (what the explorer uses), then databases, Docker. */
-const ORDER: Record<AccessKind, number> = { sftp: 0, ftp: 1, local: 2, mysql: 3, postgres: 4, docker: 5 };
+const ORDER: Record<AccessKind, number> = { sftp: 0, ftp: 1, local: 2, mysql: 3, postgres: 4, docker: 5, mongo: 6, redis: 7 };
 
 export function sortAccesses<T extends { kind: AccessKind }>(items: readonly T[]): T[] {
   return [...items].sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);

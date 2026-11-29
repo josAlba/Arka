@@ -163,7 +163,7 @@ function AccessTrust({ access: a, onTest }: { access: AccessConfigDto; onTest: (
   const pin =
     a.kind === 'sftp' || (a.kind === 'docker' && a.via === 'ssh')
       ? a.hostKey
-      : (a.kind === 'mysql' || a.kind === 'postgres') && a.tunnel
+      : (a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && a.tunnel
         ? (a.tunnel.hostKey ?? null)
         : a.kind === 'ftp' && a.security !== 'plain'
           ? (a.certificate ?? null)

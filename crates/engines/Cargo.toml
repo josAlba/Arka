@@ -50,6 +50,12 @@ portable-pty = "0.9"
 # Read-only Git: a `.git` folder downloaded from the server, read locally (SDD §6.14).
 # No network, no worktree, no status: refs, objects, revision walks and the index only.
 gix = { version = "0.91", default-features = false, features = ["sha1", "index"] }
+# MongoDB wire client (SCRAM-SHA-256/1), the prelude of `mongodump` archives.
+hmac = "0.13"
+sha1 = "0.11"
+md-5 = "0.10"
+getrandom = "0.3"
+flate2 = "1.1"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs", "zstd"] }
 
 # Names of the owner and group of local files (index of the version, SDD §12.3).

@@ -366,6 +366,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             // Charts (SDD §9.3): history of a task and growth of a destination.
             stats::get_plan_stats,
             stats::get_storage_growth,
+            // the Docker volumes a task can copy (RF-58).
+            containers::list_docker_volumes,
         ])
         .events(tauri_specta::collect_events![
             RunProgressPayload,

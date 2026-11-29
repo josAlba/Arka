@@ -19,6 +19,7 @@ import { useBrowseSource } from '@/lib/ipc';
 import type { DraftAction } from '../../hooks/useWizardDraft';
 import type { WizardDraft } from '../../model/draft';
 import { dbCheckState, selectedTables, toggleDatabase, toggleTable } from '../../model/selection';
+import { databaseLabel } from '@/features/sources/model/sources';
 
 export function DbExplorer({
   serverId,
@@ -56,6 +57,7 @@ export function DbExplorer({
               <DbRow
                 key={db.name}
                 db={db}
+                access={access}
                 focused={db.name === focused}
                 draft={draft}
                 onFocus={() => setFocused(db.name)}
@@ -83,6 +85,7 @@ export function DbExplorer({
 
 function DbRow({
   db,
+  access,
   focused,
   draft,
   onFocus,
@@ -90,6 +93,7 @@ function DbRow({
   locale,
 }: {
   db: DatabaseEntryDto;
+  access: AccessKind;
   focused: boolean;
   draft: WizardDraft;
   onFocus: () => void;
@@ -97,7 +101,9 @@ function DbRow({
   locale: string;
 }) {
   const { t } = useTranslation();
+  const { t: ts } = useTranslation('sources');
   const chosen = draft.database === db.name;
+  const label = databaseLabel(access, db.name, ts('mongo.allDatabases'));
   return (
     <li
       className={cx(
@@ -109,7 +115,7 @@ function DbRow({
       <button type="button" onClick={onFocus} aria-current={focused || undefined} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
         <Database size={15} className={chosen ? 'text-ok' : 'text-fg-3'} aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-fg-1">{db.name}</span>
+          <span className="block truncate text-sm font-semibold text-fg-1">{label}</span>
           <span className="num block text-[11px] text-fg-3">
             {[
               db.tableCount !== undefined ? t('tasks.row.tables', { count: db.tableCount }) : null,
@@ -187,7 +193,17 @@ export function Tables({
         <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2" aria-label={t('tasks.wizard.resource.tablesOf', { db: db.name })}>
           {tables.isPending && <Skeleton className="mx-4 my-2 h-40" />}
           {list.map((table) => (
-            <TableRow key={table.name} db={db.name} table={table} max={max} draft={draft} names={names} dispatch={dispatch} locale={locale} />
+            <TableRow
+              key={table.name}
+              db={db.name}
+              table={table}
+              max={max}
+              draft={draft}
+              names={names}
+              dispatch={dispatch}
+              locale={locale}
+              structure={access !== 'mongo'}
+            />
           ))}
         </ul>
       </motion.div>
@@ -203,8 +219,11 @@ function TableRow({
   names,
   dispatch,
   locale,
+  structure: structureAllowed = true,
 }: {
   db: string;
+  /** "Solo estructura" applies (SQL dumps; not MongoDB). */
+  structure?: boolean;
   table: TableEntryDto;
   max: number;
   draft: WizardDraft;
@@ -240,7 +259,7 @@ function TableRow({
         <button
           type="button"
           aria-pressed={structure}
-          disabled={!included}
+          disabled={!included || !structureAllowed}
           title={t('tasks.wizard.resource.structureOnlyHint')}
           aria-label={t('tasks.wizard.resource.structureToggle', { table: table.name })}
           onClick={() => dispatch({ type: 'structureOnly', table: table.name, on: !structure })}

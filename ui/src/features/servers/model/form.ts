@@ -6,6 +6,7 @@ import type {
   AccessConfigDto,
   AccessInputDto,
   FtpSecurity,
+  RedisCopy,
   ServerDto,
   ServerInputDto,
   SftpLoginDto,
@@ -15,8 +16,8 @@ import type {
 } from '@/lib/contracts';
 import { DEFAULT_DOCKER_SOCKET, type DockerVia, type MonitoringMode } from '@/lib/contracts-containers';
 
-export type FormAccessKind = 'mysql' | 'postgres' | 'sftp' | 'ftp' | 'local' | 'docker';
-export const FORM_ACCESS_KINDS: readonly FormAccessKind[] = ['mysql', 'postgres', 'sftp', 'ftp', 'local', 'docker'];
+export type FormAccessKind = 'mysql' | 'postgres' | 'sftp' | 'ftp' | 'local' | 'docker' | 'mongo' | 'redis';
+export const FORM_ACCESS_KINDS: readonly FormAccessKind[] = ['mysql', 'postgres', 'sftp', 'ftp', 'local', 'docker', 'mongo', 'redis'];
 
 /** The Docker access (Containers tab, read-only; ADR-010). */
 export interface DockerForm {
@@ -79,6 +80,12 @@ export interface AccessForm {
   tunnel: TunnelForm;
   /** Docker only (its own SSH login uses `port`, `user`, `auth`… above). */
   docker: DockerForm;
+  /** MongoDB only: `--authenticationDatabase`. */
+  authSource: string;
+  /** Redis only: how the RDB is copied. */
+  redisCopy: RedisCopy;
+  /** Redis only: remove the stored password (Redis without `requirepass`). */
+  clearPassword: boolean;
 }
 
 export interface ServerForm {
@@ -89,11 +96,20 @@ export interface ServerForm {
   groupId?: string | null;
 }
 
-export const DEFAULT_PORT: Record<FormAccessKind, number> = { mysql: 3306, postgres: 5432, sftp: 22, ftp: 21, local: 0, docker: 22 };
+export const DEFAULT_PORT: Record<FormAccessKind, number> = {
+  mysql: 3306,
+  postgres: 5432,
+  sftp: 22,
+  ftp: 21,
+  local: 0,
+  docker: 22,
+  mongo: 27017,
+  redis: 6379,
+};
 
-/** Database accesses can go through an SSH tunnel. */
-export function isDatabase(kind: FormAccessKind): kind is 'mysql' | 'postgres' {
-  return kind === 'mysql' || kind === 'postgres';
+/** Database accesses can go through an SSH tunnel (MySQL, PostgreSQL and MongoDB). */
+export function isDatabase(kind: FormAccessKind): kind is 'mysql' | 'postgres' | 'mongo' {
+  return kind === 'mysql' || kind === 'postgres' || kind === 'mongo';
 }
 
 /** The port that goes with an FTP security (21, or 990 for implicit TLS), if the user kept the default. */
@@ -150,6 +166,10 @@ export function emptyAccess(kind: FormAccessKind): AccessForm {
     ftpSecurity: 'explicitTls',
     tunnel: emptyTunnel(),
     docker: emptyDocker(),
+    authSource: 'admin',
+    redisCopy: 'ssh',
+    clearPassword: false,
+    ...(kind === 'mongo' ? { tls: 'disabled' as const } : {}),
   };
 }
 
@@ -191,6 +211,18 @@ export function accessFromConfig(c: AccessConfigDto): AccessForm {
     case 'mysql':
     case 'postgres':
       return { ...base, port: c.port, user: c.user, tls: c.tls, hasSecret: c.hasSecret, tunnel: tunnelFromConfig(c.tunnel) };
+    case 'mongo':
+      return {
+        ...base,
+        port: c.port,
+        user: c.user,
+        tls: c.tls === 'preferred' ? 'disabled' : c.tls,
+        hasSecret: c.hasSecret,
+        tunnel: tunnelFromConfig(c.tunnel),
+        authSource: c.authSource,
+      };
+    case 'redis':
+      return { ...base, port: c.port, user: c.user ?? '', hasSecret: c.hasSecret, redisCopy: c.copy };
     case 'ftp':
       return {
         ...base,
@@ -261,6 +293,29 @@ export function toAccessInput(a: AccessForm): AccessInputDto {
   if (a.kind === 'mysql' || a.kind === 'postgres') {
     const tunnel = toTunnelInput(a.tunnel);
     return { kind: a.kind, port: a.port, user, tls: a.tls, ...password, ...(tunnel ? { tunnel } : {}) };
+  }
+  if (a.kind === 'mongo') {
+    const tunnel = toTunnelInput(a.tunnel);
+    const authSource = a.authSource.trim();
+    return {
+      kind: 'mongo',
+      port: a.port,
+      user,
+      tls: a.tls,
+      ...password,
+      ...(tunnel ? { tunnel } : {}),
+      ...(authSource ? { authSource } : {}),
+    };
+  }
+  if (a.kind === 'redis') {
+    return {
+      kind: 'redis',
+      port: a.port,
+      ...(user ? { user } : {}),
+      // `''` removes the stored password; absent keeps it.
+      ...(a.clearPassword ? { password: '' } : password),
+      copy: a.redisCopy,
+    };
   }
   if (a.kind === 'ftp') return { kind: 'ftp', port: a.port, user, security: a.ftpSecurity, ...password };
   if (a.auth === 'password') {

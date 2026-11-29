@@ -5,7 +5,7 @@
  */
 import { DeferredBadge } from '@/features/daily/components/DeferredBadge';
 import { useDeferred } from '@/features/daily/useDeferred';
-import { Check, Database, Folder, PlugZap, TriangleAlert, Usb, X } from 'lucide-react';
+import { Check, Database, Folder, HardDrive, Layers, PlugZap, TriangleAlert, Usb, X, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -82,7 +82,19 @@ function ResourceGlyph({
   const { t } = useTranslation();
   const locale = useLocale();
   // A source on a removable volume (SDD §6.3.1) shows the drive.
-  const Icon = r.kind === 'database' ? Database : r.sourceVolume ? Usb : Folder;
+  // MongoDB, Redis and Docker volumes (RF-56…58) have glyphs of their own.
+  const Icon =
+    r.access === 'mongo'
+      ? Layers
+      : r.access === 'redis'
+        ? Zap
+        : r.kind === 'database'
+          ? Database
+          : r.access === 'docker'
+            ? HardDrive
+            : r.sourceVolume
+              ? Usb
+              : Folder;
   const mode = progress ? 'copying' : celebrating ? 'done' : 'idle';
   const value = progress ? progressFraction(progress) : celebrating ? 1 : 0;
   // The identity colour of the server (the `--id-*` of the card); grey only when disabled.

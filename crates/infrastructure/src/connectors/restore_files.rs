@@ -226,3 +226,84 @@ mod tests {
         assert!(w.exists(&conn(), &root).await.unwrap().unwrap().is_dir);
     }
 }
+
+/// `FileWriter` for a Docker volume (RF-58): the files of a restore go to its mount point
+/// through the SSH login of the Docker access (as SFTP), or straight to this computer.
+#[derive(Default)]
+pub struct DockerVolumeWriter {
+    sftp: SftpConnector,
+    local: LocalConnector,
+}
+
+impl DockerVolumeWriter {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            sftp: SftpConnector::new(),
+            local: LocalConnector::new(),
+        }
+    }
+
+    fn files(conn: &ResolvedAccess) -> Result<(ResolvedAccess, bool), ConnectorError> {
+        let access = conn.docker_files_access().ok_or_else(|| {
+            ConnectorError::new(
+                arka_application::ports::ConnectorErrorKind::InvalidInput,
+                "a Docker volume needs the resolved SSH login of the Docker access",
+            )
+        })?;
+        let local = access.kind() == AccessKind::Local;
+        Ok((conn.clone().with_access(access), local))
+    }
+
+    fn writer(&self, local: bool) -> &dyn FileWriter {
+        if local { &self.local } else { &self.sftp }
+    }
+}
+
+#[async_trait]
+impl FileWriter for DockerVolumeWriter {
+    fn supports(&self, access: AccessKind) -> bool {
+        access == AccessKind::Docker
+    }
+
+    async fn check_writable(
+        &self,
+        conn: &ResolvedAccess,
+        dir: &RemotePath,
+    ) -> Result<(), ConnectorError> {
+        let (conn, local) = Self::files(conn)?;
+        self.writer(local).check_writable(&conn, dir).await
+    }
+
+    async fn exists(
+        &self,
+        conn: &ResolvedAccess,
+        path: &RemotePath,
+    ) -> Result<Option<RemoteStat>, ConnectorError> {
+        let (conn, local) = Self::files(conn)?;
+        self.writer(local).exists(&conn, path).await
+    }
+
+    async fn create_dir_all(
+        &self,
+        conn: &ResolvedAccess,
+        path: &RemotePath,
+    ) -> Result<(), ConnectorError> {
+        let (conn, local) = Self::files(conn)?;
+        self.writer(local).create_dir_all(&conn, path).await
+    }
+
+    async fn write_atomic(
+        &self,
+        conn: &ResolvedAccess,
+        path: &RemotePath,
+        meta: &EntryMeta,
+        data: Box<dyn AsyncRead + Unpin + Send>,
+        ctx: &TransferContext,
+    ) -> Result<u64, ConnectorError> {
+        let (conn, local) = Self::files(conn)?;
+        self.writer(local)
+            .write_atomic(&conn, path, meta, data, ctx)
+            .await
+    }
+}

@@ -7,7 +7,7 @@ import type { AccessKind, PlanDto } from '@/lib/contracts';
 import { validateGlob } from '@/lib/mock/glob';
 import { validateRetention } from '@/lib/retention-format';
 import { draftToSchedule, validateSchedule } from '@/lib/schedule';
-import { accessFor, type StepId, type WizardDraft } from './draft';
+import { draftAccess, type StepId, type WizardDraft } from './draft';
 
 export type WizardIssue =
   | 'serverRequired'
@@ -39,7 +39,9 @@ export type WizardIssue =
   | 'targetsPrimary'
   | 'targetsDuplicate'
   | 'targetsRetention'
-  | 'sourceVolumeIsDestination';
+  | 'sourceVolumeIsDestination'
+  /** A Docker volume source without a volume chosen (RF-58). */
+  | 'volumeRequired';
 
 export interface ValidationContext {
   /** Accesses of the selected server. */
@@ -60,7 +62,11 @@ export function validateServerStep(draft: WizardDraft): WizardIssue[] {
 }
 
 export function validateResourceStep(draft: WizardDraft, ctx: Pick<ValidationContext, 'accesses' | 'selectedFiles'>): WizardIssue[] {
-  if (!accessFor(draft.kind, ctx.accesses, draft.sqlite)) return ['kindUnavailable'];
+  if (!draftAccess(draft, ctx.accesses)) return ['kindUnavailable'];
+  if (draft.dockerVolume) {
+    if (!draft.dockerVolume.name) return ['volumeRequired'];
+    return [...draft.include, ...draft.exclude].some((g) => validateGlob(g) !== null) ? ['badGlob'] : [];
+  }
   if (draft.kind === 'database' && draft.sqlite) {
     const path = draft.sqlitePath.trim();
     if (!path) return ['sqlitePathRequired'];

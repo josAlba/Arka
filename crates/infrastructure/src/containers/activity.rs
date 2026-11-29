@@ -283,12 +283,17 @@ pub(crate) fn describe(event: &ContainerEvent, server: Option<&str>) -> Option<C
                 ContainerAction::Stop => "parado",
                 ContainerAction::Restart => "reiniciado",
                 ContainerAction::ViewLogs => "logs abiertos",
+                ContainerAction::Pause => "en pausa para copiar su volumen",
+                ContainerAction::Unpause => "reanudado tras copiar su volumen",
             };
             let (level, message) = match (action, outcome) {
                 (ContainerAction::ViewLogs, _) => (
                     Lvl::Info,
                     format!("Logs de {name} ({host}) abiertos desde Arka"),
                 ),
+                (ContainerAction::Pause | ContainerAction::Unpause, ActionOutcome::Done) => {
+                    (Lvl::Info, format!("{name} ({host}) {verb}"))
+                }
                 (_, ActionOutcome::Done) => {
                     (Lvl::Info, format!("{name} ({host}) {verb} desde Arka"))
                 }

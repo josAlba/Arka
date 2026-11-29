@@ -344,6 +344,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     preserve_metadata: false,
                     volume: None,
                     selection: arka_domain::tasks::FileSelectionOptions::default(),
+                    docker_volume: None,
                 },
                 Schedule::Interval(ScheduleInterval::new(Duration::from_secs(6 * 3600)).unwrap()),
                 RetentionPolicy::new(
@@ -393,6 +394,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     preserve_metadata: true,
                     volume: None,
                     selection: arka_domain::tasks::FileSelectionOptions::default(),
+                    docker_volume: None,
                 },
                 Schedule::Cron(CronExpr::new("0 */6 * * *").unwrap()),
                 RetentionPolicy::basic(),
@@ -412,6 +414,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     preserve_metadata: true,
                     volume: None,
                     selection: arka_domain::tasks::FileSelectionOptions::default(),
+                    docker_volume: None,
                 },
                 Schedule::Manual,
                 RetentionPolicy::keep_last_n(std::num::NonZeroU32::new(3).unwrap()),

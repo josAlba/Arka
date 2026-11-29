@@ -16,7 +16,7 @@ use arka_domain::tasks::{
     PlanTarget, PlanTargets, RemotePath, RetentionPolicy, Schedule, ScheduleInterval, Source,
     TableFilter, TableName, TableSelection, TargetRole, VolumeRef,
 };
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::dto::AccessKindDto;
 use crate::error::AppError;
@@ -188,6 +188,47 @@ pub enum AccessInput {
         #[cfg_attr(feature = "ipc", serde(default))]
         monitoring: Option<crate::containers::dto::MonitoringModeDto>,
     },
+    /// MongoDB (RF-56). `tls`: `disabled`, `required` (no certificate check) or
+    /// `verifyIdentity`; `preferred` counts as `disabled` (the tools have no "prefer").
+    Mongo {
+        #[cfg_attr(feature = "ipc", serde(default))]
+        port: Option<u16>,
+        user: String,
+        #[cfg_attr(feature = "ipc", serde(default), specta(type = Option<String>))]
+        password: Option<SecretString>,
+        #[cfg_attr(feature = "ipc", serde(default))]
+        tls: Option<TlsModeInput>,
+        #[cfg_attr(feature = "ipc", serde(default))]
+        tunnel: Option<SshTunnelInput>,
+        /// `--authenticationDatabase` (default `admin`).
+        #[cfg_attr(feature = "ipc", serde(default))]
+        auth_source: Option<String>,
+    },
+    /// Redis (RF-57). Without a user, `requirepass`; without a password, no `AUTH`.
+    Redis {
+        #[cfg_attr(feature = "ipc", serde(default))]
+        port: Option<u16>,
+        #[cfg_attr(feature = "ipc", serde(default))]
+        user: Option<String>,
+        /// `None` keeps the stored password when editing (and means "none" for a new
+        /// access); `Some("")` removes it.
+        #[cfg_attr(feature = "ipc", serde(default), specta(type = Option<String>))]
+        password: Option<SecretString>,
+        /// `ssh` (the SFTP login of the server) or `network` (`redis-cli --rdb`).
+        copy: RedisCopyInput,
+    },
+}
+
+/// How the RDB of Redis is copied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub enum RedisCopyInput {
+    Ssh,
+    Network,
 }
 
 /// How the Docker access travels, as typed in the editor.
@@ -443,9 +484,11 @@ fn build_db(
 ) -> Result<DbDraft, AppError> {
     let stored = existing.filter(|a| a.kind() == kind);
     let (old_secret, old_tunnel) = match stored {
-        Some(Access::MySql { secret, tunnel, .. } | Access::Postgres { secret, tunnel, .. }) => {
-            (Some(secret.clone()), tunnel.as_ref())
-        }
+        Some(
+            Access::MySql { secret, tunnel, .. }
+            | Access::Postgres { secret, tunnel, .. }
+            | Access::Mongo { secret, tunnel, .. },
+        ) => (Some(secret.clone()), tunnel.as_ref()),
         _ => (None, None),
     };
     let reference = match &old_secret {
@@ -479,6 +522,8 @@ impl AccessInput {
             Self::Ftp { .. } => AccessKind::Ftp,
             Self::Local => AccessKind::Local,
             Self::Docker { .. } => AccessKind::Docker,
+            Self::Mongo { .. } => AccessKind::Mongo,
+            Self::Redis { .. } => AccessKind::Redis,
         }
     }
 
@@ -532,6 +577,28 @@ impl AccessInput {
                     docker_socket(socket.as_ref())?;
                 }
             },
+            Self::Mongo {
+                port: p,
+                user,
+                tunnel,
+                auth_source,
+                ..
+            } => {
+                port(*p, Port::MONGO)?;
+                Username::new(user)?;
+                if let Some(t) = tunnel {
+                    t.check()?;
+                }
+                if let Some(a) = auth_source.as_deref().filter(|a| !a.trim().is_empty()) {
+                    DbName::new(a)?;
+                }
+            }
+            Self::Redis { port: p, user, .. } => {
+                port(*p, Port::REDIS)?;
+                if let Some(u) = user.as_deref().filter(|u| !u.trim().is_empty()) {
+                    Username::new(u)?;
+                }
+            }
             Self::Local => {}
         }
         Ok(())
@@ -738,6 +805,82 @@ impl AccessInput {
                     monitoring,
                 }
             }
+            Self::Mongo {
+                port: p,
+                user,
+                password,
+                tls,
+                tunnel,
+                auth_source,
+            } => {
+                let d = build_db(
+                    server,
+                    AccessKind::Mongo,
+                    Port::MONGO,
+                    existing,
+                    *p,
+                    user,
+                    password.as_ref(),
+                    *tls,
+                    tunnel.as_ref(),
+                    &mut secrets,
+                )?;
+                let tls = match d.tls {
+                    TlsMode::Preferred => TlsMode::Disabled,
+                    other => other,
+                };
+                Access::Mongo {
+                    port: d.port,
+                    user: d.user,
+                    secret: d.secret,
+                    tls,
+                    tunnel: d.tunnel,
+                    auth_source: DbName::new(
+                        auth_source
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|a| !a.is_empty())
+                            .unwrap_or("admin"),
+                    )?,
+                }
+            }
+            Self::Redis {
+                port: p,
+                user,
+                password,
+                copy,
+            } => {
+                let old_secret = match existing {
+                    Some(Access::Redis { secret, .. }) => secret.clone(),
+                    _ => None,
+                };
+                let secret = match password {
+                    Some(pw) if pw.expose_secret().is_empty() => None,
+                    Some(pw) => {
+                        let reference = match &old_secret {
+                            Some(r) => r.clone(),
+                            None => secret_ref(server, AccessKind::Redis, "password")?,
+                        };
+                        secrets.push((reference.clone(), pw.clone()));
+                        Some(reference)
+                    }
+                    None => old_secret,
+                };
+                Access::Redis {
+                    port: port(*p, Port::REDIS)?,
+                    user: user
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|u| !u.is_empty())
+                        .map(Username::new)
+                        .transpose()?,
+                    secret,
+                    copy: match copy {
+                        RedisCopyInput::Ssh => arka_domain::inventory::RedisCopy::SftpCredentials,
+                        RedisCopyInput::Network => arka_domain::inventory::RedisCopy::Network,
+                    },
+                }
+            }
         };
         Ok(AccessDraft { access, secrets })
     }
@@ -809,7 +952,47 @@ pub enum SourceInput {
         /// Respect its `.gitignore` files too. Off by default.
         #[cfg_attr(feature = "ipc", serde(default))]
         respect_gitignore: bool,
+        /// A Docker volume (`access: docker`, RF-58); `root` may then be empty (its default
+        /// mount point is used).
+        #[cfg_attr(
+            feature = "ipc",
+            serde(default, skip_serializing_if = "Option::is_none"),
+            specta(optional)
+        )]
+        docker_volume: Option<DockerVolumeInput>,
     },
+}
+
+/// The Docker volume of a files source (RF-58).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct DockerVolumeInput {
+    pub name: String,
+    /// Pause the running containers that use it during the copy (always resumed).
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub pause_containers: bool,
+}
+
+impl DockerVolumeInput {
+    pub fn parse(&self) -> Result<arka_domain::tasks::DockerVolumeSource, AppError> {
+        Ok(arka_domain::tasks::DockerVolumeSource::new(
+            arka_domain::containers::DockerVolumeName::new(&self.name)?,
+            self.pause_containers,
+        ))
+    }
+}
+
+impl From<&arka_domain::tasks::DockerVolumeSource> for DockerVolumeInput {
+    fn from(v: &arka_domain::tasks::DockerVolumeSource) -> Self {
+        Self {
+            name: v.name().as_str().to_owned(),
+            pause_containers: v.pause_containers(),
+        }
+    }
 }
 
 #[cfg(feature = "ipc")]
@@ -959,19 +1142,31 @@ impl SourceInput {
                 volume,
                 respect_arkaignore,
                 respect_gitignore,
-            } => Source::Files {
-                access: (*access).into(),
-                root: RemotePath::new(root)?,
-                include: globs(include)?,
-                exclude: globs(exclude)?,
-                follow_symlinks: *follow_symlinks,
-                preserve_metadata: *preserve_metadata,
-                volume: volume.as_ref().map(VolumeRefInput::parse).transpose()?,
-                selection: arka_domain::tasks::FileSelectionOptions::new(
-                    *respect_arkaignore,
-                    *respect_gitignore,
-                ),
-            },
+                docker_volume,
+            } => {
+                let docker_volume = docker_volume
+                    .as_ref()
+                    .map(DockerVolumeInput::parse)
+                    .transpose()?;
+                let root = match &docker_volume {
+                    Some(v) if root.trim().is_empty() => v.default_mountpoint()?,
+                    _ => RemotePath::new(root)?,
+                };
+                Source::Files {
+                    access: (*access).into(),
+                    root,
+                    include: globs(include)?,
+                    exclude: globs(exclude)?,
+                    follow_symlinks: *follow_symlinks,
+                    preserve_metadata: *preserve_metadata,
+                    volume: volume.as_ref().map(VolumeRefInput::parse).transpose()?,
+                    selection: arka_domain::tasks::FileSelectionOptions::new(
+                        *respect_arkaignore,
+                        *respect_gitignore,
+                    ),
+                    docker_volume,
+                }
+            }
         };
         source.check_access_compatibility()?;
         Ok(source)
@@ -1295,7 +1490,9 @@ impl From<&Source> for SourceInput {
                 preserve_metadata,
                 volume,
                 selection,
+                docker_volume,
             } => Self::Files {
+                docker_volume: docker_volume.as_ref().map(DockerVolumeInput::from),
                 access: (*access).into(),
                 root: root.as_str().to_owned(),
                 include: patterns(include),
@@ -1740,6 +1937,7 @@ mod tests {
             volume: None,
             respect_arkaignore: true,
             respect_gitignore: false,
+            docker_volume: None,
         };
         assert_eq!(SourceInput::from(&files.parse().unwrap()), files);
         for schedule in [
@@ -1792,6 +1990,7 @@ mod tests {
             volume: None,
             respect_arkaignore: true,
             respect_gitignore: false,
+            docker_volume: None,
         };
         assert!(matches!(s.parse().unwrap(), Source::Files { .. }));
     }

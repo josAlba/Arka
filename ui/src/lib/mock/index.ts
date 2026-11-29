@@ -22,6 +22,7 @@ import { MockDrill } from './drill';
 import { MockTerminal } from './terminal';
 import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
+import { addNewSources, mockDockerVolumes } from './new-sources';
 import { createMockUiPrefs } from './uiPrefs';
 import { createMockStats } from './stats';
 
@@ -42,6 +43,8 @@ export interface MockBackendOptions {
   paused?: boolean;
   /** `?localServer=1`: a server "Este Mac" with local access (removable sources, SDD §6.3.1). */
   localServer?: boolean;
+  /** `?newSources=1`: a server with MongoDB, Redis and Docker volumes, and a task of each. */
+  newSources?: boolean;
   seed?: number | undefined;
   /** Start the 10 Hz driver (tests drive the engine by hand). */
   autoStart?: boolean;
@@ -153,6 +156,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       versions: {},
     });
   }
+  if (options.newSources) addNewSources(world, now);
   const engine = new MockEngine(
     world,
     {
@@ -464,6 +468,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     listContainerDatabases: (serverId, name, engine, user, password) =>
       delay(latency * 4, () => containers.listDatabases(serverId, name, engine, user, password)),
     setContainerDbCredentials: (serverId, name, user, password) => delay(latency, () => containers.setDbCredentials(serverId, name, user, password)),
+    listDockerVolumes: (serverId) => delay(latency * 3, () => mockDockerVolumes(serverId)),
 
     // Terminal (SDD §14.11).
     listTerminalTargets: () => delay(latency, () => terminal.targets()),

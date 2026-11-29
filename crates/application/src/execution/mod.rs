@@ -24,3 +24,5 @@ pub use restore_progress::{RestoreProgress, RestoreSample, RestoreSink};
 mod pipeline_tests;
 #[cfg(test)]
 mod restore_pipeline_tests;
+#[cfg(test)]
+mod volume_pipeline_tests;

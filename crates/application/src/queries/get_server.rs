@@ -45,6 +45,9 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
         ftp_security: None,
         tunnel: None,
         docker: None,
+        auth_source: None,
+        redis_copy: None,
+        has_password: None,
     };
     let auth_of = |auth: &SshAuth| match auth {
         SshAuth::Password(_) => ("password".to_owned(), None),
@@ -56,7 +59,13 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
         }
         | Access::Postgres {
             user, tls, tunnel, ..
+        }
+        | Access::Mongo {
+            user, tls, tunnel, ..
         } => {
+            if let Access::Mongo { auth_source, .. } = access {
+                dto.auth_source = Some(auth_source.to_string());
+            }
             dto.user = Some(user.to_string());
             dto.tls = Some(tls.as_str().to_owned());
             // The resolved tunnel says where SSH goes and with which login (also the SFTP one
@@ -133,6 +142,13 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
                 socket: transport.socket().to_string(),
                 monitoring: (*monitoring).into(),
             });
+        }
+        Access::Redis {
+            user, secret, copy, ..
+        } => {
+            dto.user = user.as_ref().map(ToString::to_string);
+            dto.has_password = Some(secret.is_some());
+            dto.redis_copy = Some(if copy.is_ssh() { "ssh" } else { "network" }.to_owned());
         }
         Access::Local => {}
     }

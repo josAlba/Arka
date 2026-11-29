@@ -8,6 +8,9 @@
 //! | FTP / FTPS | `FileSource`, `AccessTester`, `HealthProbe` |
 //! | Local (this Mac) | `FileSource`, `AccessTester`, `HealthProbe` |
 //! | SQLite file (Local / SFTP) | `DatabaseDumper`, `DatabaseRestorer` ([`SqliteConnector`]) |
+//! | MongoDB | `DatabaseDumper`, `DatabaseRestorer`, `AccessTester`, `HealthProbe` (direct or SSH tunnel) |
+//! | Redis | `DatabaseDumper`, `DatabaseRestorer` (guided), `AccessTester`, `HealthProbe` |
+//! | Docker volumes | `DockerVolumes` (+ the SFTP / local `FileSource`), `FileWriter` |
 //!
 //! The file explorer (SDD §11.6): `RemoteFs` for SFTP, FTP/FTPS and Local ([`default_remote_fs`]).
 //!
@@ -25,8 +28,10 @@ mod files;
 mod ftp;
 mod health;
 mod local;
+mod mongo;
 mod mysql;
 mod postgres;
+mod redis;
 mod remote_fs;
 mod restore_archive;
 mod restore_db;
@@ -42,13 +47,16 @@ pub use health::{AccessHealthProbe, CompositeHealthProbe, PROBE_TIMEOUT};
 pub use local::LocalConnector;
 /// A local path (also the folder of a local terminal).
 pub(crate) use local::native_path;
+pub use mongo::MongoConnector;
 pub use mysql::MySqlConnector;
 /// The database sessions (through their tunnel), for the data folder of the space watch.
 pub(crate) use mysql::session as mysql_session;
 pub use postgres::PostgresConnector;
 pub(crate) use postgres::session as postgres_session;
+pub use redis::{REDIS_SOURCE, RedisConnector};
 pub use remote_fs::hex_digest;
 pub use restore_archive::ZipArchiveReader;
+pub use restore_files::DockerVolumeWriter;
 pub use sftp::SftpConnector;
 /// The SSH login of an SFTP access (also the login of a terminal, `crate::terminal`).
 pub(crate) use sftp::{HostKeyPolicy, conn_info};
@@ -79,6 +87,12 @@ pub fn default_registry() -> ConnectorRegistry {
         .with_dumper(Arc::new(DockerExecConnector::new()))
         // SQLite database files of this computer or of an SFTP server (ADR-007).
         .with_dumper(Arc::new(SqliteConnector::new()))
+        // MongoDB, Redis and Docker volumes (RF-56, RF-57, RF-58).
+        .with_dumper(Arc::new(MongoConnector::new()))
+        .with_tester(Arc::new(MongoConnector::new()))
+        .with_dumper(Arc::new(RedisConnector::new()))
+        .with_tester(Arc::new(RedisConnector::new()))
+        .with_docker_volumes(Arc::new(crate::containers::DockerVolumeConnector::new()))
 }
 
 /// The file explorer (SDD §11.6 `RemoteFs`): SFTP, FTP/FTPS and this computer. Its own
@@ -103,6 +117,9 @@ pub fn default_restore_registry() -> arka_application::ports::RestoreRegistry {
         .with_writer(Arc::new(SftpConnector::new()))
         .with_writer(Arc::new(FtpConnector::new()))
         .with_writer(Arc::new(LocalConnector::new()))
+        .with_restorer(Arc::new(MongoConnector::new()))
+        .with_restorer(Arc::new(RedisConnector::new()))
+        .with_writer(Arc::new(DockerVolumeWriter::new()))
 }
 
 #[cfg(test)]
@@ -134,12 +151,21 @@ mod tests {
         assert!(restore.writer(AccessKind::MySql).is_err());
         // SQLite files: through the local and SFTP accesses.
         assert_eq!(
-            registry.dumper(AccessKind::Local).unwrap().file_extension(),
-            "sqlite"
+            registry
+                .dumper(AccessKind::Local)
+                .unwrap()
+                .dump_file_name(&arka_domain::tasks::DbName::new("app.db").unwrap()),
+            "app.db.sqlite"
         );
         assert!(registry.dumper(AccessKind::Sftp).is_ok());
         assert!(registry.dumper(AccessKind::Ftp).is_err());
         assert!(restore.restorer(AccessKind::Local).is_ok());
         assert!(restore.restorer(AccessKind::Sftp).is_ok());
+        assert!(registry.dumper(AccessKind::Mongo).is_ok());
+        assert!(registry.tester(AccessKind::Redis).is_ok());
+        assert!(registry.docker_volumes().is_ok());
+        assert!(restore.restorer(AccessKind::Mongo).is_ok());
+        assert!(restore.restorer(AccessKind::Redis).is_ok());
+        assert!(restore.writer(AccessKind::Docker).is_ok());
     }
 }

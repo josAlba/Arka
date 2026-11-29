@@ -16,6 +16,34 @@ pub(crate) fn parse<'a, T: Deserialize<'a>>(what: &str, raw: &'a [u8]) -> Result
     serde_json::from_slice(raw).map_err(|e| EngineError::Protocol(format!("docker {what}: {e}")))
 }
 
+// --- /volumes (RF-58) ------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub(crate) struct VolumeJson {
+    #[serde(rename = "Name", default)]
+    pub name: String,
+    #[serde(rename = "Driver", default)]
+    pub driver: String,
+    #[serde(rename = "Mountpoint", default)]
+    pub mountpoint: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct VolumesJson {
+    #[serde(rename = "Volumes", default)]
+    pub volumes: Option<Vec<VolumeJson>>,
+}
+
+impl From<VolumeJson> for super::VolumeSummary {
+    fn from(v: VolumeJson) -> Self {
+        Self {
+            name: v.name,
+            driver: v.driver,
+            mountpoint: v.mountpoint,
+        }
+    }
+}
+
 // --- /version and /info -----------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -376,6 +404,7 @@ impl From<InspectJson> for ContainerInspect {
                 .into_iter()
                 .map(|m| MountInfo {
                     kind: m.kind,
+                    volume: m.name.clone().filter(|n| !n.is_empty()),
                     source: if m.source.is_empty() {
                         m.name.unwrap_or_default()
                     } else {

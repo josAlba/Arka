@@ -176,6 +176,7 @@ async fn files_plan(backend: &Backend, server: &str, name: &str, root: &Path) ->
                 volume: None,
                 respect_arkaignore: true,
                 respect_gitignore: false,
+                docker_volume: None,
             },
             schedule: ScheduleInput::Manual,
             misfire: None,

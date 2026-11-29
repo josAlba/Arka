@@ -58,6 +58,7 @@
       <xs:enumeration value="mysql"/><xs:enumeration value="postgres"/>
       <xs:enumeration value="sftp"/><xs:enumeration value="ftp"/>
       <xs:enumeration value="local"/><xs:enumeration value="docker"/>
+      <xs:enumeration value="mongo"/><xs:enumeration value="redis"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -81,6 +82,8 @@
   <xs:simpleType name="DockerTransport">
     <xs:restriction base="xs:string">
       <xs:enumeration value="ssh"/><xs:enumeration value="sftp"/><xs:enumeration value="local"/>
+      <!-- Redis (RF-57): the RDB over the network (`redis-cli` with its rdb option); `sftp` = through SSH. -->
+      <xs:enumeration value="network"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -164,7 +167,8 @@
     <xs:annotation><xs:documentation>One way to enter the server. The attributes that apply depend on the kind:
       mysql/postgres (port, user, tls, tunnel), sftp (port, user, auth, key-path, host-key),
       ftp (port, user, security, certificate), docker (transport, socket, monitoring and, over
-      ssh, port, user, auth, key-path, host-key), local (none).</xs:documentation></xs:annotation>
+      ssh, port, user, auth, key-path, host-key), mongo (port, user, tls, tunnel, auth-source),
+      redis (port, optional user and password, transport sftp|network), local (none).</xs:documentation></xs:annotation>
     <xs:sequence>
       <xs:element name="secret" type="Secret" minOccurs="0" maxOccurs="2"/>
       <xs:element name="tunnel" type="Tunnel" minOccurs="0"/>
@@ -181,6 +185,7 @@
     <xs:attribute name="certificate" type="Fingerprint"/>
     <xs:attribute name="socket" type="xs:string"/>
     <xs:attribute name="monitoring" type="Monitoring"/>
+    <xs:attribute name="auth-source" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="Server">
@@ -245,6 +250,8 @@
     <xs:attribute name="respect-gitignore" type="xs:boolean"/>
     <!-- The path of a SQLite database file (a database source of a local / sftp access). -->
     <xs:attribute name="file" type="xs:string"/>
+    <xs:attribute name="docker-volume" type="xs:string"/>
+    <xs:attribute name="pause-containers" type="xs:boolean"/>
   </xs:complexType>
 
   <xs:complexType name="Schedule">

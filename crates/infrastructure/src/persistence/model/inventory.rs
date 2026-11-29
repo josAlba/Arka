@@ -3,7 +3,8 @@
 use arka_application::ports::RepoError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, KeyFilePath, MonitoringMode,
-    Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel, TunnelHost, TunnelLogin, Username,
+    Port, RedisCopy, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel, TunnelHost, TunnelLogin,
+    Username,
 };
 use serde::{Deserialize, Serialize};
 
@@ -170,6 +171,37 @@ pub(crate) enum AccessJson {
         transport: DockerTransportJson,
         monitoring: String,
     },
+    /// MongoDB (RF-56).
+    Mongo {
+        port: u16,
+        user: String,
+        secret: String,
+        tls: String,
+        /// Boxed: keeps the enum (and the destinations' location) small.
+        tunnel: Option<Box<TunnelJson>>,
+        auth_source: String,
+    },
+    /// Redis (RF-57).
+    Redis {
+        port: u16,
+        user: Option<String>,
+        secret: Option<String>,
+        copy: RedisCopyJson,
+    },
+}
+
+/// How the RDB of Redis is copied.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "via", rename_all = "snake_case")]
+pub(crate) enum RedisCopyJson {
+    Network,
+    Sftp,
+    Ssh {
+        port: u16,
+        user: String,
+        auth: SshAuthJson,
+        host_key: Option<String>,
+    },
 }
 
 /// How the Docker access travels.
@@ -304,6 +336,46 @@ impl From<&Access> for AccessJson {
                 transport: transport.into(),
                 monitoring: monitoring.as_str().to_owned(),
             },
+            Access::Mongo {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel,
+                auth_source,
+            } => Self::Mongo {
+                port: port.get(),
+                user: user.as_str().to_owned(),
+                secret: secret.as_str().to_owned(),
+                tls: tls.as_str().to_owned(),
+                tunnel: tunnel.as_ref().map(|t| Box::new(t.into())),
+                auth_source: auth_source.as_str().to_owned(),
+            },
+            Access::Redis {
+                port,
+                user,
+                secret,
+                copy,
+            } => Self::Redis {
+                port: port.get(),
+                user: user.as_ref().map(|u| u.as_str().to_owned()),
+                secret: secret.as_ref().map(|r| r.as_str().to_owned()),
+                copy: match copy {
+                    RedisCopy::Network => RedisCopyJson::Network,
+                    RedisCopy::SftpCredentials => RedisCopyJson::Sftp,
+                    RedisCopy::Ssh {
+                        port,
+                        user,
+                        auth,
+                        host_key,
+                    } => RedisCopyJson::Ssh {
+                        port: port.get(),
+                        user: user.as_str().to_owned(),
+                        auth: auth.into(),
+                        host_key: host_key.as_ref().map(|k| k.as_str().to_owned()),
+                    },
+                },
+            },
         }
     }
 }
@@ -317,6 +389,8 @@ impl AccessJson {
             Self::Ftp { .. } => AccessKind::Ftp,
             Self::Local => AccessKind::Local,
             Self::Docker { .. } => AccessKind::Docker,
+            Self::Mongo { .. } => AccessKind::Mongo,
+            Self::Redis { .. } => AccessKind::Redis,
         }
     }
 
@@ -379,6 +453,46 @@ impl AccessJson {
             } => Access::Docker {
                 transport: transport.into_domain()?,
                 monitoring: valid(MonitoringMode::parse(&monitoring))?,
+            },
+            Self::Mongo {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel,
+                auth_source,
+            } => Access::Mongo {
+                port: valid(Port::new(port))?,
+                user: valid(Username::new(user))?,
+                secret: valid(SecretRef::new(secret))?,
+                tls: enums::tls_mode(&tls)?,
+                tunnel: tunnel.map(|t| (*t).into_domain()).transpose()?,
+                auth_source: valid(arka_domain::tasks::DbName::new(auth_source))?,
+            },
+            Self::Redis {
+                port,
+                user,
+                secret,
+                copy,
+            } => Access::Redis {
+                port: valid(Port::new(port))?,
+                user: user.map(|u| valid(Username::new(u))).transpose()?,
+                secret: secret.map(|r| valid(SecretRef::new(r))).transpose()?,
+                copy: match copy {
+                    RedisCopyJson::Network => RedisCopy::Network,
+                    RedisCopyJson::Sftp => RedisCopy::SftpCredentials,
+                    RedisCopyJson::Ssh {
+                        port,
+                        user,
+                        auth,
+                        host_key,
+                    } => RedisCopy::Ssh {
+                        port: valid(Port::new(port))?,
+                        user: valid(Username::new(user))?,
+                        auth: auth.into_domain()?,
+                        host_key: fingerprint(host_key)?,
+                    },
+                },
             },
         })
     }

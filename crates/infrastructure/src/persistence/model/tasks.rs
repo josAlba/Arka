@@ -52,7 +52,18 @@ pub(crate) enum SourceJson {
         respect_arkaignore: bool,
         #[serde(default)]
         respect_gitignore: bool,
+        /// A Docker volume (RF-58); absent in rows written before Docker volume sources.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        docker_volume: Option<DockerVolumeJson>,
     },
+}
+
+/// The Docker volume of a files source.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct DockerVolumeJson {
+    pub name: String,
+    #[serde(default)]
+    pub pause_containers: bool,
 }
 
 const fn yes() -> bool {
@@ -180,6 +191,7 @@ impl From<&Source> for SourceJson {
                 preserve_metadata,
                 volume,
                 selection,
+                docker_volume,
             } => Self::Files {
                 access: access.as_str().to_owned(),
                 root: root.as_str().to_owned(),
@@ -190,6 +202,10 @@ impl From<&Source> for SourceJson {
                 volume: volume.as_ref().map(VolumeRefJson::from),
                 respect_arkaignore: selection.respect_arkaignore(),
                 respect_gitignore: selection.respect_gitignore(),
+                docker_volume: docker_volume.as_ref().map(|v| DockerVolumeJson {
+                    name: v.name().as_str().to_owned(),
+                    pause_containers: v.pause_containers(),
+                }),
             },
         }
     }
@@ -252,6 +268,7 @@ impl SourceJson {
                 volume,
                 respect_arkaignore,
                 respect_gitignore,
+                docker_volume,
             } => Source::Files {
                 access: enums::access_kind(&access)?,
                 root: valid(RemotePath::new(root))?,
@@ -261,6 +278,14 @@ impl SourceJson {
                 preserve_metadata,
                 volume: volume.map(VolumeRefJson::into_domain).transpose()?,
                 selection: FileSelectionOptions::new(respect_arkaignore, respect_gitignore),
+                docker_volume: docker_volume
+                    .map(|v| {
+                        Ok::<_, RepoError>(arka_domain::tasks::DockerVolumeSource::new(
+                            valid(arka_domain::containers::DockerVolumeName::new(v.name))?,
+                            v.pause_containers,
+                        ))
+                    })
+                    .transpose()?,
             },
         })
     }

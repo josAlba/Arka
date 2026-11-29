@@ -157,6 +157,7 @@ export const tasksEs = {
       sourceVolumeIsDestination: 'El disco de origen no puede ser también destino de la tarea.',
       serverRequired: 'Elige un servidor.',
       kindUnavailable: 'Este servidor no tiene un acceso para este tipo de recurso.',
+      volumeRequired: 'Elige el volumen Docker que se copiará.',
       databaseRequired: 'Elige una base de datos.',
       sqlitePathRequired: 'Indica la ruta del fichero SQLite.',
       noTables: 'Marca al menos una tabla.',
@@ -196,6 +197,7 @@ export const tasksEs = {
     resource: {
       title: '¿Qué se copia?',
       kindLabel: 'Tipo de recurso',
+      engine: 'Motor',
       engineLabel: 'Origen de la base de datos',
       dbServer: 'Servidor de BD',
       sqliteFile: 'Fichero SQLite',
@@ -592,6 +594,7 @@ export const tasksEn: DeepString<typeof tasksEs> = {
       sourceVolumeIsDestination: 'The source drive cannot also be a destination of the task.',
       serverRequired: 'Choose a server.',
       kindUnavailable: 'This server has no access for this kind of resource.',
+      volumeRequired: 'Choose the Docker volume to copy.',
       databaseRequired: 'Choose a database.',
       sqlitePathRequired: 'Enter the path of the SQLite file.',
       noTables: 'Select at least one table.',
@@ -631,6 +634,7 @@ export const tasksEn: DeepString<typeof tasksEs> = {
     resource: {
       title: 'What does it copy?',
       kindLabel: 'Kind of resource',
+      engine: 'Engine',
       engineLabel: 'Source of the database',
       dbServer: 'Database server',
       sqliteFile: 'SQLite file',

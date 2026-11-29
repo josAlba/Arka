@@ -111,7 +111,7 @@ export function nextRunAt(plan: Pick<MockPlan, 'schedule' | 'anchor'>, now: numb
   return next !== undefined ? iso(next) : undefined;
 }
 
-interface PlanSeed {
+export interface PlanSeed {
   id: string;
   name: string;
   serverId: string;
@@ -133,6 +133,11 @@ interface PlanSeed {
   itemSamples: string[];
 }
 
+/** The engine a database source shows (MongoDB and Redis: RF-56, RF-57; the rest as before). */
+function engineOfAccess(access: AccessKind): 'mysql' | 'mongodb' | 'redis' {
+  return access === 'mongo' ? 'mongodb' : access === 'redis' ? 'redis' : 'mysql';
+}
+
 export function planFromSeed(seed: PlanSeed, now: number): MockPlan {
   const access: AccessKind = seed.source.access;
   const resource: ResourceCore = {
@@ -141,12 +146,14 @@ export function planFromSeed(seed: PlanSeed, now: number): MockPlan {
     kind: seed.source.kind,
     access,
     // A SQLite file is titled by its path, like a files source (ADR-007).
-    title: seed.source.kind === 'database' ? (seed.source.file?.path ?? seed.source.database) : seed.source.root,
+    title:
+      seed.source.kind === 'database' ? (seed.source.file?.path ?? seed.source.database) : (seed.source.dockerVolume?.name ?? seed.source.root),
     ...(seed.source.kind === 'database'
       ? seed.source.file
         ? { engine: 'sqlite' as const, engineVersion: seed.engineVersion ?? 'SQLite 3.46' }
-        : { engine: 'mysql' as const, engineVersion: seed.engineVersion ?? '8.4' }
+        : { engine: engineOfAccess(access), engineVersion: seed.engineVersion ?? '8.4' }
       : {}),
+    ...(seed.source.kind === 'files' && seed.source.dockerVolume ? { dockerVolume: true } : {}),
     sizeBytes: seed.sizeBytes,
     itemCount: seed.itemCount,
     enabled: seed.enabled ?? true,

@@ -213,6 +213,7 @@ fn access(el: &El) -> Result<AccessNode, ConfigFormatError> {
         monitoring: el.attr("monitoring"),
         tunnel,
         secrets,
+        auth_source: el.attr("auth-source"),
     })
 }
 
@@ -260,6 +261,8 @@ fn task(el: &El) -> Result<TaskNode, ConfigFormatError> {
             respect_arkaignore: source.attr("respect-arkaignore"),
             respect_gitignore: source.attr("respect-gitignore"),
             file: source.attr("file"),
+            docker_volume: source.attr("docker-volume"),
+            pause_containers: source.attr("pause-containers"),
         },
         schedule: ScheduleNode {
             kind: schedule

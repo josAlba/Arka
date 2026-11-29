@@ -236,6 +236,7 @@ async fn encrypted_pen_drive_restore_and_recovery_on_a_new_arka() {
                 volume: None,
                 respect_arkaignore: true,
                 respect_gitignore: false,
+                docker_volume: None,
             },
             schedule: ScheduleInput::Manual,
             misfire: None,

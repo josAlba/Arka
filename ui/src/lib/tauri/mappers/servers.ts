@@ -145,6 +145,26 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         ...some('hostKey', a.hostKey),
       };
     }
+    case 'mongo': {
+      const tunnel = tunnelFromBackend(a.tunnel);
+      return {
+        kind: 'mongo',
+        port: a.port ?? 27017,
+        user: a.user ?? '',
+        tls: tlsFromBackend(a.tls),
+        hasSecret: true,
+        authSource: a.authSource ?? 'admin',
+        ...(tunnel ? { tunnel } : {}),
+      };
+    }
+    case 'redis':
+      return {
+        kind: 'redis',
+        port: a.port ?? 6379,
+        ...some('user', a.user),
+        hasSecret: a.hasPassword ?? false,
+        copy: a.redisCopy === 'network' ? 'network' : 'ssh',
+      };
     default:
       return null;
   }
@@ -176,6 +196,25 @@ export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto
             user: a.user,
             auth: { method: 'privateKey', keyPath: a.privateKeyPath, passphrase: a.passphrase || null },
           };
+    case 'mongo':
+      return {
+        kind: 'mongo',
+        port: a.port,
+        user: a.user,
+        password: a.password || null,
+        tls: tlsToBackend(a.tls, stored?.tls),
+        tunnel: tunnelToBackend(a.tunnel),
+        authSource: a.authSource?.trim() || null,
+      };
+    case 'redis':
+      return {
+        kind: 'redis',
+        port: a.port,
+        user: a.user?.trim() || null,
+        // `''` removes the stored password; absent keeps it.
+        password: a.password === undefined ? null : a.password,
+        copy: a.copy,
+      };
     case 'docker': {
       const monitoring = a.monitoring ?? null;
       const socket = a.socket ?? null;
@@ -201,7 +240,7 @@ export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto
 /** The fingerprint an access already trusts (SFTP, the tunnel of a database, FTPS). */
 export function storedFingerprint(a: AccessDetailDto | undefined): string | undefined {
   if (!a) return undefined;
-  if (a.kind === 'mysql' || a.kind === 'postgres') return a.tunnel?.hostKey ?? undefined;
+  if (a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') return a.tunnel?.hostKey ?? undefined;
   return a.hostKey ?? undefined;
 }
 

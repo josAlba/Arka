@@ -31,5 +31,5 @@ pub use state::{
 };
 pub use values::{
     ComposeProject, ComposeService, ContainerGroupId, ContainerGroupName, ContainerId,
-    ContainerName, ImageRef, NamePattern, PortProtocol, PublishedPort,
+    ContainerName, DockerVolumeName, ImageRef, NamePattern, PortProtocol, PublishedPort,
 };

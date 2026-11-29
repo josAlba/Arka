@@ -42,6 +42,8 @@ fn op(action: ContainerAction) -> Result<ContainerOp, ConnectorError> {
         ContainerAction::Start => Ok(ContainerOp::Start),
         ContainerAction::Stop => Ok(ContainerOp::Stop),
         ContainerAction::Restart => Ok(ContainerOp::Restart),
+        ContainerAction::Pause => Ok(ContainerOp::Pause),
+        ContainerAction::Unpause => Ok(ContainerOp::Unpause),
         ContainerAction::ViewLogs => Err(ConnectorError::new(
             ConnectorErrorKind::InvalidInput,
             "the logs are opened with open_logs",

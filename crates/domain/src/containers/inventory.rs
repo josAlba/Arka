@@ -452,6 +452,31 @@ impl ContainerInventory {
         Ok(())
     }
 
+    /// Records that a backup paused or resumed a container that uses the volume it copies
+    /// (RF-58): the container may not be in the inventory (the monitoring may be off), so
+    /// its name comes from the engine.
+    pub fn record_backup_pause(
+        &mut self,
+        container: ContainerId,
+        name: ContainerName,
+        paused: bool,
+        outcome: ActionOutcome,
+        now: DateTime<Utc>,
+    ) {
+        self.push(ContainerEvent::ContainerActionPerformed {
+            server_id: self.server,
+            container_id: container,
+            name,
+            action: if paused {
+                ContainerAction::Pause
+            } else {
+                ContainerAction::Unpause
+            },
+            outcome,
+            occurred_at: now,
+        });
+    }
+
     fn report(&mut self, now: DateTime<Utc>) {
         self.reported_at = Some(now);
         let containers = u32::try_from(self.containers.len()).unwrap_or(u32::MAX);

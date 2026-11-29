@@ -13,6 +13,8 @@ impl Port {
     pub const FTP: Self = Self(21);
     pub const MYSQL: Self = Self(3306);
     pub const POSTGRES: Self = Self(5432);
+    pub const MONGO: Self = Self(27017);
+    pub const REDIS: Self = Self(6379);
 
     pub fn new(port: u16) -> Result<Self, DomainError> {
         if port == 0 {

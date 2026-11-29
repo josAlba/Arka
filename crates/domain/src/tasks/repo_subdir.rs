@@ -114,6 +114,7 @@ mod tests {
             preserve_metadata: false,
             volume: None,
             selection: crate::tasks::FileSelectionOptions::default(),
+            docker_volume: None,
         }
     }
 

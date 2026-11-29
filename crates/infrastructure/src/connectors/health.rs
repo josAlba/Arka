@@ -90,6 +90,26 @@ impl AccessHealthProbe {
         Self::new(AccessKind::Sftp, Arc::new(SftpConnector::new()), secrets)
     }
 
+    /// MongoDB health probe (directly or through its tunnel).
+    #[must_use]
+    pub fn mongo(secrets: Arc<dyn SecretStore>) -> Self {
+        Self::new(
+            AccessKind::Mongo,
+            Arc::new(super::MongoConnector::new()),
+            secrets,
+        )
+    }
+
+    /// Redis health probe (through SSH or over the network).
+    #[must_use]
+    pub fn redis(secrets: Arc<dyn SecretStore>) -> Self {
+        Self::new(
+            AccessKind::Redis,
+            Arc::new(super::RedisConnector::new()),
+            secrets,
+        )
+    }
+
     /// This Mac: always online.
     #[must_use]
     pub fn local(secrets: Arc<dyn SecretStore>) -> Self {
@@ -135,6 +155,18 @@ impl HealthProbe for AccessHealthProbe {
             return report(ServerHealth::Unknown, None);
         };
         let access = &access;
+        if let Access::Redis {
+            copy:
+                arka_domain::inventory::RedisCopy::Ssh {
+                    host_key: None,
+                    port,
+                    ..
+                },
+            ..
+        } = access
+        {
+            return self.tcp_only(server.host().to_string(), port.get()).await;
+        }
         if let Access::Sftp {
             host_key: None,
             port,
@@ -207,6 +239,14 @@ impl CompositeHealthProbe {
             (
                 AccessKind::Local,
                 Arc::new(AccessHealthProbe::local(secrets.clone())),
+            ),
+            (
+                AccessKind::Mongo,
+                Arc::new(AccessHealthProbe::mongo(secrets.clone())),
+            ),
+            (
+                AccessKind::Redis,
+                Arc::new(AccessHealthProbe::redis(secrets.clone())),
             ),
         ])
     }

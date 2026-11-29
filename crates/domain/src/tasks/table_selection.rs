@@ -69,6 +69,21 @@ impl TableSelection {
         &self.exclude_data
     }
 
+    /// Every table with its data (what a Redis RDB always is).
+    #[must_use]
+    pub fn is_everything(&self) -> bool {
+        matches!(self.tables, TableFilter::All) && self.exclude_data.is_empty()
+    }
+
+    /// Whether a table (or collection) named `name` is dumped.
+    #[must_use]
+    pub fn includes_name(&self, name: &str) -> bool {
+        match &self.tables {
+            TableFilter::All => true,
+            TableFilter::Only(list) => list.iter().any(|t| t.as_str() == name),
+        }
+    }
+
     /// Whether the table is dumped at all.
     #[must_use]
     pub fn includes(&self, table: &TableName) -> bool {

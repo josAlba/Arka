@@ -87,6 +87,8 @@ export const es = {
     ftp: 'FTP',
     local: 'Local',
     docker: 'Docker',
+    mongo: 'MongoDB',
+    redis: 'Redis',
   },
   /** Wording of Windows, applied over the macOS one by `lib/platform.ts`. */
   platform: {

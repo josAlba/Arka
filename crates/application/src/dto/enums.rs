@@ -43,8 +43,12 @@ pub enum AccessKindDto {
     Sftp,
     Ftp,
     Local,
-    /// Docker engine (Containers tab, read-only).
+    /// Docker engine (Containers tab, read-only) and its volumes (RF-58).
     Docker,
+    /// MongoDB (RF-56).
+    Mongo,
+    /// Redis (RF-57).
+    Redis,
 }
 
 impl From<AccessKind> for AccessKindDto {
@@ -56,6 +60,8 @@ impl From<AccessKind> for AccessKindDto {
             AccessKind::Ftp => Self::Ftp,
             AccessKind::Local => Self::Local,
             AccessKind::Docker => Self::Docker,
+            AccessKind::Mongo => Self::Mongo,
+            AccessKind::Redis => Self::Redis,
         }
     }
 }
@@ -69,6 +75,8 @@ impl From<AccessKindDto> for AccessKind {
             AccessKindDto::Ftp => Self::Ftp,
             AccessKindDto::Local => Self::Local,
             AccessKindDto::Docker => Self::Docker,
+            AccessKindDto::Mongo => Self::Mongo,
+            AccessKindDto::Redis => Self::Redis,
         }
     }
 }
@@ -177,6 +185,10 @@ pub enum DbEngine {
     Mysql,
     Postgres,
     Sqlite,
+    /// MongoDB (`mongodump --archive --gzip`).
+    Mongodb,
+    /// Redis (an RDB file).
+    Redis,
 }
 
 impl DbEngine {
@@ -186,6 +198,8 @@ impl DbEngine {
             Self::Mysql => "mysql",
             Self::Postgres => "postgres",
             Self::Sqlite => "sqlite",
+            Self::Mongodb => "mongodb",
+            Self::Redis => "redis",
         }
     }
 }
@@ -347,4 +361,6 @@ pub enum EntryKind {
 pub enum TableKind {
     Table,
     View,
+    /// A MongoDB collection (or a Redis logical database).
+    Collection,
 }

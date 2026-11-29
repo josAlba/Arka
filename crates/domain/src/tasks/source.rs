@@ -3,7 +3,7 @@
 use std::fmt;
 
 use super::{DbName, FileSelectionOptions, Glob, RemotePath, TableSelection};
-use crate::containers::ContainerName;
+use crate::containers::{ContainerName, DockerVolumeName};
 use crate::inventory::{AccessKind, SecretRef, Username};
 use crate::shared::DomainError;
 use crate::storage::{RelativePath, VolumeUuid};
@@ -202,6 +202,42 @@ impl SqliteFile {
     }
 }
 
+/// A Docker volume of the server copied as a file tree (RF-58): its `Mountpoint` is read
+/// over SSH with the files flow. With `pause_containers`, the running containers that use it
+/// are paused during the copy (`docker pause` → copy → `docker unpause`, always), which is
+/// audited in the activity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DockerVolumeSource {
+    name: DockerVolumeName,
+    pause_containers: bool,
+}
+
+impl DockerVolumeSource {
+    #[must_use]
+    pub const fn new(name: DockerVolumeName, pause_containers: bool) -> Self {
+        Self {
+            name,
+            pause_containers,
+        }
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &DockerVolumeName {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn pause_containers(&self) -> bool {
+        self.pause_containers
+    }
+
+    /// Where Docker keeps a local volume by default (each run asks Docker for the real
+    /// `Mountpoint`).
+    pub fn default_mountpoint(&self) -> Result<RemotePath, DomainError> {
+        RemotePath::new(format!("/var/lib/docker/volumes/{}/_data", self.name))
+    }
+}
+
 /// What is copied from a server: one database or one file tree. One source per plan.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -227,6 +263,9 @@ pub enum Source {
         volume: Option<VolumeRef>,
         /// Which ignore files of the source are respected (`.arkaignore`, `.gitignore`).
         selection: FileSelectionOptions,
+        /// A Docker volume (`access` is then [`AccessKind::Docker`] and `root` its default
+        /// mount point; each run resolves the real one).
+        docker_volume: Option<DockerVolumeSource>,
     },
 }
 
@@ -237,6 +276,15 @@ impl Source {
         match self {
             Self::Files { selection, .. } => *selection,
             Self::Database { .. } => FileSelectionOptions::none(),
+        }
+    }
+
+    /// The Docker volume of a files source (RF-58).
+    #[must_use]
+    pub const fn docker_volume(&self) -> Option<&DockerVolumeSource> {
+        match self {
+            Self::Files { docker_volume, .. } => docker_volume.as_ref(),
+            Self::Database { .. } => None,
         }
     }
 
@@ -292,6 +340,15 @@ impl Source {
                 access: access.as_str(),
             });
         }
+        if access == AccessKind::Redis
+            && let Self::Database { selection, .. } = self
+            && !selection.is_everything()
+        {
+            return Err(DomainError::invalid(
+                "selection",
+                "a Redis copy is always the whole RDB",
+            ));
+        }
         let ok = match self {
             Self::Database {
                 container: Some(_),
@@ -315,6 +372,10 @@ impl Source {
                 matches!(access, AccessKind::Local | AccessKind::Sftp)
             }
             Self::Database { .. } => access.supports_databases(),
+            Self::Files {
+                docker_volume: Some(_),
+                ..
+            } => access == AccessKind::Docker,
             Self::Files { .. } => access.supports_files(),
         };
         if ok {
@@ -340,6 +401,11 @@ impl Source {
             Self::Database {
                 access, database, ..
             } => (SourceKind::Database, *access, database.as_str()),
+            Self::Files {
+                docker_volume: Some(volume),
+                access,
+                ..
+            } => (SourceKind::Files, *access, volume.name().as_str()),
             Self::Files { access, root, .. } => (SourceKind::Files, *access, root.as_str()),
         }
     }
@@ -406,6 +472,7 @@ mod tests {
             preserve_metadata: true,
             volume: None,
             selection: FileSelectionOptions::default(),
+            docker_volume: None,
         };
         assert!(db(AccessKind::MySql).check_access_compatibility().is_ok());
         assert!(
@@ -429,6 +496,78 @@ mod tests {
             })
         ));
         assert_eq!(files(AccessKind::Sftp).title(), "/var/www");
+    }
+
+    #[test]
+    fn mongo_redis_and_docker_volumes() {
+        let db = |access, selection| Source::Database {
+            access,
+            database: DbName::new("shop").unwrap(),
+            selection,
+            container: None,
+            file: None,
+        };
+        assert!(
+            db(AccessKind::Mongo, TableSelection::all())
+                .check_access_compatibility()
+                .is_ok()
+        );
+        assert!(
+            db(AccessKind::Redis, TableSelection::all())
+                .check_access_compatibility()
+                .is_ok()
+        );
+        let some = TableSelection::new(
+            crate::tasks::TableFilter::Only(vec![crate::tasks::TableName::new("db0").unwrap()]),
+            vec![],
+        )
+        .unwrap();
+        assert!(
+            db(AccessKind::Redis, some.clone())
+                .check_access_compatibility()
+                .is_err(),
+            "an RDB is always whole"
+        );
+        assert!(
+            db(AccessKind::Mongo, some)
+                .check_access_compatibility()
+                .is_ok()
+        );
+        let volume = DockerVolumeSource::new(DockerVolumeName::new("shop_data").unwrap(), true);
+        let files = |access, docker_volume: Option<DockerVolumeSource>| Source::Files {
+            access,
+            root: docker_volume.as_ref().map_or_else(
+                || RemotePath::new("/srv").unwrap(),
+                |v| v.default_mountpoint().unwrap(),
+            ),
+            include: vec![],
+            exclude: vec![],
+            follow_symlinks: false,
+            preserve_metadata: true,
+            volume: None,
+            selection: FileSelectionOptions::default(),
+            docker_volume,
+        };
+        let v = files(AccessKind::Docker, Some(volume.clone()));
+        assert!(v.check_access_compatibility().is_ok());
+        assert_eq!(v.title(), "shop_data");
+        assert_eq!(v.docker_volume().unwrap().name().as_str(), "shop_data");
+        assert_eq!(
+            volume.default_mountpoint().unwrap().as_str(),
+            "/var/lib/docker/volumes/shop_data/_data"
+        );
+        assert!(
+            files(AccessKind::Sftp, Some(volume))
+                .check_access_compatibility()
+                .is_err()
+        );
+        assert!(
+            files(AccessKind::Docker, None)
+                .check_access_compatibility()
+                .is_err()
+        );
+        assert!(DockerVolumeName::new("../etc").is_err());
+        assert!(DockerVolumeName::new("a b").is_err());
     }
 
     #[test]

@@ -123,6 +123,7 @@ async fn explore_edit_and_transfer_while_a_backup_of_the_same_server_runs() {
                 volume: None,
                 respect_arkaignore: true,
                 respect_gitignore: false,
+                docker_volume: None,
             },
             schedule: ScheduleInput::Manual,
             misfire: None,

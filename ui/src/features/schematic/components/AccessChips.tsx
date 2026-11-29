@@ -1,4 +1,4 @@
-import { Container, Database, FolderUp, HardDrive, KeyRound } from 'lucide-react';
+import { Container, Database, FolderUp, HardDrive, KeyRound, Layers, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { AccessKind } from '@/lib/contracts';
 
@@ -9,6 +9,8 @@ const ICON: Record<AccessKind, typeof Database> = {
   ftp: FolderUp,
   local: HardDrive,
   docker: Container,
+  mongo: Layers,
+  redis: Zap,
 };
 
 export function AccessChips({ accesses }: { accesses: AccessKind[] }) {
