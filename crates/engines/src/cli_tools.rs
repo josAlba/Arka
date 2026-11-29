@@ -268,6 +268,7 @@ mod tests {
             .write_private("secret.yaml", b"password: x\n")
             .await
             .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"password: x\n");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
