@@ -165,9 +165,12 @@ impl ZipVersionAdopter {
                         dedup: Some(stats),
                     },
                     destination.id(),
-                    (stats.new_stored_bytes(), tree.sha256),
+                    (stats.new_stored_bytes(), tree.stored_sha256),
                     now,
                 );
+                if let Some(key) = tree.key {
+                    version.seal_copy(destination.id(), Some(key))?;
+                }
                 self.versions.save(&mut version).await?;
                 tracing::info!(run_id = %run.id(), file = %tree.file, version_id = %version.id(), "uncataloged tree adopted");
                 Ok(AdoptOutcome::Adopted {
@@ -662,6 +665,7 @@ mod tests {
                     host: "Mac".into(),
                 },
                 cache_root: dir.path().join("dedup"),
+                destination_keys: None,
                 keys: Arc::new(crate::dedup::KeychainDedupKeys::new(env.secrets.clone())),
                 clock: env.clock.clone(),
             },

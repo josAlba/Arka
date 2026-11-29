@@ -75,6 +75,11 @@ impl CommandHandler<UnlockDestination> for UnlockDestinationHandler {
             .keys
             .unlock(&destination, &*store, &credential, cmd.remember)
             .await?;
+        // Its incremental copies: a keychain without the deduplication key takes it back from
+        // `key.age` (SDD §16.4). Best effort: a later write tries again.
+        if let Err(e) = self.ctx.repositories.adopt_key(&destination).await {
+            tracing::warn!(destination = %id, error = %e, "deduplication key not adopted");
+        }
         // The copies that waited for it (an encrypted primary) can go now.
         self.ctx.sync.deliver_now(None);
         Ok(())

@@ -264,15 +264,23 @@ struct Uploads {
 
 async fn upload_loop(
     mut rx: mpsc::Receiver<ClosedPack>,
-    objects: Arc<dyn RepositoryObjects>,
-    cache: Arc<Mutex<IndexCache>>,
+    repo: Repo,
     uploads: Arc<Mutex<Uploads>>,
     key_id: arka_dedup::KeyId,
     cancel: CancellationToken,
 ) {
-    while let Some(pack) = rx.recv().await {
+    let (objects, cache) = (repo.objects.clone(), repo.cache.clone());
+    while let Some(mut pack) = rx.recv().await {
         let result: Result<(), StoreError> = async {
-            let object = key(&pack_path(&pack.id, false))?;
+            // Encrypted for the public key of the destination: its name is the SHA-256 of
+            // the encrypted file (format §5).
+            if let Some((sealed, sha256, size)) = repo.crypto.seal_file(&pack.path).await? {
+                let _ = tokio::fs::remove_file(&pack.path).await;
+                pack.path = sealed;
+                pack.id = PackId(sha256);
+                pack.size = size;
+            }
+            let object = repo.pack_key(&pack.id)?;
             lock(&uploads).keys.push(object.clone());
             let ctx = TransferContext::detached(cancel.clone());
             let stored = objects.put(&object, &pack.path, &ctx).await?;
@@ -308,6 +316,36 @@ async fn upload_loop(
             // Dropping the receiver stops the chunking thread at its next pack.
             return;
         }
+    }
+}
+
+/// Keeps the clear tree `tree` of the last version of a plan in its folder of the local
+/// cache (`0700`) as `stored` (the name it has in the destination), and only that one.
+async fn keep_last_tree(dir: &std::path::Path, tree: &std::path::Path, stored: &str) {
+    let (dir, tree) = (dir.to_path_buf(), tree.to_path_buf());
+    let name = stored.replace(['/', '\\', ':'], "_");
+    let kept = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let tmp = dir.join(format!("{name}.tmp"));
+        std::fs::copy(&tree, &tmp)?;
+        std::fs::rename(&tmp, dir.join(&name))?;
+        for entry in std::fs::read_dir(&dir)?.flatten() {
+            if entry.file_name().to_string_lossy() != name {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
+    })
+    .await;
+    if !matches!(kept, Ok(Ok(()))) {
+        tracing::warn!(
+            "the last tree of the plan was not kept in the local cache (read from the destination next time)"
+        );
     }
 }
 
@@ -423,6 +461,8 @@ pub(crate) struct WriterParts {
     pub plan: PlanId,
     pub staging: PathBuf,
     pub previous: Option<PreviousTree>,
+    /// The folder of the plan in the local cache where its last clear tree is kept.
+    pub tree_cache: PathBuf,
     pub held: Held,
     pub clock: Arc<dyn Clock>,
 }
@@ -433,6 +473,7 @@ pub(crate) struct DedupFileWriter {
     plan: PlanId,
     staging: PathBuf,
     previous: Option<PreviousTree>,
+    tree_cache: PathBuf,
     packer: Arc<Mutex<Packer>>,
     cleanup: Arc<CleanupState>,
     tree: Option<SqliteConnection>,
@@ -452,6 +493,7 @@ impl DedupFileWriter {
             plan,
             staging,
             previous,
+            tree_cache,
             held,
             clock,
         } = parts;
@@ -468,8 +510,7 @@ impl DedupFileWriter {
         let stop = CancellationToken::new();
         let uploader = tokio::spawn(upload_loop(
             rx,
-            repo.objects.clone(),
-            repo.cache.clone(),
+            repo.clone(),
             uploads.clone(),
             key_id,
             stop.clone(),
@@ -503,6 +544,7 @@ impl DedupFileWriter {
             plan,
             staging,
             previous,
+            tree_cache,
             packer: Arc::new(Mutex::new(packer)),
             cleanup,
             tree: Some(tree),
@@ -583,7 +625,7 @@ impl DedupFileWriter {
         let objects = &self.repo.objects;
         if packs.len() <= STAT_LIMIT {
             for p in packs {
-                let k = key(&pack_path(&p.pack_id, false))?;
+                let k = self.repo.pack_key(&p.pack_id)?;
                 match objects.stat(&k).await? {
                     Some(o) if o.size.bytes() == p.stored_size => {}
                     _ => {
@@ -602,7 +644,7 @@ impl DedupFileWriter {
             .map(|o| (o.key.as_str().to_owned(), o.size.bytes()))
             .collect();
         for p in packs {
-            let k = pack_path(&p.pack_id, false);
+            let k = pack_path(&p.pack_id, self.repo.crypto.encrypted);
             if listed.get(&k) != Some(&p.stored_size) {
                 return Err(StoreError::Io(format!(
                     "the pack {k} is not in the destination after its upload"
@@ -891,16 +933,12 @@ impl DedupWriter for DedupFileWriter {
                 packs: packs.clone(),
             };
             let bytes = segment.encode().map_err(dedup_error)?;
-            segment_bytes = bytes.len() as u64;
-            let name = arka_dedup::segment::file_name(
-                now.timestamp(),
-                uuid::Uuid::now_v7().into_bytes(),
-                false,
-            );
+            let name = self.repo.segment_name(now.timestamp());
             ctx.check()
                 .map_err(|_| StoreError::Io("cancelled".into()))?;
-            objects
-                .put_bytes(&key(&arka_dedup::repo::segment_path(&name))?, bytes)
+            segment_bytes = self
+                .repo
+                .put_plain(&key(&arka_dedup::repo::segment_path(&name))?, bytes)
                 .await?;
             self.cleanup.segmented.store(true, Ordering::SeqCst);
             let cache = self.repo.cache.clone();
@@ -947,23 +985,42 @@ impl DedupWriter for DedupFileWriter {
         })
         .await?;
         let sha_hex = hex(&sealed.sha256);
+        // The tree as stored: `<version>.tree.zst`, or its `.age` when the destination
+        // encrypts (the `.sha256` is the one of the file as stored, format §7).
+        let clear_target = target.unsealed();
+        let (target, upload, stored_sha, stored_size) =
+            match self.repo.crypto.seal_file(&sealed_path).await? {
+                Some((path, sha, size)) => (clear_target.sealed(), path, hex(&sha), size),
+                None => (
+                    clear_target,
+                    sealed_path.clone(),
+                    sha_hex.clone(),
+                    sealed.size,
+                ),
+            };
         let sidecar = key(&format!("{}.sha256", target.as_str()))?;
         objects
             .put_bytes(
                 &sidecar,
-                format!("{sha_hex}  {}\n", target.file_name()).into_bytes(),
+                format!("{stored_sha}  {}\n", target.file_name()).into_bytes(),
             )
             .await?;
         let tree_key = key(target.as_str())?;
-        let stored = objects.put(&tree_key, &sealed_path, ctx).await?;
-        if stored.size.bytes() != sealed.size {
+        let stored = objects.put(&tree_key, &upload, ctx).await?;
+        if stored.size.bytes() != stored_size {
             let _ = objects.delete(&tree_key).await;
             return Err(StoreError::Io(format!(
                 "{tree_key}: {} bytes written, {} expected",
                 stored.size.bytes(),
-                sealed.size
+                stored_size
             )));
         }
+        if upload != sealed_path {
+            let _ = tokio::fs::remove_file(&upload).await;
+        }
+        // The clear tree stays in the local cache: the next copy of the plan detects its
+        // changes without the password (ADR-013 §4).
+        keep_last_tree(&self.tree_cache, &sealed_path, target.as_str()).await;
         let _ = tokio::fs::remove_file(&sealed_path).await;
         // 4. The references of the tree, for the space and the compaction.
         let named = self.named.take().unwrap_or_default();
@@ -982,7 +1039,7 @@ impl DedupWriter for DedupFileWriter {
         let stats = DedupStats::new(DedupStatsParts {
             logical_bytes: ByteSize::new(stats_so_far.logical_bytes),
             new_raw_bytes: ByteSize::new(stats_so_far.new_raw_bytes),
-            new_stored_bytes: ByteSize::new(partial_stored + sealed.size),
+            new_stored_bytes: ByteSize::new(partial_stored + stored_size),
             reused_bytes: ByteSize::new(
                 stats_so_far
                     .logical_bytes
@@ -996,9 +1053,13 @@ impl DedupWriter for DedupFileWriter {
             parent,
         })
         .map_err(|e| StoreError::Io(e.to_string()))?;
+        let sha = |hex: &str| Sha256::new(hex).map_err(|e| StoreError::Io(e.to_string()));
         Ok(CommittedVersion {
-            tree_size: ByteSize::new(sealed.size),
-            sha256: Sha256::new(&sha_hex).map_err(|e| StoreError::Io(e.to_string()))?,
+            file: target,
+            tree_size: ByteSize::new(stored_size),
+            sha256: sha(&sha_hex)?,
+            stored_sha256: sha(&stored_sha)?,
+            key: self.repo.crypto.seal_key(),
             stats,
         })
     }

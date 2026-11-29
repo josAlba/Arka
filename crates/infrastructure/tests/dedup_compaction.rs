@@ -181,6 +181,7 @@ fn fixture() -> Fixture {
             host: "Mac de pruebas".into(),
         },
         cache_root: dir.path().join("dedup"),
+        destination_keys: None,
         keys: Arc::new(KeychainDedupKeys::new(Arc::new(
             MemorySecretStore::default(),
         ))),
@@ -490,6 +491,7 @@ async fn a_tree_the_cache_never_counted_protects_its_chunks() {
                 host: "Otro Mac".into(),
             },
             cache_root: f.dir.path().join("dedup-other"),
+            destination_keys: None,
             keys: Arc::new(KeychainDedupKeys::new(Arc::new(
                 MemorySecretStore::default(),
             ))),

@@ -16,12 +16,15 @@
 //! - [`tree`]: the version tree (the version index of SDD §12.3, format 3).
 //! - [`cache`]: the local index cache of a repository, with reference counts and
 //!   per-segment confirmation.
+//! - [`crypto`]: the `age` encryption of the objects of a destination that encrypts, with
+//!   reads of a range of a pack that only decrypt the chunks that hold it.
 //! - [`repo`]: `repo.json`, the plaintext of `key.age`, the lock file and object names.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod cache;
 pub mod chunker;
+pub mod crypto;
 mod error;
 pub mod hex;
 pub mod keys;

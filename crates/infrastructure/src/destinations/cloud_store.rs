@@ -599,6 +599,9 @@ impl DestinationStore for CloudDestinationStore {
         let mut out = RepositoryScan::default();
         let mut described = HashSet::new();
         for entry in entries.values() {
+            if crate::storage::catalog_json::is_tree(entry) {
+                continue;
+            }
             let file = if entry.key.is_some() {
                 entry.file.sealed()
             } else {

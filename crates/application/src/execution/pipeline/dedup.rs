@@ -71,7 +71,25 @@ fn open_failure(e: DedupOpenError, destination: &str) -> Failure {
                  nueva: {m}"
             ),
         ),
-        DedupOpenError::Encrypted => encrypted(destination),
+        DedupOpenError::EncryptionChanged(encrypted) => permanent(
+            "DedupEncryptionChanged",
+            if encrypted {
+                format!(
+                    "El repositorio incremental de {destination} está cifrado y el destino ya \
+                     no cifra → Vuelve a activar el cifrado del destino o usa otro destino"
+                )
+            } else {
+                format!(
+                    "El repositorio incremental de {destination} se creó sin cifrar y el \
+                     destino ahora cifra → Usa otro destino (o desactiva su cifrado) para las \
+                     copias incrementales"
+                )
+            },
+        ),
+        DedupOpenError::KeyLocked => permanent(
+            "DedupKeyMissing",
+            format!("Desbloquea {destination} una vez para continuar las copias incrementales"),
+        ),
         DedupOpenError::Key(m) => permanent(
             "DedupKeyMissing",
             format!("No se puede leer la clave de las copias incrementales del llavero: {m}"),
@@ -79,16 +97,6 @@ fn open_failure(e: DedupOpenError, destination: &str) -> Failure {
         DedupOpenError::Cancelled => Failure::Cancelled,
         DedupOpenError::Store(e) => store_failure(e),
     }
-}
-
-fn encrypted(destination: &str) -> Failure {
-    permanent(
-        "DedupEncrypted",
-        format!(
-            "Las copias incrementales todavía no se pueden guardar en un destino cifrado \
-             ({destination}) → Usa la copia completa (zip) o un destino sin cifrar"
-        ),
-    )
 }
 
 /// How precise the dates of the source are (change detection). The listings give whole
@@ -183,9 +191,6 @@ impl BackupPipeline {
             )));
         };
         let name = primary.name().as_str().to_owned();
-        if primary.encryption().is_some() {
-            return Err(encrypted(&name));
-        }
         let versions = self.d.versions.list_by_plan(snapshot.plan_id()).await?;
         let dedup_versions: Vec<&BackupVersion> = versions
             .iter()
@@ -464,7 +469,7 @@ impl BackupPipeline {
             .map_err(store_failure)?;
         exec.scratch
             .committed
-            .push((primary_store.clone(), target.clone()));
+            .push((primary_store.clone(), committed.file.clone()));
         storage.ctx.observer.delivered(primary.id());
         self.complete(
             exec,
@@ -499,9 +504,16 @@ impl BackupPipeline {
         let mut version = BackupVersion::record_delivered(
             new_version,
             primary.id(),
-            (committed.stats.new_stored_bytes(), committed.sha256.clone()),
+            (
+                committed.stats.new_stored_bytes(),
+                committed.stored_sha256.clone(),
+            ),
             now,
         );
+        // Encrypted for the public key of the primary (SDD §16.4): its copy is the `.age`.
+        if let Some(key) = committed.key.clone() {
+            version.seal_copy(primary.id(), Some(key))?;
+        }
         // The copies of a deduplicated version are delivered later (by the synchronizer
         // once it handles repositories): they wait as pending.
         let mut seen = HashSet::new();
@@ -579,7 +591,11 @@ impl BackupPipeline {
                 app_version: env!("CARGO_PKG_VERSION").to_owned(),
                 format_version: TREE_FORMAT_VERSION,
                 compression: "zstd:3".to_owned(),
-                encryption: None,
+                encryption: exec
+                    .primary
+                    .as_ref()
+                    .and_then(|(d, _)| d.encryption())
+                    .map(|_| "age".to_owned()),
                 original_bytes: stats.logical_bytes,
                 stored_bytes: Some(stats.uploaded_bytes),
                 sha256_of_content: None,

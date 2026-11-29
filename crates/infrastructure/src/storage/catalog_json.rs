@@ -131,6 +131,13 @@ pub fn decode_entries(bytes: &[u8]) -> Option<HashMap<String, SnapshotEntry>> {
     })
 }
 
+/// An entry of a deduplicated version (its tree, ADR-013): the scan of its repository
+/// describes it (with its statistics), never the catalog.
+#[must_use]
+pub fn is_tree(e: &SnapshotEntry) -> bool {
+    arka_dedup::repo::version_of_tree(e.file.file_name()).is_some()
+}
+
 /// A scanned version described by its catalog entry (an encrypted copy, or a destination
 /// that cannot be scanned file by file).
 #[must_use]

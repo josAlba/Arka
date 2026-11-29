@@ -174,6 +174,10 @@ pub enum ArchiveError {
     /// archive stays consistent and the caller may continue with the next entry.
     #[error("source error: {0}")]
     Source(ConnectorError),
+    /// The archive is encrypted and its destination is locked (its id): the password is
+    /// needed (`destination_locked`).
+    #[error("destination locked: {0}")]
+    Locked(String),
 }
 
 /// Error of the [`super::SecretStore`].

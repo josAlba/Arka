@@ -129,6 +129,9 @@ impl From<ArchiveError> for Stop {
         match e {
             ArchiveError::Cancelled => Self::Cancelled,
             ArchiveError::Source(c) => c.into(),
+            ArchiveError::Locked(id) => {
+                AppError::Crypto(crate::error::CryptoProblem::Locked(id)).into()
+            }
             other => Self::Failed(format!("La copia está dañada: {other}")),
         }
     }

@@ -346,6 +346,7 @@ impl From<ArchiveError> for AppError {
     fn from(error: ArchiveError) -> Self {
         match error {
             ArchiveError::Source(e) => e.into(),
+            ArchiveError::Locked(id) => Self::Crypto(CryptoProblem::Locked(id)),
             other => Self::Internal(other.to_string()),
         }
     }

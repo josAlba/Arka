@@ -9,8 +9,7 @@
 //! of the tree, or the read fails (and the atomic write of the restore discards the file).
 
 use std::collections::{HashMap, HashSet};
-use std::io::SeekFrom;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use arka_application::ports::{
@@ -23,17 +22,16 @@ use arka_dedup::cache::ChunkLocation;
 use arka_dedup::pack::{KIND_FILE_DATA, PackEntry, decode_blob};
 use arka_dedup::repo::pack_path;
 use arka_dedup::tree::TreeReader;
-use arka_dedup::{ChunkId, Keys};
+use arka_dedup::{ChunkId, KeyId, Keys};
 use arka_domain::catalog::{BackupVersion, CopyState, RepositoryPath};
 use arka_domain::shared::Sha256;
 use async_trait::async_trait;
+use futures::TryStreamExt;
 use futures::io::AsyncRead;
-use futures::{AsyncReadExt, TryStreamExt};
 use sha2::Digest;
-use tokio::io::{AsyncReadExt as _, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::repo::{Repo, blocking, dedup_error, key, lock, read_all};
+use super::repo::{Repo, blocking, dedup_error, key, lock};
 
 /// Up to this many packs are checked one by one when a version is opened; more, with one
 /// listing.
@@ -53,7 +51,8 @@ pub(crate) struct DedupEntries {
     contents: Vec<Option<FileContent>>,
     repo: Repo,
     locations: Arc<HashMap<ChunkId, ChunkLocation>>,
-    keys: Option<Arc<Keys>>,
+    /// The keys of the epochs this installation knows (HMAC of each chunk).
+    keys: Arc<HashMap<KeyId, Keys>>,
     files: u64,
 }
 
@@ -64,6 +63,7 @@ fn corrupt(message: impl Into<String>) -> ArchiveError {
 fn store(e: StoreError) -> ArchiveError {
     match e {
         StoreError::DiskFull(m) => ArchiveError::DiskFull(m),
+        StoreError::Locked(id) => ArchiveError::Locked(id),
         other => ArchiveError::Io(other.to_string()),
     }
 }
@@ -84,34 +84,25 @@ impl DedupEntries {
         repo: Repo,
         tree: &RepositoryPath,
         expected: &Sha256,
-        keys: Option<Keys>,
+        keys: HashMap<KeyId, Keys>,
         scratch: &Path,
     ) -> Result<Self, ArchiveError> {
         tokio::fs::create_dir_all(scratch)
             .await
             .map_err(|e| ArchiveError::Io(e.to_string()))?;
         let object = key(tree.as_str()).map_err(store)?;
-        // The tree, checked against the registry before anything is trusted.
-        let local = repo.objects.local_path(&object).filter(|p| p.is_file());
-        let (compressed, downloaded): (PathBuf, bool) = match local {
-            Some(path) => (path, false),
-            None => {
-                let bytes = match read_all(&*repo.objects, &object).await {
-                    Ok(b) => b,
-                    Err(StoreError::NotFound(_)) => {
-                        return Err(corrupt(format!(
-                            "el árbol `{}` no está en el destino",
-                            tree.file_name()
-                        )));
-                    }
-                    Err(e) => return Err(store(e)),
-                };
-                let path = scratch.join(format!("{}.tree.zst", uuid::Uuid::now_v7()));
-                tokio::fs::write(&path, bytes)
-                    .await
-                    .map_err(|e| ArchiveError::Io(e.to_string()))?;
-                (path, true)
+        // The tree, checked against the registry before anything is trusted (decrypted
+        // first when the destination encrypts: the registry has the SHA-256 of the clear
+        // tree).
+        let (compressed, guard) = match repo.fetch_plain(&object, scratch).await {
+            Ok(found) => found,
+            Err(StoreError::NotFound(_)) => {
+                return Err(corrupt(format!(
+                    "el árbol `{}` no está en el destino",
+                    tree.file_name()
+                )));
             }
+            Err(e) => return Err(store(e)),
         };
         let db = scratch.join(format!("{}.sqlite", uuid::Uuid::now_v7()));
         let source = compressed.clone();
@@ -137,9 +128,7 @@ impl DedupEntries {
         })
         .await
         .map_err(|e| ArchiveError::Io(e.to_string()));
-        if downloaded {
-            let _ = tokio::fs::remove_file(&compressed).await;
-        }
+        drop(guard);
         let rows = read??;
         let mut entries = Vec::with_capacity(rows.len());
         let mut contents = Vec::with_capacity(rows.len());
@@ -228,7 +217,7 @@ impl DedupEntries {
             contents,
             repo,
             locations: Arc::new(locations),
-            keys: keys.map(Arc::new),
+            keys: Arc::new(keys),
             files,
         })
     }
@@ -239,7 +228,7 @@ async fn check_packs(repo: &Repo, packs: Vec<arka_dedup::PackId>) -> Result<(), 
     let missing: Vec<String> = if packs.len() <= STAT_LIMIT {
         let mut missing = Vec::new();
         for p in packs {
-            let k = key(&pack_path(&p, false)).map_err(store)?;
+            let k = repo.pack_key(&p).map_err(store)?;
             if repo.objects.stat(&k).await.map_err(store)?.is_none() {
                 missing.push(k.as_str().to_owned());
             }
@@ -259,7 +248,7 @@ async fn check_packs(repo: &Repo, packs: Vec<arka_dedup::PackId>) -> Result<(), 
             .collect();
         packs
             .iter()
-            .map(|p| pack_path(p, false))
+            .map(|p| pack_path(p, repo.crypto.encrypted))
             .filter(|k| !listed.contains(k))
             .collect()
     };
@@ -273,44 +262,11 @@ async fn check_packs(repo: &Repo, packs: Vec<arka_dedup::PackId>) -> Result<(), 
     }
 }
 
-/// Reads the bytes of one blob.
-async fn read_blob(
-    repo: &Repo,
-    location: &ChunkLocation,
-    cancel: &CancellationToken,
-) -> Result<Vec<u8>, std::io::Error> {
-    let object = key(&pack_path(&location.pack_id, false)).map_err(std::io::Error::other)?;
-    let len = u64::from(location.stored_len);
-    let mut out = Vec::with_capacity(location.stored_len as usize);
-    if let Some(path) = repo.objects.local_path(&object) {
-        // In place on a volume of this computer.
-        let mut file = tokio::fs::File::open(&path).await?;
-        file.seek(SeekFrom::Start(u64::from(location.offset)))
-            .await?;
-        (&mut file).take(len).read_to_end(&mut out).await?;
-    } else {
-        let ctx = TransferContext::detached(cancel.clone());
-        let mut reader = repo
-            .objects
-            .get_range(&object, u64::from(location.offset), len, &ctx)
-            .await
-            .map_err(std::io::Error::other)?;
-        AsyncReadExt::read_to_end(&mut reader, &mut out).await?;
-    }
-    if out.len() as u64 != len {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::UnexpectedEof,
-            format!("blob truncated in pack {}", location.pack_id),
-        ));
-    }
-    Ok(out)
-}
-
 /// The state of the read of one file.
 struct FileRead {
     repo: Repo,
     locations: Arc<HashMap<ChunkId, ChunkLocation>>,
-    keys: Option<Arc<Keys>>,
+    keys: Arc<HashMap<KeyId, Keys>>,
     chunks: Vec<ChunkId>,
     next: usize,
     hasher: sha2::Sha256,
@@ -340,7 +296,7 @@ async fn next_chunk(mut st: FileRead) -> Result<Option<(Vec<u8>, FileRead)>, std
             format!("{}: un fragmento no está en el índice", st.path),
         )
     })?;
-    let blob = read_blob(&st.repo, &location, &st.cancel).await?;
+    let blob = st.repo.read_blob(&location, &st.cancel).await?;
     let keys = st.keys.clone();
     let path = st.path.clone();
     let data = tokio::task::spawn_blocking(move || {
@@ -354,8 +310,7 @@ async fn next_chunk(mut st: FileRead) -> Result<Option<(Vec<u8>, FileRead)>, std
         };
         let data = decode_blob(&entry, &blob)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-        if let Some(keys) = keys
-            && keys.key_id() == location.key_id
+        if let Some(keys) = keys.get(&location.key_id)
             && !keys.verify(&id, &data)
         {
             return Err(std::io::Error::new(
@@ -466,7 +421,7 @@ impl VersionReader for FormatVersionReader {
             let Ok(Some(destination)) = self.destinations.get(copy.destination()).await else {
                 continue;
             };
-            if destination.is_removed() || destination.encryption().is_some() {
+            if destination.is_removed() {
                 continue;
             }
             let Ok(store) = self.stores.store(&destination).await else {
@@ -477,7 +432,12 @@ impl VersionReader for FormatVersionReader {
             }
             match self
                 .dedup
-                .open_version(&destination, version.file(), version.sha256(), ctx)
+                .open_version(
+                    &destination,
+                    &version.copy_file(destination.id()),
+                    version.sha256(),
+                    ctx,
+                )
                 .await
             {
                 Ok(entries) => return Ok(entries),

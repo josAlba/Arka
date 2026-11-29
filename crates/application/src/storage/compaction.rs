@@ -83,8 +83,16 @@ impl RepositoryCompactor {
             freed = %outcome.bytes_freed,
             rewritten = %outcome.bytes_rewritten,
             interrupted = outcome.interrupted,
+            locked = outcome.locked,
             "compaction ended"
         );
+        if outcome.locked && outcome.deferred_bytes.bytes() > 0 {
+            tracing::info!(
+                %destination,
+                deferred = %outcome.deferred_bytes,
+                "the destination is locked: unlocking it lets the compaction rewrite packs and free more"
+            );
+        }
         Ok(Some(outcome))
     }
 

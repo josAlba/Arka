@@ -475,3 +475,118 @@ async fn the_retention_deletes_trees_and_the_compaction_frees_their_chunks() {
     restore(&backend, &second.id, &target, vec![]).await;
     assert_eq!(tree_hashes(&target), tree_hashes(&source));
 }
+
+/// ADR-013 §4, SDD §16.4: *Este Mac* encrypts. The incremental copies run locked (no
+/// password), nothing of the repository is in clear, the verification needs no password,
+/// restoring answers `destination_locked` until it is unlocked and then gives the same
+/// hashes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incremental_copies_to_an_encrypted_destination_restore_after_unlocking() {
+    use arka_application::ops::commands::VerifyVersion;
+    use arka_application::storage::commands::{
+        EnableDestinationEncryption, LockDestination, UnlockDestination,
+    };
+    use arka_application::storage::queries::PrepareDestinationEncryption;
+    use secrecy::SecretString;
+
+    const PASSWORD: &str = "Tr3s-Tigres-Tristes-2026";
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("site");
+    std::fs::create_dir_all(source.join("privado")).unwrap();
+    std::fs::write(source.join("data.bin"), noise(51, 3 * 1024 * 1024 + 7)).unwrap();
+    std::fs::write(
+        source.join("privado/nominas-secretas.csv"),
+        "CONTENIDO-SECRETO;".repeat(2000),
+    )
+    .unwrap();
+    for f in ["data.bin", "privado/nominas-secretas.csv"] {
+        age(&source.join(f), 30);
+    }
+    let repository = dir.path().join("ArkaBackups");
+    let backend = start(dir.path(), Some(&repository)).await;
+    let this_mac = arka_domain::storage::THIS_MAC_DESTINATION.to_string();
+    let sheet = backend.ask(PrepareDestinationEncryption).await.unwrap();
+    backend
+        .dispatch(EnableDestinationEncryption {
+            destination_id: this_mac.clone(),
+            password: SecretString::from(PASSWORD),
+            recovery_key: SecretString::from(sheet.words.join(" ")),
+            remember: false,
+            previous_password: None,
+        })
+        .await
+        .unwrap();
+    backend
+        .dispatch(LockDestination {
+            destination_id: this_mac.clone(),
+        })
+        .await
+        .unwrap();
+    let plan = plan(&backend, &source).await;
+
+    // Two copies, locked: the second reads nothing.
+    assert_eq!(run(&backend, &plan).await, RunStateDto::Succeeded);
+    assert_eq!(run(&backend, &plan).await, RunStateDto::Succeeded);
+    let v = versions_n(&backend, &plan, 2).await;
+    assert!(v[1].file.ends_with(".tree.zst"), "{}", v[1].file);
+    let stored = repository.join(format!("{}.age", v[1].file));
+    assert!(stored.is_file(), "the tree is stored encrypted");
+    assert!(!repository.join(&v[1].file).exists(), "never in clear");
+    let mut all = Vec::new();
+    let mut stack = vec![repository.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else {
+                all.push(e.path());
+            }
+        }
+    }
+    for path in &all {
+        let bytes = std::fs::read(path).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("CONTENIDO-SECRETO"), "{}", path.display());
+        assert!(!text.contains("nominas-secretas"), "{}", path.display());
+    }
+    assert!(all.iter().any(|p| p.ends_with(".arka/dedup/key.age")));
+
+    // The verification compares the hash of the file as stored: no password.
+    let checked = backend
+        .dispatch(VerifyVersion {
+            version_id: v[1].id.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(format!("{:?}", checked.status), "Available");
+
+    // Restore: locked → destination_locked; unlocked → the same files.
+    let target = dir.path().join("restored");
+    let locked = backend
+        .dispatch(StartRestore {
+            items: vec![RestoreItemInput {
+                version_id: v[1].id.clone(),
+                target: RestoreTargetInput::LocalFolder {
+                    path: s(&target),
+                    conflict: ConflictPolicyDto::Overwrite,
+                    subset: vec![],
+                },
+            }],
+            point_in_time: None,
+            safety_backup: false,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(locked.code(), "destination_locked");
+    backend
+        .dispatch(UnlockDestination {
+            destination_id: this_mac,
+            password: Some(SecretString::from(PASSWORD)),
+            recovery_key: None,
+            remember: false,
+        })
+        .await
+        .unwrap();
+    restore(&backend, &v[0].id, &target, vec![]).await;
+    assert_eq!(tree_hashes(&target), tree_hashes(&source));
+}

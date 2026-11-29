@@ -57,6 +57,27 @@ impl KeychainDedupKeys {
         }
     }
 
+    /// Takes `key` (read from the `key.age` of a destination that encrypts) as the key of
+    /// this installation when it has none (SDD §16.4). `false`: it already had one (that
+    /// one stays: another epoch).
+    pub async fn adopt(&self, key: &DedupKey) -> Result<bool, String> {
+        if self.current().await?.is_some() {
+            return Ok(false);
+        }
+        let mut cached = self.cached.lock().await;
+        if cached.is_some() {
+            return Ok(false);
+        }
+        let secret = SecretString::from(arka_dedup::hex::encode(key.as_bytes()));
+        self.secrets
+            .put(&reference()?, &secret)
+            .await
+            .map_err(|e| e.to_string())?;
+        tracing::info!(key_id = %key.key_id(), "deduplication key adopted from a destination");
+        *cached = Some(key.clone());
+        Ok(true)
+    }
+
     /// The key, created (a new epoch) if this installation has none yet.
     pub async fn current_or_create(&self) -> Result<DedupKey, String> {
         if let Some(key) = self.current().await? {

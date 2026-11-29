@@ -54,9 +54,14 @@ pub enum DedupOpenError {
     /// The repository has a format this Arka does not know (a newer one).
     #[error("unsupported repository: {0}")]
     Format(String),
-    /// The destination encrypts: deduplicated versions are not written there yet.
-    #[error("the destination encrypts")]
-    Encrypted,
+    /// The repository was created encrypted and its destination no longer encrypts (`true`),
+    /// or the other way round (`false`): a repository is never half encrypted (format §1).
+    #[error("the repository encryption does not match its destination (encrypted: {0})")]
+    EncryptionChanged(bool),
+    /// The repository encrypts and this installation has no deduplication key it holds (or
+    /// it must add its key to `key.age`): the destination has to be unlocked once.
+    #[error("the destination must be unlocked to read its deduplication keys")]
+    KeyLocked,
     /// The deduplication key of this installation could not be read or created.
     #[error("deduplication key unavailable: {0}")]
     Key(String),
@@ -106,19 +111,32 @@ pub struct TreeCheck {
 /// A committed version: its tree in the destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommittedVersion {
+    /// The tree as stored: `target`, or `target.age` when the destination encrypts.
+    pub file: RepositoryPath,
     /// Bytes of the tree as stored.
     pub tree_size: ByteSize,
-    /// SHA-256 of the tree as stored (its `.sha256`).
+    /// SHA-256 of the clear tree (`.tree.zst`): the SHA-256 of the version.
     pub sha256: Sha256,
+    /// SHA-256 of the tree as stored (its `.sha256`, the copy's): the clear one unless the
+    /// destination encrypts.
+    pub stored_sha256: Sha256,
+    /// The key of the destination the tree was encrypted with (`None`: in clear).
+    pub key: Option<arka_domain::storage::KeyId>,
     pub stats: DedupStats,
 }
 
 /// A tree found in a destination that the registry does not know (adoption after a crash).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundTree {
+    /// The clear name of the tree (`<version>.tree.zst`), the file of the version.
     pub file: RepositoryPath,
     pub tree_size: ByteSize,
+    /// SHA-256 of the clear tree.
     pub sha256: Sha256,
+    /// SHA-256 of the tree as stored (encrypted or not).
+    pub stored_sha256: Sha256,
+    /// The key of the destination it is encrypted with (`None`: in clear).
+    pub key: Option<arka_domain::storage::KeyId>,
     pub stats: DedupStats,
     /// `created_at` of the tree.
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -219,6 +237,9 @@ pub struct CompactionOutcome {
     /// The pass stopped before the end (cancelled, or it gave the destination to a run):
     /// what it did is safe and the next pass goes on.
     pub interrupted: bool,
+    /// The repository encrypts and its destination is locked: only whole packs were
+    /// deleted (`deferred_bytes` says what unlocking it would free).
+    pub locked: bool,
 }
 
 /// The deduplicated repositories of the destinations.
@@ -258,6 +279,14 @@ pub trait DedupRepositories: Send + Sync {
         destination: &Destination,
         folders: &[String],
     ) -> Result<RepositoryScan, StoreError>;
+
+    /// The destination was unlocked (`UnlockDestination`, "Recuperar Arka"): when its
+    /// repository encrypts, its `key.age` brings the deduplication key back to the keychain
+    /// of this installation if it has none (SDD §16.4). `true` if a key was adopted.
+    async fn adopt_key(&self, destination: &Destination) -> Result<bool, StoreError> {
+        let _ = destination;
+        Ok(false)
+    }
 
     /// Deletes the tree of a version (and its `.sha256`) from the repository of
     /// `destination` and uncounts its references (SDD §7.5): its chunks stay until the

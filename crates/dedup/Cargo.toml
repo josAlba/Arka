@@ -26,6 +26,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# The objects of a destination that encrypts (format §1): `age` files for its public keys.
+age = { version = "0.11", default-features = false }
 # A fresh deduplication key.
 getrandom = "0.3"
 thiserror = "2.0.21"

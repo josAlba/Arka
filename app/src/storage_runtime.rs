@@ -275,6 +275,7 @@ pub async fn prepare(
             keys: Arc::new(arka_infrastructure::dedup::KeychainDedupKeys::new(
                 inputs.secrets.clone(),
             )),
+            destination_keys: Some(keys.clone()),
             clock: inputs.clock.clone(),
         },
     ));

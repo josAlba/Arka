@@ -25,11 +25,11 @@ use std::sync::Arc;
 use arka_application::ports::{StoreError, TransferContext};
 use arka_application::storage::dedup::{CompactionOutcome, DedupOpenError};
 use arka_application::storage::objects::{
-    LockOutcome, ObjectPrefix, RepositoryLockKind, RepositoryObjects, StoredObject,
+    LockOutcome, ObjectPrefix, RepositoryLockKind, StoredObject,
 };
 use arka_dedup::cache::CachedPack;
 use arka_dedup::pack::{PackHeader, PackReader, PackWriter, decode_blob};
-use arka_dedup::repo::{INDEX_DIR, PACKS_DIR, pack_id_from_name, pack_path, segment_path};
+use arka_dedup::repo::{INDEX_DIR, PACKS_DIR, pack_id_from_name, segment_path};
 use arka_dedup::segment::{Segment, SegmentKind, SegmentPack};
 use arka_dedup::tree::TreeReader;
 use arka_dedup::{ChunkId, KeyId, Keys, PackId};
@@ -40,8 +40,8 @@ use arka_domain::storage::Destination;
 use chrono::{DateTime, TimeDelta, Utc};
 use tokio_util::sync::CancellationToken;
 
-use super::repo::{Repo, blocking, dedup_error, key, lock};
-use super::service::{DedupService, Temp};
+use super::repo::{Repo, Temp, blocking, dedup_error, key, lock};
+use super::service::DedupService;
 use super::writer::spawn_refresher;
 
 /// The key of the cache's metadata with the end of the last compaction (RFC 3339).
@@ -114,12 +114,15 @@ impl DedupService {
             Ok(Some(repo)) => repo,
             Ok(None) | Err(_) => return Ok(false),
         };
+        let tree = &Self::stored_tree(&repo, tree);
         let object = key(tree.as_str())?;
         // The tree first: a `.sha256` without its tree says nothing.
         repo.objects.delete(&object).await?;
         repo.objects
             .delete(&key(&format!("{}.sha256", tree.as_str()))?)
             .await?;
+        self.forget_cached_tree(destination.id(), tree.as_str())
+            .await;
         let (cache, name) = (repo.cache.clone(), tree.as_str().to_owned());
         if let Err(e) = blocking(move || lock(&cache).forget_tree(&name).map_err(dedup_error)).await
         {
@@ -165,13 +168,18 @@ impl DedupService {
                 }
                 None => {}
             }
-            if tree.key.as_str().ends_with(arka_dedup::repo::AGE_SUFFIX) {
-                return Err(io(format!(
-                    "{}: árbol cifrado, no se puede leer sin la contraseña",
-                    tree.key
-                )));
-            }
-            let (path, temp) = Self::fetch(&*repo.objects, &tree.key, scratch).await?;
+            // An encrypted tree the cache does not know needs the identity; locked, the
+            // error stops whoever needs every tree (nothing is deleted).
+            let (path, temp) = repo.fetch_plain(&tree.key, scratch).await.map_err(|e| {
+                if matches!(e, StoreError::Locked(_)) {
+                    io(format!(
+                        "{}: árbol cifrado que este equipo no conoce: desbloquea el destino",
+                        tree.key
+                    ))
+                } else {
+                    e
+                }
+            })?;
             let db = scratch.join(format!("{}.sqlite", uuid::Uuid::now_v7()));
             let chunks = blocking(move || {
                 let _temp = temp;
@@ -285,9 +293,6 @@ impl DedupService {
         &self,
         destination: &Destination,
     ) -> Result<bool, StoreError> {
-        if destination.encryption().is_some() {
-            return Ok(false);
-        }
         let repo = match self.open(destination, false).await {
             Ok(Some(repo)) => repo,
             Ok(None) => return Ok(false),
@@ -332,9 +337,6 @@ impl DedupService {
         cancel: &CancellationToken,
         settings: Option<PruneSettings>,
     ) -> Result<CompactionOutcome, DedupOpenError> {
-        if destination.encryption().is_some() {
-            return Err(DedupOpenError::Encrypted);
-        }
         let id = destination.id();
         let token = cancel.child_token();
         lock(&self.pruning).insert(id, token.clone());
@@ -496,8 +498,13 @@ impl DedupService {
             alive.iter().map(dchunk).collect();
         let mut settings =
             settings.unwrap_or_else(|| PruneSettings::defaults(destination.kind().is_remote()));
-        // The repository never encrypts yet (ADR-013 §4 comes later): packs can be read.
-        settings.can_rewrite = true;
+        // An encrypted repository rewrites packs only with the identity at hand: locked,
+        // the compaction only deletes whole packs (SDD §10.16) and says what it left.
+        let can_read = !repo.crypto.encrypted || repo.crypto.can_open().await;
+        if !can_read {
+            outcome.locked = true;
+        }
+        settings.can_rewrite = can_read && settings.can_rewrite;
         let mut plan = PrunePlanner::plan(&infos, &alive_domain, &settings, now);
         outcome.missing_chunks = plan.missing.len() as u64;
         outcome.deferred_bytes = plan.deferred_bytes;
@@ -527,12 +534,12 @@ impl DedupService {
         let written = match self.repack(&repo, &plan, &cached, &scratch, cancel).await {
             Ok(written) => written,
             Err(Repack::Cancelled(written)) => {
-                discard(&*repo.objects, &written, &listing.packs).await;
+                discard(&repo, &written, &listing.packs).await;
                 outcome.interrupted = true;
                 return Ok(outcome);
             }
             Err(Repack::Failed(written, e)) => {
-                discard(&*repo.objects, &written, &listing.packs).await;
+                discard(&repo, &written, &listing.packs).await;
                 return Err(e.into());
             }
         };
@@ -579,7 +586,7 @@ impl DedupService {
             .iter()
             .find(|c| !held.contains(c) && !missing.contains(&dchunk(c)))
         {
-            discard(&*repo.objects, &written, &listing.packs).await;
+            discard(&repo, &written, &listing.packs).await;
             return Err(io(format!(
                 "la compactación perdería el fragmento {lost}: no se borra nada"
             ))
@@ -594,17 +601,9 @@ impl DedupService {
                 packs: staying,
             };
             let bytes = segment.encode().map_err(dedup_error)?;
-            let name = arka_dedup::segment::file_name(
-                now.timestamp(),
-                uuid::Uuid::now_v7().into_bytes(),
-                false,
-            );
-            if let Err(e) = repo
-                .objects
-                .put_bytes(&key(&segment_path(&name))?, bytes)
-                .await
-            {
-                discard(&*repo.objects, &written, &listing.packs).await;
+            let name = repo.segment_name(now.timestamp());
+            if let Err(e) = repo.put_plain(&key(&segment_path(&name))?, bytes).await {
+                discard(&repo, &written, &listing.packs).await;
                 return Err(e.into());
             }
             let (cache, n) = (repo.cache.clone(), name.clone());
@@ -640,7 +639,7 @@ impl DedupService {
                 outcome.interrupted = true;
                 break;
             }
-            repo.objects.delete(&key(&pack_path(id, false))?).await?;
+            repo.objects.delete(&repo.pack_key(id)?).await?;
             let (cache, pack) = (repo.cache.clone(), *id);
             blocking(move || lock(&cache).remove_pack(&pack).map_err(dedup_error)).await?;
             deleted += 1;
@@ -690,10 +689,7 @@ impl DedupService {
         tokio::fs::create_dir_all(scratch)
             .await
             .map_err(|e| Repack::Failed(Vec::new(), io(e.to_string())))?;
-        let keys = match self.d.keys.current().await {
-            Ok(Some(key)) => Some(Arc::new(key.derive())),
-            _ => None,
-        };
+        let keys = Arc::new(self.epoch_keys(repo).await);
         let mut wanted: HashSet<ChunkId> =
             plan.copy.iter().map(|c| ChunkId(*c.as_bytes())).collect();
         let mut open: HashMap<KeyId, OpenPack> = HashMap::new();
@@ -725,7 +721,7 @@ impl DedupService {
                 let file = File::open(&src).map_err(|e| io(e.to_string()))?;
                 let mut reader = PackReader::open(BufReader::new(file)).map_err(dedup_error)?;
                 let epoch = reader.header().key_id;
-                let keys = keys_for.as_deref().filter(|k| k.key_id() == epoch);
+                let keys = keys_for.get(&epoch);
                 let mut out = Vec::with_capacity(entries.len());
                 for i in entries {
                     let entry = *reader
@@ -812,22 +808,12 @@ impl DedupService {
         scratch: &Path,
         cancel: &CancellationToken,
     ) -> Result<(PathBuf, Option<Temp>), StoreError> {
-        let object = key(&pack_path(id, false))?;
-        if let Some(local) = repo.objects.local_path(&object)
-            && local.is_file()
-        {
-            return Ok((local, None));
-        }
+        let object = repo.pack_key(id)?;
         if cancel.is_cancelled() {
             return Err(io("cancelado"));
         }
-        let path = scratch.join(format!("{}.source.pack", uuid::Uuid::now_v7()));
-        let guard = Temp(path.clone());
-        let bytes = super::repo::read_all(&*repo.objects, &object).await?;
-        tokio::fs::write(&path, bytes)
-            .await
-            .map_err(|e| io(format!("{}: {e}", path.display())))?;
-        Ok((path, Some(guard)))
+        // In place on a volume in clear; downloaded (and decrypted) otherwise.
+        repo.fetch_plain(&object, scratch).await
     }
 
     /// Closes a new pack, verifies it, uploads it and records it (unconfirmed).
@@ -835,7 +821,7 @@ impl DedupService {
         &self,
         repo: &Repo,
         target: OpenPack,
-        keys: Option<Arc<Keys>>,
+        keys: Arc<HashMap<KeyId, Keys>>,
         cancel: &CancellationToken,
     ) -> Result<SegmentPack, StoreError> {
         let OpenPack {
@@ -852,37 +838,48 @@ impl DedupService {
             Ok(summary)
         })
         .await?;
-        let (check, keys_for) = (path.clone(), keys.clone());
+        let (check, keys_for) = (path.clone(), keys);
         blocking(move || {
             let file = File::open(&check).map_err(|e| io(e.to_string()))?;
             let mut reader = PackReader::open(BufReader::new(file)).map_err(dedup_error)?;
-            reader.verify(keys_for.as_deref()).map_err(dedup_error)
+            reader.verify(keys_for.get(&key_id)).map_err(dedup_error)
         })
         .await?;
-        let id = PackId(summary.sha256);
-        let object = key(&pack_path(&id, false))?;
+        // Encrypted for the current key of the destination when the repository encrypts.
+        let (id, size, upload) = match repo.crypto.seal_file(&path).await {
+            Ok(Some((sealed, sha, size))) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                (PackId(sha), size, sealed)
+            }
+            Ok(None) => (PackId(summary.sha256), summary.size, path),
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(e);
+            }
+        };
+        let object = repo.pack_key(&id)?;
         let ctx = TransferContext::detached(cancel.clone());
-        let stored = repo.objects.put(&object, &path, &ctx).await;
-        let _ = tokio::fs::remove_file(&path).await;
+        let stored = repo.objects.put(&object, &upload, &ctx).await;
+        let _ = tokio::fs::remove_file(&upload).await;
         let stored = stored?;
-        if stored.size.bytes() != summary.size {
+        if stored.size.bytes() != size {
             let _ = repo.objects.delete(&object).await;
             return Err(io(format!(
                 "{object}: {} bytes escritos, {} esperados",
                 stored.size.bytes(),
-                summary.size
+                size
             )));
         }
         let (cache, entries) = (repo.cache.clone(), summary.entries.clone());
         blocking(move || {
             lock(&cache)
-                .record_pack(&id, summary.size, &key_id, &entries)
+                .record_pack(&id, size, &key_id, &entries)
                 .map_err(dedup_error)
         })
         .await?;
         Ok(SegmentPack {
             pack_id: id,
-            stored_size: summary.size,
+            stored_size: size,
             key_id,
             entries: summary.entries,
         })
@@ -918,17 +915,13 @@ impl OpenPack {
 
 /// Deletes new packs no segment names yet (a compaction that stopped before its segment).
 /// A new pack that came out the same as one already there is that pack: never deleted.
-async fn discard(
-    objects: &dyn RepositoryObjects,
-    written: &[SegmentPack],
-    existing: &BTreeMap<PackId, StoredObject>,
-) {
+async fn discard(repo: &Repo, written: &[SegmentPack], existing: &BTreeMap<PackId, StoredObject>) {
     for pack in written
         .iter()
         .filter(|p| !existing.contains_key(&p.pack_id))
     {
-        if let Ok(object) = key(&pack_path(&pack.pack_id, false))
-            && let Err(e) = objects.delete(&object).await
+        if let Ok(object) = repo.pack_key(&pack.pack_id)
+            && let Err(e) = repo.objects.delete(&object).await
         {
             tracing::warn!(pack = %object, error = %e, "new pack not deleted (the next compaction removes it)");
         }

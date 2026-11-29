@@ -190,6 +190,10 @@ impl CommandHandler<OpenRecoverySource> for OpenRecoverySourceHandler {
                 self.ctx.destinations.save(&mut destination).await?;
             }
         }
+        // Its incremental copies bring the deduplication key back (SDD §16.4).
+        if let Err(e) = self.ctx.repositories.adopt_key(&destination).await {
+            tracing::warn!(destination = %id, error = %e, "deduplication key not adopted");
+        }
         Ok(id.to_string())
     }
 }

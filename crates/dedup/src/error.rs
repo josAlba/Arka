@@ -19,6 +19,10 @@ pub enum DedupError {
     /// The local SQLite database (tree or cache) failed.
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// An encrypted object cannot be decrypted: no key of the destination opens it, or it
+    /// was tampered with (`age` authenticates every chunk).
+    #[error("cannot decrypt: {0}")]
+    Decrypt(String),
     /// The cache belongs to another repository.
     #[error("the index cache belongs to another repository")]
     CacheMismatch,

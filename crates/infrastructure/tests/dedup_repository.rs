@@ -206,6 +206,7 @@ fn fixture_over(remote: Option<Arc<dyn RepositoryObjects>>) -> Fixture {
             host: "Mac de pruebas".into(),
         },
         cache_root: dir.path().join("dedup"),
+        destination_keys: None,
         keys: Arc::new(KeychainDedupKeys::new(Arc::new(
             MemorySecretStore::default(),
         ))),
@@ -543,6 +544,7 @@ async fn another_installation_cannot_write_at_the_same_time() {
             host: "Mac antiguo".into(),
         },
         cache_root: f.dir.path().join("dedup2"),
+        destination_keys: None,
         keys: Arc::new(KeychainDedupKeys::new(Arc::new(
             MemorySecretStore::default(),
         ))),

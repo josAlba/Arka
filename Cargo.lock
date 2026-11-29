@@ -266,6 +266,7 @@ dependencies = [
 name = "arka-dedup"
 version = "0.2.1"
 dependencies = [
+ "age",
  "base64 0.22.1",
  "chrono",
  "getrandom 0.3.4",

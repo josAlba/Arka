@@ -63,6 +63,8 @@ pub struct ChunkLocation {
     pub stored_len: u32,
     pub raw_len: u32,
     pub flags: u8,
+    /// Bytes of the pack as stored (an encrypted pack is larger than its plaintext).
+    pub pack_size: u64,
 }
 
 /// Space of a repository according to the cache.
@@ -273,7 +275,8 @@ impl IndexCache {
             .conn
             .query_row(
                 &format!(
-                    r#"SELECT c.pack_id, p.key_id, c."offset", c.stored_len, c.raw_len, c.flags
+                    r#"SELECT c.pack_id, p.key_id, c."offset", c.stored_len, c.raw_len, c.flags,
+                              p.stored_size
                        FROM chunks c JOIN packs p ON p.pack_id = c.pack_id
                        WHERE c.id = ?1 AND {LIVE_PACK} ORDER BY c.pack_id LIMIT 1"#
                 ),
@@ -286,11 +289,12 @@ impl IndexCache {
                         r.get::<_, u32>(3)?,
                         r.get::<_, u32>(4)?,
                         r.get::<_, u8>(5)?,
+                        r.get::<_, i64>(6)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((pack, key, offset, stored_len, raw_len, flags)) = row else {
+        let Some((pack, key, offset, stored_len, raw_len, flags, pack_size)) = row else {
             return Ok(None);
         };
         let pack_id = PackId::from_slice(&pack)
@@ -304,6 +308,7 @@ impl IndexCache {
             stored_len,
             raw_len,
             flags,
+            pack_size: u64::try_from(pack_size).unwrap_or(0),
         }))
     }
 

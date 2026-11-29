@@ -26,6 +26,7 @@ use crate::storage::dedup::{
     AddedFile, CommittedVersion, DedupCleanup, DedupOpenError, DedupRepositories,
     DedupWriteRequest, DedupWriter, TreeAdoption, TreeCheck, WriteStats,
 };
+use crate::storage::ports::DestinationRepository;
 use crate::storage::testing::StorageFakes;
 use crate::testing::{FINGERPRINT, TestEnv, sftp_access};
 
@@ -78,6 +79,8 @@ impl DedupCleanup for Cleanup {
 }
 
 struct Writer {
+    /// The key of the primary when it encrypts (the tree is stored as `.age`).
+    seal: Option<arka_domain::storage::KeyId>,
     cancel: CancellationToken,
     cancel_at: Option<Stage>,
     fail_commit: bool,
@@ -179,8 +182,16 @@ impl DedupWriter for Writer {
         record.committed.push(target.clone());
         record.metas.push(meta);
         Ok(CommittedVersion {
+            file: if self.seal.is_some() {
+                target.sealed()
+            } else {
+                target.clone()
+            },
             tree_size: ByteSize::new(50),
             sha256: Sha256::new("a".repeat(64)).unwrap(),
+            stored_sha256: Sha256::new(if self.seal.is_some() { "b" } else { "a" }.repeat(64))
+                .unwrap(),
+            key: self.seal.clone(),
             stats: DedupStats::new(DedupStatsParts {
                 logical_bytes: ByteSize::new(self.stats.logical_bytes),
                 new_raw_bytes: ByteSize::new(self.stats.read_bytes),
@@ -202,7 +213,7 @@ impl DedupWriter for Writer {
 impl DedupRepositories for Repo {
     async fn begin_write(
         &self,
-        _destination: &arka_domain::storage::Destination,
+        destination: &arka_domain::storage::Destination,
         request: DedupWriteRequest,
     ) -> Result<Box<dyn DedupWriter>, DedupOpenError> {
         let script = self.script.lock().unwrap();
@@ -216,6 +227,7 @@ impl DedupRepositories for Repo {
             return Err(DedupOpenError::Cancelled);
         }
         Ok(Box::new(Writer {
+            seal: destination.encryption().map(|e| e.key.clone()),
             cancel,
             cancel_at: script.cancel_at,
             fail_commit: script.fail_commit,
@@ -439,13 +451,60 @@ fn the_copies_of_a_dedup_version_stay_pending() {
 }
 
 #[test]
+fn an_encrypted_primary_keeps_the_tree_encrypted_and_its_copy_sealed() {
+    let lab = lab();
+    let id = lab.fakes.this_mac();
+    let mut mac = block_on(DestinationRepository::get(&*lab.fakes.destinations, id))
+        .unwrap()
+        .unwrap();
+    mac.enable_encryption(
+        arka_domain::storage::AgeRecipient::new(
+            "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq",
+        )
+        .unwrap(),
+        arka_domain::storage::KeyId::new("k1").unwrap(),
+        Vec::new(),
+        lab.env.clock.now(),
+    )
+    .unwrap();
+    block_on(DestinationRepository::save(
+        &*lab.fakes.destinations,
+        &mut mac,
+    ))
+    .unwrap();
+    let (_, outcome) = lab.execute(CancellationToken::new());
+    let RunOutcome::Succeeded { version, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    let v = lab.env.version(version);
+    let copy = v.copy(id).unwrap();
+    assert!(copy.is_sealed(), "the copy of the primary is the `.age`");
+    assert!(copy.state().is_available());
+    assert_eq!(v.copy_file(id).as_str(), format!("{}.age", v.file()));
+    assert_eq!(
+        v.sha256().as_str(),
+        "a".repeat(64),
+        "the version: the clear tree"
+    );
+    assert_eq!(
+        copy.sha256().map(|s| s.as_str().to_owned()),
+        Some("b".repeat(64)),
+        "the copy: the tree as stored"
+    );
+}
+
+#[test]
 fn repository_errors_fail_the_run_with_a_clear_message() {
     for (error, code) in [
         (
             DedupOpenError::InUse("Mac antiguo".into()),
             "RepositoryInUse",
         ),
-        (DedupOpenError::Encrypted, "DedupEncrypted"),
+        (
+            DedupOpenError::EncryptionChanged(true),
+            "DedupEncryptionChanged",
+        ),
+        (DedupOpenError::KeyLocked, "DedupKeyMissing"),
         (DedupOpenError::Format("2".into()), "RepositoryFormat"),
     ] {
         let lab = lab();

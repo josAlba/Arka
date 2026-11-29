@@ -727,6 +727,9 @@ impl DestinationStore for RemoteDestinationStore {
         };
         let mut out = arka_application::ops::ports::RepositoryScan::default();
         for entry in catalog.values() {
+            if crate::storage::catalog_json::is_tree(entry) {
+                continue;
+            }
             let file = if entry.key.is_some() {
                 entry.file.sealed()
             } else {
