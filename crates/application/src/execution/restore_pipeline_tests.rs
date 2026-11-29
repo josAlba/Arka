@@ -85,6 +85,7 @@ impl Fixture {
                 mode: DbRestoreModeDto::ReplaceExisting,
                 confirmed_name: Some("shop".into()),
                 tables: None,
+                file: None,
             },
         }
     }
@@ -103,6 +104,7 @@ impl Fixture {
                 mode: DbRestoreModeDto::CreateNew,
                 confirmed_name: None,
                 tables: None,
+                file: None,
             },
         }
     }

@@ -243,6 +243,8 @@
     <!-- SDD §6.3.2: absent = respect the .arkaignore files and not the .gitignore ones. -->
     <xs:attribute name="respect-arkaignore" type="xs:boolean"/>
     <xs:attribute name="respect-gitignore" type="xs:boolean"/>
+    <!-- The path of a SQLite database file (a database source of a local / sftp access). -->
+    <xs:attribute name="file" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="Schedule">

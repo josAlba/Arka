@@ -67,6 +67,7 @@ function itemInputToBackend(i: RestoreItemInputDto): RestoreItemInput {
           mode: t.mode,
           confirmedName: t.mode === 'replaceExisting' ? (t.confirmedName ?? null) : null,
           tables: t.tables && t.tables.length > 0 ? t.tables : null,
+          ...(t.file ? { file: t.file.trim() } : {}),
         },
       };
     case 'localFolder':

@@ -201,11 +201,11 @@ impl ExplorerPipeline {
             .iter()
             .enumerate()
             .find(|(_, e)| {
-                e.kind == ArchiveEntryKind::File
-                    && e.path.starts_with("db/")
-                    && e.path.ends_with(".sql")
+                e.kind == ArchiveEntryKind::File && crate::support::is_database_entry(&e.path)
             })
-            .ok_or_else(|| Stop::Failed("la versión no contiene un volcado .sql".into()))?;
+            .ok_or_else(|| {
+                Stop::Failed("la versión no contiene un volcado .sql ni una base SQLite".into())
+            })?;
         let total = entry.size;
         let sql = archive.read(index).await?;
         let target = self.d.workspace.database(id).await?;

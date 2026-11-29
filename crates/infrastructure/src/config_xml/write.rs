@@ -183,6 +183,7 @@ impl Out {
             ("preserve-metadata", s.preserve_metadata.as_deref()),
             ("respect-arkaignore", s.respect_arkaignore.as_deref()),
             ("respect-gitignore", s.respect_gitignore.as_deref()),
+            ("file", s.file.as_deref()),
         ];
         let has_children = s.tables_mode.is_some()
             || !s.exclude_data.is_empty()

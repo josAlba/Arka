@@ -455,6 +455,11 @@ fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
                 names("exclude-data", &node.exclude_data)?,
             )?,
             container: None,
+            file: node
+                .file
+                .as_deref()
+                .map(|path| arka_domain::tasks::SqliteFile::new(RemotePath::new(path)?, None))
+                .transpose()?,
         },
         "files" => Source::Files {
             access,

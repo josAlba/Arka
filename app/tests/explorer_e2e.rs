@@ -203,6 +203,7 @@ async fn explore_a_dump_while_backups_run() {
                 tables: None,
                 exclude_data: vec![],
                 container: None,
+                file: None,
             },
         ))
         .await

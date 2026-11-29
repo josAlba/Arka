@@ -100,6 +100,7 @@ mod tests {
             database: DbName::new(name).unwrap(),
             selection: TableSelection::all(),
             container: None,
+            file: None,
         }
     }
 

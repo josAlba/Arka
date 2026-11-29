@@ -452,8 +452,9 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
     };
     let source: SourceJson = from_json(&plan.source_json)?;
     let (kind, access, title) = source.summary();
-    let engine = match access {
-        "mysql" | "postgres" => Some(access.to_owned()),
+    let engine = match (&source, access) {
+        (SourceJson::Database { file: Some(_), .. }, _) => Some("sqlite".to_owned()),
+        (_, "mysql" | "postgres") => Some(access.to_owned()),
         _ => None,
     };
 

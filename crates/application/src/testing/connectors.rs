@@ -199,6 +199,7 @@ impl DatabaseDumper for FakeDumper {
             bytes,
             per_table,
             objects: Vec::new(),
+            warnings: Vec::new(),
         })
     }
 }

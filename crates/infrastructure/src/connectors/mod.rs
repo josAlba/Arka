@@ -7,6 +7,7 @@
 //! | SFTP | `FileSource`, `AccessTester`, `HealthProbe` |
 //! | FTP / FTPS | `FileSource`, `AccessTester`, `HealthProbe` |
 //! | Local (this Mac) | `FileSource`, `AccessTester`, `HealthProbe` |
+//! | SQLite file (Local / SFTP) | `DatabaseDumper`, `DatabaseRestorer` ([`SqliteConnector`]) |
 //!
 //! The file explorer (SDD §11.6): `RemoteFs` for SFTP, FTP/FTPS and Local ([`default_remote_fs`]).
 //!
@@ -31,6 +32,7 @@ mod restore_archive;
 mod restore_db;
 mod restore_files;
 mod sftp;
+mod sqlite;
 mod tunnel;
 
 pub use docker_exec::DockerExecConnector;
@@ -50,6 +52,7 @@ pub use restore_archive::ZipArchiveReader;
 pub use sftp::SftpConnector;
 /// The SSH login of an SFTP access (also the login of a terminal, `crate::terminal`).
 pub(crate) use sftp::{HostKeyPolicy, conn_info};
+pub use sqlite::SqliteConnector;
 
 /// Every connector, ready for the pipeline and the handlers.
 #[must_use]
@@ -74,6 +77,8 @@ pub fn default_registry() -> ConnectorRegistry {
         // databases inside containers (RF-33, `docker exec`).
         .with_tester(Arc::new(crate::containers::DockerProbe::new()))
         .with_dumper(Arc::new(DockerExecConnector::new()))
+        // SQLite database files of this computer or of an SFTP server (ADR-007).
+        .with_dumper(Arc::new(SqliteConnector::new()))
 }
 
 /// The file explorer (SDD §11.6 `RemoteFs`): SFTP, FTP/FTPS and this computer. Its own
@@ -94,6 +99,7 @@ pub fn default_restore_registry() -> arka_application::ports::RestoreRegistry {
         .with_restorer(Arc::new(MySqlConnector::new()))
         .with_restorer(Arc::new(PostgresConnector::new()))
         .with_restorer(Arc::new(DockerExecConnector::new()))
+        .with_restorer(Arc::new(SqliteConnector::new()))
         .with_writer(Arc::new(SftpConnector::new()))
         .with_writer(Arc::new(FtpConnector::new()))
         .with_writer(Arc::new(LocalConnector::new()))
@@ -126,5 +132,14 @@ mod tests {
         assert!(restore.restorer(AccessKind::Postgres).is_ok());
         assert!(restore.writer(AccessKind::Ftp).is_ok());
         assert!(restore.writer(AccessKind::MySql).is_err());
+        // SQLite files: through the local and SFTP accesses.
+        assert_eq!(
+            registry.dumper(AccessKind::Local).unwrap().file_extension(),
+            "sqlite"
+        );
+        assert!(registry.dumper(AccessKind::Sftp).is_ok());
+        assert!(registry.dumper(AccessKind::Ftp).is_err());
+        assert!(restore.restorer(AccessKind::Local).is_ok());
+        assert!(restore.restorer(AccessKind::Sftp).is_ok());
     }
 }

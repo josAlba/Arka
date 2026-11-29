@@ -386,6 +386,7 @@ mod tests {
                         mode: DbRestoreModeDto::ReplaceExisting,
                         confirmed_name: Some("shop".into()),
                         tables: None,
+                        file: None,
                     },
                 },
                 RestoreItemInput {
@@ -407,6 +408,7 @@ mod tests {
                         mode: DbRestoreModeDto::ReplaceExisting,
                         confirmed_name: Some("nope".into()),
                         tables: None,
+                        file: None,
                     },
                 },
             ],

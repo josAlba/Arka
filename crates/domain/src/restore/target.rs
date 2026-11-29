@@ -61,6 +61,9 @@ pub enum RestoreTarget {
         database: DbName,
         mode: DbRestoreMode,
         tables: TableFilter,
+        /// A SQLite database file (`access` is `Local` or `Sftp` and `database` is its file
+        /// name): `CreateNew` writes a new file, `ReplaceExisting` replaces it atomically.
+        file: Option<RemotePath>,
     },
     /// A folder of this computer. `subset`: entries of the version to restore (relative to
     /// its root; empty = everything).
@@ -160,9 +163,24 @@ impl RestoreTarget {
                 database,
                 mode,
                 tables,
+                file,
                 ..
             } => {
-                if !access.supports_databases() {
+                if let Some(file) = file {
+                    if !matches!(access, AccessKind::Local | AccessKind::Sftp) {
+                        return Err(DomainError::IncompatibleAccess {
+                            source_kind: "sqlite",
+                            access: access.as_str(),
+                        });
+                    }
+                    if file.is_root() || file.as_str().rsplit('/').next() != Some(database.as_str())
+                    {
+                        return Err(DomainError::invalid(
+                            "restore_file",
+                            "a SQLite target is named after its file",
+                        ));
+                    }
+                } else if !access.supports_databases() {
                     return Err(DomainError::IncompatibleAccess {
                         source_kind: "database",
                         access: access.as_str(),
@@ -201,15 +219,19 @@ impl RestoreTarget {
                 Self::Database {
                     server: a,
                     database: da,
+                    file: None,
                     ..
                 },
                 Self::Database {
                     server: b,
                     database: db,
+                    file: None,
                     ..
                 },
             ) => a == b && da == db,
-            (Self::Database { .. }, _) | (_, Self::Database { .. }) => false,
+            (Self::Database { file: None, .. }, _) | (_, Self::Database { file: None, .. }) => {
+                false
+            }
             _ => match (self.folder(), other.folder()) {
                 (Some((ma, pa)), Some((mb, pb))) => ma == mb && nested(pa, pb),
                 _ => false,
@@ -233,9 +255,19 @@ impl RestoreTarget {
                 Source::Database {
                     access: a,
                     database: d,
+                    file: sf,
                     ..
                 },
-            ) => *s == server && access == a && database == d,
+            ) => {
+                let file = match self {
+                    Self::Database { file, .. } => file.as_ref(),
+                    _ => None,
+                };
+                *s == server
+                    && access == a
+                    && database == d
+                    && file == sf.as_ref().map(crate::tasks::SqliteFile::path)
+            }
             (
                 Self::ServerFiles {
                     server: s,
@@ -251,9 +283,15 @@ impl RestoreTarget {
         }
     }
 
-    /// (machine, root) of a files target: `None` machine = this computer.
+    /// (machine, root) of a files target or a SQLite file: `None` machine = this computer.
     fn folder(&self) -> Option<(Option<ServerId>, &RemotePath)> {
         match self {
+            Self::Database {
+                server,
+                access,
+                file: Some(file),
+                ..
+            } => Some(((*access != AccessKind::Local).then_some(*server), file)),
             Self::LocalFolder { path, .. } => Some((None, path)),
             Self::ServerFiles {
                 server,
@@ -261,7 +299,7 @@ impl RestoreTarget {
                 root,
                 ..
             } => Some(((*access != AccessKind::Local).then_some(*server), root)),
-            Self::Database { .. } => None,
+            Self::Database { file: None, .. } => None,
         }
     }
 }
@@ -291,6 +329,7 @@ mod tests {
             database: DbName::new(name).unwrap(),
             mode,
             tables: TableFilter::All,
+            file: None,
         }
     }
 
@@ -330,6 +369,7 @@ mod tests {
             database: DbName::new("shop").unwrap(),
             mode: DbRestoreMode::CreateNew,
             tables: TableFilter::Only(vec![]),
+            file: None,
         };
         assert!(only_none.validate().is_err());
         let only = RestoreTarget::Database {
@@ -338,6 +378,7 @@ mod tests {
             database: DbName::new("shop").unwrap(),
             mode: DbRestoreMode::CreateNew,
             tables: TableFilter::Only(vec![TableName::new("orders").unwrap()]),
+            file: None,
         };
         assert!(only.validate().is_ok());
     }
@@ -391,6 +432,7 @@ mod tests {
             database: DbName::new("shop").unwrap(),
             selection: TableSelection::all(),
             container: None,
+            file: None,
         };
         let www = Source::Files {
             access: AccessKind::Sftp,
@@ -440,5 +482,101 @@ mod tests {
         // A local access of a server is this same computer.
         assert!(local("/Users/ana").overlaps(&files(a, AccessKind::Local, "/Users/ana/x")));
         assert!(!local("/Users/ana").overlaps(&files(a, AccessKind::Sftp, "/Users/ana")));
+    }
+
+    #[test]
+    fn a_sqlite_target_is_a_file_of_a_local_or_sftp_access() {
+        let s = ServerId::new();
+        let sqlite = |access, path: &str, name: &str, mode| RestoreTarget::Database {
+            server: s,
+            access,
+            database: DbName::new(name).unwrap(),
+            mode,
+            tables: TableFilter::All,
+            file: Some(RemotePath::new(path).unwrap()),
+        };
+        let replace = |name: &str| DbRestoreMode::ReplaceExisting {
+            confirmed_name: DbName::new(name).unwrap(),
+        };
+        let ok = sqlite(
+            AccessKind::Sftp,
+            "/srv/app/data.db",
+            "data.db",
+            replace("data.db"),
+        );
+        assert!(ok.validate().is_ok());
+        assert!(ok.is_destructive());
+        assert!(ok.accepts(SourceKind::Database));
+        assert!(
+            sqlite(
+                AccessKind::Local,
+                "/tmp/new.db",
+                "new.db",
+                DbRestoreMode::CreateNew
+            )
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            sqlite(
+                AccessKind::MySql,
+                "/srv/app/data.db",
+                "data.db",
+                DbRestoreMode::CreateNew
+            )
+            .validate()
+            .is_err()
+        );
+        assert!(
+            sqlite(
+                AccessKind::Sftp,
+                "/srv/app/data.db",
+                "other.db",
+                DbRestoreMode::CreateNew
+            )
+            .validate()
+            .is_err()
+        );
+        assert_eq!(
+            sqlite(
+                AccessKind::Sftp,
+                "/srv/app/data.db",
+                "data.db",
+                replace("data")
+            )
+            .validate(),
+            Err(DomainError::RestoreNotConfirmed("data.db".into()))
+        );
+        // The same file twice, or a file inside a folder that is also restored, overlap.
+        let same = sqlite(
+            AccessKind::Sftp,
+            "/srv/app/data.db",
+            "data.db",
+            DbRestoreMode::CreateNew,
+        );
+        assert!(ok.overlaps(&same));
+        assert!(ok.overlaps(&files(s, AccessKind::Sftp, "/srv/app")));
+        assert!(!ok.overlaps(&files(s, AccessKind::Sftp, "/srv/web")));
+        assert!(!ok.overlaps(&db(s, "data.db", DbRestoreMode::CreateNew)));
+        let local_file = sqlite(
+            AccessKind::Local,
+            "/Users/ana/x.db",
+            "x.db",
+            DbRestoreMode::CreateNew,
+        );
+        assert!(local_file.overlaps(&local("/Users/ana")));
+        // It writes into the SQLite source with the same file only.
+        let source = |path: &str| Source::Database {
+            access: AccessKind::Sftp,
+            database: DbName::new("data.db").unwrap(),
+            selection: crate::tasks::TableSelection::all(),
+            container: None,
+            file: Some(
+                crate::tasks::SqliteFile::new(RemotePath::new(path).unwrap(), None).unwrap(),
+            ),
+        };
+        assert!(ok.writes_into(s, &source("/srv/app/data.db")));
+        assert!(!ok.writes_into(s, &source("/srv/old/data.db")));
+        assert!(!ok.writes_into(ServerId::new(), &source("/srv/app/data.db")));
     }
 }

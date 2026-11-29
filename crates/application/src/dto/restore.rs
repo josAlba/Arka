@@ -195,6 +195,13 @@ pub enum RestoreTargetDto {
             specta(optional)
         )]
         tables: Option<Vec<String>>,
+        /// The SQLite database file written (`access: local | sftp`).
+        #[cfg_attr(
+            feature = "ipc",
+            serde(default, skip_serializing_if = "Option::is_none"),
+            specta(optional)
+        )]
+        file: Option<String>,
     },
     LocalFolder {
         path: String,

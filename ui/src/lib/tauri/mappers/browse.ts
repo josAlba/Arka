@@ -7,6 +7,8 @@ const DATABASE_ACCESSES = new Set(['mysql', 'postgres']);
 
 /** `path` is the database (→ its tables) of a database access, or the directory of a files access. */
 export function browseRequestToBackend(req: BrowseRequestDto): BrowseSource {
+  // The tables of a SQLite file of a files access (ADR-007).
+  if (req.sqliteFile !== undefined) return { serverId: req.serverId, access: req.access, database: null, path: null, sqliteFile: req.sqliteFile };
   return DATABASE_ACCESSES.has(req.access)
     ? { serverId: req.serverId, access: req.access, database: req.path ?? null, path: null }
     : { serverId: req.serverId, access: req.access, database: null, path: req.path ?? '/' };

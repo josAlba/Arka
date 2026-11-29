@@ -13,6 +13,7 @@ export type WizardIssue =
   | 'serverRequired'
   | 'kindUnavailable'
   | 'databaseRequired'
+  | 'sqlitePathRequired'
   | 'noTables'
   | 'rootRequired'
   | 'rootRelative'
@@ -59,7 +60,14 @@ export function validateServerStep(draft: WizardDraft): WizardIssue[] {
 }
 
 export function validateResourceStep(draft: WizardDraft, ctx: Pick<ValidationContext, 'accesses' | 'selectedFiles'>): WizardIssue[] {
-  if (!accessFor(draft.kind, ctx.accesses)) return ['kindUnavailable'];
+  if (!accessFor(draft.kind, ctx.accesses, draft.sqlite)) return ['kindUnavailable'];
+  if (draft.kind === 'database' && draft.sqlite) {
+    const path = draft.sqlitePath.trim();
+    if (!path) return ['sqlitePathRequired'];
+    if (!path.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(path)) return ['rootRelative'];
+    if (!draft.allTables && draft.tables.length === 0) return ['noTables'];
+    return [];
+  }
   if (draft.kind === 'database') {
     if (!draft.database) return ['databaseRequired'];
     if (!draft.allTables && draft.tables.length === 0) return ['noTables'];

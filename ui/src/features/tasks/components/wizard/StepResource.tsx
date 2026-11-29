@@ -1,11 +1,12 @@
 /** Step 2 — what is copied: a database (tables) or files (folder + globs). Read-only when editing. */
-import { Copy, Database, Folder, Lock } from 'lucide-react';
+import { Copy, Database, FileBox, Folder, Lock, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, Segmented } from '@/design-system/primitives';
 import type { FileSelectionPreviewDto, ServerDto } from '@/lib/contracts';
 import type { DraftAction } from '../../hooks/useWizardDraft';
-import { accessFor, kindsOf, type WizardDraft } from '../../model/draft';
+import { accessFor, canDbServer, canSqlite, kindsOf, type WizardDraft } from '../../model/draft';
 import { DbExplorer } from './DbExplorer';
+import { SqliteSource } from './SqliteSource';
 import { FilesSource } from './FilesSource';
 import { StepHeader } from './StepHeader';
 
@@ -27,7 +28,8 @@ export function StepResource({
   const { t } = useTranslation();
   if (!server) return null;
   const kinds = kindsOf(server.accesses);
-  const access = accessFor(draft.kind, server.accesses);
+  const access = accessFor(draft.kind, server.accesses, draft.sqlite);
+  const both = canDbServer(server.accesses) && canSqlite(server.accesses);
 
   if (readOnly) return <ReadOnlyResource draft={draft} onDuplicate={onDuplicate} />;
 
@@ -39,7 +41,11 @@ export function StepResource({
           <Segmented
             label={t('tasks.wizard.resource.kindLabel')}
             value={draft.kind}
-            onChange={(kind) => dispatch({ type: 'kind', kind })}
+            onChange={(kind) => {
+              dispatch({ type: 'kind', kind });
+              // Without a database server, a database is a SQLite file.
+              if (kind === 'database' && !canDbServer(server.accesses)) dispatch({ type: 'sqlite', on: true });
+            }}
             options={[
               {
                 value: 'database',
@@ -60,8 +66,25 @@ export function StepResource({
       {!access ? (
         <p className="text-sm text-fg-3">{t('tasks.wizard.issues.kindUnavailable')}</p>
       ) : draft.kind === 'database' ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <DbExplorer key={server.id} serverId={server.id} access={access} draft={draft} dispatch={dispatch} />
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
+          {both && (
+            <Segmented
+              label={t('tasks.wizard.resource.engineLabel')}
+              size="sm"
+              className="self-start"
+              value={draft.sqlite ? 'sqlite' : 'server'}
+              onChange={(v) => dispatch({ type: 'sqlite', on: v === 'sqlite' })}
+              options={[
+                { value: 'server', label: t('tasks.wizard.resource.dbServer'), icon: <Server size={13} aria-hidden /> },
+                { value: 'sqlite', label: t('tasks.wizard.resource.sqliteFile'), icon: <FileBox size={13} aria-hidden /> },
+              ]}
+            />
+          )}
+          {draft.sqlite ? (
+            <SqliteSource key={`${server.id}:${access}`} serverId={server.id} access={access} draft={draft} dispatch={dispatch} />
+          ) : (
+            <DbExplorer key={server.id} serverId={server.id} access={access} draft={draft} dispatch={dispatch} />
+          )}
         </div>
       ) : (
         <FilesSource key={server.id} serverId={server.id} access={access} draft={draft} dispatch={dispatch} preview={preview} />
@@ -81,8 +104,8 @@ function ReadOnlyResource({ draft, onDuplicate }: { draft: WizardDraft; onDuplic
           <Icon size={20} aria-hidden />
         </span>
         <div className="min-w-0">
-          <p className={draft.kind === 'files' ? 'num text-lg font-semibold' : 'text-xl font-semibold tracking-[-0.02em]'}>
-            {draft.kind === 'database' ? draft.database : draft.root}
+          <p className={draft.kind === 'files' || draft.sqlite ? 'num text-lg font-semibold' : 'text-xl font-semibold tracking-[-0.02em]'}>
+            {draft.kind === 'database' ? (draft.sqlite ? draft.sqlitePath : draft.database) : draft.root}
           </p>
           <p className="mt-0.5 text-sm text-fg-3">
             {draft.kind === 'database'

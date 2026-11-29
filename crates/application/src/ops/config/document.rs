@@ -126,6 +126,8 @@ pub struct SourceNode {
     /// `.arkaignore` / `.gitignore` of the source (SDD §6.3.2); absent = the defaults.
     pub respect_arkaignore: Option<String>,
     pub respect_gitignore: Option<String>,
+    /// The path of a SQLite database file (a database source of a `local` / `sftp` access).
+    pub file: Option<String>,
 }
 
 /// `manual`, `cron` (`expression`) or `interval` (`every-secs`).

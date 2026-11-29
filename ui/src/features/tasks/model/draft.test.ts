@@ -7,10 +7,13 @@ const server = { id: 's1', accesses: ['mysql', 'sftp'] as PlanDto['source']['acc
 describe('kinds and accesses', () => {
   it('derives the kinds a server can provide', () => {
     expect(kindsOf(['mysql'])).toEqual(['database']);
-    expect(kindsOf(['sftp', 'local'])).toEqual(['files']);
+    // SFTP and this computer also reach SQLite files.
+    expect(kindsOf(['sftp', 'local'])).toEqual(['database', 'files']);
+    expect(kindsOf(['ftp'])).toEqual(['files']);
     expect(kindsOf(['mysql', 'sftp'])).toEqual(['database', 'files']);
     expect(accessFor('files', ['mysql', 'local'])).toBe('local');
     expect(accessFor('database', ['sftp'])).toBeNull();
+    expect(accessFor('database', ['sftp'], true)).toBe('sftp');
   });
   it('suggests "title (ACCESS)"', () => {
     expect(suggestName({ ...initialDraft('s1'), database: 'shop' }, ['mysql'])).toBe('shop (MySQL)');

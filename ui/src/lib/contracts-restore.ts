@@ -96,6 +96,8 @@ export type RestoreTargetInputDto =
       confirmedName?: string;
       /** Only these tables (absent = all). */
       tables?: string[];
+      /** A SQLite database file (`access: 'local' | 'sftp'`): the file written; `database` is its name. */
+      file?: string;
     }
   | { kind: 'localFolder'; path: string; conflict: ConflictPolicy; subset: string[] }
   | { kind: 'serverFiles'; serverId: string; access: AccessKind; root: string; conflict: ConflictPolicy; subset: string[] };
@@ -175,7 +177,7 @@ export interface RestoreSummaryDto {
 
 /** Where an item wrote (the detail). */
 export type RestoreTargetDto =
-  | { kind: 'database'; serverId: string; serverName: string; access: AccessKind; database: string; mode: DbRestoreMode; tables?: string[] }
+  | { kind: 'database'; serverId: string; serverName: string; access: AccessKind; database: string; mode: DbRestoreMode; tables?: string[]; file?: string }
   | { kind: 'localFolder'; path: string; conflict: ConflictPolicy; subset: string[] }
   | { kind: 'serverFiles'; serverId: string; serverName: string; access: AccessKind; root: string; conflict: ConflictPolicy; subset: string[] };
 

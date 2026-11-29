@@ -522,6 +522,15 @@ impl BackupPipeline {
         .await?;
         let conn = crate::support::with_source_container(&*self.d.secrets, conn, snapshot.source())
             .await?;
+        // A SQLite source is read where its file is now (a removable volume moves).
+        let conn = match snapshot.source().sqlite_file() {
+            Some(file) => conn.with_sqlite_file(
+                exec.source_root
+                    .clone()
+                    .unwrap_or_else(|| file.path().clone()),
+            ),
+            None => conn,
+        };
         self.snapshot_source(exec, snapshot.source()).await;
         // This run reads its local source from its own snapshot, never from another's.
         let conn = match &exec.snapshot {
@@ -592,7 +601,7 @@ impl BackupPipeline {
                         "database work for a file source".into(),
                     )));
                 };
-                let sql_name = format!("{}.sql", database.as_str());
+                let sql_name = format!("{}.{}", database.as_str(), dumper.file_extension());
                 self.begin(exec, RunPhase::Extracting).await?;
                 let mut out = self.d.staging.writer(run_id, &sql_name).await?;
                 let ctx = self.transfer(exec, RunPhase::Extracting, 0, None);
@@ -602,6 +611,13 @@ impl BackupPipeline {
                 out.close().await?;
                 drop(out);
                 check(exec)?;
+                let dump_warnings = u32::try_from(stats.warnings.len()).unwrap_or(u32::MAX);
+                for warning in &stats.warnings {
+                    tracing::warn!(code = %warning.code, "{}", warning.message);
+                    let now = self.now();
+                    exec.journal
+                        .warn(now, &warning.code, None, warning.message.clone());
+                }
                 exec.meter.base = stats.bytes;
                 exec.meter.total = Some(stats.bytes.saturating_mul(3));
                 self.complete(
@@ -670,7 +686,7 @@ impl BackupPipeline {
                             .filter(|v| !v.trim().is_empty()),
                         breakdown: table_breakdown(&stats.per_table),
                     },
-                    warnings: 0,
+                    warnings: dump_warnings,
                 }
             }
             Work::Files {

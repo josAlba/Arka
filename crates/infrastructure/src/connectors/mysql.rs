@@ -247,6 +247,7 @@ impl DatabaseDumper for MySqlConnector {
                     definer: o.definer,
                 })
                 .collect(),
+            warnings: Vec::new(),
         })
     }
 }

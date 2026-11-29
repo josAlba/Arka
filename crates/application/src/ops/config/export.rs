@@ -339,6 +339,10 @@ fn task(plan: &BackupPlan) -> TaskNode {
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
+                file: plan
+                    .source()
+                    .sqlite_file()
+                    .map(|f| f.path().as_str().to_owned()),
                 ..SourceNode::default()
             }
         }

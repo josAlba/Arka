@@ -28,6 +28,10 @@ export interface WizardDraft {
   kind: ResourceKind;
   // Database source
   database: string | null;
+  /** A SQLite database file (ADR-007) instead of a database server: through `local` or `sftp`. */
+  sqlite: boolean;
+  /** The path of the SQLite file (its name is the `database`). */
+  sqlitePath: string;
   allTables: boolean;
   tables: string[];
   structureOnly: string[];
@@ -61,6 +65,8 @@ export function initialDraft(serverId: string | null = null): WizardDraft {
     serverId,
     kind: 'database',
     database: null,
+    sqlite: false,
+    sqlitePath: '',
     allTables: true,
     tables: [],
     structureOnly: [],
@@ -85,30 +91,61 @@ export function initialDraft(serverId: string | null = null): WizardDraft {
 /** Resource kinds a server can provide, from its accesses. */
 export function kindsOf(accesses: readonly AccessKind[]): ResourceKind[] {
   const out: ResourceKind[] = [];
-  if (accesses.includes('mysql') || accesses.includes('postgres')) out.push('database');
+  // A database server, or a SQLite file reached through SFTP or this computer.
+  if (accesses.includes('mysql') || accesses.includes('postgres') || canSqlite(accesses)) out.push('database');
   if (accesses.includes('sftp') || accesses.includes('ftp') || accesses.includes('local')) out.push('files');
   return out;
 }
 
-/** The access a kind uses on a server (first match). */
-export function accessFor(kind: ResourceKind, accesses: readonly AccessKind[]): AccessKind | null {
-  const order: AccessKind[] = kind === 'database' ? ['mysql', 'postgres'] : ['sftp', 'local', 'ftp'];
+/** Accesses that reach a SQLite file. */
+const SQLITE_ACCESSES: readonly AccessKind[] = ['local', 'sftp'];
+
+/** Whether a server can provide a SQLite file (this computer or SFTP). */
+export function canSqlite(accesses: readonly AccessKind[]): boolean {
+  return SQLITE_ACCESSES.some((a) => accesses.includes(a));
+}
+
+/** Whether a server has a database server access (MySQL / PostgreSQL). */
+export function canDbServer(accesses: readonly AccessKind[]): boolean {
+  return accesses.includes('mysql') || accesses.includes('postgres');
+}
+
+/** The access a kind uses on a server (first match); `sqlite`: a SQLite file of a database kind. */
+export function accessFor(kind: ResourceKind, accesses: readonly AccessKind[], sqlite = false): AccessKind | null {
+  const order: readonly AccessKind[] = kind === 'database' ? (sqlite ? SQLITE_ACCESSES : ['mysql', 'postgres']) : ['sftp', 'local', 'ftp'];
   return order.find((a) => accesses.includes(a)) ?? null;
 }
 
+/** The file name of a path (`/var/lib/app/data.db` → `data.db`). */
+export function fileNameOf(path: string): string {
+  return path.trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+}
+
+const SQLITE_LABEL = 'SQLite';
 const ACCESS_LABEL: Record<AccessKind, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', sftp: 'SFTP', ftp: 'FTP', local: 'Local', docker: 'Docker' };
 
 /** "shop (MySQL)" / "/var/www (SFTP)" — the name suggested until the user types one. */
 export function suggestName(draft: WizardDraft, accesses: readonly AccessKind[]): string {
-  const access = accessFor(draft.kind, accesses);
+  const access = accessFor(draft.kind, accesses, draft.sqlite);
   const title = draft.kind === 'database' ? draft.database : draft.root.trim();
   if (!title || !access) return '';
-  return `${title} (${ACCESS_LABEL[access]})`;
+  return `${title} (${draft.kind === 'database' && draft.sqlite ? SQLITE_LABEL : ACCESS_LABEL[access]})`;
 }
 
 export function draftToSource(draft: WizardDraft, accesses: readonly AccessKind[]): SourceDto | null {
-  const access = accessFor(draft.kind, accesses);
+  const access = accessFor(draft.kind, accesses, draft.sqlite);
   if (!access) return null;
+  if (draft.kind === 'database' && draft.sqlite) {
+    const path = draft.sqlitePath.trim();
+    if (!path || (access !== 'local' && access !== 'sftp')) return null;
+    return {
+      kind: 'database',
+      access,
+      database: fileNameOf(path),
+      selection: { all: draft.allTables, tables: draft.allTables ? [] : [...draft.tables], structureOnly: [...draft.structureOnly] },
+      file: { path, ...(access === 'local' && draft.volume ? { volume: { ...draft.volume } } : {}) },
+    };
+  }
   if (draft.kind === 'database') {
     if (!draft.database || (access !== 'mysql' && access !== 'postgres')) return null;
     return {
@@ -171,7 +208,13 @@ export function draftFromPlan(plan: PlanDto): WizardDraft {
     ...base,
     kind: src.kind,
     ...(src.kind === 'database'
-      ? { database: src.database, allTables: src.selection.all, tables: [...src.selection.tables], structureOnly: [...src.selection.structureOnly] }
+      ? {
+          database: src.database,
+          allTables: src.selection.all,
+          tables: [...src.selection.tables],
+          structureOnly: [...src.selection.structureOnly],
+          ...(src.file ? { sqlite: true, sqlitePath: src.file.path, volume: src.file.volume ? { ...src.file.volume } : null } : {}),
+        }
       : {
           root: src.root,
           include: [...src.include],

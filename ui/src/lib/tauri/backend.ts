@@ -97,6 +97,7 @@ import { createTauriAlerts } from './alerts';
 import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
 import { createTauriUiPrefs } from './uiPrefs';
+import { createTauriStats } from './stats';
 import { createTauriDaily } from './daily';
 import { createTauriDrill } from './drill';
 import { createTauriOps } from './ops';
@@ -202,6 +203,8 @@ export function createTauriBackend(): Backend {
     ...createTauriDrill(),
     // Interface preferences (SDD §14.3 "Disposición personal").
     ...createTauriUiPrefs(),
+    // Charts (SDD §9.3).
+    ...createTauriStats(),
 
     getSchematic: async () => schematicFromBackend(await call(commands.getSchematic())),
     getPlanDetail: async (planId) => planDetailFromBackend(await call(commands.getPlanDetail(planId))),

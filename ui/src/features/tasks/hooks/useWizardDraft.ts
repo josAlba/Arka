@@ -6,12 +6,16 @@ import { useCallback, useReducer } from 'react';
 import type { BackupOptionsDto, PlanTargetDto, ResourceKind, RetentionPolicyDto, VolumeRefDto } from '@/lib/contracts';
 import type { HooksInput, RunConditionsInput } from '@/lib/contracts-daily';
 import type { ScheduleDraft } from '@/lib/schedule';
-import { STEPS, type StepId, type WizardDraft } from '../model/draft';
+import { fileNameOf, STEPS, type StepId, type WizardDraft } from '../model/draft';
 
 export type DraftAction =
   | { type: 'server'; serverId: string }
   | { type: 'kind'; kind: ResourceKind }
   | { type: 'database'; database: string }
+  /** A SQLite file instead of a database server (ADR-007). */
+  | { type: 'sqlite'; on: boolean }
+  /** The path of the SQLite file (its name becomes the database). */
+  | { type: 'sqlitePath'; path: string }
   | { type: 'tables'; database: string; all: boolean; tables: string[] }
   | { type: 'structureOnly'; table: string; on: boolean }
   | { type: 'root'; root: string }
@@ -34,9 +38,16 @@ export function draftReducer(draft: WizardDraft, action: DraftAction): WizardDra
     case 'server':
       if (draft.serverId === action.serverId) return draft;
       // Another server: the resource chosen on the previous one no longer applies.
-      return { ...draft, serverId: action.serverId, database: null, allTables: true, tables: [], structureOnly: [], root: '', volume: null };
+      return { ...draft, serverId: action.serverId, database: null, sqlitePath: '', allTables: true, tables: [], structureOnly: [], root: '', volume: null };
     case 'kind':
       return { ...draft, kind: action.kind };
+    case 'sqlite':
+      if (draft.sqlite === action.on) return draft;
+      return { ...draft, sqlite: action.on, database: null, sqlitePath: '', allTables: true, tables: [], structureOnly: [], volume: null };
+    case 'sqlitePath': {
+      const name = fileNameOf(action.path);
+      return { ...draft, sqlitePath: action.path, database: name || null, allTables: true, tables: [], structureOnly: [] };
+    }
     case 'database':
       if (draft.database === action.database) return draft;
       return { ...draft, database: action.database, allTables: true, tables: [], structureOnly: [] };

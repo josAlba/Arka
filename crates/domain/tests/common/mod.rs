@@ -57,6 +57,7 @@ pub fn snapshot(max_retries: u8) -> PlanSnapshot {
                 database: DbName::new("shop").unwrap(),
                 selection: TableSelection::all(),
                 container: None,
+                file: None,
             },
             schedule: Schedule::Manual,
             misfire: MisfirePolicy::RunOnce,

@@ -779,6 +779,14 @@ pub enum SourceInput {
             specta(optional)
         )]
         container: Option<DbContainerInput>,
+        /// A SQLite database file (`access: local | sftp`, ADR-007). `database` is then its
+        /// file name (it is derived from the path).
+        #[cfg_attr(
+            feature = "ipc",
+            serde(default, skip_serializing_if = "Option::is_none"),
+            specta(optional)
+        )]
+        file: Option<SqliteFileInput>,
     },
     Files {
         access: AccessKindDto,
@@ -842,6 +850,36 @@ impl From<&VolumeRef> for VolumeRefInput {
     }
 }
 
+/// A SQLite database file: its path and, on this computer, its removable volume (SDD
+/// §6.3.1; `relativeRoot` is the path of the file inside the volume).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct SqliteFileInput {
+    pub path: String,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub volume: Option<VolumeRefInput>,
+}
+
+impl SqliteFileInput {
+    pub fn parse(&self) -> Result<arka_domain::tasks::SqliteFile, AppError> {
+        Ok(arka_domain::tasks::SqliteFile::new(
+            RemotePath::new(&self.path)?,
+            self.volume
+                .as_ref()
+                .map(VolumeRefInput::parse)
+                .transpose()?,
+        )?)
+    }
+}
+
 /// The container of a database source (RF-33).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
@@ -879,29 +917,38 @@ impl SourceInput {
                 tables: only,
                 exclude_data,
                 container,
-            } => Source::Database {
-                container: container
-                    .as_ref()
-                    .map(|c| {
-                        let name = arka_domain::containers::ContainerName::new(&c.name)?;
-                        Ok::<_, AppError>(arka_domain::tasks::DbContainer::new(
-                            name.clone(),
-                            c.engine.into(),
-                            arka_domain::inventory::Username::new(&c.user)?,
-                            crate::containers::support::container_db_secret(server, &name)?,
-                        ))
-                    })
-                    .transpose()?,
-                access: (*access).into(),
-                database: DbName::new(database)?,
-                selection: TableSelection::new(
-                    match only {
-                        None => TableFilter::All,
-                        Some(list) => TableFilter::Only(tables(list)?),
-                    },
-                    tables(exclude_data)?,
-                )?,
-            },
+                file,
+            } => {
+                let file = file.as_ref().map(SqliteFileInput::parse).transpose()?;
+                let database = match &file {
+                    Some(file) => file.db_name()?,
+                    None => DbName::new(database)?,
+                };
+                Source::Database {
+                    file,
+                    container: container
+                        .as_ref()
+                        .map(|c| {
+                            let name = arka_domain::containers::ContainerName::new(&c.name)?;
+                            Ok::<_, AppError>(arka_domain::tasks::DbContainer::new(
+                                name.clone(),
+                                c.engine.into(),
+                                arka_domain::inventory::Username::new(&c.user)?,
+                                crate::containers::support::container_db_secret(server, &name)?,
+                            ))
+                        })
+                        .transpose()?,
+                    access: (*access).into(),
+                    database,
+                    selection: TableSelection::new(
+                        match only {
+                            None => TableFilter::All,
+                            Some(list) => TableFilter::Only(tables(list)?),
+                        },
+                        tables(exclude_data)?,
+                    )?,
+                }
+            }
             Self::Files {
                 access,
                 root,
@@ -1220,7 +1267,12 @@ impl From<&Source> for SourceInput {
                 database,
                 selection,
                 container,
+                file,
             } => Self::Database {
+                file: file.as_ref().map(|f| SqliteFileInput {
+                    path: f.path().as_str().to_owned(),
+                    volume: f.volume().map(VolumeRefInput::from),
+                }),
                 container: container.as_ref().map(|c| DbContainerInput {
                     name: c.name().to_string(),
                     engine: c.engine().into(),
@@ -1646,6 +1698,7 @@ mod tests {
             tables: Some(vec!["orders".into()]),
             exclude_data: vec!["orders".into()],
             container: None,
+            file: None,
         };
         assert_eq!(SourceInput::from(&source.parse().unwrap()), source);
         let in_container = SourceInput::Database {
@@ -1658,6 +1711,7 @@ mod tests {
                 engine: crate::containers::dto::ContainerDbEngineDto::Mysql,
                 user: "root".into(),
             }),
+            file: None,
         };
         let parsed = in_container
             .parse_on(arka_domain::shared::ServerId::new())
@@ -1725,6 +1779,7 @@ mod tests {
             tables: None,
             exclude_data: vec![],
             container: None,
+            file: None,
         };
         assert!(s.parse().is_err());
         let s = SourceInput::Files {

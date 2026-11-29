@@ -46,7 +46,9 @@ pub fn target_dto(target: &RestoreTarget, names: &HashMap<ServerId, String>) -> 
             database,
             mode,
             tables,
+            file,
         } => RestoreTargetDto::Database {
+            file: file.as_ref().map(ToString::to_string),
             server_id: server.to_string(),
             server_name: server_name(names, *server),
             access: (*access).into(),

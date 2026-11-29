@@ -12,8 +12,8 @@ use arka_domain::storage::{RelativePath, VolumeUuid};
 use arka_domain::tasks::{
     BackupOptions, CompressionLevel, ContainerDbEngine, CronExpr, DbContainer, DbName,
     FileSelectionOptions, Gfs, Glob, PlanTarget, PlanTargets, RemotePath, RetentionPolicy,
-    Schedule, ScheduleInterval, Source, TableFilter, TableName, TableSelection, TargetRole,
-    VolumeRef,
+    Schedule, ScheduleInterval, Source, SqliteFile, TableFilter, TableName, TableSelection,
+    TargetRole, VolumeRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,9 @@ pub(crate) enum SourceJson {
         /// A database inside a container (RF-33). Absent in older rows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         container: Option<DbContainerJson>,
+        /// A SQLite database file (ADR-007). Absent in older rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<SqliteFileJson>,
     },
     Files {
         access: String,
@@ -94,6 +97,52 @@ pub(crate) struct VolumeRefJson {
     label: String,
 }
 
+impl From<&VolumeRef> for VolumeRefJson {
+    fn from(v: &VolumeRef) -> Self {
+        Self {
+            uuid: v.uuid().as_str().to_owned(),
+            relative_root: v.relative_root().as_str().to_owned(),
+            label: v.label().to_owned(),
+        }
+    }
+}
+
+impl VolumeRefJson {
+    fn into_domain(self) -> Result<VolumeRef, RepoError> {
+        valid(VolumeRef::new(
+            valid(VolumeUuid::new(self.uuid))?,
+            valid(RelativePath::new(self.relative_root))?,
+            self.label,
+        ))
+    }
+}
+
+/// The SQLite database file of a database source.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SqliteFileJson {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume: Option<VolumeRefJson>,
+}
+
+impl From<&SqliteFile> for SqliteFileJson {
+    fn from(f: &SqliteFile) -> Self {
+        Self {
+            path: f.path().as_str().to_owned(),
+            volume: f.volume().map(VolumeRefJson::from),
+        }
+    }
+}
+
+impl SqliteFileJson {
+    fn into_domain(self) -> Result<SqliteFile, RepoError> {
+        valid(SqliteFile::new(
+            valid(RemotePath::new(self.path))?,
+            self.volume.map(VolumeRefJson::into_domain).transpose()?,
+        ))
+    }
+}
+
 fn names(list: &[TableName]) -> Vec<String> {
     list.iter().map(|t| t.as_str().to_owned()).collect()
 }
@@ -110,8 +159,10 @@ impl From<&Source> for SourceJson {
                 database,
                 selection,
                 container,
+                file,
             } => Self::Database {
                 container: container.as_ref().map(DbContainerJson::from),
+                file: file.as_ref().map(SqliteFileJson::from),
                 access: access.as_str().to_owned(),
                 database: database.as_str().to_owned(),
                 tables: match selection.tables() {
@@ -136,11 +187,7 @@ impl From<&Source> for SourceJson {
                 exclude: patterns(exclude),
                 follow_symlinks: *follow_symlinks,
                 preserve_metadata: *preserve_metadata,
-                volume: volume.as_ref().map(|v| VolumeRefJson {
-                    uuid: v.uuid().as_str().to_owned(),
-                    relative_root: v.relative_root().as_str().to_owned(),
-                    label: v.label().to_owned(),
-                }),
+                volume: volume.as_ref().map(VolumeRefJson::from),
                 respect_arkaignore: selection.respect_arkaignore(),
                 respect_gitignore: selection.respect_gitignore(),
             },
@@ -157,9 +204,15 @@ fn globs(list: Vec<String>) -> Result<Vec<Glob>, RepoError> {
 }
 
 impl SourceJson {
-    /// `(kind, access, title)` as stored strings: title is the database name or the root.
+    /// `(kind, access, title)` as stored strings: title is the database name, the path of a
+    /// SQLite file or the root.
     pub(crate) fn summary(&self) -> (&'static str, &str, &str) {
         match self {
+            Self::Database {
+                access,
+                file: Some(file),
+                ..
+            } => ("database", access, &file.path),
             Self::Database {
                 access, database, ..
             } => ("database", access, database),
@@ -175,8 +228,10 @@ impl SourceJson {
                 tables: only,
                 exclude_data,
                 container,
+                file,
             } => Source::Database {
                 container: container.map(DbContainerJson::into_domain).transpose()?,
+                file: file.map(SqliteFileJson::into_domain).transpose()?,
                 access: enums::access_kind(&access)?,
                 database: valid(DbName::new(database))?,
                 selection: valid(TableSelection::new(
@@ -204,15 +259,7 @@ impl SourceJson {
                 exclude: globs(exclude)?,
                 follow_symlinks,
                 preserve_metadata,
-                volume: volume
-                    .map(|v| {
-                        valid(VolumeRef::new(
-                            valid(VolumeUuid::new(v.uuid))?,
-                            valid(RelativePath::new(v.relative_root))?,
-                            v.label,
-                        ))
-                    })
-                    .transpose()?,
+                volume: volume.map(VolumeRefJson::into_domain).transpose()?,
                 selection: FileSelectionOptions::new(respect_arkaignore, respect_gitignore),
             },
         })

@@ -170,6 +170,7 @@ fn db_plan(server: &Server, taken: &[arka_domain::tasks::RepoSubdir]) -> BackupP
         )
         .unwrap(),
         container: None,
+        file: None,
     };
     BackupPlan::create(
         NewPlan {

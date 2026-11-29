@@ -37,14 +37,19 @@ pub(crate) async fn version_engine(
     report: Option<&IndexReport>,
 ) -> Option<DbEngine> {
     if let Ok(Some(plan)) = plans.get(version.plan_id()).await
-        && let Source::Database { access, .. } = plan.source()
+        && let Source::Database { access, file, .. } = plan.source()
     {
+        if file.is_some() {
+            return Some(DbEngine::Sqlite);
+        }
         return engine_of(*access);
     }
     let kind = report?.meta.server.access_kind.to_ascii_lowercase();
     match kind.as_str() {
         "mysql" | "mariadb" => Some(DbEngine::Mysql),
         "postgres" | "postgresql" => Some(DbEngine::Postgres),
+        // A database version read through a file access is a SQLite file.
+        "local" | "sftp" => Some(DbEngine::Sqlite),
         _ => None,
     }
 }

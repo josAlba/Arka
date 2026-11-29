@@ -49,7 +49,7 @@ export function StepSummary({
   const locale = useLocale();
   const schedule = draftToSchedule(draft.schedule);
   const next = useSchedulePreview(draft.enabled ? schedule : null);
-  const access = server ? accessFor(draft.kind, server.accesses) : null;
+  const access = server ? accessFor(draft.kind, server.accesses, draft.sqlite) : null;
   const title = draft.kind === 'database' ? (draft.database ?? '') : draft.root;
   const resourceValue =
     draft.kind === 'database'

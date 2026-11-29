@@ -123,6 +123,7 @@ async fn job(w: &World, web: &Server) -> RestoreJob {
                         confirmed_name: DbName::new("shop").unwrap(),
                     },
                     tables: TableFilter::Only(vec![TableName::new("orders").unwrap()]),
+                    file: None,
                 },
                 target_server: Some(web),
                 resource_plan: Some(db_plan),

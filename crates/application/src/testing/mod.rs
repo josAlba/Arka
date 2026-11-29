@@ -540,6 +540,7 @@ impl TestEnv {
             database: DbName::new(database).unwrap(),
             selection: TableSelection::all(),
             container: None,
+            file: None,
         };
         let mut plan = self.seed_plan(server, database, source, retention);
         if options != BackupOptions::default() {

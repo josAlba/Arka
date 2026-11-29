@@ -166,6 +166,7 @@ mod tests {
             tables: None,
             exclude_data: vec![],
             container: None,
+            file: None,
         });
         let err = block_on(env.commands().dispatch(cmd)).unwrap_err();
         assert_eq!(

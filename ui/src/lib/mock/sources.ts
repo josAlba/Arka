@@ -260,6 +260,54 @@ export function setMockIgnoreFile(serverId: string, path: string, content: strin
   files.set(normalize(path), { content, mtime });
 }
 
+// --- SQLite databases (ADR-007): fixed files of the simulated servers --------------------
+
+interface MockSqlite {
+  path: string;
+  bytes: number;
+  tables: TableEntryDto[];
+}
+
+const SQLITE_FILES: Record<string, MockSqlite[]> = {
+  'srv-web-01': [
+    {
+      path: '/srv/app/data/app.db',
+      bytes: 412 * MB,
+      tables: [
+        { name: 'events', sizeBytes: 268 * MB, rows: 2_418_300 },
+        { name: 'sessions', sizeBytes: 96 * MB, rows: 184_220 },
+        { name: 'users', sizeBytes: 31 * MB, rows: 42_910 },
+        { name: 'settings', sizeBytes: 64 * 1024, rows: 38 },
+      ],
+    },
+  ],
+  'srv-this-mac': [
+    {
+      path: '/Users/me/Library/Application Support/Notas/notas.sqlite',
+      bytes: 38 * MB,
+      tables: [
+        { name: 'notes', sizeBytes: 29 * MB, rows: 4_120 },
+        { name: 'attachments', sizeBytes: 8 * MB, rows: 612 },
+        { name: 'tags', sizeBytes: 96 * 1024, rows: 74 },
+      ],
+    },
+  ],
+};
+
+function sqliteRecords(serverId: string): FileRecord[] {
+  const mtime = Date.parse('2026-11-26T11:58:00Z');
+  return (SQLITE_FILES[serverId] ?? []).flatMap((f) => [
+    { path: f.path, bytes: f.bytes, mtime },
+    // A database being written has its WAL next to it.
+    { path: `${f.path}-wal`, bytes: Math.round(f.bytes / 90), mtime },
+  ]);
+}
+
+/** The tables of a SQLite file of a simulated server (`not_found` if it is not one). */
+export function listSqliteTables(serverId: string, path: string): TableEntryDto[] | undefined {
+  return (SQLITE_FILES[serverId] ?? []).find((f) => f.path === normalize(path))?.tables;
+}
+
 /** The generated tree plus the ignore files. */
 function allFiles(serverId: string): FileRecord[] {
   const extra = [...(ignoreStore.get(serverId) ?? new Map<string, { content: string; mtime: number }>())].map(([path, f]) => ({
@@ -267,7 +315,8 @@ function allFiles(serverId: string): FileRecord[] {
     bytes: new TextEncoder().encode(f.content).length,
     mtime: f.mtime,
   }));
-  return extra.length > 0 ? [...filesOf(serverId), ...extra] : filesOf(serverId);
+  const sqlite = sqliteRecords(serverId);
+  return extra.length > 0 || sqlite.length > 0 ? [...filesOf(serverId), ...sqlite, ...extra] : filesOf(serverId);
 }
 
 const ISSUE_TEXT: Record<IgnoreIssueCode, string> = {

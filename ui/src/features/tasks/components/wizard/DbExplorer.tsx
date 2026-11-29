@@ -125,13 +125,14 @@ function DbRow({
   );
 }
 
-function Tables({
+export function Tables({
   serverId,
   access,
   db,
   draft,
   dispatch,
   locale,
+  sqliteFile,
 }: {
   serverId: string;
   access: AccessKind;
@@ -139,10 +140,12 @@ function Tables({
   draft: WizardDraft;
   dispatch: (a: DraftAction) => void;
   locale: string;
+  /** The tables of this SQLite file (ADR-007) instead of a database of the server. */
+  sqliteFile?: string;
 }) {
   const { t } = useTranslation();
   const { reduced } = useMotionPreference();
-  const tables = useBrowseSource({ serverId, access, path: db.name });
+  const tables = useBrowseSource(sqliteFile !== undefined ? { serverId, access, sqliteFile } : { serverId, access, path: db.name });
   const list = tables.data?.kind === 'tables' ? tables.data.tables : [];
   const names = list.map((x) => x.name);
   const max = Math.max(1, ...list.map((x) => x.sizeBytes));

@@ -149,6 +149,7 @@ mod tests {
             mode: DbRestoreModeDto::ReplaceExisting,
             confirmed_name: Some(typed.into()),
             tables: None,
+            file: None,
         }
     }
 
@@ -174,6 +175,7 @@ mod tests {
                 database: DbName::new("crm").unwrap(),
                 selection: TableSelection::all(),
                 container: None,
+                file: None,
             },
         );
         let version = env.seed_version(&plan, env.clock.now() - TimeDelta::hours(1), 10);
@@ -291,6 +293,7 @@ mod tests {
                     mode: DbRestoreModeDto::CreateNew,
                     confirmed_name: None,
                     tables: None,
+                    file: None,
                 },
             }],
             point_in_time: None,

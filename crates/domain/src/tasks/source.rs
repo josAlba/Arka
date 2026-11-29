@@ -150,6 +150,58 @@ impl DbContainer {
     }
 }
 
+/// A SQLite database file (ADR-007, SDD §11.2): reached through the `Local` access of this
+/// computer (also on a removable volume) or the `Sftp` access of a server. It has no
+/// credentials of its own: the file is read with the login of the access.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SqliteFile {
+    path: RemotePath,
+    /// The removable volume of a `Local` file (`relative_root` is the path of the file
+    /// relative to the root of the volume; each run resolves where it is mounted now).
+    volume: Option<VolumeRef>,
+}
+
+/// File extensions a SQLite database usually has (only a hint for the wizard: any file is
+/// accepted, its header is checked when it is read).
+pub const SQLITE_EXTENSIONS: [&str; 4] = ["sqlite", "db", "sqlite3", "db3"];
+
+impl SqliteFile {
+    /// A file (not the root, and its name must be a valid database name: it is the title of
+    /// the resource and the name the restore confirms).
+    pub fn new(path: RemotePath, volume: Option<VolumeRef>) -> Result<Self, DomainError> {
+        if path.is_root() {
+            return Err(DomainError::invalid(
+                "sqlite_file",
+                "must be the path of a file",
+            ));
+        }
+        let file = Self { path, volume };
+        DbName::new(file.file_name())?;
+        Ok(file)
+    }
+
+    #[must_use]
+    pub const fn path(&self) -> &RemotePath {
+        &self.path
+    }
+
+    #[must_use]
+    pub const fn volume(&self) -> Option<&VolumeRef> {
+        self.volume.as_ref()
+    }
+
+    /// The last segment of the path (`app.db`).
+    #[must_use]
+    pub fn file_name(&self) -> &str {
+        self.path.as_str().rsplit('/').next().unwrap_or_default()
+    }
+
+    /// The database name of the source: the file name.
+    pub fn db_name(&self) -> Result<DbName, DomainError> {
+        DbName::new(self.file_name())
+    }
+}
+
 /// What is copied from a server: one database or one file tree. One source per plan.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -159,6 +211,9 @@ pub enum Source {
         selection: TableSelection,
         /// A database inside a container (`access` is then [`AccessKind::Docker`]).
         container: Option<DbContainer>,
+        /// A SQLite database file (`access` is then `Local` or `Sftp`, and `database` is
+        /// its file name).
+        file: Option<SqliteFile>,
     },
     Files {
         access: AccessKind,
@@ -187,10 +242,19 @@ impl Source {
 
     /// The removable volume of the source, if any.
     #[must_use]
-    pub const fn volume(&self) -> Option<&VolumeRef> {
+    pub fn volume(&self) -> Option<&VolumeRef> {
         match self {
             Self::Files { volume, .. } => volume.as_ref(),
-            Self::Database { .. } => None,
+            Self::Database { file, .. } => file.as_ref().and_then(SqliteFile::volume),
+        }
+    }
+
+    /// The SQLite database file of a database source, if it is one.
+    #[must_use]
+    pub const fn sqlite_file(&self) -> Option<&SqliteFile> {
+        match self {
+            Self::Database { file, .. } => file.as_ref(),
+            Self::Files { .. } => None,
         }
     }
 
@@ -230,8 +294,26 @@ impl Source {
         }
         let ok = match self {
             Self::Database {
+                container: Some(_),
+                file: Some(_),
+                ..
+            } => false,
+            Self::Database {
                 container: Some(_), ..
             } => access == AccessKind::Docker,
+            Self::Database {
+                file: Some(file),
+                database,
+                ..
+            } => {
+                if file.file_name() != database.as_str() {
+                    return Err(DomainError::invalid(
+                        "database",
+                        "a SQLite source is named after its file",
+                    ));
+                }
+                matches!(access, AccessKind::Local | AccessKind::Sftp)
+            }
             Self::Database { .. } => access.supports_databases(),
             Self::Files { .. } => access.supports_files(),
         };
@@ -251,13 +333,19 @@ impl Source {
     pub fn resource_identity(&self) -> (SourceKind, AccessKind, &str) {
         match self {
             Self::Database {
+                access,
+                file: Some(file),
+                ..
+            } => (SourceKind::Database, *access, file.path().as_str()),
+            Self::Database {
                 access, database, ..
             } => (SourceKind::Database, *access, database.as_str()),
             Self::Files { access, root, .. } => (SourceKind::Files, *access, root.as_str()),
         }
     }
 
-    /// Human title of the resource: the database name or the root path.
+    /// Human title of the resource: the database name, the path of a SQLite file or the
+    /// root path.
     #[must_use]
     pub fn title(&self) -> &str {
         self.resource_identity().2
@@ -307,6 +395,7 @@ mod tests {
             database: DbName::new("shop").unwrap(),
             selection: TableSelection::all(),
             container: None,
+            file: None,
         };
         let files = |access| Source::Files {
             access,
@@ -355,6 +444,7 @@ mod tests {
             database: DbName::new("shop").unwrap(),
             selection: TableSelection::all(),
             container,
+            file: None,
         };
         assert!(
             db(AccessKind::Docker, Some(container.clone()))
@@ -393,5 +483,66 @@ mod tests {
         );
         assert_eq!(ContainerDbEngine::of_image("nginx:1.27"), None);
         assert!(ContainerDbEngine::parse("redis").is_err());
+    }
+
+    #[test]
+    fn a_sqlite_file_goes_through_local_or_sftp_and_is_named_after_its_file() {
+        let file = |path: &str| SqliteFile::new(RemotePath::new(path).unwrap(), None).unwrap();
+        let sqlite = |access, file: SqliteFile, name: &str| Source::Database {
+            access,
+            database: DbName::new(name).unwrap(),
+            selection: TableSelection::all(),
+            container: None,
+            file: Some(file),
+        };
+        let app = file("/var/lib/app/data.db");
+        assert_eq!(app.file_name(), "data.db");
+        assert_eq!(app.db_name().unwrap().as_str(), "data.db");
+        assert!(SqliteFile::new(RemotePath::new("/").unwrap(), None).is_err());
+        for access in [AccessKind::Local, AccessKind::Sftp] {
+            assert!(
+                sqlite(access, app.clone(), "data.db")
+                    .check_access_compatibility()
+                    .is_ok()
+            );
+        }
+        for access in [AccessKind::MySql, AccessKind::Ftp, AccessKind::Docker] {
+            assert!(
+                sqlite(access, app.clone(), "data.db")
+                    .check_access_compatibility()
+                    .is_err()
+            );
+        }
+        // The name of the source is the name of the file.
+        assert!(
+            sqlite(AccessKind::Sftp, app.clone(), "other")
+                .check_access_compatibility()
+                .is_err()
+        );
+        let source = sqlite(AccessKind::Sftp, app.clone(), "data.db");
+        assert_eq!(source.title(), "/var/lib/app/data.db");
+        assert_eq!(source.kind(), SourceKind::Database);
+        assert_eq!(source.sqlite_file(), Some(&app));
+        assert!(source.volume().is_none());
+        // A file on a removable volume needs the local access.
+        let volume = VolumeRef::new(
+            VolumeUuid::new("2F6A9C1E-0000-4000-8000-000000000001").unwrap(),
+            RelativePath::new("photos/catalog.sqlite").unwrap(),
+            "FOTOS",
+        )
+        .unwrap();
+        let removable = SqliteFile::new(
+            RemotePath::new("/Volumes/FOTOS/photos/catalog.sqlite").unwrap(),
+            Some(volume.clone()),
+        )
+        .unwrap();
+        let local = sqlite(AccessKind::Local, removable.clone(), "catalog.sqlite");
+        assert_eq!(local.volume(), Some(&volume));
+        assert!(local.check_access_compatibility().is_ok());
+        assert!(
+            sqlite(AccessKind::Sftp, removable, "catalog.sqlite")
+                .check_access_compatibility()
+                .is_err()
+        );
     }
 }

@@ -3,8 +3,8 @@
  * and the preview of the backend come in through the context.
  */
 import type { RestoreLaneDto, RestorePreviewDto, ServerDto } from '@/lib/contracts';
-import { resolution, STEPS, targetDatabase, type RestoreDraft, type StepId } from './draft';
-import { isValidDbName } from './naming';
+import { confirmNameOf, isSqliteLane, resolution, STEPS, targetDatabase, type RestoreDraft, type StepId } from './draft';
+import { isValidDbName, isValidSqlitePath } from './naming';
 
 export type Issue =
   | 'noServer'
@@ -60,7 +60,7 @@ export function stepIssues(step: StepId, draft: RestoreDraft, ctx: ValidationCon
         if (t.kind === 'database') {
           const server = ctx.servers.find((s) => s.id === t.serverId);
           if (!server || !server.accesses.includes(lane.access)) out.push('noDbServer');
-          if (t.mode === 'createNew' && !isValidDbName(targetDatabase(lane, t))) out.push('dbName');
+          if (t.mode === 'createNew' && !(isSqliteLane(lane) ? isValidSqlitePath(t.newName) : isValidDbName(targetDatabase(lane, t)))) out.push('dbName');
           if (!t.allTables && t.tables.length === 0) out.push('noTables');
           if (p?.databaseExists === true && t.mode === 'createNew') out.push('dbExists');
           if (p?.databaseExists === false && t.mode === 'replaceExisting') out.push('dbMissing');
@@ -74,7 +74,7 @@ export function stepIssues(step: StepId, draft: RestoreDraft, ctx: ValidationCon
     case 'safety':
       lanes.forEach((lane) => {
         const t = draft.targets[lane.planId];
-        if (t?.kind === 'database' && t.mode === 'replaceExisting' && (draft.confirm[lane.planId] ?? '').trim() !== lane.title) out.push('confirm');
+        if (t?.kind === 'database' && t.mode === 'replaceExisting' && (draft.confirm[lane.planId] ?? '').trim() !== confirmNameOf(lane)) out.push('confirm');
       });
       break;
     case 'summary':

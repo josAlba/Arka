@@ -215,6 +215,7 @@ export const es = {
     retry: 'Reintentar',
   },
   panel: {
+    history: 'Historial',
     close: 'Cerrar panel',
     status: 'Estado',
     data: 'Contenido',

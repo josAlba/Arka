@@ -33,6 +33,13 @@ pub struct BrowseSource {
     /// File accesses: the directory to list (default `/`).
     #[cfg_attr(feature = "ipc", serde(default))]
     pub path: Option<String>,
+    /// `local` / `sftp` accesses: the tables of this SQLite database file (ADR-007).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub sqlite_file: Option<String>,
 }
 
 impl Query for BrowseSource {
@@ -46,6 +53,9 @@ impl Query for BrowseSource {
         }
         if let Some(path) = &self.path {
             RemotePath::new(path)?;
+        }
+        if let Some(file) = &self.sqlite_file {
+            arka_domain::tasks::SqliteFile::new(RemotePath::new(file)?, None)?;
         }
         Ok(())
     }
@@ -86,6 +96,27 @@ impl QueryHandler<BrowseSource> for BrowseSourceHandler {
             BackupOptions::default().connect_timeout(),
         )
         .await?;
+        if let Some(file) = &query.sqlite_file {
+            let file = arka_domain::tasks::SqliteFile::new(RemotePath::new(file)?, None)?;
+            let dumper = self.connectors.dumper(kind)?;
+            let conn = conn.with_sqlite_file(file.path().clone());
+            let catalog = dumper.inspect(&conn, &file.db_name()?).await?;
+            let mut items: Vec<_> = catalog
+                .tables
+                .into_iter()
+                .map(|t| TableEntryDto {
+                    name: t.name,
+                    kind: t.kind,
+                    rows: t.rows,
+                    size_bytes: t.size.bytes(),
+                })
+                .collect();
+            items.sort_by_key(|t| std::cmp::Reverse(t.size_bytes));
+            return Ok(BrowseDto::Tables {
+                database: file.file_name().to_owned(),
+                items,
+            });
+        }
         if kind.supports_databases() {
             let dumper = self.connectors.dumper(kind)?;
             return Ok(match &query.database {
@@ -175,6 +206,7 @@ mod tests {
                 access,
                 database: database.map(Into::into),
                 path: path.map(Into::into),
+                sqlite_file: None,
             }))
         };
         let dbs = ask(AccessKindDto::Mysql, None, None).unwrap();

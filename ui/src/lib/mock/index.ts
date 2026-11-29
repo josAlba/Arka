@@ -23,6 +23,7 @@ import { MockTerminal } from './terminal';
 import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
 import { createMockUiPrefs } from './uiPrefs';
+import { createMockStats } from './stats';
 
 export interface MockBackendOptions {
   stress?: boolean;
@@ -504,6 +505,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     // Arka in the background (SDD §14.15): in the browser the "windows" are the same page.
     // Interface preferences (SDD §14.3 "Disposición personal").
     ...uiPrefs,
+    ...createMockStats((value) => delay(latency, value), world, destinations, () => engine.schematic(Date.now()).localNode, () => engine.listPlans(Date.now())),
     getTrayStatus: () => delay(latency / 2, () => tray.status(Date.now())),
     pauseSchedule: (until) => delay(latency, () => engine.pauseSchedule(until, Date.now())),
     resumeSchedule: () => delay(latency, () => engine.resumeSchedule(Date.now())),

@@ -20,6 +20,8 @@
 //! | `rm_versions` | `VersionRecorded/Pinned/Unpinned/Deleted/Verified/CorruptDetected/MissingDetected`, `RunSucceeded` (duration, trigger) | every field of [`crate::dto::VersionDto`] except `absolute_path`; `contents` with [`crate::format::contents_label`], `deleted_reason` = `DeletionReason::as_str` | [`crate::ports::CatalogReader`] → `ListVersions`, `GetPlanDetail` |
 //! | `rm_activity` | every event (runs, retention, health, config audit) + system entries | id, ts, category, level, server_id, plan_id, run_id, version_id, message (Spanish, formatted) | [`crate::ports::ActivityReader`] → `ListActivity` |
 //!
+//! | `rm_plan_stats`, `rm_storage_history` | the end of the runs and the copies of the versions | see [`crate::stats`] | `GetPlanStats`, `GetStorageGrowth` |
+//!
 //! `GetRunDetail` reads the write tables `runs` + `run_phases` through `RunRepository`;
 //! `PreviewRetention` reads `versions` through `VersionRepository`.
 
@@ -42,6 +44,12 @@ pub trait Projector: Send + Sync {
 /// (`readmodel://invalidated { keys }`). They match `ui/src/lib/ipc.ts::queryKeys`.
 #[must_use]
 pub fn invalidated_keys(event: &DomainEvent) -> Vec<Vec<String>> {
+    let mut keys = read_model_keys(event);
+    keys.extend(crate::stats::invalidated_keys(event));
+    keys
+}
+
+fn read_model_keys(event: &DomainEvent) -> Vec<Vec<String>> {
     use DomainEvent as E;
     let schematic = || vec!["schematic".to_owned()];
     let plan = |id: &dyn ToString| vec!["plan".to_owned(), id.to_string()];

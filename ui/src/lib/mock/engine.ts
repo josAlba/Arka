@@ -89,7 +89,7 @@ import { evaluateRetention, simulateRetentionPreview } from '../retention';
 import { DEFAULT_OPTIONS, failureMessage, hostKeyOf, nextRunAt, planFromSeed } from './scenario';
 import { resolveTunnel } from '../tunnel';
 import type { CoveredDatabaseDto, CoveringPlanDto, DatabaseAccessDto, DatabaseListDto } from '../contracts-databases';
-import { filesBreakdown, listDatabases, listDirectory, listTables, previewFiles } from './sources';
+import { filesBreakdown, listDatabases, listDirectory, listSqliteTables, listTables, previewFiles } from './sources';
 import {
   availableVersions,
   DAY,
@@ -1149,6 +1149,12 @@ export class MockEngine {
   browse(req: BrowseRequestDto): BrowseResultDto {
     const server = this.server(req.serverId);
     if (server.health === 'offline') throw new EngineError('server_offline');
+    // The tables of a SQLite file (ADR-007).
+    if (req.sqliteFile !== undefined) {
+      const tables = listSqliteTables(server.id, req.sqliteFile);
+      if (!tables) throw new EngineError('not_found');
+      return { kind: 'tables', database: req.sqliteFile.split('/').pop() ?? req.sqliteFile, tables: structuredClone(tables) };
+    }
     if (req.access === 'mysql' || req.access === 'postgres') {
       if (!req.path) return { kind: 'databases', databases: listDatabases(server.id) };
       const tables = listTables(server.id, req.path);
@@ -1588,7 +1594,7 @@ export class MockEngine {
   private deriveSource(server: MockServer, source: PlanInputDto['source'], options: PlanInputDto['options']) {
     const common = { throughputBps: 40e6 * (1 + (6 - options.compressionLevel) * 0.05), ratio: ratioFor(source.kind, options), failRate: 0.04 };
     if (source.kind === 'database') {
-      const tables = listTables(server.id, source.database) ?? [];
+      const tables = (source.file ? listSqliteTables(server.id, source.file.path) : listTables(server.id, source.database)) ?? [];
       const selected = source.selection.all ? tables : tables.filter((t) => source.selection.tables.includes(t.name));
       const structureOnly = new Set(source.selection.structureOnly);
       const sizeBytes = selected.reduce((s, t) => s + (structureOnly.has(t.name) ? Math.min(t.sizeBytes, 32_768) : t.sizeBytes), 0);
@@ -1599,7 +1605,7 @@ export class MockEngine {
       const m = /([\d]+\.[\d]+)/.exec(version);
       return {
         ...common,
-        engineVersion: version.startsWith('MariaDB') ? `MariaDB ${m?.[1] ?? ''}`.trim() : (m?.[1] ?? '8.4'),
+        engineVersion: source.file ? 'SQLite 3.46' : version.startsWith('MariaDB') ? `MariaDB ${m?.[1] ?? ''}`.trim() : (m?.[1] ?? '8.4'),
         sizeBytes: Math.max(1e6, sizeBytes),
         itemCount: selected.length,
         breakdown: rest.length > 0 ? [...top, { label: `${rest.length} más`, bytes: rest.reduce((s, t) => s + t.sizeBytes, 0) }] : top,

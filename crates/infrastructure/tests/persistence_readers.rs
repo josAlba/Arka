@@ -61,6 +61,7 @@ fn db_source(name: &str) -> Source {
         database: DbName::new(name).unwrap(),
         selection: TableSelection::all(),
         container: None,
+        file: None,
     }
 }
 

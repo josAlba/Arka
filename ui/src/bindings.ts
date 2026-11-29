@@ -507,6 +507,16 @@ export const commands = {
 	updateDrillSettings: (input: UpdateDrillSettings, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_drill_settings", { input }, options),
 	/**  `SetPlanDrill`: the cadence and test server of one task. */
 	setPlanDrill: (input: SetPlanDrill, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_plan_drill", { input }, options),
+	/**
+	 *  `GetPlanStats`: the finished runs of a task in a window (30 d, 90 d or 1 year) and their
+	 *  summary.
+	 */
+	getPlanStats: (planId: string, range: StatsRangeDto, options?: InvokeOptions) => __TAURI_INVOKE<PlanStatsDto>("get_plan_stats", { planId, range }, options),
+	/**
+	 *  `GetStorageGrowth`: what Arka keeps in a destination (`null`: *Este Mac*) day by day,
+	 *  what each task keeps there now and when it fills up at the current pace.
+	 */
+	getStorageGrowth: (destinationId: string | null, range: StatsRangeDto, options?: InvokeOptions) => __TAURI_INVOKE<StorageGrowthDto>("get_storage_growth", { destinationId, range }, options),
 };
 
 /** Events */
@@ -781,6 +791,8 @@ export type BrowseSource = {
 	database?: string | null,
 	/**  File accesses: the directory to list (default `/`). */
 	path?: string | null,
+	/**  `local` / `sftp` accesses: the tables of this SQLite database file (ADR-007). */
+	sqliteFile?: string | null,
 };
 
 export type CadenceModeDto = "inherit" | "off" | "every";
@@ -2439,6 +2451,14 @@ export type GroupRunDto = {
 	offline: number,
 };
 
+/**  What a destination kept at the end of a day. */
+export type GrowthPointDto = {
+	/**  `YYYY-MM-DD` (UTC). */
+	day: string,
+	bytes: number,
+	versions: number,
+};
+
 /**  `'online' | 'degraded' | 'offline' | 'unknown'`. */
 export type Health = "online" | "degraded" | "offline" | "unknown";
 
@@ -2994,6 +3014,12 @@ export type PhaseDto = {
 	outcome?: string | null,
 };
 
+/**  Time spent in a phase (`extracting`, `compressing`…). */
+export type PhaseDurationDto = {
+	phase: string,
+	ms: number,
+};
+
 /**  The cadence of a task: `inherit`, `off` or `every` (with `everyDays`). */
 export type PlanCadenceDto = {
 	mode: CadenceModeDto,
@@ -3044,6 +3070,52 @@ export type PlanDrillDto = {
 	lastDrillAt?: string | null,
 	/**  When its next scheduled drill is due (it runs in the next quiet hours after it). */
 	nextDueAt?: string | null,
+};
+
+/**  One finished run of a task. */
+export type PlanRunPointDto = {
+	runId: string,
+	finishedAt: string,
+	/**  `succeeded`, `failed` or `cancelled`. */
+	outcome: string,
+	/**  `manual`, `scheduled` or `retry`. */
+	trigger: string,
+	durationMs: number,
+	phases: PhaseDurationDto[],
+	originalBytes: number | null,
+	storedBytes: number | null,
+	/**  Original bytes per second of reading and compressing (`None` without a version). */
+	throughputBps: number | null,
+	warnings: number,
+};
+
+/**  `GetPlanStats`: the history of a task in a window. */
+export type PlanStatsDto = {
+	planId: string,
+	range: StatsRangeDto,
+	from: string,
+	to: string,
+	/**  Oldest first. */
+	runs: PlanRunPointDto[],
+	summary: PlanStatsSummaryDto,
+};
+
+/**  The numbers above the charts of a task. */
+export type PlanStatsSummaryDto = {
+	runs: number,
+	succeeded: number,
+	failed: number,
+	cancelled: number,
+	/**  Succeeded of the runs that ended (cancelled ones do not count); `None` without runs. */
+	successPercent: number | null,
+	avgDurationMs: number | null,
+	avgThroughputBps: number | null,
+	/**  The last version: its sizes and what compression saved. */
+	lastOriginalBytes: number | null,
+	lastStoredBytes: number | null,
+	savingsPercent: number | null,
+	/**  Average time per phase of the successful runs. */
+	phaseAvgMs: PhaseDurationDto[],
 };
 
 /**  A row of the Tasks screen (`ListPlans`). */
@@ -3785,7 +3857,9 @@ export type RestoreSummaryDto = {
 /**  Where an item writes. */
 export type RestoreTargetDto = { kind: "database"; serverId: string; serverName: string; access: AccessKindDto; database: string; mode: DbRestoreModeDto; 
 /**  `None`: every table. */
-tables?: string[] | null } | { kind: "localFolder"; path: string; conflict: ConflictPolicyDto; subset: string[] } | { kind: "serverFiles"; serverId: string; serverName: string; access: AccessKindDto; root: string; conflict: ConflictPolicyDto; subset: string[] };
+tables?: string[] | null; 
+/**  The SQLite database file written (`access: local | sftp`). */
+file?: string | null } | { kind: "localFolder"; path: string; conflict: ConflictPolicyDto; subset: string[] } | { kind: "serverFiles"; serverId: string; serverName: string; access: AccessKindDto; root: string; conflict: ConflictPolicyDto; subset: string[] };
 
 /**  Where an item writes. */
 export type RestoreTargetInput = 
@@ -3793,7 +3867,12 @@ export type RestoreTargetInput =
  *  A database of a server: `createNew` (it must not exist) or `replaceExisting` (with the
  *  name typed by the user in `confirmedName`). `tables`: only these (absent = all).
  */
-{ kind: "database"; serverId: string; access?: AccessKindDto | null; database: string; mode: DbRestoreModeDto; confirmedName?: string | null; tables?: string[] | null } | 
+{ kind: "database"; serverId: string; access?: AccessKindDto | null; database: string; mode: DbRestoreModeDto; confirmedName?: string | null; tables?: string[] | null; 
+/**
+ *  A SQLite database file (`access: local | sftp`): the file written (`database` is
+ *  then its file name).
+ */
+file?: string | null } | 
 /**  A folder of this computer. */
 { kind: "localFolder"; path: string; conflict: ConflictPolicyDto; 
 /**  Entries of the version to restore (globs relative to its root; empty = all). */
@@ -4279,7 +4358,12 @@ excludeData?: string[];
  *  A database inside a Docker container (`access: docker`, RF-33). Its password is
  *  set first with `SetContainerDbCredentials`.
  */
-container?: DbContainerInput | null } | { kind: "files"; access: AccessKindDto; root: string; include?: string[]; exclude?: string[]; followSymlinks?: boolean; preserveMetadata?: boolean; 
+container?: DbContainerInput | null; 
+/**
+ *  A SQLite database file (`access: local | sftp`, ADR-007). `database` is then its
+ *  file name (it is derived from the path).
+ */
+file?: SqliteFileInput | null } | { kind: "files"; access: AccessKindDto; root: string; include?: string[]; exclude?: string[]; followSymlinks?: boolean; preserveMetadata?: boolean; 
 /**
  *  The removable volume of a `local` source (SDD §6.3.1), as `DetectVolumes` or
  *  `ResolveVolumePath` returned it.
@@ -4361,6 +4445,15 @@ export type SpaceUnavailableDto = {
 
 /**  Level of the measured write speed (SDD §6.11.1). */
 export type SpeedTierDto = "turtle" | "slow" | "normal" | "fast" | "lightning";
+
+/**
+ *  A SQLite database file: its path and, on this computer, its removable volume (SDD
+ *  §6.3.1; `relativeRoot` is the path of the file inside the volume).
+ */
+export type SqliteFileInput = {
+	path: string,
+	volume?: VolumeRefInput | null,
+};
 
 /**  SSH authentication. A `None` secret keeps the stored one (when editing). */
 export type SshAuthInput = { method: "password"; password?: string | null } | { method: "privateKey"; keyPath: string; passphrase?: string | null };
@@ -4454,6 +4547,45 @@ export type StartRestore = {
 	pointInTime?: string | null,
 	/**  Back up the current state first (the UI switch, on by default). */
 	safetyBackup: boolean,
+};
+
+/**  The window of a chart. */
+export type StatsRangeDto = "days30" | "days90" | "year";
+
+/**
+ *  `GetStorageGrowth`: what Arka keeps in a destination, day by day, and when it fills up
+ *  at the current pace (SDD §10.9).
+ */
+export type StorageGrowthDto = {
+	destinationId: string,
+	range: StatsRangeDto,
+	from: string,
+	to: string,
+	/**  One per day, oldest first. */
+	points: GrowthPointDto[],
+	usedBytes: number,
+	versions: number,
+	/**  The last measure of the destination (`None`: never measured or not measurable). */
+	freeBytes: number | null,
+	totalBytes: number | null,
+	/**
+	 *  Bytes added per day at the current pace (negative: it shrinks; `None`: too little
+	 *  history).
+	 */
+	bytesPerDay: number | null,
+	/**  Days until it is full at that pace (`None`: it does not grow or not within 5 years). */
+	daysUntilFull: number | null,
+	fullAt: string | null,
+	/**  What each task keeps there now, biggest first. */
+	breakdown: StorageSliceDto[],
+};
+
+/**  What a task of a server keeps in a destination now (the sunburst of space). */
+export type StorageSliceDto = {
+	serverId: string,
+	planId: string,
+	bytes: number,
+	versions: number,
 };
 
 export type TableDiffDto = {

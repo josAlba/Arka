@@ -92,13 +92,16 @@ export function sourceFromBackend(s: SourceInput): SourceDto {
   if (s.kind === 'database') {
     const tables = s.tables ?? null;
     const container = s.container ?? null;
+    const file = s.file ?? null;
     return {
       kind: 'database',
-      access: s.access === 'postgres' || s.access === 'docker' ? s.access : 'mysql',
+      access: s.access === 'postgres' || s.access === 'docker' || s.access === 'local' || s.access === 'sftp' ? s.access : 'mysql',
       database: s.database,
       selection: { all: tables === null, tables: tables ?? [], structureOnly: s.excludeData ?? [] },
       // A database inside a container (RF-33).
       ...(container ? { container: { name: container.name, engine: container.engine, user: container.user } } : {}),
+      // A SQLite database file (ADR-007).
+      ...(file ? { file: { path: file.path, ...(file.volume ? { volume: { uuid: file.volume.uuid, relativeRoot: file.volume.relativeRoot, label: file.volume.label } } : {}) } } : {}),
     };
   }
   return {
@@ -124,6 +127,7 @@ export function sourceToBackend(s: SourceDto): SourceInput {
       tables: s.selection.all ? null : [...s.selection.tables],
       excludeData: [...s.selection.structureOnly],
       ...(s.container ? { container: { ...s.container } } : {}),
+      ...(s.file ? { file: { path: s.file.path, ...(s.file.volume ? { volume: { ...s.file.volume } } : {}) } } : {}),
     };
   }
   return {

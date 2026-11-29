@@ -218,6 +218,7 @@ export const en: Translation = {
     retry: 'Retry',
   },
   panel: {
+    history: 'History',
     close: 'Close panel',
     status: 'Status',
     data: 'Contents',

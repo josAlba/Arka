@@ -93,6 +93,7 @@ fn replace(server: &Server, name: &str, typed: &str) -> RestoreTarget {
             confirmed_name: DbName::new(typed).unwrap(),
         },
         tables: TableFilter::All,
+        file: None,
     }
 }
 
@@ -103,6 +104,7 @@ fn create_new(server: &Server, name: &str) -> RestoreTarget {
         database: DbName::new(name).unwrap(),
         mode: DbRestoreMode::CreateNew,
         tables: TableFilter::Only(vec![TableName::new("orders").unwrap()]),
+        file: None,
     }
 }
 

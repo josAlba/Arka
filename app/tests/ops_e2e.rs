@@ -310,6 +310,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     )
                     .unwrap(),
                     container: None,
+                    file: None,
                 },
                 Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
                 RetentionPolicy::new(
@@ -372,6 +373,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
                     )
                     .unwrap(),
                     container: None,
+                    file: None,
                 },
                 Schedule::Manual,
                 RetentionPolicy::keep_all(),

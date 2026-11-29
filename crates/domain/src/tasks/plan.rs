@@ -533,6 +533,7 @@ mod tests {
             database: DbName::new(name).unwrap(),
             selection: TableSelection::all(),
             container: None,
+            file: None,
         }
     }
 
@@ -617,6 +618,7 @@ mod tests {
             database: DbName::new("crm").unwrap(),
             selection: TableSelection::all(),
             container: None,
+            file: None,
         };
         assert_eq!(
             BackupPlan::create(new_plan(postgres), &server, &[], now()).unwrap_err(),
@@ -627,6 +629,7 @@ mod tests {
             database: DbName::new("crm").unwrap(),
             selection: TableSelection::all(),
             container: None,
+            file: None,
         };
         assert!(matches!(
             BackupPlan::create(new_plan(wrong), &server, &[], now()),
@@ -669,6 +672,7 @@ mod tests {
             database: DbName::new("shop").unwrap(),
             selection,
             container: None,
+            file: None,
         };
         plan.update_source(narrowed, &server, now()).unwrap();
         assert_eq!(plan.pull_events().len(), 1);

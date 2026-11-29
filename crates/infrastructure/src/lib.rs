@@ -51,3 +51,5 @@ pub mod daily;
 
 // restore drills (SDD §10.11).
 pub mod drill;
+// the read models of the charts (SDD §9.3): `rm_plan_stats`, `rm_storage_history`.
+pub mod stats;

@@ -256,9 +256,11 @@ export interface TableSelectionDto { all: boolean; tables: string[]; structureOn
 
 export type SourceDto =
   | {
-      kind: 'database'; access: 'mysql' | 'postgres' | 'docker'; database: string; selection: TableSelectionDto;
+      kind: 'database'; access: 'mysql' | 'postgres' | 'docker' | 'local' | 'sftp'; database: string; selection: TableSelectionDto;
       /** A database inside a Docker container, dumped with `docker exec` (RF-33; `access: 'docker'`). */
       container?: DbContainerDto;
+      /** A SQLite database file of this computer or of an SFTP server (ADR-007; `access: 'local' | 'sftp'`, `database` = its file name). */
+      file?: SqliteFileDto;
     }
   | {
       kind: 'files'; access: 'sftp' | 'ftp' | 'local'; root: string;
@@ -273,6 +275,8 @@ export type SourceDto =
 
 /** A folder of a removable volume: its UUID, the path relative to its root and its name. */
 export interface VolumeRefDto { uuid: string; relativeRoot: string; label: string }
+/** A SQLite database file: its path and, on this computer, its removable volume (`relativeRoot` = the file inside it). */
+export interface SqliteFileDto { path: string; volume?: VolumeRefDto }
 /** The container of a database source: its name, engine and login (the password is in the keychain). */
 export interface DbContainerDto { name: string; engine: 'mysql' | 'postgres'; user: string }
 
@@ -465,6 +469,8 @@ export interface BrowseRequestDto {
   serverId: string; access: AccessKind;
   /** Database name (→ its tables) or remote directory. Omitted = root (databases / "/"). */
   path?: string;
+  /** `local` / `sftp`: the tables of this SQLite database file (ADR-007). */
+  sqliteFile?: string;
 }
 /** Sizes and counts are absent when the server does not report them. */
 export interface DatabaseEntryDto { name: string; sizeBytes?: number; tableCount?: number }

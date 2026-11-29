@@ -284,6 +284,7 @@ fn db_item(
             },
             confirmed_name: replace.then(|| db.to_owned()),
             tables: tables.map(|t| t.into_iter().map(str::to_owned).collect()),
+            file: None,
         },
     }
 }

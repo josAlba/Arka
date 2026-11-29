@@ -24,6 +24,7 @@ import { StateBadge } from '../StateBadge';
 import { Breakdown } from './Breakdown';
 import { LiveRun } from './LiveRun';
 import { VersionTimeline } from './VersionTimeline';
+import { PlanHistory } from '@/features/charts/components/PlanHistory';
 
 export function ResourcePanel({
   resource: fallback,
@@ -134,6 +135,9 @@ function Sections({ resource: r, detail }: { resource: ResourceNodeDto; detail: 
       )}
       <Section title={t('panel.versions')} index={3}>
         {detail ? <VersionTimeline versions={detail.versions} /> : <div className="h-24" />}
+      </Section>
+      <Section title={t('panel.history')} index={4}>
+        <PlanHistory planId={r.id} />
       </Section>
     </>
   );

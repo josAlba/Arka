@@ -140,8 +140,13 @@ export function planFromSeed(seed: PlanSeed, now: number): MockPlan {
     serverId: seed.serverId,
     kind: seed.source.kind,
     access,
-    title: seed.source.kind === 'database' ? seed.source.database : seed.source.root,
-    ...(seed.source.kind === 'database' ? { engine: 'mysql' as const, engineVersion: seed.engineVersion ?? '8.4' } : {}),
+    // A SQLite file is titled by its path, like a files source (ADR-007).
+    title: seed.source.kind === 'database' ? (seed.source.file?.path ?? seed.source.database) : seed.source.root,
+    ...(seed.source.kind === 'database'
+      ? seed.source.file
+        ? { engine: 'sqlite' as const, engineVersion: seed.engineVersion ?? 'SQLite 3.46' }
+        : { engine: 'mysql' as const, engineVersion: seed.engineVersion ?? '8.4' }
+      : {}),
     sizeBytes: seed.sizeBytes,
     itemCount: seed.itemCount,
     enabled: seed.enabled ?? true,

@@ -664,7 +664,16 @@ impl Backend {
             &drill.ctx,
         )
         .build());
+        // Charts (SDD §9.3): `GetPlanStats` and `GetStorageGrowth`.
+        let stats = arka_application::stats::StatsContext {
+            reader: Arc::new(arka_infrastructure::stats::SqliteStatsReader::new(
+                db.clone(),
+            )),
+            space: space.ctx.reader.clone(),
+            clock: clock.clone(),
+        };
         let query_bus = Arc::new(arka_application::drill::register_queries(
+            arka_application::stats::register_queries(
             arka_application::storage::register_recovery_queries(
                 arka_application::storage::register_query_overrides(
                     arka_application::storage::register_queries(
@@ -719,6 +728,8 @@ impl Backend {
                 &storage_parts.ctx,
                 Arc::new(arka_infrastructure::destinations::FsRepositoryFinder),
                 Arc::new(arka_infrastructure::storage::JsonCatalogSnapshot),
+            ),
+                &stats,
             ),
             &ctx,
             &drill.ctx,

@@ -11,6 +11,7 @@ import { quick, reduced as reducedPreset, spring } from '@/design-system/motion'
 import { Switch } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { ServerDto } from '@/lib/contracts';
+import { confirmNameOf } from '../../model/draft';
 import { StepTitle } from './RestoreStepper';
 import type { WhereItem } from './StepWhere';
 
@@ -99,7 +100,7 @@ export function StepSafety({
             {replaced.map((i) => (
               <ConfirmField
                 key={i.lane.planId}
-                db={i.lane.title}
+                db={confirmNameOf(i.lane)}
                 server={servers.find((s) => i.target.kind === 'database' && s.id === i.target.serverId)?.name ?? ''}
                 value={confirm[i.lane.planId] ?? ''}
                 showIssues={showIssues}

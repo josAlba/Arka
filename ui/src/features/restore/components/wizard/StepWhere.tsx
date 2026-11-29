@@ -20,9 +20,9 @@ import type { RestoreItemPreviewDto, RestoreLaneDto, RestoreVersionPointDto, Ser
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { problemKeyPath } from '../../i18n';
-import { targetDatabase, type DbTargetDraft, type FilesTargetDraft, type FilesWhere, type TargetDraft } from '../../model/draft';
+import { isSqliteLane, targetDatabase, type DbTargetDraft, type FilesTargetDraft, type FilesWhere, type TargetDraft } from '../../model/draft';
 import { formatMoment } from '../../model/format';
-import { isValidDbName } from '../../model/naming';
+import { isValidDbName, isValidSqlitePath } from '../../model/naming';
 import { isAbsolutePath } from '../../model/validation';
 import { FileTree } from './FileTree';
 import { StepTitle } from './RestoreStepper';
@@ -198,9 +198,11 @@ function DbTarget({
   const candidates = servers.filter((s) => s.accesses.includes(lane.access));
   const targetServer = servers.find((s) => s.id === target.serverId) ?? server;
   const database = targetDatabase(lane, target);
+  // A SQLite file (ADR-007): a new file is a path, not a database name.
+  const sqlite = isSqliteLane(lane);
   const p = item.preview;
   const nameError =
-    target.mode === 'createNew' && (showIssues || target.nameTouched) && !isValidDbName(target.newName)
+    target.mode === 'createNew' && (showIssues || target.nameTouched) && !(sqlite ? isValidSqlitePath(target.newName) : isValidDbName(target.newName))
       ? t('restore.wizard.issues.dbName')
       : target.mode === 'createNew' && p?.databaseExists === true
         ? t('restore.wizard.issues.dbExists')
@@ -214,14 +216,14 @@ function DbTarget({
           onSelect={() => onChange({ ...target, mode: 'replaceExisting' })}
           icon={<RefreshCcw size={14} aria-hidden />}
           title={t('restore.wizard.where.db.replace', { db: lane.title })}
-          hint={t('restore.wizard.where.db.replaceHint', { server: targetServer.name })}
+          hint={sqlite ? t('restore.wizard.where.db.sqliteReplaceHint', { server: targetServer.name }) : t('restore.wizard.where.db.replaceHint', { server: targetServer.name })}
           danger
         />
         <OptionTile
           checked={target.mode === 'createNew'}
           onSelect={() => onChange({ ...target, mode: 'createNew' })}
           icon={<Plus size={14} aria-hidden />}
-          title={t('restore.wizard.where.db.createNew')}
+          title={sqlite ? t('restore.wizard.where.db.sqliteCreateNew') : t('restore.wizard.where.db.createNew')}
           hint={t('restore.wizard.where.db.createNewHint')}
         />
       </div>
@@ -240,7 +242,11 @@ function DbTarget({
         <AnimatePresence initial={false} mode="popLayout">
           {target.mode === 'createNew' ? (
             <motion.div key="name" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={quick}>
-              <Field label={t('restore.wizard.where.db.name')} hint={t('restore.wizard.where.db.nameHint')} error={nameError}>
+              <Field
+                label={sqlite ? t('restore.wizard.where.db.sqliteName') : t('restore.wizard.where.db.name')}
+                hint={sqlite ? t('restore.wizard.where.db.sqliteNameHint') : t('restore.wizard.where.db.nameHint')}
+                error={nameError}
+              >
                 {({ id: fid, describedBy, invalid }) => (
                   <TextInput
                     id={fid}

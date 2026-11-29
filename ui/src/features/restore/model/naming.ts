@@ -33,3 +33,30 @@ export function uniqueDbName(name: string, taken: ReadonlySet<string>): string {
   }
   return name;
 }
+
+// --- SQLite files (ADR-007) ----------------------------------------------------------------
+
+/** The name of a path (`/srv/app/data.db` → `data.db`). */
+export function fileName(path: string): string {
+  return path.trim().replace(/\/+$/, '').split('/').pop() ?? '';
+}
+
+/**
+ * "Crear un fichero nuevo" of a SQLite version: next to the original, with the date of the
+ * version (`/srv/app/data_restaurada_20261126.db`).
+ */
+export function proposedSqlitePath(path: string, versionCreatedAt: string): string {
+  const name = fileName(path);
+  const dir = path.trim().slice(0, path.trim().length - name.length).replace(/\/+$/, '') || '';
+  const dot = name.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name || 'datos', ''];
+  return `${dir}/${stem}_restaurada_${compactDate(versionCreatedAt)}${ext}`;
+}
+
+/** An absolute path to a file (not a folder) whose name Arka accepts (no control characters). */
+export function isValidSqlitePath(path: string): boolean {
+  const p = path.trim();
+  const name = fileName(p);
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+  return p.startsWith('/') && !p.endsWith('/') && name.length > 0 && name.length <= 64 && !/[\u0000-\u001f`\\]/.test(p) && !p.split('/').includes('..');
+}

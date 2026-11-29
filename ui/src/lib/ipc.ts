@@ -96,6 +96,7 @@ import type { DailyBackend } from './contracts-daily';
 import type { UiPrefsBackend } from './contracts-ui-prefs';
 /** Restore drills (SDD §10.11): `contracts-drill.ts`, hooks in `ipc-drill.ts`. */
 import type { DrillBackend } from './contracts-drill';
+import type { StatsBackend } from './contracts-stats';
 import type {
   AppNavigatePayload,
   AppNotificationPayload,
@@ -139,7 +140,7 @@ export interface BackendCapabilities {
 
 /** The data explorer of a dump (SDD §14.13): `contracts-explorer.ts`, hooks in `ipc-explorer.ts`. */
 export interface Backend
-  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, DatabasesBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend, DailyBackend, UiPrefsBackend, DrillBackend {
+  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, DatabasesBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend, DailyBackend, UiPrefsBackend, DrillBackend, StatsBackend {
   /** What this backend supports. */
   readonly capabilities: BackendCapabilities;
   /** `GetSchematic` — the read model behind the main screen. */

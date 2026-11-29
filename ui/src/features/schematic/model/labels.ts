@@ -1,8 +1,13 @@
 import type { ResourceNodeDto, RunPhase, SchematicDto } from '@/lib/contracts';
 
-/** "MySQL 8.4", "MariaDB 11.4" or the access name for files. */
+/** "MySQL 8.4", "MariaDB 11.4", "SQLite 3.46" or the access name for files. */
 export function engineLabel(r: ResourceNodeDto, accessLabel: string): string {
   if (r.kind === 'files') return accessLabel;
+  // A SQLite file (ADR-007): the version is the one of the library that copied it.
+  if (r.engine === 'sqlite') {
+    if (!r.engineVersion) return 'SQLite';
+    return /^\d/.test(r.engineVersion) ? `SQLite ${r.engineVersion}` : r.engineVersion;
+  }
   if (!r.engineVersion) return accessLabel;
   return /^\d/.test(r.engineVersion) ? `${accessLabel} ${r.engineVersion}` : r.engineVersion;
 }

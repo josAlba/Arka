@@ -120,6 +120,7 @@ pub(crate) mod tests {
                 tables: None,
                 exclude_data: vec![],
                 container: None,
+                file: None,
             },
             schedule: ScheduleInput::Cron {
                 expr: "15 3 * * *".into(),

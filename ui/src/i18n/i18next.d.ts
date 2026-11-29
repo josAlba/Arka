@@ -10,6 +10,7 @@ import type { destinationsEs } from '@/features/destinations/i18n';
 import type { dailyEs } from '@/features/daily/i18n';
 import type { databasesEs } from '@/features/databases/i18n';
 import type { drillEs } from '@/features/drill/i18n';
+import type { chartsEs } from '@/features/charts/i18n';
 
 /** "a.b.c" paths of the leaves of a dictionary. */
 type Leaves<T, P extends string = ''> = {
@@ -40,6 +41,7 @@ declare module 'i18next' {
       daily: { [K in Leaves<typeof dailyEs>]: string };
       databases: { [K in Leaves<typeof databasesEs>]: string };
       drill: { [K in Leaves<typeof drillEs>]: string };
+      charts: { [K in Leaves<typeof chartsEs>]: string };
     };
   }
 }

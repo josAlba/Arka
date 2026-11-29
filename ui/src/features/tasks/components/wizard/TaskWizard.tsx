@@ -61,7 +61,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   const editing = plan !== undefined;
   const server = servers.find((s) => s.id === draft.serverId);
   const accesses = useMemo(() => server?.accesses ?? [], [server]);
-  const access = accessFor(draft.kind, accesses);
+  const access = accessFor(draft.kind, accesses, draft.sqlite);
   const schematic = useSchematic();
   const create = useCreatePlan();
   const update = useUpdatePlan();
@@ -71,11 +71,13 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   // A kind the server can not provide → switch to the one it can.
   useEffect(() => {
     if (!server || editing) return;
-    if (!accessFor(draft.kind, server.accesses)) {
+    if (!accessFor(draft.kind, server.accesses, draft.sqlite)) {
+      // A server without a database server starts on its files; choosing "Base de datos" there
+      // opens its SQLite files (StepResource, ADR-007).
       const other = draft.kind === 'database' ? 'files' : 'database';
       if (accessFor(other, server.accesses)) dispatch({ type: 'kind', kind: other });
     }
-  }, [server, draft.kind, editing, dispatch]);
+  }, [server, draft.kind, draft.sqlite, editing, dispatch]);
 
   // Suggested name until the user types one.
   const suggestion = uniqueName(
@@ -102,22 +104,32 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
       : null;
   const filePreview = useFileSelectionPreview(filesReq);
   // A local root on a removable volume keeps its UUID (SDD §6.3.1).
-  const located = useLocateVolume(draft.kind === 'files' && access === 'local' && root.startsWith('/') && !editing ? root : null);
+  // A SQLite file of this computer may live on a removable volume too.
+  const sqliteFile = draft.kind === 'database' && draft.sqlite ? draft.sqlitePath.trim() : '';
+  const located = useLocateVolume(
+    access === 'local' && !editing ? (draft.kind === 'files' && root.startsWith('/') ? root : sqliteFile.startsWith('/') ? sqliteFile : null) : null,
+  );
   useEffect(() => {
-    if (editing || draft.kind !== 'files' || access !== 'local') return;
+    if (editing || access !== 'local' || (draft.kind !== 'files' && !draft.sqlite)) return;
     const v = located.data;
     if (!v) return;
     dispatch({
       type: 'volume',
       volume: v.removable && v.volume ? { uuid: v.volume.uuid, relativeRoot: v.relativeRoot, label: v.volume.name } : null,
     });
-  }, [located.data, editing, draft.kind, access, dispatch]);
+  }, [located.data, editing, draft.kind, draft.sqlite, access, dispatch]);
   const destinations = useDestinations();
   const destinationVolumes = useMemo(
     () => Object.fromEntries((destinations.data ?? []).map((d) => [d.id, d.location.volumeUuid])),
     [destinations.data],
   );
-  const tables = useBrowseSource(draft.kind === 'database' && server && access && draft.database && !editing ? { serverId: server.id, access, path: draft.database } : null);
+  const tables = useBrowseSource(
+    draft.kind === 'database' && server && access && draft.database && !editing
+      ? draft.sqlite
+        ? { serverId: server.id, access, sqliteFile: draft.sqlitePath.trim() }
+        : { serverId: server.id, access, path: draft.database }
+      : null,
+  );
   const sourceBytes = useMemo(() => {
     if (editing) return plan.sizeBytes;
     if (draft.kind === 'files') return filePreview.data?.bytes;

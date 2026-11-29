@@ -195,6 +195,7 @@ impl DatabaseDumper for DockerExecConnector {
                 })
                 .collect(),
             objects: Vec::new(),
+            warnings: Vec::new(),
         })
     }
 }

@@ -335,6 +335,7 @@ async fn databases_through_an_ssh_tunnel() {
         database: DbName::new("shop").unwrap(),
         selection: TableSelection::all(),
         container: None,
+        file: None,
     };
     let my_version = h
         .backup(
@@ -359,6 +360,7 @@ async fn databases_through_an_ssh_tunnel() {
             mode: DbRestoreModeDto::CreateNew,
             confirmed_name: None,
             tables: None,
+            file: None,
         },
     };
     let job = h

@@ -490,6 +490,13 @@ impl RestorePipeline {
             RESTORE_CONNECT_TIMEOUT,
         )
         .await?;
+        // A SQLite target is a file of the server (or of this computer).
+        if let RestoreTarget::Database {
+            file: Some(file), ..
+        } = target
+        {
+            return Ok(conn.with_sqlite_file(file.clone()));
+        }
         if kind != AccessKind::Docker {
             return Ok(conn);
         }
@@ -884,14 +891,12 @@ impl RestorePipeline {
             .iter()
             .enumerate()
             .find(|(_, e)| {
-                e.kind == ArchiveEntryKind::File
-                    && e.path.starts_with("db/")
-                    && e.path.ends_with(".sql")
+                e.kind == ArchiveEntryKind::File && crate::support::is_database_entry(&e.path)
             })
             .ok_or_else(|| {
                 permanent(
                     "NotADatabaseVersion",
-                    "La versión no contiene un volcado `.sql`",
+                    "La versión no contiene un volcado `.sql` ni una base de datos SQLite",
                 )
             })?;
         let total = entry.size;

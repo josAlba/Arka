@@ -62,6 +62,9 @@ pub(crate) enum TargetJson {
         mode: String,
         confirmed_name: Option<String>,
         tables: Option<Vec<String>>,
+        /// A SQLite database file; absent in older rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
     },
     LocalFolder {
         path: String,
@@ -87,7 +90,9 @@ impl From<&RestoreTarget> for TargetJson {
                 database,
                 mode,
                 tables,
+                file,
             } => Self::Database {
+                file: file.as_ref().map(ToString::to_string),
                 server: server.to_string(),
                 access: access.as_str().to_owned(),
                 database: database.to_string(),
@@ -139,7 +144,9 @@ impl TargetJson {
                 mode,
                 confirmed_name,
                 tables,
+                file,
             } => RestoreTarget::Database {
+                file: file.map(|f| valid(RemotePath::new(f))).transpose()?,
                 server: parse(&server)?,
                 access: enums::access_kind(&access)?,
                 database: valid(DbName::new(database))?,

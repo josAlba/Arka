@@ -220,6 +220,7 @@ impl DatabaseDumper for PostgresConnector {
                 })
                 .collect(),
             objects: Vec::new(),
+            warnings: Vec::new(),
         })
     }
 }

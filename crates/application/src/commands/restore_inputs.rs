@@ -48,6 +48,14 @@ pub enum RestoreTargetInput {
             specta(optional)
         )]
         tables: Option<Vec<String>>,
+        /// A SQLite database file (`access: local | sftp`): the file written (`database` is
+        /// then its file name).
+        #[cfg_attr(
+            feature = "ipc",
+            serde(default, skip_serializing_if = "Option::is_none"),
+            specta(optional)
+        )]
+        file: Option<String>,
     },
     /// A folder of this computer.
     LocalFolder {
@@ -106,10 +114,21 @@ impl RestoreTargetInput {
                 mode,
                 confirmed_name,
                 tables,
+                file,
             } => RestoreTarget::Database {
                 server: parse_id(server_id)?,
                 access: access.map_or(default_db_access, AccessKind::from),
-                database: DbName::new(database)?,
+                database: match file {
+                    Some(path) => DbName::new(
+                        RemotePath::new(path)?
+                            .as_str()
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or_default(),
+                    )?,
+                    None => DbName::new(database)?,
+                },
+                file: file.as_deref().map(RemotePath::new).transpose()?,
                 mode: match mode {
                     DbRestoreModeDto::CreateNew => DbRestoreMode::CreateNew,
                     DbRestoreModeDto::ReplaceExisting => DbRestoreMode::ReplaceExisting {
@@ -228,6 +247,7 @@ mod tests {
             mode: DbRestoreModeDto::ReplaceExisting,
             confirmed_name: Some("shop".into()),
             tables: Some(vec!["orders".into()]),
+            file: None,
         };
         let RestoreTarget::Database {
             access,
@@ -251,6 +271,7 @@ mod tests {
             mode: DbRestoreModeDto::ReplaceExisting,
             confirmed_name: None,
             tables: None,
+            file: None,
         };
         assert_eq!(unconfirmed.to_domain().unwrap_err().code(), "validation");
         let local = RestoreTargetInput::LocalFolder {

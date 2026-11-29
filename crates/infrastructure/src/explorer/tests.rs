@@ -65,7 +65,10 @@ async fn the_converters_know_their_engine() {
     assert!(EngineDumpConverter::postgres().supports(DbEngine::Postgres));
     let all = default_converters();
     assert!(all.get(DbEngine::Mysql).is_some());
-    assert!(all.get(DbEngine::Sqlite).is_none());
+    assert!(
+        all.get(DbEngine::Sqlite).is_some(),
+        "SQLite versions open as they are"
+    );
 }
 
 #[tokio::test]

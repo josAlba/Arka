@@ -14,7 +14,7 @@ import type {
   ServerDto,
 } from '@/lib/contracts';
 import { resolveAt, type Resolution } from '@/lib/restore-resolver';
-import { proposedDbName } from './naming';
+import { fileName, proposedDbName, proposedSqlitePath } from './naming';
 import { selectionToSubset, ROOT } from './selection';
 
 export const STEPS = ['what', 'when', 'where', 'safety', 'summary'] as const;
@@ -77,13 +77,24 @@ export function emptyDraft(): RestoreDraft {
   return { serverId: null, planIds: [], at: null, pins: {}, targets: {}, safetyBackup: true, confirm: {} };
 }
 
-export function defaultTarget(lane: Pick<RestoreLaneDto, 'kind' | 'title'>, serverId: string, version: Pick<RestoreVersionPointDto, 'createdAt'> | undefined): TargetDraft {
+/** A lane of a SQLite file (ADR-007): a database read through `local` or `sftp`. */
+export function isSqliteLane(lane: Pick<RestoreLaneDto, 'kind' | 'access'>): boolean {
+  return lane.kind === 'database' && (lane.access === 'local' || lane.access === 'sftp');
+}
+
+/** What the user types to replace a database: its name, or the name of a SQLite file. */
+export function confirmNameOf(lane: Pick<RestoreLaneDto, 'kind' | 'access' | 'title'>): string {
+  return isSqliteLane(lane) ? fileName(lane.title) : lane.title;
+}
+
+export function defaultTarget(lane: Pick<RestoreLaneDto, 'kind' | 'title'> & Partial<Pick<RestoreLaneDto, 'access'>>, serverId: string, version: Pick<RestoreVersionPointDto, 'createdAt'> | undefined): TargetDraft {
   if (lane.kind === 'database') {
+    const createdAt = version?.createdAt ?? new Date().toISOString();
     return {
       kind: 'database',
       mode: 'replaceExisting',
       serverId,
-      newName: proposedDbName(lane.title, version?.createdAt ?? new Date().toISOString()),
+      newName: lane.access && isSqliteLane({ kind: lane.kind, access: lane.access }) ? proposedSqlitePath(lane.title, createdAt) : proposedDbName(lane.title, createdAt),
       nameTouched: false,
       allTables: true,
       tables: [],
@@ -199,8 +210,16 @@ export function dbAccessOf(server: Pick<ServerDto, 'accesses'> | undefined, engi
   return undefined;
 }
 
-/** Name of the database a target writes into. */
-export function targetDatabase(lane: Pick<RestoreLaneDto, 'title'>, t: DbTargetDraft): string {
+/** Name of the database a target writes into (the file name of a SQLite target). */
+export function targetDatabase(lane: Pick<RestoreLaneDto, 'title'> & Partial<Pick<RestoreLaneDto, 'kind' | 'access'>>, t: DbTargetDraft): string {
+  const file = targetFile(lane, t);
+  if (file !== undefined) return fileName(file);
+  return t.mode === 'replaceExisting' ? lane.title : t.newName.trim();
+}
+
+/** The SQLite file a target writes (`undefined` for a database server). */
+export function targetFile(lane: Pick<RestoreLaneDto, 'title'> & Partial<Pick<RestoreLaneDto, 'kind' | 'access'>>, t: DbTargetDraft): string | undefined {
+  if (!lane.kind || !lane.access || !isSqliteLane({ kind: lane.kind, access: lane.access })) return undefined;
   return t.mode === 'replaceExisting' ? lane.title : t.newName.trim();
 }
 
@@ -234,6 +253,7 @@ export function draftToItems(
           mode: target.mode,
           ...(target.mode === 'replaceExisting' ? { confirmedName: confirmed === 'typed' ? (draft.confirm[planId] ?? '') : database } : {}),
           ...(!target.allTables ? { tables: [...target.tables] } : {}),
+          ...(targetFile(lane, target) !== undefined ? { file: targetFile(lane, target) } : {}),
         },
       });
     } else {

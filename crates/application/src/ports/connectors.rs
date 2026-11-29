@@ -40,6 +40,9 @@ pub struct ResolvedAccess {
     /// The snapshot of the local volume this run reads from (SDD §11.7). Weak: the run's
     /// [`crate::daily::ports::SnapshotGuard`] decides how long it lives.
     snapshot: Option<std::sync::Weak<dyn crate::daily::ports::SnapshotView>>,
+    /// The SQLite database file a dump or a restore of this `Local` / `Sftp` access reads or
+    /// writes (where it is now: a removable volume is resolved by the caller).
+    sqlite_file: Option<RemotePath>,
 }
 
 impl ResolvedAccess {
@@ -59,6 +62,7 @@ impl ResolvedAccess {
             secrets,
             container: None,
             snapshot: None,
+            sqlite_file: None,
         }
     }
 
@@ -77,6 +81,19 @@ impl ResolvedAccess {
             .as_ref()
             .and_then(std::sync::Weak::upgrade)
             .and_then(|view| view.read_path(native))
+    }
+
+    /// The SQLite database file a dump or a restore of this access reaches.
+    #[must_use]
+    pub fn with_sqlite_file(mut self, path: RemotePath) -> Self {
+        self.sqlite_file = Some(path);
+        self
+    }
+
+    /// The SQLite database file, if any.
+    #[must_use]
+    pub const fn sqlite_file(&self) -> Option<&RemotePath> {
+        self.sqlite_file.as_ref()
     }
 
     /// The database container a dump or a restore of this Docker access reaches, with the
@@ -293,11 +310,26 @@ pub struct DumpStats {
     pub per_table: Vec<TableDumpStats>,
     /// Views, routines, triggers and events (empty if the connector does not report them).
     pub objects: Vec<DbObjectStats>,
+    /// Remarks for the log and the warnings of the version (e.g. a SQLite copy downloaded
+    /// while the database could be written).
+    pub warnings: Vec<DumpWarning>,
+}
+
+/// A remark of a dump: it makes the version "con avisos".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DumpWarning {
+    pub code: String,
+    pub message: String,
 }
 
 #[async_trait]
 pub trait DatabaseDumper: Send + Sync {
     fn supports(&self, access: AccessKind) -> bool;
+    /// Extension of the file the dump writes (`sql`; a SQLite source keeps the consistent
+    /// database itself, `sqlite`). The version stores it as `db/<name>.<extension>`.
+    fn file_extension(&self) -> &'static str {
+        "sql"
+    }
     async fn list_databases(
         &self,
         conn: &ResolvedAccess,

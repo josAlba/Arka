@@ -56,6 +56,7 @@ fn db_item(
             },
             confirmed_name: replace.then(|| db.to_owned()),
             tables: tables.map(|t| t.into_iter().map(str::to_owned).collect()),
+            file: None,
         },
     }
 }
@@ -86,6 +87,7 @@ async fn postgres_backup_and_restores() {
         database: DbName::new(db).unwrap(),
         selection: TableSelection::all(),
         container: None,
+        file: None,
     };
     let plan = h.env.seed_source_plan(&server, "shop", source("shop"));
     let version = h.backup(&plan).await;

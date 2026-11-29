@@ -212,3 +212,12 @@ pub async fn with_source_container(
         None => Ok(conn),
     }
 }
+
+/// The entry of a database version: the dump (`db/<name>.sql`) or, for a SQLite source, the
+/// consistent copy of the database (`db/<name>.sqlite`).
+#[must_use]
+pub fn is_database_entry(path: &str) -> bool {
+    path.starts_with("db/")
+        && !path[3..].contains('/')
+        && (path.ends_with(".sql") || path.ends_with(".sqlite"))
+}

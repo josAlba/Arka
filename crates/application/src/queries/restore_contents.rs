@@ -93,11 +93,12 @@ impl GetVersionContentsHandler {
                     .iter()
                     .find_map(|t| t.schema.clone())
                     .or_else(|| {
-                        report
-                            .tree
-                            .largest
-                            .first()
-                            .and_then(|f| f.path.strip_suffix(".sql").map(str::to_owned))
+                        report.tree.largest.first().and_then(|f| {
+                            f.path
+                                .strip_suffix(".sqlite")
+                                .or_else(|| f.path.strip_suffix(".sql"))
+                                .map(str::to_owned)
+                        })
                     });
                 Ok(Some(VersionContentsDto {
                     version_id: id,

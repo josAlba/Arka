@@ -25,6 +25,7 @@ mod index;
 mod inventory;
 mod ops;
 mod restore;
+mod stats;
 mod storage;
 mod system;
 mod tasks;
@@ -362,6 +363,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             drill::get_drill_settings,
             drill::update_drill_settings,
             drill::set_plan_drill,
+            // Charts (SDD §9.3): history of a task and growth of a destination.
+            stats::get_plan_stats,
+            stats::get_storage_growth,
         ])
         .events(tauri_specta::collect_events![
             RunProgressPayload,
