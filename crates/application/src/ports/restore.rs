@@ -84,6 +84,22 @@ pub trait ArchiveReader: Send + Sync {
     async fn open(&self, version: &Path) -> Result<Box<dyn ArchiveEntries>, ArchiveError>;
 }
 
+/// Reads a version whatever its format (ADR-013 §7): a zip already fetched to this
+/// computer, or a deduplicated version straight from its repository. Restoring, and every
+/// other reader of the files of a version, goes through it.
+#[async_trait]
+pub trait VersionReader: Send + Sync {
+    /// `local` is the file of a zip version on this computer (in place or fetched to the
+    /// staging area and verified); a deduplicated version ignores it and is read from the
+    /// repository of a destination that holds it.
+    async fn open(
+        &self,
+        version: &arka_domain::catalog::BackupVersion,
+        local: Option<&Path>,
+        ctx: &super::TransferContext,
+    ) -> Result<Box<dyn ArchiveEntries>, ArchiveError>;
+}
+
 // --- Writing back --------------------------------------------------------------------------
 
 /// What a database restore did.

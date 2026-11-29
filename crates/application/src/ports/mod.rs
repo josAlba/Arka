@@ -44,6 +44,7 @@ pub use restore::{
     ArchiveEntries, ArchiveEntryInfo, ArchiveEntryKind, ArchiveReader, BackupLauncher,
     DatabaseRestorer, DbRestoreStats, FileWriter, ManifestTable, RemoteStat, RestoreExecutor,
     RestoreReader, RestoreRegistry, RestoreRepository, ServerSlot, ServerSlots, VersionManifest,
+    VersionReader,
 };
 pub use storage::{
     ArchiveOptions, ArchiveSummary, ArchiveWriter, Archiver, BrowseEntry, Delivery,

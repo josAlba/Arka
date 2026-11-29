@@ -109,7 +109,8 @@ impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
                         sha256: s.sha256,
                         contents: s.contents,
                         warnings: s.warnings,
-                        dedup: None,
+                        // A tree (ADR-013): the sizes of the version come from its statistics.
+                        dedup: s.dedup,
                     };
                     let mut version = match found_in {
                         Some(destination) => {

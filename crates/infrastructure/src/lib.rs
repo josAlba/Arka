@@ -9,6 +9,7 @@ pub mod compression;
 pub mod connectors;
 /// Destinations of the versions (ADR-011): volumes, SFTP, FTP, the registry and the volumes
 /// of this computer.
+pub mod dedup;
 pub mod destinations;
 /// `age` per destination (SDD §16.1).
 pub mod encryption;

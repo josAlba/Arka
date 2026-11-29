@@ -295,8 +295,11 @@ impl DestinationTransferService {
                     .list_by_plan(plan.id())
                     .await?
                     .into_iter()
+                    // Deduplicated versions stay in the source until transfers move chunks
+                    // (ADR-013 §6): a tree alone would name packs the new destination lacks.
                     .filter(|v| {
                         !v.status().is_deleted()
+                            && !v.format().is_dedup()
                             && v.copy(t.from()).is_some_and(|c| c.state().is_available())
                     }),
             );

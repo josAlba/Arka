@@ -173,6 +173,8 @@ pub struct OpsInputs {
     pub email: Option<Arc<dyn arka_application::daily::email::EmailChannel>>,
     /// The general run conditions, exported with the settings (SDD §9.5).
     pub daily: Arc<dyn arka_application::daily::ports::DailyStore>,
+    /// `RebuildCatalog` also finds the trees of the deduplicated versions (ADR-013 §7).
+    pub dedup: Arc<dyn arka_application::storage::dedup::DedupRepositories>,
 }
 
 /// Builds the ports of the operations context (before the buses).
@@ -222,11 +224,14 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
     let ctx = OpsContext {
         verifier: Arc::new(VolumeVerifier::new(inputs.destination.clone())),
         verification: verification.clone(),
-        scanner: Arc::new(arka_infrastructure::storage::DestinationsScanner::new(
-            Arc::new(VolumeScanner::new(inputs.destination)),
-            p.destinations.clone(),
-            inputs.stores.clone(),
-        )),
+        scanner: Arc::new(
+            arka_infrastructure::storage::DestinationsScanner::new(
+                Arc::new(VolumeScanner::new(inputs.destination)),
+                p.destinations.clone(),
+                inputs.stores.clone(),
+            )
+            .with_dedup(inputs.dedup.clone(), p.plans.clone()),
+        ),
         catalog: p.versions.clone(),
         codec: Arc::new(XmlConfigCodec),
         cipher: Arc::new(AgeConfigCipher::new()),

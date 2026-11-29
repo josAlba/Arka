@@ -537,6 +537,10 @@ pub struct FileStat {
     pub symlink_target: Option<String>,
     /// Unix permissions as the source reports them (also without `preserve_metadata`).
     pub mode: Option<u32>,
+    /// Inode and device of a local file on Unix (change detection of the incremental copies,
+    /// ADR-013); `None` elsewhere.
+    pub inode: Option<u64>,
+    pub device: Option<u64>,
 }
 
 /// Stream of entries of a listing.

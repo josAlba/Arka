@@ -5,6 +5,7 @@
 pub mod commands;
 mod context;
 pub mod crypto;
+pub mod dedup;
 pub mod dto;
 pub mod objects;
 pub mod ports;

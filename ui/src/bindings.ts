@@ -3076,6 +3076,13 @@ export type OptionsInput = {
 	hooks?: HooksInput | null,
 	/**  Run conditions of this task (SDD §10.13); absent: the general ones. */
 	conditions?: RunConditionsInput | null,
+	/**
+	 *  Backup mode of a files plan (ADR-013); absent: a copy per zip (on `UpdatePlan`: the
+	 *  mode it had).
+	 */
+	format?: VersionFormatInput | null,
+	/**  Incremental mode only: days between full reads of every file (1–365; absent: 30). */
+	fullReadEveryDays?: number | null,
 };
 
 /**  A page of results. */
@@ -5261,6 +5268,13 @@ export type VersionFilterInput = {
 	pinnedOnly?: boolean,
 	search?: string | null,
 };
+
+/**  How a plan stores its versions (ADR-013). */
+export type VersionFormatInput = 
+/**  A self-contained zip per version. */
+"zip" | 
+/**  Incremental and deduplicated. */
+"dedup";
 
 /**  Result of `VerifyVersion`. */
 export type VersionIntegrityDto = {

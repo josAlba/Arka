@@ -924,6 +924,7 @@ impl TestEnv {
             run_executor: self.executor.clone(),
             progress: self.restore.progress.clone(),
             power: self.power.clone(),
+            reader: None,
         })
     }
 

@@ -142,9 +142,12 @@ impl CopySynchronizer {
         let mut queue: Vec<(BackupPlan, VersionId)> = Vec::new();
         for plan in &plans {
             for v in self.ctx.versions.list_by_plan(plan.id()).await? {
+                // A deduplicated version is not a file to copy: its copies wait until the
+                // synchronizer delivers chunks (ADR-013 §6).
                 if v.copy(destination_id)
                     .is_some_and(|c| c.state().is_pending())
                     && !v.status().is_deleted()
+                    && !v.format().is_dedup()
                 {
                     queue.push((plan.clone(), v.id()));
                 }

@@ -12,6 +12,7 @@
 mod host;
 mod reader;
 mod schema;
+mod tree;
 mod writer;
 
 pub use host::{index_host, os_version};
@@ -19,6 +20,9 @@ pub use reader::SqliteIndexReader;
 /// Read access to one index file (`RebuildCatalog` reads the sidecars, SDD §12.3).
 pub(crate) use reader::{close as close_index, open as open_index, read_meta as read_index_meta};
 pub use schema::SCHEMA;
+pub(crate) use tree::{
+    TreeColumns, create_tree, file_counts, finish_tree, insert_tree_files, read_dedup,
+};
 pub use writer::SqliteIndexWriter;
 
 use arka_application::ports::IndexError;

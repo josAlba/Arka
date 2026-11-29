@@ -208,6 +208,7 @@ name = "arka-app"
 version = "0.2.1"
 dependencies = [
  "arka-application",
+ "arka-dedup",
  "arka-domain",
  "arka-engines",
  "arka-infrastructure",
@@ -222,6 +223,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
  "specta",
  "specta-typescript",
  "tauri",

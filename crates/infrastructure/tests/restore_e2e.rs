@@ -160,6 +160,7 @@ fn harness() -> Harness {
             run_executor: Arc::new(executor.clone()),
             progress: Arc::new(RestoreProgress::new(env.clock.clone())),
             power: Arc::new(HostPowerGuard::new()),
+            reader: None,
         })))
         .unwrap();
     Harness {

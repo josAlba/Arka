@@ -38,6 +38,8 @@ pub struct DrillInputs {
     pub clock: Arc<dyn Clock>,
     pub storage: Option<arka_application::storage::StorageContext>,
     pub emitter: Arc<dyn UiEmitter>,
+    /// Reads deduplicated versions (ADR-013 §7).
+    pub reader: Option<Arc<dyn arka_application::ports::VersionReader>>,
 }
 
 /// The drills of the backend.
@@ -92,6 +94,7 @@ pub fn prepare(p: &Persistence, inputs: DrillInputs) -> DrillParts {
         progress: progress.clone(),
         storage: inputs.storage,
         busy_poll: Duration::from_secs(15),
+        reader: inputs.reader,
     }));
     let runtime = TokioDrillRuntime::new(pipeline);
     let ctx = DrillContext {

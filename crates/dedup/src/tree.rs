@@ -321,6 +321,14 @@ impl TreeWriter {
     }
 }
 
+/// Compresses a finished (closed) tree database at `database` to `out`, exactly as
+/// [`TreeWriter::seal`] does: for trees written with another SQLite library (the app fills
+/// the index tables with its own writer). The caller checks `application_id` and
+/// `user_version` before.
+pub fn seal_file(database: &Path, out: &Path) -> Result<SealedTree> {
+    compress_file(database, out)
+}
+
 fn compress_file(input: &Path, out: &Path) -> Result<SealedTree> {
     let len = fs::metadata(input)?.len();
     let mut src = BufReader::new(File::open(input)?);
@@ -376,6 +384,52 @@ impl Drop for ScratchFile {
     }
 }
 
+fn decompress(compressed: impl Read, out: &Path) -> Result<()> {
+    let mut dec = zstd::stream::Decoder::new(compressed)?;
+    let mut file = BufWriter::new(File::create(out)?);
+    match io::copy(&mut (&mut dec).take(MAX_DECOMPRESSED + 1), &mut file) {
+        Ok(n) if n > MAX_DECOMPRESSED => Err(DedupError::corrupt("version tree", "too large")),
+        Ok(_) => {
+            file.flush()?;
+            Ok(())
+        }
+        Err(e) => Err(DedupError::corrupt("version tree", format!("zstd: {e}"))),
+    }
+}
+
+/// Opens a decompressed tree read-only, checking that it is a tree of format 3.
+fn open_checked(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let app: i64 = conn
+        .query_row("PRAGMA application_id", [], |r| r.get(0))
+        .map_err(|e| DedupError::corrupt("version tree", e.to_string()))?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if app != APPLICATION_ID {
+        return Err(DedupError::corrupt("version tree", "not an Arka tree"));
+    }
+    if version != USER_VERSION {
+        return Err(DedupError::unsupported(
+            "version tree",
+            format!("index format {version}"),
+        ));
+    }
+    Ok(conn)
+}
+
+/// Decompresses a tree (the plaintext `.tree.zst`) to `out`, which the caller keeps (a
+/// SQLite file any reader of the version index opens), after checking that it is a tree of
+/// format 3. A failure removes `out`.
+pub fn extract(compressed: impl Read, out: &Path) -> Result<()> {
+    let checked = decompress(compressed, out).and_then(|()| open_checked(out).map(drop));
+    if checked.is_err() {
+        let _ = fs::remove_file(out);
+    }
+    checked
+}
+
 /// A tree opened for reading: decompressed to a scratch file (removed on drop) and opened
 /// read-only.
 pub struct TreeReader {
@@ -389,34 +443,8 @@ impl TreeReader {
     /// checking that it is a tree of format 3.
     pub fn open(compressed: impl Read, scratch: &Path) -> Result<Self> {
         let guard = ScratchFile(scratch.to_path_buf());
-        {
-            let mut dec = zstd::stream::Decoder::new(compressed)?;
-            let mut out = BufWriter::new(File::create(scratch)?);
-            match io::copy(&mut (&mut dec).take(MAX_DECOMPRESSED + 1), &mut out) {
-                Ok(n) if n > MAX_DECOMPRESSED => {
-                    return Err(DedupError::corrupt("version tree", "too large"));
-                }
-                Ok(_) => out.flush()?,
-                Err(e) => return Err(DedupError::corrupt("version tree", format!("zstd: {e}"))),
-            }
-        }
-        let conn = Connection::open_with_flags(
-            scratch,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        let app: i64 = conn
-            .query_row("PRAGMA application_id", [], |r| r.get(0))
-            .map_err(|e| DedupError::corrupt("version tree", e.to_string()))?;
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if app != APPLICATION_ID {
-            return Err(DedupError::corrupt("version tree", "not an Arka tree"));
-        }
-        if version != USER_VERSION {
-            return Err(DedupError::unsupported(
-                "version tree",
-                format!("index format {version}"),
-            ));
-        }
+        decompress(compressed, scratch)?;
+        let conn = open_checked(scratch)?;
         Ok(Self {
             conn,
             _scratch: guard,

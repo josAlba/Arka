@@ -371,6 +371,8 @@ pub struct ScannedVersion {
     /// The copy found is encrypted (`.zip.age`): its key, size and SHA-256 (the version keeps
     /// those of the clear zip).
     pub sealed: Option<SealedScan>,
+    /// A deduplicated version (its tree, ADR-013): what it read, reused and added.
+    pub dedup: Option<arka_domain::catalog::DedupStats>,
 }
 
 /// An encrypted copy found by a scan.

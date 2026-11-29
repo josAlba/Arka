@@ -158,6 +158,8 @@ pub(crate) fn to_port_entry(e: EngineEntry) -> RemoteEntry {
             group: e.stat.group,
             symlink_target: e.link_target,
             mode: e.mode,
+            inode: e.stat.ino,
+            device: e.stat.dev,
         },
     }
 }

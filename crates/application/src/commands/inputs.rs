@@ -1485,10 +1485,62 @@ pub struct OptionsInput {
     /// Run conditions of this task (SDD §10.13); absent: the general ones.
     #[cfg_attr(feature = "ipc", serde(default))]
     pub conditions: Option<crate::daily::dto::RunConditionsInput>,
+    /// Backup mode of a files plan (ADR-013); absent: a copy per zip (on `UpdatePlan`: the
+    /// mode it had).
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub format: Option<VersionFormatInput>,
+    /// Incremental mode only: days between full reads of every file (1–365; absent: 30).
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub full_read_every_days: Option<u16>,
+}
+
+/// How a plan stores its versions (ADR-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub enum VersionFormatInput {
+    /// A self-contained zip per version.
+    Zip,
+    /// Incremental and deduplicated.
+    Dedup,
 }
 
 impl OptionsInput {
+    /// The options; the mode (and its full read) of `current` when the input says nothing
+    /// about it (an edit that does not know the mode keeps it).
+    pub fn parse_keeping(&self, current: &BackupOptions) -> Result<BackupOptions, AppError> {
+        if self.format.is_some() {
+            return self.parse();
+        }
+        Ok(self
+            .parse()?
+            .with_format(current.format(), current.full_read_every())?)
+    }
+
     pub fn parse(&self) -> Result<BackupOptions, AppError> {
+        let format = match self.format {
+            None | Some(VersionFormatInput::Zip) => arka_domain::shared::VersionFormat::Zip,
+            Some(VersionFormatInput::Dedup) => arka_domain::shared::VersionFormat::Dedup,
+        };
+        let full_read = match format {
+            arka_domain::shared::VersionFormat::Dedup => Some(
+                self.full_read_every_days
+                    .map(arka_domain::tasks::FullReadInterval::new)
+                    .transpose()?
+                    .unwrap_or_default(),
+            ),
+            arka_domain::shared::VersionFormat::Zip => self
+                .full_read_every_days
+                .map(arka_domain::tasks::FullReadInterval::new)
+                .transpose()?,
+        };
+        Ok(self.parse_zip()?.with_format(format, full_read)?)
+    }
+
+    fn parse_zip(&self) -> Result<BackupOptions, AppError> {
         let defaults = BackupOptions::default();
         Ok(BackupOptions::new(
             match self.compression {
@@ -1700,6 +1752,13 @@ impl From<&BackupOptions> for OptionsInput {
             max_retries: Some(o.max_retries()),
             hooks: (!o.hooks().is_empty()).then(|| o.hooks().into()),
             conditions: o.conditions().map(Into::into),
+            format: Some(match o.format() {
+                arka_domain::shared::VersionFormat::Zip => VersionFormatInput::Zip,
+                arka_domain::shared::VersionFormat::Dedup => VersionFormatInput::Dedup,
+            }),
+            full_read_every_days: o
+                .full_read_every()
+                .map(arka_domain::tasks::FullReadInterval::days),
         }
     }
 }

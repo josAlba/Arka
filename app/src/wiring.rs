@@ -445,6 +445,25 @@ impl Backend {
         // Reads a version from whichever destination holds it.
         let read_store: Arc<dyn arka_application::ports::DestinationStore> =
             storage_parts.read_store.clone();
+        // The deduplicated repositories (ADR-013): one writer per destination, the lock of
+        // each repository for this installation, and the index caches next to the staging.
+        let dedup: Arc<dyn arka_application::storage::dedup::DedupRepositories> =
+            Arc::new(arka_infrastructure::dedup::DedupService::new(
+                arka_infrastructure::dedup::DedupServiceDeps {
+                    stores: storage_parts.registry.clone(),
+                    destination_locks: storage_parts.locks.clone(),
+                    repository_locks: Arc::new(arka_infrastructure::destinations::ObjectLocks),
+                    owner: arka_application::storage::objects::LockOwner {
+                        install_id: install_id(&config.database).await,
+                        host: system.host_name(),
+                    },
+                    cache_root: config.staging_root.with_file_name("dedup"),
+                    keys: Arc::new(arka_infrastructure::dedup::KeychainDedupKeys::new(
+                        secrets.clone(),
+                    )),
+                    clock: clock.clone(),
+                },
+            ));
 
         // 5. Context and buses.
         let ctx = AppContext {
@@ -496,6 +515,14 @@ impl Backend {
             // The index of each version (SDD §12.3).
             index: Arc::new(SqliteIndexReader::new(read_store.clone())),
         };
+        // One reader for both formats of a version (ADR-013 §7).
+        let version_reader: Arc<dyn arka_application::ports::VersionReader> =
+            Arc::new(arka_infrastructure::dedup::FormatVersionReader::new(
+                restore_ctx.archives.clone(),
+                dedup.clone(),
+                storage_parts.ctx.destinations.clone(),
+                storage_parts.registry.clone(),
+            ));
         let scope: Arc<dyn TransactionScope> = p.scope.clone();
         // The daily operations (SDD §10.12–§10.14): their store and e-mail first (an alert channel).
         let daily_early = crate::daily_runtime::early(&p, secrets.clone(), ctx.system.clone());
@@ -513,6 +540,7 @@ impl Backend {
                 scope: scope.clone(),
                 email: Some(daily_early.channel.clone()),
                 daily: daily_early.store.clone(),
+                dedup: dedup.clone(),
             },
         );
         // The data explorer of a dump (SDD §14.13): sandbox, workspace and conversions.
@@ -599,6 +627,7 @@ impl Backend {
                 clock: clock.clone(),
                 storage: Some(storage_parts.ctx.clone()),
                 emitter: config.emitter.clone(),
+                reader: Some(version_reader.clone()),
             },
         );
         let command_bus = Arc::new(arka_application::drill::register_commands(
@@ -760,6 +789,7 @@ impl Backend {
             run_executor: Arc::new(executor.clone()),
             progress: restore_progress.clone(),
             power: power.clone(),
+            reader: Some(version_reader.clone()),
         }));
         let pipeline = BackupPipeline::new(PipelineDeps {
             runs: p.runs.clone(),
@@ -779,6 +809,8 @@ impl Backend {
         })
         .with_index(Arc::new(SqliteIndexWriter::new()), index_host(&*ctx.system))
         .with_storage(storage_parts.ctx.clone())
+        // Files plans in incremental mode (ADR-013).
+        .with_dedup(dedup.clone())
         // Scripts before and after the copy (SDD §10.12) and VSS on Windows (SDD §11.7).
         .with_hooks(daily.hooks.clone())
         .with_snapshots(daily_early.snapshots.clone())
@@ -787,11 +819,10 @@ impl Backend {
             arka_infrastructure::containers::SqliteContainerInventoryRepository::new(p.db.clone()),
         ));
         executor.bind(Arc::new(pipeline))?;
-        executor.set_adopter(Arc::new(ZipVersionAdopter::new(
-            destination.clone(),
-            p.versions.clone(),
-            clock.clone(),
-        )));
+        executor.set_adopter(Arc::new(
+            ZipVersionAdopter::new(destination.clone(), p.versions.clone(), clock.clone())
+                .with_dedup(dedup.clone(), storage_parts.ctx.destinations.clone()),
+        ));
         let recovery = executor.recover_interrupted().await?;
         executor.bind_restore(restore_pipeline.clone())?;
         for restore in restore_pipeline.recover_interrupted().await? {
@@ -1402,6 +1433,28 @@ async fn join_all(tasks: Vec<JoinHandle<()>>) {
             Err(_) => tracing::warn!("background task did not stop in time"),
         }
     }
+}
+
+/// The id of this installation (ADR-013 §3: the lock of a deduplicated repository says who
+/// writes): a UUID kept next to `arka.db`, created the first time.
+async fn install_id(database: &Path) -> String {
+    let file = database.with_file_name("install-id");
+    if let Ok(text) = tokio::fs::read_to_string(&file).await {
+        let id = text.trim();
+        if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return id.to_owned();
+        }
+    }
+    let id = uuid_v7();
+    if let Err(e) = tokio::fs::write(&file, &id).await {
+        tracing::warn!(error = %e, "the id of this installation was not saved");
+    }
+    id
+}
+
+/// A fresh UUID v7 (through the domain ids: the app has no `uuid` dependency of its own).
+fn uuid_v7() -> String {
+    arka_domain::shared::RunId::new().to_string()
 }
 
 #[cfg(test)]

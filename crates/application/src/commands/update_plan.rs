@@ -98,7 +98,7 @@ impl CommandHandler<UpdatePlan> for UpdatePlanHandler {
             plan.reschedule(schedule, misfire, now)?;
         }
         if let Some(options) = &cmd.options {
-            let options = options.parse()?;
+            let options = options.parse_keeping(plan.options())?;
             // Scripts need a server that can run commands (SDD §10.12).
             if !options.hooks().is_empty() {
                 let server = load_server(&*self.servers, plan.server_id()).await?;

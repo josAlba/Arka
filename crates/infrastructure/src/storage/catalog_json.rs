@@ -158,6 +158,7 @@ pub fn scanned(e: &SnapshotEntry) -> arka_application::ops::ports::ScannedVersio
             size: e.copy_size,
             sha256: e.copy_sha256.clone(),
         }),
+        dedup: None,
     }
 }
 

@@ -186,6 +186,9 @@ pub struct StorageParts {
     /// Reads a version from whichever destination holds it (restore, explorer, files…).
     pub read_store: Arc<CatalogReadStore>,
     pub observer: Arc<SpaceAfterDelivery>,
+    /// One writer per destination: the deliveries, the transfers and the runs that write a
+    /// deduplicated repository (ADR-013 §3) share them.
+    pub locks: Arc<DestinationLocks>,
     sync: Arc<SyncHandle>,
     requests: Mutex<Option<mpsc::UnboundedReceiver<Option<DestinationId>>>>,
     transfers: Arc<TransferHandle>,
@@ -275,6 +278,7 @@ pub async fn prepare(
         registry,
         read_store,
         observer,
+        locks: Arc::new(DestinationLocks::default()),
         sync,
         requests: Mutex::new(Some(requests)),
         transfers,
@@ -297,8 +301,9 @@ impl StorageParts {
         let mut tasks = Vec::new();
         let lines: Arc<ProgressHub> = Arc::new(ProgressHub::new(self.emitter.clone()));
         let synchronizer = Arc::new(CopySynchronizer::new(self.ctx.clone(), lines.clone()));
-        // One writer per destination: the deliveries and the transfers share the locks.
-        let locks = Arc::new(DestinationLocks::default());
+        // One writer per destination: the deliveries, the transfers and the deduplicated
+        // writes of the runs share the locks.
+        let locks = self.locks.clone();
         let runtime = Arc::new(
             SyncRuntime::new(synchronizer, power.clone(), self.ctx.clock.clone())
                 .with_locks(locks.clone()),

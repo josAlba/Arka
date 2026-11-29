@@ -77,11 +77,14 @@ impl SqliteIndexReader {
             .ok_or_else(|| IndexError::Unavailable(format!("{version} is not on this computer")))
     }
 
-    /// The sidecar if it exists (never touches the zip).
+    /// The sidecar if it exists (never touches the zip). A tree is its own index.
     async fn existing_sidecar(
         &self,
         version: &RepositoryPath,
     ) -> Result<Option<PathBuf>, IndexError> {
+        if is_tree(version) {
+            return self.tree(version).await;
+        }
         let path = self.sidecar(version)?;
         Ok(tokio::fs::try_exists(&path)
             .await
@@ -89,8 +92,74 @@ impl SqliteIndexReader {
             .then_some(path))
     }
 
+    /// The index of a deduplicated version: its tree (ADR-013), decompressed once to the
+    /// private folder (trees never change under their name). `None` if it is gone.
+    async fn tree(&self, version: &RepositoryPath) -> Result<Option<PathBuf>, IndexError> {
+        let name = format!("{}.sqlite", version.as_str().replace(['/', '\\', ':'], "_"));
+        let out = self.fallback_dir.join(name);
+        if tokio::fs::try_exists(&out).await.unwrap_or(false) {
+            return Ok(Some(out));
+        }
+        tokio::fs::create_dir_all(&self.fallback_dir)
+            .await
+            .map_err(|e| io_error(&e, &self.fallback_dir))?;
+        let tmp = out.with_extension("sqlite.tmp");
+        // In place on a volume of this computer; downloaded otherwise.
+        let local = self.destination.local_file(version).filter(|p| p.is_file());
+        let compressed = if let Some(local) = local {
+            local
+        } else {
+            let mut reader = match self.destination.open(version).await {
+                Ok(r) => r,
+                Err(arka_application::ports::StoreError::NotFound(_)) => return Ok(None),
+                Err(e) => return Err(IndexError::Unavailable(e.to_string())),
+            };
+            let download = out.with_extension("zst.tmp");
+            let mut file = tokio::fs::File::create(&download)
+                .await
+                .map_err(|e| io_error(&e, &download))?;
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let n = futures::AsyncReadExt::read(&mut reader, &mut buf)
+                    .await
+                    .map_err(|e| IndexError::Io(e.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                tokio::io::AsyncWriteExt::write_all(&mut file, buf.get(..n).unwrap_or_default())
+                    .await
+                    .map_err(|e| io_error(&e, &download))?;
+            }
+            tokio::io::AsyncWriteExt::flush(&mut file)
+                .await
+                .map_err(|e| io_error(&e, &download))?;
+            download
+        };
+        let downloaded = compressed.extension().is_some_and(|e| e == "tmp");
+        let (src, dst, tmp2) = (compressed.clone(), out.clone(), tmp.clone());
+        let extracted = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(&src).map_err(|e| io_error(&e, &src))?;
+            arka_dedup::tree::extract(std::io::BufReader::new(file), &tmp2)
+                .map_err(|e| IndexError::Corrupt(e.to_string()))?;
+            std::fs::rename(&tmp2, &dst).map_err(|e| io_error(&e, &dst))
+        })
+        .await
+        .map_err(|e| IndexError::Io(format!("tree extraction failed: {e}")));
+        if downloaded {
+            let _ = tokio::fs::remove_file(&compressed).await;
+        }
+        if !matches!(extracted, Ok(Ok(()))) {
+            let _ = tokio::fs::remove_file(&tmp).await;
+        }
+        extracted??;
+        Ok(Some(out))
+    }
+
     /// The index file of a version: the sidecar, or regenerated from the zip.
     async fn locate(&self, version: &RepositoryPath) -> Result<Option<PathBuf>, IndexError> {
+        if is_tree(version) {
+            return self.tree(version).await;
+        }
         if let Some(path) = self.existing_sidecar(version).await? {
             return Ok(Some(path));
         }
@@ -138,6 +207,12 @@ impl SqliteIndexReader {
             }
         }
     }
+}
+
+/// A deduplicated version (`<version>.tree.zst`, ADR-013).
+fn is_tree(version: &RepositoryPath) -> bool {
+    arka_dedup::repo::version_of_tree(version.file_name()).is_some()
+        && !version.file_name().ends_with(".age")
 }
 
 /// Extracts the index of `zip` to `dest` atomically (temporary name, then rename).
@@ -192,7 +267,8 @@ pub(crate) async fn open(path: &Path) -> Result<SqliteConnection, IndexError> {
             path.display()
         )));
     }
-    if version > INDEX_FORMAT_VERSION {
+    // A version tree (format 3, ADR-013) is this index with the chunks of every file.
+    if version > INDEX_FORMAT_VERSION && i64::from(version) != arka_dedup::tree::USER_VERSION {
         return Err(IndexError::UnsupportedFormat(version));
     }
     Ok(conn)

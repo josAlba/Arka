@@ -253,6 +253,7 @@ pub fn scanned(file: &str, plan: Option<PlanId>, sha256: &Sha256) -> ScannedVers
         origin: ScanOrigin::Index,
         destination: None,
         sealed: None,
+        dedup: None,
     }
 }
 

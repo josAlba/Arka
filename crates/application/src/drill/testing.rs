@@ -426,6 +426,7 @@ impl DrillFakes {
             progress: self.progress.clone(),
             storage: None,
             busy_poll: Duration::from_secs(15),
+            reader: None,
         }
     }
 

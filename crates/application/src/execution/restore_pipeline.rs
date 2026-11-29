@@ -57,7 +57,7 @@ use crate::bus::CommandBus;
 use crate::commands::RunPlanNow;
 use crate::error::{AppError, ConflictKind};
 use crate::ports::{
-    ArchiveEntries, ArchiveEntryKind, ArchiveReader, Archiver, BackupLauncher, Clock,
+    ArchiveEntries, ArchiveEntryKind, ArchiveError, ArchiveReader, Archiver, BackupLauncher, Clock,
     ConnectorErrorKind, DbRestoreStats, DestinationStore, EntryMeta, PowerGuard, ResolvedAccess,
     RestoreRegistry, RestoreRepository, RunExecutor, RunRepository, SecretStore, ServerRepository,
     ServerSlot, ServerSlots, Sleeper, StagingArea, Transfer, TransferContext, VersionRepository,
@@ -93,6 +93,9 @@ pub struct RestoreDeps {
     pub power: Arc<dyn PowerGuard>,
     /// Free space where an item writes (SDD §10.9): `Preparing` fails if it does not fit.
     pub space: Option<Arc<dyn crate::space::ports::SpaceGauge>>,
+    /// Reads deduplicated versions from their repository (ADR-013 §7); without it they
+    /// cannot be restored.
+    pub reader: Option<Arc<dyn crate::ports::VersionReader>>,
 }
 
 /// The `BackupLauncher` of the app: `RunPlanNow` through the bus.
@@ -788,6 +791,13 @@ impl RestorePipeline {
             .clone()
             .ok_or_else(|| Failure::Internal(AppError::Internal("no version prepared".into())))?;
         let size = version.stored_size().bytes();
+        // A deduplicated version is read from its repository, only the packs of what is
+        // restored (ADR-013 §7): nothing to fetch whole.
+        if version.format().is_dedup() {
+            return self
+                .complete(shared, work, RestorePhase::Fetching, 0, 0)
+                .await;
+        }
         if let Some(local) = self.d.destination.local_file(version.file()) {
             work.file = Some(local);
             return self
@@ -827,6 +837,45 @@ impl RestorePipeline {
 
     async fn verify(&self, shared: &Shared<'_>, work: &mut Work) -> Result<(), Failure> {
         self.begin(shared, work, RestorePhase::Verifying).await?;
+        if let Some(version) = work.version.clone().filter(|v| v.format().is_dedup()) {
+            // The tree against the registry, and every chunk it names indexed in a present
+            // pack; the chunks and each file are checked while they are written.
+            let reader = self.d.reader.clone().ok_or_else(|| {
+                permanent(
+                    "DedupUnavailable",
+                    "Esta instalación no puede leer copias incrementales",
+                )
+            })?;
+            let ctx = TransferContext::detached(shared.cancel.clone());
+            let entries = reader
+                .open(&version, None, &ctx)
+                .await
+                .map_err(|e| match e {
+                    ArchiveError::Corrupt(m) => permanent(
+                        "VersionCorrupt",
+                        format!(
+                            "La versión `{}` no se puede restaurar: {m}",
+                            version.file().file_name()
+                        ),
+                    ),
+                    other => other.into(),
+                })?;
+            let files = entries
+                .entries()
+                .iter()
+                .filter(|e| e.kind == ArchiveEntryKind::File)
+                .count() as u64;
+            work.archive = Some(entries);
+            return self
+                .complete(
+                    shared,
+                    work,
+                    RestorePhase::Verifying,
+                    version.stored_size().bytes(),
+                    files,
+                )
+                .await;
+        }
         let (version, file) = match (&work.version, &work.file) {
             (Some(v), Some(f)) => (v.clone(), f.clone()),
             _ => {
