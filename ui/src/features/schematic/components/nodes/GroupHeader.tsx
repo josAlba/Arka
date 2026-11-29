@@ -29,9 +29,23 @@ export interface GroupHeaderProps {
   onToggleFold?: () => void;
   /** Compact variant (folded node): no counts row inline. */
   compact?: boolean;
+  /** The grip that reorders the groups (Convergente). Radial has no column to reorder. */
+  reorderable?: boolean;
+  /** Compact, with the aggregated state as an icon (its text in the tooltip and for readers). */
+  stateBadge?: boolean;
 }
 
-export function GroupHeader({ group, serverCount, taskCount, aggregate, folded, onToggleFold, compact = false }: GroupHeaderProps) {
+export function GroupHeader({
+  group,
+  serverCount,
+  taskCount,
+  aggregate,
+  folded,
+  onToggleFold,
+  compact = false,
+  reorderable = true,
+  stateBadge = false,
+}: GroupHeaderProps) {
   const { t } = useTranslation();
   const { reduced } = useMotionPreference();
   const actions = useGroupActions();
@@ -45,12 +59,25 @@ export function GroupHeader({ group, serverCount, taskCount, aggregate, folded, 
   return (
     <div className="flex h-12 items-center gap-2.5 pr-2.5 pl-2" style={{ pointerEvents: 'auto' }}>
       <div
-        className={group ? 'group-drag-handle flex min-w-0 flex-1 cursor-grab items-center gap-2 active:cursor-grabbing' : 'flex min-w-0 flex-1 items-center gap-2 pl-2'}
-        title={group ? t('groups.header.drag', { name }) : undefined}
+        className={
+          group && reorderable
+            ? 'group-drag-handle flex min-w-0 flex-1 cursor-grab items-center gap-2 active:cursor-grabbing'
+            : 'flex min-w-0 flex-1 items-center gap-2 pl-2'
+        }
+        title={group && reorderable ? t('groups.header.drag', { name }) : undefined}
       >
-        {group && <GripVertical size={14} aria-hidden className="shrink-0 text-fg-3" />}
+        {group && reorderable && <GripVertical size={14} aria-hidden className="shrink-0 text-fg-3" />}
         <GroupDot identity={group?.identity ?? null} size={group ? 24 : 10} icon />
-        <h3 className="max-w-[240px] shrink-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-fg-1">{name}</h3>
+        <h3 className={`${stateBadge ? 'max-w-[150px]' : 'max-w-[240px]'} shrink-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-fg-1`}>{name}</h3>
+        {compact && stateBadge && (
+          <span
+            className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-fg-2"
+            title={`${t('groups.servers', { count: serverCount })} · ${t('groups.tasks', { count: taskCount })}`}
+          >
+            {taskCount > 0 ? <StateIcon state={aggregate} size={12} /> : null}
+            {taskCount > 0 ? t(`lineState.${aggregate}`) : t('groups.servers', { count: serverCount })}
+          </span>
+        )}
         {!compact && (
           <span className="num min-w-0 truncate text-xs whitespace-nowrap text-fg-3">
             {t('groups.servers', { count: serverCount })} · {t('groups.tasks', { count: taskCount })}

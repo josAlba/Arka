@@ -18,6 +18,7 @@ import {
 import type { DestinationDto, VolumeDto } from '@/lib/contracts-destinations';
 import { ACCENT_HUE } from '@/design-system/identity';
 import { hasFourthColumn, unknownVolumes } from '@/features/destinations/model/destinations';
+import type { LineEnds } from './geometry';
 import { aggregateLineState } from './lineStates';
 import { aggregateTransit } from './transit';
 
@@ -140,6 +141,8 @@ export type GraphNode =
   | { id: string; kind: 'ghost'; data: GhostNodeData; parentId?: undefined };
 
 export interface LineEdgeData extends Record<string, unknown> {
+  /** Radial: the end points (a spoke towards the Mac), instead of the handles. */
+  ends?: LineEnds;
   state: LineState;
   /** OKLCH hue of the identity colour the line is painted with (SDD §14.3). */
   hue: number;
@@ -159,6 +162,8 @@ export interface LineEdgeData extends Record<string, unknown> {
 }
 
 export interface BranchEdgeData extends Record<string, unknown> {
+  /** Radial: the end points (a spoke towards the Mac), instead of the handles. */
+  ends?: LineEnds;
   state: LineState;
   hue: number;
   planIds: string[];
@@ -169,6 +174,8 @@ export interface BranchEdgeData extends Record<string, unknown> {
 
 /** The line Mac → destination: the same states as the resource lines (SDD §14.3). */
 export interface DeliveryEdgeData extends Record<string, unknown> {
+  /** Radial: the end points (a spoke towards the Mac), instead of the handles. */
+  ends?: LineEnds;
   state: LineState;
   hue: number;
   destinationId: string;

@@ -12,7 +12,7 @@ import { useIdentityTones } from '@/design-system/useIdentityTones';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { LineState } from '@/lib/contracts';
 import type { LineEdgeData } from '../../model/graph';
-import { horizontalCurve } from '../../model/geometry';
+import { lineCurve } from '../../model/geometry';
 import { lineColor, lineVisual } from '../../model/lineStates';
 import { removeTrack, upsertTrack } from '../particles/registry';
 import { useLowDetail } from '../../hooks/useLowDetail';
@@ -36,7 +36,7 @@ function LineEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProp
   const pathRef = useRef<SVGPathElement>(null);
   const state: LineState = data?.state ?? 'disabled';
   const tones = useIdentityTones(data?.hue);
-  const curve = horizontalCurve(sourceX, sourceY, targetX, targetY + (data?.targetOffset ?? 0), CURVATURE);
+  const curve = lineCurve(data?.ends, sourceX, sourceY, targetX, targetY + (data?.targetOffset ?? 0), CURVATURE);
   const path = curve.d;
   const mid = curve.at(0.5);
   const labelAt = curve.at(LABEL_T);

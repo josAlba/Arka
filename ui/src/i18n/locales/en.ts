@@ -204,6 +204,13 @@ export const en: Translation = {
       zoomOut: 'Zoom out',
       fit: 'Fit view',
     },
+    mode: {
+      label: 'Schematic layout',
+      convergent: 'Convergent',
+      radial: 'Radial',
+      convergentHint: 'Servers on the left and every line converging on this Mac',
+      radialHint: 'This Mac in the centre and the servers in a circle around it',
+    },
     layout: {
       resetButton: 'Reset',
       resetAria: 'Reset the layout of the schematic',

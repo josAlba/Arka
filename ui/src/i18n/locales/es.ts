@@ -201,6 +201,13 @@ export const es = {
       zoomOut: 'Alejar',
       fit: 'Ver todo',
     },
+    mode: {
+      label: 'Disposición del esquema',
+      convergent: 'Convergente',
+      radial: 'Radial',
+      convergentHint: 'Servidores a la izquierda y todas las líneas convergiendo en este Mac',
+      radialHint: 'Este Mac en el centro y los servidores en círculo a su alrededor',
+    },
     layout: {
       resetButton: 'Restablecer',
       resetAria: 'Restablecer la disposición del esquema',

@@ -17,7 +17,7 @@ import { useSchematicUi, type LayoutResetScope } from '../store';
 export const UNDO_MS = 10_000;
 
 /** With reduced motion the nodes change place behind a short fade (no glide). */
-function fadeMap(): void {
+export function fadeMap(): void {
   const el = document.querySelector('.react-flow__viewport');
   if (el instanceof HTMLElement) void animate(el, { opacity: [0.25, 1] }, reducedPreset);
 }

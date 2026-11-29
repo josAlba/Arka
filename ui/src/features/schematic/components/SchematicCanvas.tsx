@@ -18,11 +18,11 @@ import {
   type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react';
-import { ChevronDown, Crosshair, HardDrive, Maximize, Minus, Plus, RotateCcw, Rows3 } from 'lucide-react';
+import { ChevronDown, Crosshair, HardDrive, Maximize, Merge, Minus, Orbit, Plus, RotateCcw, Rows3 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { quick, reduced as reducedPreset, smooth } from '@/design-system/motion';
+import { quick, reduced as reducedPreset, smooth, spring } from '@/design-system/motion';
 import { IconButton, Menu, type MenuItem } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { UNGROUPED, type SchematicDto } from '@/lib/contracts';
@@ -47,11 +47,12 @@ import {
   type ServerNodeData,
 } from '../model/graph';
 import { containerAt, type XY } from '../model/layout';
-import { customizedGroups, isCustomized } from '../model/personalLayout';
+import { customizedGroups, isCustomized, type LayoutMode } from '../model/personalLayout';
+import { angularNeighbour, radialGroupOf } from '../model/radialLayout';
 import { lineColor } from '../model/lineStates';
 import { ACCENT_HUE, identityTones } from '@/design-system/identity';
 import { useTheme } from '@/design-system/useTheme';
-import { useLayoutReset } from '../hooks/useLayoutReset';
+import { fadeMap, useLayoutReset } from '../hooks/useLayoutReset';
 import { useSchematicFlow } from '../hooks/useSchematicFlow';
 import { useSchematicUi, type OriginRect } from '../store';
 import { BranchEdge } from './edges/BranchEdge';
@@ -66,6 +67,7 @@ import { MacNode } from './nodes/MacNode';
 import { ResourceNode } from './nodes/ResourceNode';
 import { ServerNode } from './nodes/ServerNode';
 import { ParticleLayer } from './particles/ParticleLayer';
+import { RadialGroupNode } from './nodes/RadialGroupNode';
 
 const nodeTypes = {
   server: ServerNode,
@@ -73,6 +75,7 @@ const nodeTypes = {
   mac: MacNode,
   add: AddServerNode,
   serverGroup: GroupNode,
+  radialGroup: RadialGroupNode,
   folded: FoldedGroupNode,
   destination: DestinationNode,
   ghost: GhostVolumeNode,
@@ -106,6 +109,9 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
   const savePosition = useSchematicUi((s) => s.savePosition);
   const saveGroupPosition = useSchematicUi((s) => s.saveGroupPosition);
   const saveViewport = useSchematicUi((s) => s.saveViewport);
+  const saveTaggedPosition = useSchematicUi((s) => s.saveTaggedPosition);
+  const setLayoutMode = useSchematicUi((s) => s.setLayoutMode);
+  const chosenMode = useSchematicUi((s) => s.layoutMode);
   const customized = useSchematicUi((s) => isCustomized(s.layout));
   const customGroups = useSchematicUi((s) => customizedGroups(s.layout).sort().join('\u0000'));
   const setAddServerOpen = useSchematicUi((s) => s.setAddServerOpen);
@@ -159,6 +165,59 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
     const id = setTimeout(() => focusNode(focusRequest.nodeId), reduced ? 0 : 620);
     return () => clearTimeout(id);
   }, [focusRequest, rf, reduced]);
+
+  /** Where the nodes are going (the layout, not the glide), widened so it never zooms past 1. */
+  const targetBounds = () => {
+    if (!flow.layoutPositions) return null;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const node of flow.graph.nodes) {
+      if (node.kind === 'group') continue;
+      const p = flow.layoutPositions.get(node.id);
+      if (!p) continue;
+      const s = nodeSize(node);
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x + s.width);
+      y1 = Math.max(y1, p.y + s.height);
+    }
+    if (!Number.isFinite(x0)) return null;
+    // Room for the labels of the group sectors (Radial) around the ring.
+    const margin = flow.mode === 'radial' && flow.graph.grouped ? 60 : 0;
+    const canvas = document.querySelector('.react-flow')?.getBoundingClientRect();
+    const minW = (canvas?.width ?? 0) * 0.7;
+    const minH = (canvas?.height ?? 0) * 0.6;
+    const w = Math.max(x1 - x0 + 2 * margin, minW);
+    const h = Math.max(y1 - y0 + 2 * margin, minH);
+    return { x: (x0 + x1) / 2 - w / 2, y: (y0 + y1) / 2 - h / 2, width: w, height: h };
+  };
+
+  /**
+   * Switching Convergente ⇄ Radial (SDD §14.3): the nodes glide to the other layout while the
+   * camera frames where they are going (or the framing saved in that mode). Reduced motion: a
+   * short fade and the new framing at once.
+   */
+  const shownMode = useRef(flow.mode);
+  useEffect(() => {
+    if (!flow.ready || shownMode.current === flow.mode) return;
+    shownMode.current = flow.mode;
+    if (reduced) fadeMap();
+    const saved = useSchematicUi.getState().layout.viewport;
+    if (saved) {
+      void rf.setViewport(saved, { duration: reduced ? 0 : 700 });
+      return;
+    }
+    const bounds = targetBounds();
+    if (bounds) void rf.fitBounds(bounds, { padding: fitPadding(false, flow.graph.grouped), duration: reduced ? 0 : 700 });
+  }, [flow.mode, flow.ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const switchMode = (mode: LayoutMode) => {
+    if (mode === chosenMode) return;
+    select(null);
+    setLayoutMode(mode);
+  };
 
   /** Container (group key) under a point: a group, a folded group or "Sin grupo". */
   const groupAt = useCallback(
@@ -279,6 +338,19 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         const node = flow.graph.nodes.find((n) => n.id === change.id);
         if (!node) continue;
         const done = change.dragging === false;
+        if (flow.mode === 'radial') {
+          // Radial: every node keeps the place it is dropped at (absolute, tagged with its group).
+          if (node.kind === 'group') continue;
+          if (!done) {
+            setDragging(node.id);
+            continue;
+          }
+          setDragging(null);
+          const byId = new Map(flow.graph.nodes.map((n) => [n.id, n]));
+          saveTaggedPosition(node.id, { x, y }, radialGroupOf(node, byId));
+          flow.release();
+          continue;
+        }
         if (node.kind === 'group' || node.kind === 'folded') {
           if (containerDrag.current === 'reorder') dragGroup(node, x, y, done);
           else moveContainer(node, x, y, done);
@@ -296,7 +368,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the drag helpers read the latest flow
-    [flow, savePosition],
+    [flow, savePosition, saveTaggedPosition],
   );
 
   // Destinations out of sight (SDD §14.3): a framing saved before a destination existed can leave
@@ -349,7 +421,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         useDestinationsUi.getState().openWizard((node.data as GhostNodeData).volume.uuid); // node.type guarantees the data shape
         return;
       }
-      if (node.type === 'serverGroup') {
+      if (node.type === 'serverGroup' || node.type === 'radialGroup') {
         // The empty area of a container behaves like the pane: it closes the panel.
         select(null);
         return;
@@ -438,7 +510,14 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
       let next: string | undefined;
       if (e.key === 'ArrowRight') next = flow.edges.find((edge) => edge.source === id)?.target;
       else if (e.key === 'ArrowLeft') next = flow.edges.find((edge) => edge.target === id)?.source;
-      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && flow.mode === 'radial' && flow.center) {
+        // Radial: around the Mac, in the reading order of the ring, among the same ring.
+        const ring = (type: string | undefined) => (type === 'server' || type === 'folded' || type === 'add' ? 'outer' : type);
+        const kin = flow.nodes
+          .filter((n) => ring(n.type) === ring(node.type))
+          .map((n) => ({ id: n.id, center: { x: n.position.x + (n.width ?? 0) / 2, y: n.position.y + (n.height ?? 0) / 2 } }));
+        next = angularNeighbour(kin, id, flow.center, e.key === 'ArrowDown' ? 1 : -1);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const column = flow.nodes
           .filter((n) => Math.abs(n.position.x - node.position.x) < 80)
           .sort((a, b) => a.position.y - b.position.y);
@@ -450,7 +529,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         focusNode(next);
       }
     },
-    [flow.nodes, flow.edges, open],
+    [flow.nodes, flow.edges, flow.mode, flow.center, open],
   );
 
   const groupName = (key: string) => (key === UNGROUPED ? t('groups.ungrouped') : (dto.groups?.find((g) => g.id === key)?.name ?? key));
@@ -504,6 +583,8 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
             aria-label={t('schematic.controls.label')}
             className="glass flex items-center gap-0.5 rounded-md border border-border-1 p-1 shadow-float"
           >
+            <ModeSwitch mode={chosenMode} onChange={switchMode} reduced={reduced} />
+            <span className="mx-1 h-4 w-px bg-border-2" aria-hidden />
             <IconButton size="sm" label={t('schematic.controls.zoomOut')} icon={<Minus size={14} />} onClick={() => void rf.zoomOut({ duration: 200 }).then(keepViewport)} />
             <IconButton size="sm" label={t('schematic.controls.zoomIn')} icon={<Plus size={14} />} onClick={() => void rf.zoomIn({ duration: 200 }).then(keepViewport)} />
             <IconButton
@@ -607,6 +688,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
               return lineColor(d.destination.lineState, identityTones(ACCENT_HUE, theme));
             }
             if (n.type === 'serverGroup') return 'color-mix(in oklab, var(--fg-3) 14%, transparent)';
+            if (n.type === 'radialGroup') return 'transparent';
             return 'var(--border-2)';
           }}
           ariaLabel={null}
@@ -623,6 +705,52 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
           {t('schematic.loading')}
         </motion.div>
       )}
+    </div>
+  );
+}
+
+const MODES: { mode: LayoutMode; icon: typeof Merge }[] = [
+  { mode: 'convergent', icon: Merge },
+  { mode: 'radial', icon: Orbit },
+];
+
+/** "Convergente | Radial" (SDD §14.3): the layout mode, remembered per user. */
+function ModeSwitch({ mode, onChange, reduced }: { mode: LayoutMode; onChange: (mode: LayoutMode) => void; reduced: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <div role="radiogroup" aria-label={t('schematic.mode.label')} className="relative flex items-center gap-0.5" data-testid="schematic-mode">
+      {MODES.map(({ mode: m, icon: Icon }) => {
+        const active = m === mode;
+        return (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={t(`schematic.mode.${m}Hint`)}
+            onClick={() => onChange(m)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                e.preventDefault();
+                e.stopPropagation();
+                onChange(m === 'convergent' ? 'radial' : 'convergent');
+              }
+            }}
+            className={`relative flex h-7 items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-colors ${active ? 'text-fg-1' : 'text-fg-3 hover:bg-hover hover:text-fg-1'}`}
+          >
+            {active && (
+              <motion.span
+                layoutId="schematic-mode-indicator"
+                aria-hidden
+                className="absolute inset-0 rounded-sm border border-border-2 bg-bg-2"
+                transition={reduced ? { duration: 0 } : spring.snappy}
+              />
+            )}
+            <Icon size={13} aria-hidden className="relative" />
+            <span className="relative">{t(`schematic.mode.${m}`)}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -20,6 +20,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Los **scripts antes y después de la copia** y las **condiciones de ejecución** propias de una tarea no se guardaban en la base de datos: al reiniciar Arka la tarea volvía a no tenerlos.
 - Un servidor con solo accesos de este equipo (carpetas locales y Docker local) ya no exige un host: si se deja vacío, es este equipo. En cuanto se añade un acceso de red, vuelve a ser obligatorio.
 - **Calendario de copias**: una copia de pocos minutos ya no sale como una pastilla con el icono cortado. Cada bloque tiene un ancho mínimo con su icono entero y centrado (empieza a su hora exacta), muestra el nombre de la tarea cuando cabe (si no, en la descripción emergente) y los bloques que se tocarían se apilan en otra fila en vez de taparse.
+- **Esquema en modo Radial**: con el conmutador *Convergente | Radial* de la esquina, Este Mac pasa al centro y los servidores se colocan en círculo a su alrededor, con sus recursos como satélites entre ellos y el Mac. Los grupos se ven como sectores del anillo en su color, con su etiqueta para plegarlos, y los destinos en un arco a la derecha. Las líneas, partículas, candados y estados son los de siempre. Ideal para pocos servidores y para presentarlo en una pantalla. El modo elegido se recuerda, y cada modo guarda su propia disposición (lo que muevas, lo que pliegues y el encuadre), con su botón *Restablecer*.
 
 ## [0.2.0] - 2026-11-29
 

@@ -14,6 +14,7 @@ import {
   ADD_ID,
   GROUP_PADDING,
   MAC_ID,
+  NODE_SIZE,
   destinationNodeId,
   foldedGroupNodeId,
   groupNodeId,
@@ -31,6 +32,37 @@ export type LayoutMode = 'convergent' | 'radial';
 export const layoutPrefsKey = (mode: LayoutMode) => `schematic.layout.${mode}`;
 
 export const LAYOUT_PREFS_VERSION = 1;
+
+/** The `ui_prefs` key of the chosen mode (Convergente | Radial), remembered per user. */
+export const LAYOUT_MODE_KEY = 'schematic.mode';
+
+/** The stored mode (`null`: never chosen, or not readable). */
+export function parseLayoutMode(raw: string | null | undefined): LayoutMode | null {
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value === 'object' && value !== null && 'mode' in value) {
+      const mode = (value as { mode: unknown }).mode; // checked just above: an object with `mode`
+      return mode === 'radial' || mode === 'convergent' ? mode : null;
+    }
+  } catch {
+    // not JSON: never chosen
+  }
+  return null;
+}
+
+/** The stored form of a mode (`ui_prefs` holds JSON objects). */
+export const serializeLayoutMode = (mode: LayoutMode) => JSON.stringify({ version: LAYOUT_PREFS_VERSION, mode });
+
+/**
+ * The first document of a mode never used: the folds and the hidden groups of the other mode
+ * (switching does not open or hide anything), none of its places nor its framing.
+ */
+export function seedLayoutPrefs(from: LayoutPrefs | null): LayoutPrefs {
+  const prefs = emptyLayoutPrefs();
+  if (!from) return prefs;
+  return { ...prefs, collapsed: { ...from.collapsed }, collapsedGroups: { ...from.collapsedGroups }, hiddenGroups: { ...from.hiddenGroups } };
+}
 
 /** Where a dragged node was left: absolute, or relative to the container of `group`. */
 export interface SavedPosition {
@@ -180,6 +212,15 @@ export function withPosition(prefs: LayoutPrefs, nodeId: string, at: XY, contain
   return { ...prefs, positions: { ...prefs.positions, [nodeId]: saved } };
 }
 
+/**
+ * Radial: where a node was dropped, absolute, tagged with the group it belongs to (so
+ * "Restablecer solo este grupo" finds it, and a node that changed group is laid out again).
+ */
+export function withTaggedPosition(prefs: LayoutPrefs, nodeId: string, at: XY, group?: string): LayoutPrefs {
+  const saved: SavedPosition = group === undefined ? { x: at.x, y: at.y } : { x: at.x, y: at.y, group };
+  return { ...prefs, positions: { ...prefs.positions, [nodeId]: saved } };
+}
+
 /** Saves where a group container (or folded group) was dropped. */
 export function withGroupPosition(prefs: LayoutPrefs, key: string, at: XY): LayoutPrefs {
   return { ...prefs, groups: { ...prefs.groups, [key]: { x: at.x, y: at.y } } };
@@ -275,7 +316,11 @@ interface Rect {
 /** A real overlap: nodes the automatic layout set close together (closer than the gap) stay. */
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-type Direction = 'down' | 'right';
+/** Down or right (Convergente), or away from a point (Radial: from the centre of the Mac). */
+type Direction = 'down' | 'right' | { from: XY };
+
+/** Step of a radial push (px). */
+const RADIAL_STEP = 16;
 
 /**
  * Moves `rect` (down or right) until it overlaps none of `placed`. Only ever increases the
@@ -283,6 +328,21 @@ type Direction = 'down' | 'right';
  */
 function pushClear(rect: Rect, placed: readonly Rect[], direction: Direction): Rect {
   const out = { ...rect };
+  if (typeof direction === 'object') {
+    // Out along the radius, in small steps (bounded: ~6 400 px at most).
+    const cx = out.x + out.width / 2 - direction.from.x;
+    const cy = out.y + out.height / 2 - direction.from.y;
+    const len = Math.hypot(cx, cy);
+    const ux = len < 1e-6 ? 0 : cx / len;
+    const uy = len < 1e-6 ? -1 : cy / len;
+    for (let guard = 0; guard < 400; guard++) {
+      const padded = { x: out.x - PUSH_GAP / 2, y: out.y - PUSH_GAP / 2, width: out.width + PUSH_GAP, height: out.height + PUSH_GAP };
+      if (!placed.some((p) => overlaps(padded, p))) return out;
+      out.x += ux * RADIAL_STEP;
+      out.y += uy * RADIAL_STEP;
+    }
+    return out;
+  }
   for (let guard = 0; guard <= placed.length; guard++) {
     const hits = placed.filter((p) => overlaps(out, p));
     if (hits.length === 0) return out;
@@ -446,6 +506,42 @@ function followParent(items: readonly Item[], byId: Map<string, GraphNode>) {
     if (!parentNow || !parentBefore) return item.at;
     return { x: item.at.x + parentNow.x - parentBefore.x, y: item.at.y + parentNow.y - parentBefore.y };
   };
+}
+
+/**
+ * Radial (SDD §14.3): the automatic ring with the user's places on top. Saved positions are
+ * absolute (tagged with the group of the node, which must still be its group); what the user
+ * never moved is pushed outwards, away from the Mac, only as much as needed. Resources follow
+ * their pushed server and the destinations a moved Mac. The group sectors are not placed
+ * here: they wrap their members wherever these end up.
+ */
+export function mergeRadialLayout(
+  graph: Graph,
+  computed: Layout,
+  prefs: Pick<LayoutPrefs, 'positions' | 'groups'>,
+  groupOf: (node: GraphNode) => string | undefined,
+): Layout {
+  if (!isCustomized(prefs)) return computed;
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const macAt = computed.positions.get(MAC_ID);
+  const from: XY = macAt ? { x: macAt.x + NODE_SIZE.mac.width / 2, y: macAt.y + NODE_SIZE.mac.height / 2 } : { x: 0, y: 0 };
+  const items: Item[] = [];
+  for (const n of graph.nodes) {
+    if (n.kind === 'group') continue;
+    const comp = computed.positions.get(n.id);
+    const saved = prefs.positions[n.id];
+    const size = nodeSize(n);
+    if (validSaved(saved, groupOf(n))) items.push({ id: n.id, at: { x: saved.x, y: saved.y }, size, fixed: true, direction: { from }, rank: rankOf(n) });
+    else if (comp) items.push({ id: n.id, at: comp, size, fixed: false, direction: { from }, rank: rankOf(n) });
+  }
+  const followTop = followParent(items, byId);
+  const top = place(items, (item, done) => {
+    const node = byId.get(item.id);
+    const mac = done.get(MAC_ID);
+    if (node && isFourthColumn(node) && mac && macAt) return { x: item.at.x + mac.x - macAt.x, y: item.at.y + mac.y - macAt.y };
+    return followTop(item, done);
+  });
+  return { positions: new Map(top), sizes: computed.sizes };
 }
 
 /** Node id of the container of a group key (expanded or folded). */
