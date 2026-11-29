@@ -74,6 +74,8 @@ jobs:
       # Sin notarización (no hay Apple ID): no se definen APPLE_ID, APPLE_PASSWORD ni APPLE_TEAM_ID.
       - name: Certificado de firma (macOS)
         if: runner.os == 'macOS'
+        # Nada de este paso debe pedir nada: si algo se queda esperando un diálogo, falla aquí.
+        timeout-minutes: 5
         env:
           CERT: ${{ secrets.APPLE_CERTIFICATE }}
           CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -99,18 +101,18 @@ jobs:
           # Llavero propio primero en la lista de búsqueda (y por defecto), junto a los existentes.
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           security default-keychain -d user -s "$KEYCHAIN"
-          # Confianza para firma de código (usuario, sin sudo): hace que la identidad salga como
-          # válida en `find-identity -v`. Si falla no es fatal: `codesign -s` funciona igual.
+          # Confianza para firma de código, para que la identidad salga como válida en
+          # `find-identity -v` (Tauri solo usa las válidas). En el dominio del sistema y con sudo:
+          # en el del usuario, macOS pide autorización en un diálogo y el paso se queda colgado.
           # La parte pública se extrae con -legacy (OpenSSL 3) o sin él (LibreSSL).
-          if openssl pkcs12 -in "$WORK/cert.p12" -nokeys -passin env:CERT_PASSWORD -legacy -out "$WORK/cert.pem" 2>/dev/null \
-             || openssl pkcs12 -in "$WORK/cert.p12" -nokeys -passin env:CERT_PASSWORD -out "$WORK/cert.pem" 2>/dev/null; then
-            security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$WORK/cert.pem" \
-              || echo "Aviso: no se pudo marcar el certificado como de confianza."
-          fi
-          echo "Identidades de firma disponibles (solo nombres):"
-          security find-identity -p codesigning "$KEYCHAIN" | sed 's/^ *[0-9]*) [0-9A-F]* //'
-          if ! security find-identity -p codesigning "$KEYCHAIN" | grep -qF "\"$IDENTITY\""; then
-            echo "::error::La identidad de firma '$IDENTITY' no está en el llavero importado."
+          openssl pkcs12 -in "$WORK/cert.p12" -nokeys -passin env:CERT_PASSWORD -legacy -out "$WORK/cert.pem" 2>/dev/null \
+            || openssl pkcs12 -in "$WORK/cert.p12" -nokeys -passin env:CERT_PASSWORD -out "$WORK/cert.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain "$WORK/cert.pem"
+          echo "Identidades de firma válidas (solo nombres):"
+          security find-identity -v -p codesigning "$KEYCHAIN" | sed 's/^ *[0-9]*) [0-9A-F]* //'
+          if ! security find-identity -v -p codesigning "$KEYCHAIN" | grep -qF "\"$IDENTITY\""; then
+            echo "::error::La identidad de firma '$IDENTITY' no es válida en el llavero importado."
             exit 1
           fi
           echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
