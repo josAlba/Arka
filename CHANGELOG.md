@@ -5,9 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
-## [0.1.3] - 2026-11-28
+## [0.1.4] - 2026-11-29
 
-La versión 0.1.2 no llegó a publicarse: sus cambios van en esta.
+Las versiones 0.1.2 y 0.1.3 no llegaron a publicarse: sus cambios van en esta.
 
 ### Añadido
 - **Vistas de detalle** de una tarea, de un servidor y de una base de datos: al pulsar una fila o una tarjeta se abre su propia pantalla, con su estado, su historial y sus acciones. Atrás y adelante funcionan.
@@ -23,6 +23,9 @@ La versión 0.1.2 no llegó a publicarse: sus cambios van en esta.
 ### Corregido
 - En el **Registro**, la fila desplegada se cierra al pulsar fuera.
 - **macOS ya no pide la contraseña del llavero una y otra vez**. Arka lee cada contraseña del llavero una sola vez por sesión (antes la releía en cada comprobación de salud, de espacio o de copia), y a partir de esta versión la app se firma con su propio certificado, de modo que tras pulsar **Permitir siempre** las versiones nuevas conservan el acceso. Gatekeeper sigue avisando de que el desarrollador no está identificado, porque el certificado no es de Apple.
+- **Windows**: las copias de ficheros de un servidor Linux conservan sus permisos (antes se perdían al crear el zip).
+- **Windows**: el acceso Docker local funciona con Docker Desktop.
+- **Windows**: se detectan los repositorios Git de *Este equipo* (antes fallaba porque Windows no tiene `find`) y las rutas de las versiones ya no mezclan `/` y `\`.
 
 ## [0.1.1] - 2026-11-28
 
