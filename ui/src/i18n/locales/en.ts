@@ -8,6 +8,7 @@ import { tasksEn } from '@/features/tasks/i18n';
 import { restoreEn } from '@/features/restore/i18n';
 import { explorerEn } from '@/features/data-explorer/i18n';
 import { serverPanelEn } from '@/features/schematic/components/panel/server/i18n';
+import { serversMenuEn } from '@/shell/serversMenu.i18n';
 import type { DeepString } from '../types';
 import type { es } from './es';
 
@@ -37,6 +38,7 @@ export const en: Translation = {
     home: 'Go to the schematic',
     backTo: 'Back to {{label}}',
   },
+  serversMenu: serversMenuEn,
   kpi: {
     label: 'Summary',
     of: 'of',

@@ -15,7 +15,9 @@ async function open(page: Page) {
     localStorage.setItem('arka.theme', 'dark');
   });
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('button', { name: 'Git' }).click();
+  // «Servidores ▾» in the top bar holds the server views (SDD §14.2).
+  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('button', { name: 'Servidores' }).click();
+  await page.getByRole('menuitem', { name: 'Git' }).click();
   await expect(page).toHaveURL(/#\/git$/);
   await expect(page.getByTestId('git-table')).toBeVisible();
 }

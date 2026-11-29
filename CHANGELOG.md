@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Cambiado
+- **Menú «Servidores» en la barra superior**: las vistas de los servidores (la lista de servidores, Git, Bases de datos y Contenedores) se agrupan en una sola entrada **Servidores ▾**, y la barra queda en Esquema, Tareas, Registro, Servidores, Destinos y Restaurar. El menú se abre con un clic o con el teclado, y «Servidores» se marca cuando estás en cualquiera de sus vistas. Además trae **Explorador de ficheros…** y **Terminal…**: eligen el servidor (los que no pueden aparecen desactivados con el motivo) o lo abren directamente si solo hay uno posible.
+
 ## [0.2.0] - 2026-11-29
 
 ### Añadido
