@@ -10,10 +10,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Carpeta en el acceso «Este equipo»**: al dar de alta un servidor local se puede elegir allí mismo la carpeta (con «Elegir carpeta…» o escribiendo la ruta), también en un pendrive o disco externo, que se reconoce aunque se conecte con otro nombre. La tarjeta y el detalle del servidor la muestran, el asistente de tareas y el explorador de ficheros empiezan en ella, y al guardar un servidor nuevo se ofrece «Crear tarea de esta carpeta». La exportación de la configuración y «Recuperar Arka» la conservan.
 - **Usar el usuario y la contraseña de otro acceso**: al añadir o editar un acceso MySQL, PostgreSQL, MongoDB, Redis o FTP en un servidor que ya tiene SFTP (o FTP) con contraseña, se ofrece «Usar el usuario y la contraseña de SFTP», activado por defecto, con la opción de escribir otros. Es una referencia, no una copia: un solo elemento en el llavero (menos avisos de macOS) y, si cambias la contraseña de SFTP, cambia para los dos. No se puede quitar el acceso del que dependen otros, y la exportación de la configuración y «Recuperar Arka» conservan la referencia.
 
+### Cambiado
+- Al **editar una tarea de ficheros** ya se pueden cambiar sus filtros (incluir y excluir) y si usa los `.arkaignore` y los `.gitignore` del origen, con la misma vista previa de lo que se copiará que al crearla. La carpeta no cambia; las copias en curso terminan con los filtros de antes.
+- La pestaña **Bases de datos** muestra también las bases de datos de **MongoDB** (con la instancia entera), las instancias de **Redis** y los **ficheros SQLite** que copian tus tareas, cada uno con el icono de su motor, su tamaño y si alguna tarea lo copia. «Crear tarea» abre el asistente con ese motor (o ese fichero) ya elegido.
+
 ### Corregido
 - **Reconstruir el registro** desde un destino SFTP o FTP ya no depende de su catálogo (`.arka/catalog.json`): si falta o no se puede leer, Arka recorre sus carpetas y describe cada copia con su índice o, si no lo tiene, con el manifiesto de la copia, como ya hacía en discos y pendrives. Las copias cifradas sin entrada en el catálogo siguen saliendo como ilegibles.
 - Los **scripts antes y después de la copia** y las **condiciones de ejecución** propias de una tarea no se guardaban en la base de datos: al reiniciar Arka la tarea volvía a no tenerlos.
 - Un servidor con solo accesos de este equipo (carpetas locales y Docker local) ya no exige un host: si se deja vacío, es este equipo. En cuanto se añade un acceso de red, vuelve a ser obligatorio.
+- **Calendario de copias**: una copia de pocos minutos ya no sale como una pastilla con el icono cortado. Cada bloque tiene un ancho mínimo con su icono entero y centrado (empieza a su hora exacta), muestra el nombre de la tarea cuando cabe (si no, en la descripción emergente) y los bloques que se tocarían se apilan en otra fila en vez de taparse.
 
 ## [0.2.0] - 2026-11-29
 

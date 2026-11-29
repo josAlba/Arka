@@ -1,6 +1,7 @@
 /**
  * Files source: remote directory explorer (breadcrumb, "use this folder"),
  * include/exclude glob editors and a live preview of what the globs select.
+ * Editing a task (`lockRoot`), the folder is fixed and only the selection changes (SDD §6.3.2).
  */
 import { ArrowUp, Check, CornerDownLeft, File, FileX2, Folder, FolderCheck, ListPlus, TriangleAlert, Usb, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -29,6 +30,7 @@ export function FilesSource({
   dispatch,
   preview,
   startDir,
+  lockRoot = false,
 }: {
   serverId: string;
   access: AccessKind;
@@ -37,6 +39,8 @@ export function FilesSource({
   preview: FileSelectionPreviewDto | undefined;
   /** Where the explorer opens without a root (the folder of the `Local` access). */
   startDir?: string | undefined;
+  /** An existing task: the folder (its resource) cannot change. */
+  lockRoot?: boolean;
 }) {
   const { t } = useTranslation();
   const [ignoreTarget, setIgnoreTarget] = useState<IgnoreEditorTarget | null>(null);
@@ -48,7 +52,7 @@ export function FilesSource({
         serverId={serverId}
         access={access}
         root={draft.root}
-        onUse={(root) => dispatch({ type: 'root', root })}
+        {...(lockRoot ? {} : { onUse: (root: string) => dispatch({ type: 'root', root }) })}
         {...(fileAccess ? { onIgnore: editIgnore } : {})}
         {...(startDir ? { startDir } : {})}
       />
@@ -65,6 +69,8 @@ export function FilesSource({
               id={id}
               aria-describedby={describedBy}
               mono
+              readOnly={lockRoot}
+              data-testid="files-root"
               value={draft.root}
               placeholder={t('tasks.wizard.resource.rootPlaceholder')}
               onChange={(e) => dispatch({ type: 'root', root: e.target.value })}
@@ -140,7 +146,8 @@ function Explorer({
   access: AccessKind;
   root: string;
   startDir?: string;
-  onUse: (path: string) => void;
+  /** Absent: the folder is fixed (editing a task). */
+  onUse?: (path: string) => void;
   /** Create or edit the `.arkaignore` of a folder (SDD §6.3.2). */
   onIgnore?: (dir: string) => void;
 }) {
@@ -189,15 +196,17 @@ function Explorer({
             data-testid="ignore-here"
           />
         )}
-        <Button
-          size="sm"
-          variant={inUse ? 'ghost' : 'primary'}
-          disabled={cwd === '/' || inUse}
-          icon={inUse ? <FolderCheck size={13} aria-hidden /> : <Check size={13} aria-hidden />}
-          onClick={() => onUse(cwd)}
-        >
-          {inUse ? t('tasks.wizard.resource.folderInUse') : t('tasks.wizard.resource.useFolder')}
-        </Button>
+        {onUse && (
+          <Button
+            size="sm"
+            variant={inUse ? 'ghost' : 'primary'}
+            disabled={cwd === '/' || inUse}
+            icon={inUse ? <FolderCheck size={13} aria-hidden /> : <Check size={13} aria-hidden />}
+            onClick={() => onUse(cwd)}
+          >
+            {inUse ? t('tasks.wizard.resource.folderInUse') : t('tasks.wizard.resource.useFolder')}
+          </Button>
+        )}
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1" aria-label={cwd}>
         {listing.isPending && (

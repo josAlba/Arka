@@ -28,7 +28,7 @@ import { useCalendar } from '@/lib/ipc-daily';
 import { LoadError } from '@/shell/LoadError';
 import { useToasts } from '@/shell/toasts';
 import { useTasksUi } from '../store';
-import { HOUR, PX_PER_HOUR, dropTime, placeRow, rangeOf, rowOverlaps, rowsOf, shift, stretches, type CalendarView as View, type PlacedBlock, type Row, type RowsBy } from './model';
+import { HOUR, NAME_MIN_PX, PX_PER_HOUR, dropTime, placeRow, rangeOf, rowOverlaps, rowsOf, shift, stretches, type CalendarView as View, type PlacedBlock, type Row, type RowsBy } from './model';
 
 const LANE_H = 30;
 const LABEL_W = 180;
@@ -288,6 +288,7 @@ function BlockBox({ block, view, index, onDrop }: { block: PlacedBlock; view: Vi
   const tones = useIdentityTones(block.plan.identity.hue);
   const draggable = !block.past && block.block.kind === 'scheduled';
   const Icon = OUTCOME_ICON[block.block.kind];
+  const named = block.width >= NAME_MIN_PX;
   const label = t('calendar.block', {
     plan: block.plan.planName,
     start: formatClock(block.block.start, locale),
@@ -313,7 +314,9 @@ function BlockBox({ block, view, index, onDrop }: { block: PlacedBlock; view: Vi
       animate={{ opacity: block.past ? 0.55 : 1, scale: 1 }}
       transition={reduced ? reducedPreset : { ...spring.snappy, delay: Math.min(index, 40) * stagger.list }}
       className={cx(
-        'absolute flex items-center gap-1 overflow-hidden rounded-sm border px-1.5 text-[11px] whitespace-nowrap select-none',
+        'absolute flex items-center gap-1 overflow-hidden rounded-sm border text-[11px] whitespace-nowrap select-none',
+        // Narrow: only the outcome icon, whole and centred; the name is in the tooltip and label.
+        named ? 'px-1.5' : 'justify-center px-0',
         draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
         block.plan.estimated && 'border-dashed',
       )}
@@ -371,7 +374,11 @@ function BlockBox({ block, view, index, onDrop }: { block: PlacedBlock; view: Vi
       }}
     >
       <Icon size={11} className={cx('shrink-0', tone, block.block.kind === 'running' && !reduced && 'animate-spin')} aria-hidden />
-      {block.width > 48 && <span className="truncate">{block.plan.planName}</span>}
+      {named && (
+        <span className="truncate" data-testid="calendar-block-name">
+          {block.plan.planName}
+        </span>
+      )}
     </motion.div>
   );
 }

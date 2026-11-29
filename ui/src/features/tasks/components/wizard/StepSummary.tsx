@@ -20,7 +20,7 @@ import { useLocale } from '@/lib/hooks';
 import { useSchedulePreview } from '@/lib/ipc';
 import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule, draftToSchedule } from '@/lib/schedule';
-import { draftAccess, type StepId, type WizardDraft } from '../../model/draft';
+import { canEditSelection, draftAccess, type StepId, type WizardDraft } from '../../model/draft';
 import '../../tasks.css';
 
 export function StepSummary({
@@ -62,7 +62,7 @@ export function StepSummary({
 
   const rows: { step: StepId; label: string; value: ReactNode; locked?: boolean }[] = [
     { step: 'server', label: t('tasks.wizard.summary.server'), value: server ? `${server.name} · ${server.host}` : '—', locked: editing },
-    { step: 'resource', label: t('tasks.wizard.summary.resource'), value: resourceValue, locked: editing },
+    { step: 'resource', label: t('tasks.wizard.summary.resource'), value: resourceValue, locked: editing && !canEditSelection(draft) },
     { step: 'schedule', label: t('tasks.wizard.summary.schedule'), value: describeSchedule(schedule, t, i18n.language) },
     { step: 'retention', label: t('tasks.wizard.summary.retention'), value: describeRetention(draft.retention, t, locale) },
     {

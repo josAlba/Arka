@@ -1199,6 +1199,15 @@ export type CoveredDatabaseDto = {
 	database: string,
 	/**  The container (RF-33), with `access: docker`. */
 	container: string | null,
+	/**
+	 *  The path of a SQLite file (`engine: sqlite`, `access: local | sftp`; `database` is its
+	 *  file name).
+	 */
+	path: string | null,
+	/**  Size of the source at the last copy of its tasks (the newest one that knows it). */
+	sizeBytes: number | null,
+	/**  Tables (or collections, or Redis databases) at that copy. */
+	itemCount: number | null,
 	plans: PlanSummaryDto[],
 };
 

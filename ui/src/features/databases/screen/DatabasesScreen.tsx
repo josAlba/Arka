@@ -4,7 +4,7 @@
  * which database; each access lists its databases live (`BrowseSource`, at most three at once),
  * with a skeleton while it loads and the error inline. A row opens the database detail.
  */
-import { ArrowDown, ArrowUp, ChevronsUpDown, Container, Database, ListPlus, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronsUpDown, Database, ListPlus, Search } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -23,8 +23,10 @@ import { opensDetail } from '@/lib/openRow';
 import { LoadError } from '@/shell/LoadError';
 import { ServerName } from '@/shell/IdentityMark';
 import { Screen } from '@/shell/Screen';
-import { databaseParam, useDatabaseRows } from '../hooks';
-import { NO_DB_FILTERS, filterDbRows, lastCopy, nextCopy, sortDbRows, type DbFilters, type DbRow, type DbSort, type DbSortKey } from '../model/table';
+import { EngineIcon } from '../components/engine';
+import { ENGINES, useDatabaseLabel } from '../model/engine';
+import { createPreset, databaseParam, useDatabaseRows } from '../hooks';
+import { NO_DB_FILTERS, filterDbRows, lastCopy, nextCopy, rowName, sortDbRows, type DbFilters, type DbRow, type DbSort, type DbSortKey } from '../model/table';
 
 const GRID = 'grid grid-cols-[minmax(120px,0.8fr)_minmax(130px,0.9fr)_minmax(160px,1.2fr)_96px_72px_minmax(170px,1.2fr)_minmax(110px,0.8fr)_minmax(110px,0.8fr)] items-center gap-x-4';
 const COLUMNS: DbSortKey[] = ['engine', 'server', 'database', 'size', 'tables', 'coverage', 'last', 'next'];
@@ -107,7 +109,6 @@ export default function DatabasesScreen() {
 
 function Toolbar({ filters, onChange, servers }: { filters: DbFilters; onChange: (f: DbFilters) => void; servers: { id: string; name: string }[] }) {
   const { t } = useTranslation('databases');
-  const { t: tc } = useTranslation();
   const set = (patch: Partial<DbFilters>) => onChange({ ...filters, ...patch });
   const server = servers.find((s) => s.id === filters.serverIds[0]);
   const chip = (active: boolean) =>
@@ -137,7 +138,7 @@ function Toolbar({ filters, onChange, servers }: { filters: DbFilters; onChange:
           ...servers.map((s) => ({ key: s.id, label: s.name, onSelect: () => set({ serverIds: [s.id] }) })),
         ]}
       />
-      {(['mysql', 'postgres'] as const).map((e) => (
+      {ENGINES.map((e) => (
         <button
           key={e}
           type="button"
@@ -145,7 +146,7 @@ function Toolbar({ filters, onChange, servers }: { filters: DbFilters; onChange:
           onClick={() => set({ engines: filters.engines.includes(e) ? filters.engines.filter((x) => x !== e) : [...filters.engines, e] })}
           className={chip(filters.engines.includes(e))}
         >
-          {tc(`access.${e}`)}
+          {t(`engines.${e}`)}
         </button>
       ))}
       <button type="button" aria-pressed={filters.uncovered} onClick={() => set({ uncovered: !filters.uncovered })} className={chip(filters.uncovered)} data-testid="databases-filter-uncovered">
@@ -158,13 +159,14 @@ function Toolbar({ filters, onChange, servers }: { filters: DbFilters; onChange:
 
 function DatabaseRow({ row, index }: { row: DbRow; index: number }) {
   const { t } = useTranslation('databases');
-  const { t: tc } = useTranslation();
   const locale = useLocale();
   const now = useNow(60_000);
   const { reduced } = useMotionPreference();
   const openCreate = useTasksUi((s) => s.openCreate);
+  const label = useDatabaseLabel();
   const placeholder = row.database === '';
-  const open = () => !placeholder && navigate('databases', databaseParam(row.server.id, row.access, row.database, row.container));
+  const name = label(row.engine, row.database);
+  const open = () => !placeholder && navigate('databases', databaseParam(row.server.id, row.access, rowName(row), row.container));
   const last = lastCopy(row);
   const next = nextCopy(row);
   const skeleton = <Skeleton className="h-4 w-16" />;
@@ -172,7 +174,7 @@ function DatabaseRow({ row, index }: { row: DbRow; index: number }) {
     <motion.div
       role="row"
       tabIndex={placeholder ? -1 : 0}
-      aria-label={placeholder ? undefined : t('open', { database: row.database, server: row.server.name })}
+      aria-label={placeholder ? undefined : t('open', { database: name, server: row.server.name })}
       data-testid="database-row"
       data-key={row.key}
       onClick={(e) => opensDetail(e.currentTarget, e.target) && open()}
@@ -192,9 +194,11 @@ function DatabaseRow({ row, index }: { row: DbRow; index: number }) {
       )}
     >
       <span role="cell" className="flex min-w-0 flex-col">
-        <span className="flex items-center gap-1.5 text-fg-1">
-          {row.container ? <Container size={14} aria-hidden className="text-fg-3" /> : <Database size={14} aria-hidden className="text-fg-3" />}
-          {tc(`access.${row.engine}`)}
+        <span className="flex items-center gap-1.5 text-fg-1" data-engine={row.engine}>
+          <span className="text-fg-3">
+            <EngineIcon engine={row.engine} container={row.container !== undefined} size={14} />
+          </span>
+          {t(`engines.${row.engine}`)}
         </span>
         <span className="num truncate text-xs text-fg-3">{row.engineVersion ?? ''}</span>
       </span>
@@ -212,15 +216,20 @@ function DatabaseRow({ row, index }: { row: DbRow; index: number }) {
           )
         ) : (
           <>
-            <span className="num truncate font-medium text-fg-1" title={row.database}>
-              {row.database}
+            <span className="num truncate font-medium text-fg-1" title={rowName(row)}>
+              {name}
             </span>
             {row.container && <span className="truncate text-xs text-fg-3">{t('inContainer', { name: row.container })}</span>}
+            {row.path && (
+              <span className="num truncate text-xs text-fg-3" title={row.path}>
+                {row.path}
+              </span>
+            )}
             {row.live.kind === 'error' && <span className="line-clamp-1 text-xs text-err">{t('unreadable', { message: row.live.message })}</span>}
           </>
         )}
       </span>
-      <span role="cell" className="num text-xs text-fg-2">
+      <span role="cell" className="num text-xs text-fg-2" title={row.path || row.container ? t('lastMeasured') : undefined}>
         {row.live.kind === 'loading' ? skeleton : row.live.kind === 'ok' && row.live.sizeBytes !== undefined ? formatBytes(row.live.sizeBytes, locale) : t('none')}
       </span>
       <span role="cell" className="num text-xs text-fg-2">
@@ -230,7 +239,7 @@ function DatabaseRow({ row, index }: { row: DbRow; index: number }) {
         {placeholder ? null : row.plans.length === 0 ? (
           <>
             <Badge tone="warn">{t('noCopy')}</Badge>
-            <Button size="sm" variant="ghost" icon={<ListPlus size={13} aria-hidden />} onClick={() => openCreate(row.server.id, row.database)}>
+            <Button size="sm" variant="ghost" icon={<ListPlus size={13} aria-hidden />} onClick={() => openCreate(row.server.id, createPreset(row))}>
               {t('createTask')}
             </Button>
           </>

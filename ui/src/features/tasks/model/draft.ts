@@ -101,6 +101,16 @@ export function draftFromFolder(serverId: string | null, folder: LocalFolderDto)
   return { ...initialDraft(serverId), kind: 'files', root: folder.path, volume: folder.volume ? { ...folder.volume } : null };
 }
 
+/**
+ * A new task of a database already chosen (the Bases de datos tab): its engine (`access`) or a
+ * SQLite file (`sqlitePath`, whose name is the database).
+ */
+export function presetDraft(serverId: string | null, preset: { database: string; access?: AccessKind; sqlitePath?: string }): WizardDraft {
+  const base = initialDraft(serverId);
+  if (preset.sqlitePath) return { ...base, sqlite: true, sqlitePath: preset.sqlitePath, database: fileNameOf(preset.sqlitePath) || preset.database };
+  return { ...base, database: preset.database, ...(preset.access ? { dbAccess: preset.access } : {}) };
+}
+
 /** Resource kinds a server can provide, from its accesses. */
 export function kindsOf(accesses: readonly AccessKind[]): ResourceKind[] {
   const out: ResourceKind[] = [];
@@ -256,6 +266,16 @@ export function draftToInput(draft: WizardDraft, server: Pick<ServerDto, 'id' | 
 
 export function draftToUpdate(draft: WizardDraft): PlanUpdateDto {
   return {
+    ...(canEditSelection(draft)
+      ? {
+          fileSelection: {
+            include: draft.include.filter((g) => g.trim() !== ''),
+            exclude: draft.exclude.filter((g) => g.trim() !== ''),
+            respectArkaignore: draft.respectArkaignore,
+            respectGitignore: draft.respectGitignore,
+          },
+        }
+      : {}),
     name: draft.name.trim(),
     schedule: draftToSchedule(draft.schedule),
     retention: draft.retention,
@@ -263,6 +283,14 @@ export function draftToUpdate(draft: WizardDraft): PlanUpdateDto {
     enabled: draft.enabled,
     targets: draft.targets.map((t) => ({ ...t })),
   };
+}
+
+/**
+ * An existing task whose files selection can be edited (SDD §6.3.2): a folder of SFTP, FTP or this
+ * computer. The folder itself, a database or a Docker volume stay as they are.
+ */
+export function canEditSelection(draft: Pick<WizardDraft, 'kind' | 'dockerVolume'>): boolean {
+  return draft.kind === 'files' && draft.dockerVolume === null;
 }
 
 /** Loads an existing task into the wizard (edit mode). */

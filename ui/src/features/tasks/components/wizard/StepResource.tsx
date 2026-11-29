@@ -1,10 +1,13 @@
-/** Step 2 — what is copied: a database (tables) or files (folder + globs). Read-only when editing. */
+/**
+ * Step 2 — what is copied: a database (tables) or files (folder + globs). Editing a task the resource
+ * is read-only, except the selection of a files task (its globs and ignore files, SDD §6.3.2).
+ */
 import { Copy, Database, FileBox, Folder, HardDrive, Lock, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, Segmented } from '@/design-system/primitives';
 import type { FileSelectionPreviewDto, ServerDto } from '@/lib/contracts';
 import type { DraftAction } from '../../hooks/useWizardDraft';
-import { canDbServer, canSqlite, databaseAccesses, draftAccess, hasDockerVolumes, kindsOf, type WizardDraft } from '../../model/draft';
+import { canDbServer, canEditSelection, canSqlite, databaseAccesses, draftAccess, hasDockerVolumes, kindsOf, type WizardDraft } from '../../model/draft';
 import { RedisSource } from '@/features/sources/components/RedisSource';
 import { VolumeSource } from '@/features/sources/components/VolumeSource';
 import { DbExplorer } from './DbExplorer';
@@ -36,6 +39,15 @@ export function StepResource({
   const mode = draft.kind === 'files' && draft.dockerVolume ? 'volume' : draft.kind;
   const engines = draft.sqlite ? [] : databaseAccesses(server.accesses);
 
+  if (readOnly && canEditSelection(draft) && (access === 'sftp' || access === 'ftp' || access === 'local')) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <StepHeader title={t('tasks.wizard.resource.editSelectionTitle')} />
+        <LockedFolderNote onDuplicate={onDuplicate} />
+        <FilesSource key={server.id} serverId={server.id} access={access} draft={draft} dispatch={dispatch} preview={preview} lockRoot />
+      </div>
+    );
+  }
   if (readOnly) return <ReadOnlyResource draft={draft} onDuplicate={onDuplicate} />;
 
   return (
@@ -176,4 +188,20 @@ function ReadOnlyResource({ draft, onDuplicate }: { draft: WizardDraft; onDuplic
 function localFolderOf(server: ServerDto) {
   const local = server.accessConfigs.find((a) => a.kind === 'local');
   return local?.kind === 'local' ? local.folder : undefined;
+}
+
+/** Editing a files task: the folder stays (it is the resource); the selection can change. */
+function LockedFolderNote({ onDuplicate }: { onDuplicate: (() => void) | undefined }) {
+  const { t } = useTranslation();
+  return (
+    <div className="mb-4 flex items-start gap-3 rounded-md border border-border-1 bg-hover/50 px-4 py-3" data-testid="locked-folder">
+      <Lock size={15} className="mt-0.5 shrink-0 text-fg-3" aria-hidden />
+      <p className="min-w-0 flex-1 text-sm leading-relaxed text-fg-2">{t('tasks.wizard.resource.editSelectionBody')}</p>
+      {onDuplicate && (
+        <Button size="sm" variant="ghost" icon={<Copy size={13} aria-hidden />} onClick={onDuplicate}>
+          {t('tasks.actions.duplicate')}
+        </Button>
+      )}
+    </div>
+  );
 }

@@ -182,3 +182,41 @@ test('report · what the .arkaignore files left out of a version', async ({ page
   await page.waitForTimeout(700);
   await page.screenshot({ path: `${OUT}/20x-report-exclusions.png` });
 });
+
+test('edit · an existing files task changes its filters and ignore files, with the live preview', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    localStorage.clear();
+    localStorage.setItem('arka.theme', 'dark');
+  });
+  await page.goto('/#/tasks');
+  await expect(page.getByRole('table', { name: 'Tareas' })).toBeVisible();
+  const openEdit = async () => {
+    await page.getByRole('button', { name: 'Más acciones de /var/www (SFTP)' }).click();
+    await page.getByRole('menuitem', { name: 'Editar' }).click();
+    const edit = page.getByRole('dialog', { name: /Editar \/var\/www/ });
+    await edit.getByRole('button', { name: /Recurso/ }).click();
+    return edit;
+  };
+  let edit = await openEdit();
+  // The folder is fixed; the current selection shows and can change.
+  await expect(edit.getByTestId('locked-folder')).toBeVisible();
+  await expect(edit.getByTestId('files-root')).toHaveAttribute('readonly', '');
+  await expect(edit.getByRole('button', { name: 'Usar esta carpeta' })).toHaveCount(0);
+  await expect(edit.getByRole('button', { name: 'Quitar shop/storage/cache/' })).toBeVisible();
+  await expect(edit.getByText(/^Se copiarán/)).toBeVisible();
+  const exclude = edit.getByLabel('Excluir');
+  await exclude.fill('*.zip');
+  await exclude.press('Enter');
+  await edit.getByRole('switch', { name: 'Usar también los .gitignore' }).click();
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: `${OUT}/20x-edit-selection.png` });
+  await edit.getByRole('button', { name: /Resumen/ }).click();
+  await edit.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(edit).toHaveCount(0);
+
+  // Saved: the next edit shows it.
+  edit = await openEdit();
+  await expect(edit.getByRole('button', { name: 'Quitar *.zip' })).toBeVisible();
+  await expect(edit.getByRole('switch', { name: 'Usar también los .gitignore' })).toBeChecked();
+});

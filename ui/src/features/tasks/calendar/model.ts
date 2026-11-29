@@ -54,13 +54,25 @@ export function shift(view: CalendarView, anchor: number, by: -1 | 1): number {
 /** Pixels per hour of each view (the week scrolls horizontally). */
 export const PX_PER_HOUR: Record<CalendarView, number> = { week: 22, day: 52 };
 
-/** Left offset and width (px) of `[start, end)` inside `[from, to)`, clipped. `null`: outside. */
-export function span(start: number, end: number, from: number, to: number, pxPerHour: number): { left: number; width: number } | null {
+/**
+ * The narrowest a copy block is drawn (px): its outcome icon (11 px) whole and centred inside its
+ * border. A short copy keeps its exact start and grows to the right.
+ */
+export const MIN_BLOCK_PX = 20;
+
+/** From this width (px) a block also shows the name of its task; narrower, only its tooltip and label do. */
+export const NAME_MIN_PX = 56;
+
+/**
+ * Left offset and width (px) of `[start, end)` inside `[from, to)`, clipped. `null`: outside.
+ * `minWidth`: the narrowest it is drawn (the start stays, the width grows to the right).
+ */
+export function span(start: number, end: number, from: number, to: number, pxPerHour: number, minWidth = 4): { left: number; width: number } | null {
   const s = Math.max(start, from);
   const e = Math.min(end, to);
   if (e <= s) return null;
   const px = pxPerHour / HOUR;
-  return { left: (s - from) * px, width: Math.max(4, (e - s) * px) };
+  return { left: (s - from) * px, width: Math.max(minWidth, (e - s) * px) };
 }
 
 export interface Row {
@@ -128,17 +140,31 @@ export function placeRow(row: Row, calendar: CalendarDto, view: CalendarView): {
   const now = Date.parse(calendar.now);
   const px = PX_PER_HOUR[view];
   const ids = new Set(row.plans.map((p) => p.planId));
+  // The time a block of minimum width takes on the axis: blocks that touch because of it are
+  // stacked like real overlaps, never drawn over each other.
+  const minMs = (MIN_BLOCK_PX / px) * HOUR;
   const raw = calendar.blocks
     .filter((b) => ids.has(b.planId))
-    .map((b, i) => ({ id: `${b.planId}:${b.start}:${i}`, block: b, start: Date.parse(b.start), end: Date.parse(b.end) }));
-  const { lane, count } = subLanes(raw);
-  const blocks: PlacedBlock[] = [];
-  for (const r of raw) {
-    const box = span(r.start, r.end, from, to, px);
-    const plan = row.plans.find((p) => p.planId === r.block.planId);
-    if (!box || !plan) continue;
-    blocks.push({ ...r, plan, ...box, lane: lane.get(r.id) ?? 0, past: r.block.kind !== 'scheduled' && r.block.kind !== 'running' && r.end <= now });
-  }
+    .flatMap((b, i) => {
+      const plan = row.plans.find((p) => p.planId === b.planId);
+      const start = Date.parse(b.start);
+      const end = Date.parse(b.end);
+      const box = span(start, end, from, to, px, MIN_BLOCK_PX);
+      if (!plan || !box) return [];
+      const shown = Math.max(start, from);
+      return [{ id: `${b.planId}:${b.start}:${i}`, block: b, plan, start, end, box, drawn: { start: shown, end: Math.max(Math.min(end, to), shown + minMs) } }];
+    });
+  const { lane, count } = subLanes(raw.map((r) => ({ id: r.id, ...r.drawn })));
+  const blocks: PlacedBlock[] = raw.map((r) => ({
+    id: r.id,
+    block: r.block,
+    plan: r.plan,
+    start: r.start,
+    end: r.end,
+    ...r.box,
+    lane: lane.get(r.id) ?? 0,
+    past: r.block.kind !== 'scheduled' && r.block.kind !== 'running' && r.end <= now,
+  }));
   return { blocks, lanes: count };
 }
 

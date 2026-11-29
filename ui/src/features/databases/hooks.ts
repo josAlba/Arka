@@ -9,7 +9,8 @@ import { useTranslation } from 'react-i18next';
 import type { BrowseRequestDto } from '@/lib/contracts';
 import { errorText } from '@/lib/errors';
 import { getBackend, queryKeys, usePlans, useSchematic, useServers } from '@/lib/ipc';
-import { LIVE_CONCURRENCY, accessKey, buildRows, type AccessLive, type DbRowServer } from './model/table';
+import type { DatabasePreset } from '@/features/tasks/store';
+import { LIVE_CONCURRENCY, accessKey, buildRows, type AccessLive, type DbRow, type DbRowServer } from './model/table';
 
 export function useDatabaseList() {
   return useQuery({ queryKey: ['plans', 'databases'], queryFn: () => getBackend().listDatabases(), staleTime: 15_000 });
@@ -56,19 +57,24 @@ export function useDatabaseRows() {
   return { list, rows };
 }
 
-/** The Bases de datos tab shows when some server has a database access or a task copies a database in a container. */
+const DB_SERVER_ACCESSES = ['mysql', 'postgres', 'mongo', 'redis'] as const;
+
+/** The Bases de datos tab shows when some server has a database access or a task copies a database in a container or a SQLite file. */
 export function useDatabasesVisible(): boolean {
   const { data: servers } = useServers();
   const { data: plans } = usePlans();
   return (
-    (servers ?? []).some((s) => s.accesses.includes('mysql') || s.accesses.includes('postgres')) ||
-    (plans ?? []).some((p) => p.source.kind === 'database' && p.source.container !== undefined)
+    (servers ?? []).some((s) => DB_SERVER_ACCESSES.some((a) => s.accesses.includes(a))) ||
+    (plans ?? []).some((p) => p.source.kind === 'database' && (p.source.container !== undefined || p.source.file !== undefined))
   );
 }
 
-/** The detail route: `#/databases/<serverId>/<access>/<database>`. */
+/**
+ * The detail route: `#/databases/<serverId>/<access>/<database>[@<container>]`. The database (a
+ * SQLite file: its path) is one encoded segment, so a path keeps its slashes.
+ */
 export function databaseParam(serverId: string, access: string, database: string, container?: string): string {
-  return `${serverId}/${access}/${database}${container ? `@${container}` : ''}`;
+  return `${serverId}/${access}/${encodeURIComponent(database)}${container ? `@${container}` : ''}`;
 }
 
 export function parseDatabaseParam(param: string): { serverId: string; access: string; database: string; container?: string } | null {
@@ -76,5 +82,18 @@ export function parseDatabaseParam(param: string): { serverId: string; access: s
   const tail = rest.join('/');
   if (!serverId || !access || !tail) return null;
   const at = access === 'docker' ? tail.lastIndexOf('@') : -1;
-  return at > 0 ? { serverId, access, database: tail.slice(0, at), container: tail.slice(at + 1) } : { serverId, access, database: tail };
+  const raw = at > 0 ? tail.slice(0, at) : tail;
+  let database: string;
+  try {
+    database = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  return at > 0 ? { serverId, access, database, container: tail.slice(at + 1) } : { serverId, access, database };
+}
+
+/** What «Crear tarea» preselects in the task wizard: the engine of the row, or its SQLite file. */
+export function createPreset(row: Pick<DbRow, 'access' | 'database' | 'path'>): DatabasePreset {
+  if (row.path) return { database: row.database, sqlitePath: row.path };
+  return row.access === 'docker' || row.access === 'local' || row.access === 'sftp' ? { database: row.database } : { database: row.database, access: row.access };
 }

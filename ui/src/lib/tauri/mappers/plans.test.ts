@@ -228,6 +228,43 @@ describe('plans', () => {
       expect(edit.retention).toEqual({ keepLast: null, keepWithinDays: 30, gfs: null, maxTotalBytes: null, minKeep: 2 });
       expect(edit.enabled).toBe(false);
     });
+    it('sends the whole source of a files task when its selection changes, keeping the rest', () => {
+      const files: PlanDefinitionDto = {
+        ...definition,
+        source: {
+          kind: 'files',
+          access: 'local',
+          root: '/Volumes/FOTOS/2026',
+          include: [],
+          exclude: ['*.tmp'],
+          followSymlinks: true,
+          preserveMetadata: true,
+          volume: { uuid: 'U-1', relativeRoot: '2026', label: 'FOTOS' },
+          respectArkaignore: true,
+          respectGitignore: false,
+        },
+      };
+      const selection = { include: [], exclude: ['*.tmp'], respectArkaignore: true, respectGitignore: false };
+      expect(planEditToBackend(files, { ...same, fileSelection: selection }).update).toBeNull();
+      const edit = planEditToBackend(files, { ...same, fileSelection: { ...selection, exclude: ['*.tmp', 'cache/', ' '], respectGitignore: true } });
+      expect(edit.update).toEqual({
+        planId: 'p1',
+        source: {
+          kind: 'files',
+          access: 'local',
+          root: '/Volumes/FOTOS/2026',
+          include: [],
+          exclude: ['*.tmp', 'cache/'],
+          followSymlinks: true,
+          preserveMetadata: true,
+          volume: { uuid: 'U-1', relativeRoot: '2026', label: 'FOTOS' },
+          respectArkaignore: true,
+          respectGitignore: true,
+        },
+      });
+      // A database task ignores a selection.
+      expect(planEditToBackend(definition, { ...same, fileSelection: selection }).update).toBeNull();
+    });
   });
 });
 

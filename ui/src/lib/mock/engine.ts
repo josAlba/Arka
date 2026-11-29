@@ -48,6 +48,7 @@ import type {
   RunPhase,
   RunProgressDto,
   RunStateEvent,
+  SourceDto,
   ScheduleDto,
   SchematicDto,
   ServerDto,
@@ -88,7 +89,7 @@ import { between, createRandom, hex, type Random } from './random';
 import { evaluateRetention, simulateRetentionPreview } from '../retention';
 import { DEFAULT_OPTIONS, failureMessage, hostKeyOf, nextRunAt, planFromSeed } from './scenario';
 import { resolveTunnel } from '../tunnel';
-import type { CoveredDatabaseDto, CoveringPlanDto, DatabaseAccessDto, DatabaseListDto } from '../contracts-databases';
+import type { CoveredDatabaseDto, CoveringPlanDto, DatabaseAccessDto, DatabaseListDto, DbEngineKind } from '../contracts-databases';
 import { filesBreakdown, listDatabases, listDirectory, listSqliteTables, listTables, previewFiles } from './sources';
 import { mockNewSourceDatabases, mockNewSourceTables } from './new-sources';
 import {
@@ -394,7 +395,14 @@ export class MockEngine {
   updatePlan(planId: string, input: PlanUpdateDto, now: number): void {
     const plan = this.plan(planId);
     const server = this.server(plan.resource.serverId);
-    this.validatePlan({ ...input, serverId: server.id, source: plan.source }, now, server, planId);
+    // A files task may change its selection (SDD §6.3.2); the folder stays.
+    const sel = input.fileSelection;
+    const source: SourceDto =
+      sel && plan.source.kind === 'files'
+        ? { ...plan.source, include: [...sel.include], exclude: [...sel.exclude], respectArkaignore: sel.respectArkaignore, respectGitignore: sel.respectGitignore }
+        : plan.source;
+    this.validatePlan({ ...input, serverId: server.id, source }, now, server, planId);
+    plan.source = source;
     const before = { ...plan.retention };
     const retentionChanged = JSON.stringify(before) !== JSON.stringify(input.retention);
     plan.name = input.name.trim();
@@ -1008,15 +1016,15 @@ export class MockEngine {
     const accesses: DatabaseAccessDto[] = [];
     for (const s of this.world.servers) {
       for (const c of s.accessConfigs) {
-        if (c.kind !== 'mysql' && c.kind !== 'postgres') continue;
+        if (c.kind !== 'mysql' && c.kind !== 'postgres' && c.kind !== 'mongo' && c.kind !== 'redis') continue;
         const version = plans.find((p) => p.serverId === s.id && p.source.kind === 'database' && p.source.access === c.kind);
         const resource = version ? this.world.plans.find((p) => p.resource.id === version.id)?.resource : undefined;
         accesses.push({
           serverId: s.id,
           access: c.kind,
-          engine: c.kind,
+          engine: c.kind === 'mongo' ? 'mongodb' : c.kind,
           ...(resource?.engineVersion ? { engineVersion: resource.engineVersion } : {}),
-          tunnel: c.tunnel !== undefined,
+          tunnel: 'tunnel' in c && c.tunnel !== undefined,
         });
       }
     }
@@ -1024,9 +1032,17 @@ export class MockEngine {
     for (const p of plans) {
       if (p.source.kind !== 'database') continue;
       const src = p.source;
-      // MySQL / PostgreSQL servers and databases in containers, like `ListDatabases`.
-      if (src.file || (src.access !== 'mysql' && src.access !== 'postgres' && src.access !== 'docker')) continue;
-      const engine = src.container ? src.container.engine : src.access === 'postgres' ? 'postgres' : 'mysql';
+      // Database servers, databases in containers and SQLite files, like `ListDatabases`.
+      const engine: DbEngineKind | null = src.container
+        ? src.container.engine
+        : src.file
+          ? 'sqlite'
+          : src.access === 'mongo'
+            ? 'mongodb'
+            : src.access === 'mysql' || src.access === 'postgres' || src.access === 'redis'
+              ? src.access
+              : null;
+      if (!engine) continue;
       const plan: CoveringPlanDto = {
         id: p.id,
         name: p.name,
@@ -1037,9 +1053,23 @@ export class MockEngine {
         ...(p.activeRunId ? { activeRunId: p.activeRunId } : {}),
       };
       const container = src.container?.name;
-      const same = covered.find((c) => c.serverId === p.serverId && c.access === src.access && c.database === src.database && c.container === container);
-      if (same) same.plans.push(plan);
-      else covered.push({ serverId: p.serverId, access: src.access, engine, database: src.database, ...(container ? { container } : {}), plans: [plan] });
+      const path = src.file?.path;
+      const same = covered.find((c) => c.serverId === p.serverId && c.access === src.access && c.database === src.database && c.container === container && c.path === path);
+      if (same) {
+        same.plans.push(plan);
+        continue;
+      }
+      covered.push({
+        serverId: p.serverId,
+        access: src.access,
+        engine,
+        database: src.database,
+        ...(container ? { container } : {}),
+        ...(path ? { path } : {}),
+        ...(p.sizeBytes !== undefined ? { sizeBytes: p.sizeBytes } : {}),
+        ...(p.itemCount !== undefined ? { itemCount: p.itemCount } : {}),
+        plans: [plan],
+      });
     }
     return { accesses, covered };
   }
