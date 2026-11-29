@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanDto } from '@/lib/contracts';
-import { accessFor, draftFromPlan, draftToInput, draftToUpdate, initialDraft, kindsOf, suggestName, uniqueName } from './draft';
+import { accessFor, draftAccess, draftFromPlan, draftToInput, draftToUpdate, initialDraft, kindsOf, presetDraft, suggestName, uniqueName } from './draft';
 
 const server = { id: 's1', accesses: ['mysql', 'sftp'] as PlanDto['source']['access'][] };
 
@@ -88,5 +88,17 @@ describe('plan → draft → update (edit round trip)', () => {
       // Without targets a task keeps copies only on Este Mac (SDD §6.11).
       targets: [{ destinationId: '00000000-0000-7000-8000-000000000001', role: 'primary' }],
     });
+  });
+});
+
+describe('a database already chosen (Bases de datos)', () => {
+  it('preselects its engine, or its SQLite file', () => {
+    const accesses: PlanDto['source']['access'][] = ['mysql', 'mongo', 'sftp'];
+    const mongo = presetDraft('s1', { database: 'shop', access: 'mongo' });
+    expect(mongo.database).toBe('shop');
+    expect(draftAccess(mongo, accesses)).toBe('mongo');
+    const sqlite = presetDraft('s1', { database: 'app.db', sqlitePath: '/srv/app/app.db' });
+    expect(sqlite).toMatchObject({ sqlite: true, sqlitePath: '/srv/app/app.db', database: 'app.db' });
+    expect(draftAccess(sqlite, accesses)).toBe('sftp');
   });
 });

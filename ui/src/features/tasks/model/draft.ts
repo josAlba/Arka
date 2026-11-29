@@ -95,6 +95,16 @@ export function initialDraft(serverId: string | null = null): WizardDraft {
   };
 }
 
+/**
+ * A new task of a database already chosen (the Bases de datos tab): its engine (`access`) or a
+ * SQLite file (`sqlitePath`, whose name is the database).
+ */
+export function presetDraft(serverId: string | null, preset: { database: string; access?: AccessKind; sqlitePath?: string }): WizardDraft {
+  const base = initialDraft(serverId);
+  if (preset.sqlitePath) return { ...base, sqlite: true, sqlitePath: preset.sqlitePath, database: fileNameOf(preset.sqlitePath) || preset.database };
+  return { ...base, database: preset.database, ...(preset.access ? { dbAccess: preset.access } : {}) };
+}
+
 /** Resource kinds a server can provide, from its accesses. */
 export function kindsOf(accesses: readonly AccessKind[]): ResourceKind[] {
   const out: ResourceKind[] = [];

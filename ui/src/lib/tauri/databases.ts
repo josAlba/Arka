@@ -1,6 +1,6 @@
 /** `ListDatabases` (SDD §14.4) over the generated `commands.*`. */
 import { commands, type PlanSummaryDto } from '@/bindings';
-import type { CoveringPlanDto, DatabaseListDto, DatabasesBackend } from '@/lib/contracts-databases';
+import type { CoveredDbAccess, CoveringPlanDto, DatabaseListDto, DatabasesBackend, DbEngineKind, DbServerAccess } from '@/lib/contracts-databases';
 import { toBackendError } from './mappers';
 
 async function call<T>(promise: Promise<T>): Promise<T> {
@@ -25,30 +25,45 @@ export function coveringPlan(s: PlanSummaryDto): CoveringPlanDto {
   };
 }
 
+const SERVER_ACCESSES: readonly DbServerAccess[] = ['mysql', 'postgres', 'mongo', 'redis'];
+const COVERED_ACCESSES: readonly CoveredDbAccess[] = [...SERVER_ACCESSES, 'docker', 'local', 'sftp'];
+const ENGINES: readonly DbEngineKind[] = ['mysql', 'postgres', 'sqlite', 'mongodb', 'redis'];
+
+// Widening casts only: `includes` of a tuple of literals does not take a plain string.
+const isServerAccess = (a: string): a is DbServerAccess => (SERVER_ACCESSES as readonly string[]).includes(a);
+const isCoveredAccess = (a: string): a is CoveredDbAccess => (COVERED_ACCESSES as readonly string[]).includes(a);
+const isEngine = (e: string): e is DbEngineKind => (ENGINES as readonly string[]).includes(e);
+const engineOf = (e: string): DbEngineKind => (isEngine(e) ? e : 'mysql');
+
 export function createTauriDatabases(): DatabasesBackend {
   return {
     listDatabases: async (): Promise<DatabaseListDto> => {
       const list = await call(commands.listDatabases());
       return {
-        accesses: list.accesses.flatMap((a) =>
-          a.access === 'mysql' || a.access === 'postgres'
-            ? [{ serverId: a.serverId, access: a.access, engine: a.engine === 'postgres' ? 'postgres' : 'mysql', ...(a.engineVersion ? { engineVersion: a.engineVersion } : {}), tunnel: a.tunnel } as const]
-            : [],
-        ),
-        covered: list.covered.flatMap((c) =>
-          c.access === 'mysql' || c.access === 'postgres' || c.access === 'docker'
+        accesses: list.accesses.flatMap((a) => {
+          const access = a.access;
+          return isServerAccess(access)
+            ? [{ serverId: a.serverId, access, engine: engineOf(a.engine), ...(a.engineVersion ? { engineVersion: a.engineVersion } : {}), tunnel: a.tunnel }]
+            : [];
+        }),
+        covered: list.covered.flatMap((c) => {
+          const access = c.access;
+          return isCoveredAccess(access)
             ? [
                 {
                   serverId: c.serverId,
-                  access: c.access,
-                  engine: c.engine === 'postgres' ? ('postgres' as const) : ('mysql' as const),
+                  access,
+                  engine: engineOf(c.engine),
                   database: c.database,
                   ...(c.container ? { container: c.container } : {}),
+                  ...(c.path ? { path: c.path } : {}),
+                  ...(c.sizeBytes != null ? { sizeBytes: c.sizeBytes } : {}),
+                  ...(c.itemCount != null ? { itemCount: c.itemCount } : {}),
                   plans: c.plans.map(coveringPlan),
                 },
               ]
-            : [],
-        ),
+            : [];
+        }),
       };
     },
   };

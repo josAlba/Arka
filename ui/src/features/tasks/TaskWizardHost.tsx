@@ -1,7 +1,7 @@
 /** Task wizard (create / edit), mounted once at the root and opened through `useTasksUi`. */
 import { AnimatePresence } from 'motion/react';
 import { usePlans, useServers } from '@/lib/ipc';
-import { initialDraft, draftFromPlan } from './model/draft';
+import { initialDraft, draftFromPlan, presetDraft } from './model/draft';
 import { TaskWizard } from './components/wizard/TaskWizard';
 import { useTasksUi } from './store';
 
@@ -23,7 +23,7 @@ export function TaskWizardHost() {
             plan
               ? draftFromPlan(plan)
               : request.mode === 'create' && request.database
-                ? { ...initialDraft(request.serverId ?? null), database: request.database }
+                ? presetDraft(request.serverId ?? null, request.database)
                 : initialDraft(request.mode === 'create' ? (request.serverId ?? null) : null)
           }
           initialStep={plan ? 'schedule' : request.mode === 'create' && request.serverId ? 'resource' : 'server'}

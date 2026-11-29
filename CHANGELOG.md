@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Cambiado
+- La pestaña **Bases de datos** muestra también las bases de datos de **MongoDB** (con la instancia entera), las instancias de **Redis** y los **ficheros SQLite** que copian tus tareas, cada uno con el icono de su motor, su tamaño y si alguna tarea lo copia. «Crear tarea» abre el asistente con ese motor (o ese fichero) ya elegido.
+
 ## [0.2.0] - 2026-11-29
 
 ### Añadido
