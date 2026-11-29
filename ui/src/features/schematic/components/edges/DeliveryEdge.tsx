@@ -21,7 +21,7 @@ import { formatThroughput } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { useDeliveryLive } from '@/lib/ipc-destinations';
 import type { DeliveryEdgeData } from '../../model/graph';
-import { horizontalCurve } from '../../model/geometry';
+import { lineCurve } from '../../model/geometry';
 import { DELIVERY_DENSITY, DELIVERY_SIZE_BYTES, DELIVERY_STROKE_PX, deliveryState } from '../../model/delivery';
 import { lineColor, lineVisual } from '../../model/lineStates';
 import { useLowDetail } from '../../hooks/useLowDetail';
@@ -54,7 +54,7 @@ function DeliveryEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: Edge
   const tones = useIdentityTones(data?.hue);
   const strokeWidth = data?.strokeWidth ?? DELIVERY_STROKE_PX;
   const density = data?.particleDensity ?? DELIVERY_DENSITY;
-  const curve = horizontalCurve(sourceX, sourceY, targetX, targetY, CURVATURE);
+  const curve = lineCurve(data?.ends, sourceX, sourceY, targetX, targetY, CURVATURE);
   const path = curve.d;
   const mid = curve.at(0.5);
   const labelAt = curve.at(0.82);

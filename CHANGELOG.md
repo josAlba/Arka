@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Añadido
+- **Esquema en modo Radial**: con el conmutador *Convergente | Radial* de la esquina, Este Mac pasa al centro y los servidores se colocan en círculo a su alrededor, con sus recursos como satélites entre ellos y el Mac. Los grupos se ven como sectores del anillo en su color, con su etiqueta para plegarlos, y los destinos en un arco a la derecha. Las líneas, partículas, candados y estados son los de siempre. Ideal para pocos servidores y para presentarlo en una pantalla. El modo elegido se recuerda, y cada modo guarda su propia disposición (lo que muevas, lo que pliegues y el encuadre), con su botón *Restablecer*.
+
 ## [0.2.0] - 2026-11-29
 
 ### Añadido

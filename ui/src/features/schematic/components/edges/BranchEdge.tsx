@@ -9,21 +9,18 @@ import { draw, reduced as reducedPreset, stagger } from '@/design-system/motion'
 import { useIdentityTones } from '@/design-system/useIdentityTones';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { BranchEdgeData } from '../../model/graph';
+import { spokeCurve } from '../../model/geometry';
 import { useOnRoute } from '../../hooks/useOnRoute';
 
 export type BranchFlowEdge = Edge<BranchEdgeData, 'branch'>;
 
 function BranchEdgeImpl({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<BranchFlowEdge>) {
   const { reduced } = useMotionPreference();
-  const [path] = getBezierPath({
-    sourceX,
-    sourceY,
-    sourcePosition: Position.Right,
-    targetX,
-    targetY,
-    targetPosition: Position.Left,
-    curvature: 0.5,
-  });
+  const ends = data?.ends;
+  const [path] = ends
+    ? [spokeCurve(ends.sx, ends.sy, ends.tx, ends.ty).d]
+    : getBezierPath({ sourceX, sourceY, sourcePosition: Position.Right, targetX, targetY, targetPosition: Position.Left, curvature: 0.5 });
+  const tip = ends ? { x: ends.tx, y: ends.ty } : { x: targetX, y: targetY };
   const lit = useOnRoute({ serverId: data?.serverId, planIds: data?.planIds });
   const closing = data?.closing ?? false;
   const active = data?.state === 'copying' || data?.state === 'restoring';
@@ -46,8 +43,8 @@ function BranchEdgeImpl({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<
         transition={reduced ? reducedPreset : closing ? { ...draw, duration: 0.28 } : { ...draw, delay }}
       />
       <motion.circle
-        cx={targetX}
-        cy={targetY}
+        cx={tip.x}
+        cy={tip.y}
         r={2.5}
         fill={stroke}
         initial={{ opacity: 0 }}
