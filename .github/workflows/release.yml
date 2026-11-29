@@ -35,6 +35,7 @@ jobs:
             args: ''
             rust-targets: ''
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Dependencias del sistema (Linux)
@@ -160,6 +161,7 @@ jobs:
     name: Huellas y publicación
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
