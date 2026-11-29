@@ -18,6 +18,7 @@ pub use identity::{
     ACCENT_HUE, ALLOWED_HUE_MAX, ALLOWED_HUE_MIN, Hue, HueShift, IdentityColor, PaletteColor,
     is_reserved,
 };
+pub use ids::DrillId;
 pub use ids::{
     AlertId, DestinationId, GitRepoId, ImageId, PlanId, RestoreId, RestoreItemId, RunId,
     ServerGroupId, ServerId, TransferId, VersionId,

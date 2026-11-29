@@ -77,6 +77,7 @@ impl ReportService {
         let space = self.daily.reader.space().await?;
         let alerts = self.daily.reader.open_alerts().await?;
         let verification = self.daily.reader.verification_between(from, to).await?;
+        let drills = self.daily.reader.drills_between(from, to).await?;
         Ok(build_report(&ReportInputs {
             from,
             to,
@@ -90,6 +91,7 @@ impl ReportService {
             space: &space,
             alerts: &alerts,
             verification,
+            drills,
         }))
     }
 

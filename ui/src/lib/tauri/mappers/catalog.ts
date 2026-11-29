@@ -36,6 +36,7 @@ import type {
   VersionDto,
   VersionFilterDto,
 } from '@/lib/contracts';
+import type { DrillMethod, DrillOutcome, VersionDrillDto } from '@/lib/contracts-drill';
 import { dropNulls } from './common';
 
 // --- Read models -------------------------------------------------------------------------
@@ -45,11 +46,34 @@ export function schematicFromBackend(s: BSchematicDto): SchematicDto {
 }
 
 export function planDetailFromBackend(d: BPlanDetailDto): PlanDetailDto {
-  return dropNulls(d);
+  return { ...dropNulls(d), versions: d.versions.map(versionFromBackend) };
+}
+
+const OUTCOMES: readonly DrillOutcome[] = ['passed', 'failed', 'skipped'];
+const METHODS: readonly DrillMethod[] = ['sqlite', 'testServer', 'fileSample', 'archive'];
+
+/** The last restore drill of a version: its strings narrowed to the contract. */
+function drillFromBackend(d: NonNullable<BVersionDto['drill']>): VersionDrillDto | undefined {
+  const outcome = OUTCOMES.find((o) => o === d.outcome);
+  const method = METHODS.find((m) => m === d.method);
+  if (!outcome || !method) return undefined;
+  return {
+    drillId: d.drillId,
+    outcome,
+    method,
+    reduced: d.reduced,
+    checked: d.checked,
+    total: d.total,
+    finishedAt: d.finishedAt,
+    ...(d.reason ? { reason: d.reason } : {}),
+  };
 }
 
 export function versionFromBackend(v: BVersionDto): VersionDto {
-  return dropNulls(v);
+  // The same fields without `drill` (narrowed below): the rest matches the contract.
+  const rest = Object.fromEntries(Object.entries(dropNulls(v)).filter(([k]) => k !== 'drill')) as Omit<VersionDto, 'drill'>;
+  const drill = v.drill ? drillFromBackend(v.drill) : undefined;
+  return { ...rest, ...(drill ? { drill } : {}) };
 }
 
 export function activityFromBackend(a: BActivityDto): ActivityDto {

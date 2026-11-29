@@ -733,14 +733,67 @@ impl AlertPolicy {
                 plan_id,
                 occurred_at,
                 ..
-            } => vec![AlertSignal::Resolve {
-                kind: AlertKind::VersionDamaged,
-                subject: AlertSubject::Version {
+            } => {
+                let subject = AlertSubject::Version {
                     version: *version_id,
                     plan: *plan_id,
-                },
-                at: *occurred_at,
-            }],
+                };
+                let mut out = vec![AlertSignal::Resolve {
+                    kind: AlertKind::VersionDamaged,
+                    subject: subject.clone(),
+                    at: *occurred_at,
+                }];
+                // A deleted version can no longer fail a drill.
+                if matches!(event, E::VersionDeleted { .. }) {
+                    out.push(AlertSignal::Resolve {
+                        kind: AlertKind::DrillFailed,
+                        subject,
+                        at: *occurred_at,
+                    });
+                }
+                out
+            }
+            // A restore drill (SDD §10.11): a failure is critical; a skip (locked, no space)
+            // is not a problem of the copy and opens nothing; a pass resolves it.
+            E::VersionDrilled {
+                drill_id,
+                version_id,
+                version_created_at,
+                plan_id,
+                server_id,
+                outcome,
+                occurred_at,
+                ..
+            } => {
+                let subject = AlertSubject::Version {
+                    version: *version_id,
+                    plan: *plan_id,
+                };
+                match outcome {
+                    crate::drill::DrillOutcome::Failed { reason } => vec![AlertSignal::Open {
+                        kind: AlertKind::DrillFailed,
+                        severity: Severity::Critical,
+                        subject,
+                        params: params([
+                            ("planName", plan_name),
+                            ("serverName", server_name),
+                            ("planId", plan_id.to_string()),
+                            ("serverId", server_id.to_string()),
+                            ("versionId", version_id.to_string()),
+                            ("drillId", drill_id.to_string()),
+                            ("versionCreatedAt", version_created_at.to_rfc3339()),
+                            ("message", reason.clone()),
+                        ]),
+                        at: *occurred_at,
+                    }],
+                    crate::drill::DrillOutcome::Passed => vec![AlertSignal::Resolve {
+                        kind: AlertKind::DrillFailed,
+                        subject,
+                        at: *occurred_at,
+                    }],
+                    crate::drill::DrillOutcome::Skipped { .. } => Vec::new(),
+                }
+            }
             E::Restore(RestoreEvent::RestoreFailed {
                 restore_id,
                 error,

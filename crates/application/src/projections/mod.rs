@@ -169,6 +169,15 @@ pub fn invalidated_keys(event: &DomainEvent) -> Vec<Vec<String>> {
         E::Space(e) => crate::space::invalidated_keys(e),
         E::Storage(e) => crate::storage::invalidated_keys(e),
         E::Alert(e) => crate::ops::alerts::invalidated_keys(e),
+        // A restore drill (SDD §10.11): the version rows ("Restauración probada"), the
+        // timeline of the resource panel, the history and the report.
+        E::VersionDrilled { plan_id, .. } => vec![
+            plan(plan_id),
+            versions(),
+            vec!["drills".to_owned()],
+            vec!["daily".to_owned()],
+            activity(),
+        ],
     }
 }
 

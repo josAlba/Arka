@@ -10,6 +10,7 @@ mod catalog;
 mod containers;
 pub(crate) mod containers_runtime;
 mod daily;
+mod drill;
 mod error;
 mod events;
 mod execution;
@@ -353,6 +354,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             daily::preview_retime,
             daily::preview_ssh_import,
             daily::import_ssh_hosts,
+            // Restore drills (SDD §10.11).
+            drill::start_drill,
+            drill::cancel_drill,
+            drill::get_drill_status,
+            drill::list_drills,
+            drill::get_drill_settings,
+            drill::update_drill_settings,
+            drill::set_plan_drill,
         ])
         .events(tauri_specta::collect_events![
             RunProgressPayload,

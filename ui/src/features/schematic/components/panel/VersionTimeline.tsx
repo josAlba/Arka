@@ -1,8 +1,10 @@
 /**
  * Version timeline (SDD §14.3): one dot per version, protected ones with a pin,
- * deleted ones as ghosts. Hover/focus shows size and duration; click protects.
+ * deleted ones as ghosts, and the ones whose restore was tested with a small shield (green:
+ * restored fine; red: the drill failed, SDD §10.11). Hover/focus shows size and duration;
+ * click protects.
  */
-import { Pin, Telescope } from 'lucide-react';
+import { FlaskConical, Pin, ShieldCheck, ShieldX, Telescope } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,13 +19,19 @@ import { usePinVersion } from '@/lib/ipc';
 import { useToasts } from '@/shell/toasts';
 import { timelinePoints } from '../../model/versions';
 import { exploreVersion } from '@/features/data-explorer/entry';
+import { DrillBadge } from '@/features/drill/components/DrillBadge';
+import { activeDrillOf } from '@/features/drill/model/drill';
+import { useDrillStatus, useStartDrill } from '@/lib/ipc-drill';
 
 export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
   const { t } = useTranslation();
+  const { t: td } = useTranslation('drill');
   const locale = useLocale();
   const now = useNow(60_000);
   const { reduced } = useMotionPreference();
   const pin = usePinVersion();
+  const drills = useDrillStatus();
+  const startDrill = useStartDrill();
   const toast = useToasts((s) => s.push);
   const togglePin = (v: VersionDto) =>
     pin.mutate(
@@ -46,7 +54,8 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
             const v = p.version;
             const deleted = v.status === 'deleted';
             const active = focused?.id === v.id;
-            const label = `${formatDateTime(v.createdAt, locale)} · ${t(`panel.version.${v.status}`)}${v.pinned ? ` · ${t('panel.version.pinned')}` : ''}`;
+            const drilled = v.drill && v.drill.outcome !== 'skipped' ? v.drill.outcome : undefined;
+            const label = `${formatDateTime(v.createdAt, locale)} · ${t(`panel.version.${v.status}`)}${v.pinned ? ` · ${t('panel.version.pinned')}` : ''}${drilled ? ` · ${td(`timeline.${drilled}`)}` : ''}`;
             return (
               <motion.button
                 key={v.id}
@@ -76,6 +85,11 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
                 />
                 {v.pinned && (
                   <Pin size={11} aria-hidden className="absolute -top-3.5 rotate-12 text-ok" fill="currentColor" />
+                )}
+                {drilled && !deleted && (
+                  <span aria-hidden data-testid="timeline-drill" data-drill={drilled} className={cx('absolute top-4', drilled === 'passed' ? 'text-ok' : 'text-err')}>
+                    {drilled === 'passed' ? <ShieldCheck size={10} /> : <ShieldX size={10} />}
+                  </span>
                 )}
               </motion.button>
             );
@@ -121,6 +135,11 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
             {focused.status === 'deleted' && focused.deletedReason && (
               <p className="mt-1 text-[11px] text-fg-3">{focused.deletedReason}</p>
             )}
+            {focused.status !== 'deleted' && (
+              <div className="mt-1">
+                <DrillBadge version={focused} active={activeDrillOf(drills.data, focused.id)} />
+              </div>
+            )}
             {focused.status === 'available' && (
               <button
                 type="button"
@@ -139,6 +158,22 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
               >
                 <Telescope size={11} aria-hidden />
                 {t('explorer.entry.open')}
+              </button>
+            )}
+            {focused.status === 'available' && !activeDrillOf(drills.data, focused.id) && (
+              <button
+                type="button"
+                onClick={() =>
+                  startDrill.mutate(focused.id, {
+                    onSuccess: () => toast({ tone: 'info', text: td('action.started', { plan: focused.planName }) }),
+                    onError: (e) => toast({ tone: 'err', text: td('action.failed', { message: errorText(t, e) }) }),
+                  })
+                }
+                disabled={startDrill.isPending}
+                className="mt-2 ml-3 inline-flex items-center gap-1 text-[11px] font-medium text-info hover:underline disabled:opacity-50"
+              >
+                <FlaskConical size={11} aria-hidden />
+                {td('action.start')}
               </button>
             )}
           </motion.div>

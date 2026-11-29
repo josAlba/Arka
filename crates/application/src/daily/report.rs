@@ -12,8 +12,8 @@ use arka_domain::shared::{ByteSize, PlanId};
 use chrono::{DateTime, Datelike, Months, NaiveDate, TimeDelta, TimeZone, Utc};
 
 use super::ports::{
-    OpenAlert, ReportFrequency, ReportSchedule, RunSpan, SpaceSample, SpanOutcome,
-    VerificationSummary,
+    DrillReportSummary, OpenAlert, ReportFrequency, ReportSchedule, RunSpan, SpaceSample,
+    SpanOutcome, VerificationSummary,
 };
 use crate::format;
 use crate::ports::{ResourceRow, ServerRow};
@@ -163,6 +163,8 @@ pub struct WeeklyReport {
     pub verification: VerificationSummary,
     /// Enabled tasks.
     pub plans: u32,
+    /// The restore drills of the period (SDD §10.11).
+    pub drills: DrillReportSummary,
 }
 
 impl WeeklyReport {
@@ -174,6 +176,7 @@ impl WeeklyReport {
             && self.low_space.is_empty()
             && self.alerts.is_empty()
             && self.verification.damaged_now == 0
+            && self.drills.failed == 0
     }
 }
 
@@ -192,6 +195,7 @@ pub struct ReportInputs<'a> {
     pub space: &'a [SpaceSample],
     pub alerts: &'a [OpenAlert],
     pub verification: VerificationSummary,
+    pub drills: DrillReportSummary,
 }
 
 /// A task is late after 1.5 periods plus an hour of margin without a correct copy.
@@ -309,6 +313,7 @@ pub fn build_report(input: &ReportInputs<'_>) -> WeeklyReport {
         verification: input.verification,
         plans: u32::try_from(input.resources.iter().filter(|r| r.enabled).count())
             .unwrap_or(u32::MAX),
+        drills: input.drills.clone(),
     }
 }
 
@@ -329,6 +334,7 @@ fn alert_title(alert: &OpenAlert) -> String {
         K::DestinationError => "Destino con error",
         K::MissedSchedule => "Copia programada perdida",
         K::DestinationQuota => "Destino en su espacio máximo",
+        K::DrillFailed => "Prueba de restauración fallida",
     };
     if alert.subject.is_empty() {
         what.to_owned()
@@ -377,7 +383,10 @@ pub fn report_subject(report: &WeeklyReport) -> String {
     let state = if report.all_good() {
         "todo en orden".to_owned()
     } else {
-        let problems = report.failures.len() + report.stale.len() + report.low_space.len();
+        let problems = report.failures.len()
+            + report.stale.len()
+            + report.low_space.len()
+            + report.drills.failures.len();
         format!("{problems} cosas que revisar")
     };
     format!(
@@ -487,6 +496,25 @@ pub fn render_text(report: &WeeklyReport) -> String {
         "\nVerificación: {} pasadas, {} versiones dañadas en el periodo, {} ahora.",
         v.passes, v.damaged, v.damaged_now
     );
+    let d = &report.drills;
+    if d.passed + d.failed + d.skipped > 0 {
+        let _ = writeln!(
+            out,
+            "Pruebas de restauración: {} correctas, {} fallidas, {} sin hacer.",
+            d.passed, d.failed, d.skipped
+        );
+        for f in &d.failures {
+            let _ = writeln!(
+                out,
+                "  · La copia de {} ({}) del {} no se pudo restaurar: {} — arka://plan/{}",
+                f.plan_name,
+                f.server_name,
+                date(f.version_created_at),
+                f.reason,
+                f.plan_id
+            );
+        }
+    }
     let _ = writeln!(out, "\nAbrir Arka: arka://alerts");
     out
 }
@@ -637,6 +665,33 @@ pub fn render_html(report: &WeeklyReport) -> String {
         "<h2>Verificación</h2><p>{} pasadas · {} versiones dañadas en el periodo · {} dañadas ahora</p>",
         v.passes, v.damaged, v.damaged_now
     );
+    let d = &report.drills;
+    if d.passed + d.failed + d.skipped > 0 {
+        let _ = write!(
+            out,
+            "<h2>Pruebas de restauración</h2><p><b class=\"ok\">{}</b> correctas · \
+             <b class=\"{}\">{}</b> fallidas · {} sin hacer</p>",
+            d.passed,
+            if d.failed > 0 { "err" } else { "ok" },
+            d.failed,
+            d.skipped
+        );
+        if !d.failures.is_empty() {
+            out.push_str("<table><tr><th>Tarea</th><th>Copia del</th><th>Motivo</th></tr>");
+            for f in &d.failures {
+                let _ = write!(
+                    out,
+                    "<tr><td><a href=\"arka://plan/{}\">{}</a> <small>{}</small></td><td>{}</td><td class=\"err\">{}</td></tr>",
+                    f.plan_id,
+                    esc(&f.plan_name),
+                    esc(&f.server_name),
+                    date(f.version_created_at),
+                    esc(&f.reason)
+                );
+            }
+            out.push_str("</table>");
+        }
+    }
     out.push_str(
         "<footer>Generado por Arka. Sin contraseñas ni contenido de ficheros. \
          <a href=\"arka://alerts\">Abrir Arka</a></footer></main></body></html>",
@@ -833,7 +888,27 @@ mod tests {
                 damaged: 0,
                 damaged_now: 0,
             },
+            drills: DrillReportSummary {
+                passed: 3,
+                failed: 1,
+                skipped: 1,
+                reduced: 0,
+                failures: vec![super::super::ports::DrillFailureLine {
+                    plan_id: shop.plan_id,
+                    plan_name: "shop".into(),
+                    server_name: "web-01".into(),
+                    version_created_at: at(26, 3),
+                    reason: "La tabla `orders` tiene 3 filas y la copia tenía 4".into(),
+                    at: at(28, 2),
+                }],
+            },
         });
+        assert_eq!(report.drills.failed, 1);
+        assert!(
+            render_html(&report).contains("Pruebas de restauración"),
+            "the drills section"
+        );
+        assert!(render_text(&report).contains("La copia de shop (web-01) del "));
         assert_eq!(
             report.runs,
             RunTotals {

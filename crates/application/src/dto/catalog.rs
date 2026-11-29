@@ -42,6 +42,13 @@ pub struct VersionDto {
     /// Its copies, one per destination (SDD §8.1: "Este Mac ✓ · Pendrive azul ⏳").
     #[cfg_attr(feature = "ipc", serde(default))]
     pub copies: Vec<crate::storage::dto::VersionCopyDto>,
+    /// Its last restore drill (SDD §10.11): "Restauración probada hace 3 días ✓".
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub drill: Option<crate::drill::dto::VersionDrillDto>,
 }
 
 /// One entry of the activity log.

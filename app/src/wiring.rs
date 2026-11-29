@@ -359,6 +359,8 @@ pub struct Backend {
     ops: crate::ops_runtime::OpsRuntime,
     /// Arka in the background (SDD §14.15): the pause and the first-close hint.
     background: Arc<arka_infrastructure::persistence::SqliteBackgroundStore>,
+    /// Restore drills (SDD §10.11): cancelled and cleaned at shutdown.
+    drill: crate::drill_runtime::DrillParts,
 }
 
 impl std::fmt::Debug for Backend {
@@ -581,7 +583,24 @@ impl Backend {
                 pause: background_store.clone(),
             },
         );
-        let command_bus = Arc::new(
+        // Restore drills (SDD §10.11): one at a time, in the quiet hours.
+        let drill = crate::drill_runtime::prepare(
+            &p,
+            crate::drill_runtime::DrillInputs {
+                destination: read_store.clone(),
+                staging: staging.clone(),
+                archives: restore_ctx.archives.clone(),
+                index: restore_ctx.index.clone(),
+                converters: explorer.ctx.converters.clone(),
+                restorers: restore_ctx.registry.clone(),
+                secrets: secrets.clone(),
+                slots: Arc::new(executor.clone()),
+                clock: clock.clone(),
+                storage: Some(storage_parts.ctx.clone()),
+                emitter: config.emitter.clone(),
+            },
+        );
+        let command_bus = Arc::new(arka_application::drill::register_commands(
             arka_application::storage::register_locked_overrides(
                 arka_application::storage::register_catalog_overrides(
                     arka_application::storage::register_commands(
@@ -640,10 +659,12 @@ impl Backend {
                 &restore_ctx,
                 &explorer.ctx,
                 &storage_parts.ctx,
-            )
-            .build(),
-        );
-        let query_bus = Arc::new(
+            ),
+            &ctx,
+            &drill.ctx,
+        )
+        .build());
+        let query_bus = Arc::new(arka_application::drill::register_queries(
             arka_application::storage::register_recovery_queries(
                 arka_application::storage::register_query_overrides(
                     arka_application::storage::register_queries(
@@ -698,9 +719,11 @@ impl Backend {
                 &storage_parts.ctx,
                 Arc::new(arka_infrastructure::destinations::FsRepositoryFinder),
                 Arc::new(arka_infrastructure::storage::JsonCatalogSnapshot),
-            )
-            .build(),
-        );
+            ),
+            &ctx,
+            &drill.ctx,
+        )
+        .build());
 
         git.bind(command_bus.clone());
 
@@ -929,6 +952,8 @@ impl Backend {
             daily_rx,
             &cancel,
         ));
+        // The start-up purge of interrupted drills and the scheduled drills (SDD §10.11).
+        tasks.push(drill.start(&cancel));
 
         // 12. System entries.
         let version = env!("CARGO_PKG_VERSION");
@@ -1003,6 +1028,7 @@ impl Backend {
             terminals: terminal.sessions.clone(),
             ops,
             background: background_store,
+            drill,
         })
     }
 
@@ -1246,6 +1272,14 @@ impl Backend {
             }));
     }
 
+    /// The settings of the drills are not domain events: tells the UI to refetch them.
+    pub fn drill_settings_changed(&self) {
+        self.emitter
+            .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+                keys: arka_application::drill::settings_invalidated_keys(),
+            }));
+    }
+
     /// A capability probe is not a domain event: tells the UI to refetch the Git view.
     pub fn git_changed(&self) {
         self.emitter
@@ -1316,6 +1350,7 @@ impl Backend {
         tracing::info!("backend stopping");
         self.cancel.cancel();
         self.explorer.shutdown().await;
+        self.drill.shutdown(self.shutdown_grace).await;
         self.files.shutdown();
         self.terminals.close_all().await;
         join_all(take(&self.tasks)).await;

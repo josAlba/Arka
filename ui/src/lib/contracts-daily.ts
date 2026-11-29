@@ -3,6 +3,7 @@
  * run conditions and the wake-up, the periodic report and e-mail, the calendar of copies and
  * the import of `~/.ssh/config`. Hooks in `ipc-daily.ts`.
  */
+import type { ReportDrillsDto } from './contracts-drill';
 import type { IdentityDto } from './contracts';
 
 // --- Scripts (SDD §10.12) ---------------------------------------------------------------
@@ -221,6 +222,8 @@ export interface WeeklyReportDto {
   lowSpace: ReportSpaceDto[];
   alerts: ReportAlertDto[];
   verification: ReportVerificationDto;
+  /** The restore drills of the period (SDD §10.11). */
+  drills: ReportDrillsDto;
 }
 
 export interface ReportPeriod {

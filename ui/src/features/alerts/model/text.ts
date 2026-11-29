@@ -15,6 +15,11 @@ export interface AlertTexts {
   reason: string;
 }
 
+/** "26/11" (day and month of a version). */
+function formatShortDay(iso: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' }).format(new Date(iso));
+}
+
 function bytes(params: Record<string, string>, key: string, locale: string): string | undefined {
   const raw = params[key];
   if (raw === undefined) return undefined;
@@ -97,6 +102,11 @@ export function alertTexts(t: T, alert: Pick<AlertDto, 'kind' | 'params'>, local
     }
     case 'missedSchedule':
       return { title: t('kind.missedSchedule.title', { plan }), reason: t('kind.missedSchedule.reason') };
+    case 'drillFailed':
+      return {
+        title: t('kind.drillFailed.title', { plan, date: p.versionCreatedAt ? formatShortDay(p.versionCreatedAt, locale) : '—' }),
+        reason: p.message ? t('kind.drillFailed.reason', { message: p.message }) : t('kind.drillFailed.reasonEmpty'),
+      };
   }
 }
 

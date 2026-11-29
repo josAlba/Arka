@@ -86,6 +86,7 @@ export const alertsEs = {
     containerProblem: 'Contenedores',
     missedSchedule: 'Copia perdida',
     destinationQuota: 'Espacio máximo',
+    drillFailed: 'Prueba de restauración',
   },
   kind: {
     runFailed: { title: 'Copia fallida · {{plan}} ({{server}})', reason: '{{message}}' },
@@ -131,6 +132,11 @@ export const alertsEs = {
     },
     missedSchedule: { title: 'Copia programada perdida · {{plan}}', reason: 'No se hizo a su hora y la tarea omite las copias perdidas.' },
     destinationQuota: { title: '{{name}} ha llegado a su espacio máximo', reason: 'Usa {{used}} de {{max}}: sube el límite o revisa la retención.' },
+    drillFailed: {
+      title: 'La copia de {{plan}} del {{date}} no se pudo restaurar',
+      reason: '{{message}}',
+      reasonEmpty: 'La prueba de restauración no ha podido recuperar la copia.',
+    },
     fallback: { server: 'un servidor', plan: 'una tarea' },
   },
   space: {
@@ -272,6 +278,7 @@ export const alertsEn: DeepString<typeof alertsEs> = {
     containerProblem: 'Containers',
     missedSchedule: 'Missed backup',
     destinationQuota: 'Maximum space',
+    drillFailed: 'Restore drill',
   },
   kind: {
     runFailed: { title: 'Failed backup · {{plan}} ({{server}})', reason: '{{message}}' },
@@ -317,6 +324,11 @@ export const alertsEn: DeepString<typeof alertsEs> = {
     },
     missedSchedule: { title: 'Missed scheduled backup · {{plan}}', reason: 'It did not run on time and the task skips missed backups.' },
     destinationQuota: { title: '{{name}} reached its maximum space', reason: 'It uses {{used}} of {{max}}: raise the limit or review the retention.' },
+    drillFailed: {
+      title: 'The {{date}} copy of {{plan}} could not be restored',
+      reason: '{{message}}',
+      reasonEmpty: 'The restore drill could not recover the copy.',
+    },
     fallback: { server: 'a server', plan: 'a task' },
   },
   space: {

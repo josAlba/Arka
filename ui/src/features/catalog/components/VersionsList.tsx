@@ -13,6 +13,7 @@ import {
   Database,
   FileSearch,
   FileText,
+  FlaskConical,
   Folder,
   FolderOpen,
   GitCompareArrows,
@@ -42,6 +43,11 @@ import { formatBytes, formatClock, formatDateTime, formatDuration, formatPercent
 import { useLocale } from '@/lib/hooks';
 import { useActivity, useCapabilities, usePinVersion, useRevealInFinder, useVersions } from '@/lib/ipc';
 import { useVerifyNow } from '../hooks/useVerifyNow';
+import { DrillBadge } from '@/features/drill/components/DrillBadge';
+import { DrillPanel } from '@/features/drill/components/DrillPanel';
+import { activeDrillOf } from '@/features/drill/model/drill';
+import type { ActiveDrillDto } from '@/lib/contracts-drill';
+import { useDrillStatus, useStartDrill } from '@/lib/ipc-drill';
 import { restoreVersion } from '@/features/restore/entry';
 import { ExploreButton } from '@/features/data-explorer/components/ExploreButton';
 import { exploreBlock, exploreVersion } from '@/features/data-explorer/entry';
@@ -83,6 +89,8 @@ export function VersionsList() {
   );
   const [toDelete, setToDelete] = useState<VersionDto | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Restore drills (SDD §10.11): "Probando restauración…" on the rows being tested.
+  const drills = useDrillStatus();
 
   // TanStack Virtual returns a mutable instance; it is used only during render here.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -150,6 +158,7 @@ export function VersionsList() {
                   ) : (
                     <VersionRow
                       version={row.item}
+                      drill={activeDrillOf(drills.data, row.item.id)}
                       expanded={expanded === row.item.id}
                       onToggle={() => setExpanded((cur) => (cur === row.item.id ? null : row.item.id))}
                       onDelete={() => setToDelete(row.item)}
@@ -171,11 +180,13 @@ export function VersionsList() {
 
 function VersionRow({
   version: v,
+  drill,
   expanded,
   onToggle,
   onDelete,
 }: {
   version: VersionDto;
+  drill: ActiveDrillDto | undefined;
   expanded: boolean;
   onToggle: () => void;
   onDelete: () => void;
@@ -193,6 +204,7 @@ function VersionRow({
   const verify = useVerifyNow(v);
   const finder = useFinderTool(v);
   const openReport = useCatalogUi((s) => s.openReport);
+  const startDrill = useDrillTool(v);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
@@ -276,6 +288,7 @@ function VersionRow({
             </span>
           )}
           {!ghost && showsCopies(v.copies) && <CopiesStrip copies={v.copies} />}
+          {!ghost && <DrillBadge version={v} active={drill} />}
         </span>
 
         <span className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
@@ -317,6 +330,9 @@ function VersionRow({
               ...(v.kind === 'database'
                 ? [{ key: 'explore', label: t('explorer.entry.open'), icon: <Telescope size={14} />, onSelect: () => exploreVersion(v.id), disabled: exploreBlock(v) !== null }]
                 : []),
+              ...(v.status === 'available'
+                ? [{ key: 'drill', label: startDrill.label, icon: <FlaskConical size={14} />, onSelect: startDrill.start, disabled: startDrill.pending || drill !== undefined }]
+                : []),
               ...(verify.available
                 ? [{ key: 'verify', label: verify.pending ? t('ops.verify.running') : t('ops.verify.now'), icon: <ShieldCheck size={14} />, onSelect: verify.verify, disabled: verify.pending }]
                 : []),
@@ -355,6 +371,23 @@ function useFinderTool(v: VersionDto) {
     available: supported && v.status !== 'deleted' && !mutation.isPending,
     reveal: () =>
       mutation.mutate(v.id, { onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }) }),
+  };
+}
+
+/** "Probar restauración" from the menu of a row (SDD §10.11). */
+function useDrillTool(v: VersionDto) {
+  const { t } = useTranslation('drill');
+  const { t: tApp } = useTranslation();
+  const mutation = useStartDrill();
+  const toast = useToasts((s) => s.push);
+  return {
+    label: t('action.start'),
+    pending: mutation.isPending,
+    start: () =>
+      mutation.mutate(v.id, {
+        onSuccess: () => toast({ tone: 'info', text: t('action.started', { plan: v.planName }) }),
+        onError: (e) => toast({ tone: 'err', text: t('action.failed', { message: errorText(tApp, e) }) }),
+      }),
   };
 }
 
@@ -470,6 +503,7 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
           ))}
         </dl>
         <IndexActions version={v} />
+        {!ghost && <DrillPanel version={v} />}
       </div>
       <div className="flex flex-col items-stretch gap-2">
         {v.status === 'available' && (

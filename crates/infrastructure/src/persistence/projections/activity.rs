@@ -849,6 +849,64 @@ async fn describe(
             .server(*server_id)
             .plan(*plan_id)
         }
+        // a restore drill ended (SDD §10.11), in the "Restauración" category.
+        E::VersionDrilled {
+            version_id,
+            plan_id,
+            server_id,
+            outcome,
+            checked,
+            reduced,
+            ..
+        } => {
+            let plan = plan_name(c, *plan_id).await?;
+            let (file, _) = version_file(c, *version_id).await?;
+            let reduced_label = if *reduced {
+                " (comprobación reducida)"
+            } else {
+                ""
+            };
+            let (level, key, message) = match outcome {
+                arka_domain::drill::DrillOutcome::Passed => (
+                    Lvl::Info,
+                    "drill.passed",
+                    format!(
+                        "Restauración probada de {plan} (`{file}`): correcta, {checked} elementos comprobados{reduced_label}"
+                    ),
+                ),
+                arka_domain::drill::DrillOutcome::Failed { reason } => (
+                    Lvl::Error,
+                    "drill.failed",
+                    format!("La copia `{file}` de {plan} no se pudo restaurar: {reason}"),
+                ),
+                arka_domain::drill::DrillOutcome::Skipped { reason } => (
+                    Lvl::Warn,
+                    "drill.skipped",
+                    format!(
+                        "Prueba de restauración de {plan} (`{file}`) sin hacer: {}",
+                        match reason {
+                            arka_domain::drill::DrillSkipReason::DestinationLocked =>
+                                "el destino está bloqueado y hace falta su contraseña",
+                            arka_domain::drill::DrillSkipReason::InsufficientSpace =>
+                                "no hay espacio suficiente en este equipo",
+                            arka_domain::drill::DrillSkipReason::VersionUnavailable =>
+                                "la versión no está disponible",
+                        }
+                    ),
+                ),
+            };
+            Entry::new(
+                at,
+                Cat::Restore,
+                level,
+                key,
+                json!({ "plan": plan, "file": file, "outcome": outcome.kind() }),
+                message,
+            )
+            .server(*server_id)
+            .plan(*plan_id)
+            .version(*version_id)
+        }
         E::RetentionChanged {
             plan_id,
             server_id,

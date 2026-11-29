@@ -3,7 +3,7 @@
  * failures, tasks without a recent correct copy, space and its growth, servers low on space,
  * open alerts and verification — and "Exportar a HTML".
  */
-import { AlertTriangle, CheckCircle2, Clock4, Download, HardDrive, ShieldCheck, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock4, Download, FlaskConical, HardDrive, ShieldCheck, XCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Segmented, Skeleton } from '@/design-system/primitives';
@@ -185,7 +185,43 @@ function ReportBody({ report }: { report: WeeklyReportDto }) {
           {t('report.verificationText', { passes: report.verification.passes, damaged: report.verification.damaged, now: report.verification.damagedNow })}
         </p>
       </section>
+      <DrillsSection report={report} />
     </div>
+  );
+}
+
+/** The restore drills of the period (SDD §10.11). */
+function DrillsSection({ report }: { report: WeeklyReportDto }) {
+  const { t } = useTranslation('daily');
+  const locale = useLocale();
+  const d = report.drills;
+  const any = d.passed + d.failed + d.skipped > 0;
+  const card = 'rounded-md border border-border-1 bg-bg-2 p-4 shadow-node';
+  return (
+    <section className={card} aria-labelledby="report-drills" data-testid="report-drills">
+      <h3 id="report-drills" className="mb-1 flex items-center gap-2 text-sm font-semibold text-fg-1">
+        <FlaskConical size={14} className={d.failed > 0 ? 'text-err' : 'text-ok'} aria-hidden />
+        {t('report.drills')}
+      </h3>
+      {any ? (
+        <>
+          <p className="text-sm text-fg-2">{t('report.drillsText', { passed: d.passed, failed: d.failed, skipped: d.skipped })}</p>
+          {d.reduced > 0 && <p className="text-xs text-fg-3">{t('report.drillsReduced', { count: d.reduced })}</p>}
+          {d.failures.length > 0 && (
+            <ul className="mt-2">
+              {d.failures.map((f) => (
+                <li key={`${f.planId}-${f.at}`} className="py-1 text-sm">
+                  <span className="text-err">{t('report.drillFailure', { plan: f.planName, server: f.serverName, date: formatShortDate(f.versionCreatedAt, locale) })}</span>
+                  <span className="block text-xs text-fg-3">{f.reason}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        <p className="text-sm text-fg-3">{t('report.drillsNone')}</p>
+      )}
+    </section>
   );
 }
 

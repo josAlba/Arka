@@ -308,4 +308,13 @@ impl DailyReader for SqliteDailyReader {
             damaged_now: n(now),
         })
     }
+
+    /// the restore drills of the period (`rm_drills`).
+    async fn drills_between(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<arka_application::daily::ports::DrillReportSummary, RepoError> {
+        crate::drill::drills_between(&self.db, from, to).await
+    }
 }

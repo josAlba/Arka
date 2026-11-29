@@ -98,6 +98,7 @@ import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
 import { createTauriUiPrefs } from './uiPrefs';
 import { createTauriDaily } from './daily';
+import { createTauriDrill } from './drill';
 import { createTauriOps } from './ops';
 import { createTauriTerminal } from './terminal';
 
@@ -197,6 +198,8 @@ export function createTauriBackend(): Backend {
     // Destinations (SDD §6.11).
     ...createTauriDestinations(),
     ...createTauriDaily(),
+    // Restore drills (SDD §10.11).
+    ...createTauriDrill(),
     // Interface preferences (SDD §14.3 "Disposición personal").
     ...createTauriUiPrefs(),
 

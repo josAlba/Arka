@@ -493,6 +493,20 @@ export const commands = {
 	previewSshImport: (options?: InvokeOptions) => __TAURI_INVOKE<SshImportPreviewDto>("preview_ssh_import", undefined, options),
 	/**  `ImportSshHosts`. */
 	importSshHosts: (input: ImportSshHosts, options?: InvokeOptions) => __TAURI_INVOKE<SshImportResultDto>("import_ssh_hosts", { input }, options),
+	/**  `StartDrill`: "Probar restauración" on a version. Answers the id of the drill. */
+	startDrill: (versionId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_drill", { versionId }, options),
+	/**  `CancelDrill`. */
+	cancelDrill: (drillId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_drill", { drillId }, options),
+	/**  `GetDrillStatus`: the drills queued and running. */
+	getDrillStatus: (options?: InvokeOptions) => __TAURI_INVOKE<DrillStatusDto>("get_drill_status", undefined, options),
+	/**  `ListDrills`: the history of a task or a version. */
+	listDrills: (query: ListDrills, options?: InvokeOptions) => __TAURI_INVOKE<Page<DrillDto>>("list_drills", { query }, options),
+	/**  `GetDrillSettings`: Ajustes → Prueba de restauración. */
+	getDrillSettings: (options?: InvokeOptions) => __TAURI_INVOKE<DrillSettingsDto>("get_drill_settings", undefined, options),
+	/**  `UpdateDrillSettings`. */
+	updateDrillSettings: (input: UpdateDrillSettings, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_drill_settings", { input }, options),
+	/**  `SetPlanDrill`: the cadence and test server of one task. */
+	setPlanDrill: (input: SetPlanDrill, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_plan_drill", { input }, options),
 };
 
 /** Events */
@@ -575,6 +589,23 @@ export type AccessTestDto = {
 
 /**  `'done' | 'alreadyInState'`. */
 export type ActionOutcomeDto = "done" | "alreadyInState";
+
+/**  The drill running now. */
+export type ActiveDrillDto = {
+	drillId: string,
+	versionId: string,
+	planId: string,
+	/**  `scheduled` or `manual`. */
+	trigger: string,
+	/**
+	 *  `queued`, `waiting` (a copy writes to its destination), `fetching`, `restoring`,
+	 *  `checking` or `cleanup`.
+	 */
+	phase: string,
+	done: number,
+	total?: number | null,
+	startedAt?: string | null,
+};
 
 /**  `'run' | 'retention' | 'health' | 'config' | 'system'`. */
 export type ActivityCategory = "run" | "retention" | "health" | "config" | "system" | 
@@ -667,7 +698,7 @@ export type AlertFilterInput = {
 };
 
 /**  The kinds of SDD §10.10 (names as in the i18n keys `alerts.kind.*`). */
-export type AlertKindDto = "runFailed" | "restoreFailed" | "serverDown" | "hostKeyChanged" | "destinationDisconnected" | "destinationError" | "copiesPending" | "copyFailed" | "lowSpace" | "versionDamaged" | "retentionQuota" | "containerProblem" | "missedSchedule" | "destinationQuota";
+export type AlertKindDto = "runFailed" | "restoreFailed" | "serverDown" | "hostKeyChanged" | "destinationDisconnected" | "destinationError" | "copiesPending" | "copyFailed" | "lowSpace" | "versionDamaged" | "retentionQuota" | "containerProblem" | "missedSchedule" | "destinationQuota" | "drillFailed";
 
 export type AlertStateDto = "open" | "resolved";
 
@@ -751,6 +782,8 @@ export type BrowseSource = {
 	/**  File accesses: the directory to list (default `/`). */
 	path?: string | null,
 };
+
+export type CadenceModeDto = "inherit" | "off" | "every";
 
 export type CalendarBandDto = {
 	/**  `pause` or `verification`. */
@@ -1546,6 +1579,51 @@ socket?: string | null } |
 
 /**  How the Docker access travels: its own SSH login, the SFTP one, or this Mac. */
 export type DockerViaDto = "ssh" | "sftp" | "local";
+
+/**  A finished drill (`ListDrills`). */
+export type DrillDto = {
+	id: string,
+	versionId: string,
+	planId: string,
+	planName: string,
+	serverName: string,
+	/**  `scheduled` or `manual`. */
+	trigger: string,
+	/**  `sqlite`, `testServer`, `fileSample` or `archive`. */
+	method: string,
+	/**  `passed`, `failed` or `skipped`. */
+	outcome: string,
+	/**
+	 *  The failure (a sentence) or the skip reason (`destinationLocked`,
+	 *  `insufficientSpace`, `versionUnavailable`).
+	 */
+	reason?: string | null,
+	checked: number,
+	total: number,
+	/**  Only the archive was checked: "comprobación reducida". */
+	reduced: boolean,
+	findings: string[],
+	startedAt: string,
+	finishedAt: string,
+	durationMs: number,
+};
+
+/**  `GetDrillSettings`. */
+export type DrillSettingsDto = {
+	enabled: boolean,
+	everyDays: number,
+	testServerId?: string | null,
+	/**  The quiet hours of the verification, where the scheduled drills run. */
+	windowStartHour: number,
+	windowEndHour: number,
+	plans: PlanDrillDto[],
+	testServers: TestServerCandidateDto[],
+};
+
+/**  `GetDrillStatus`: the drill running and the ones waiting. */
+export type DrillStatusDto = {
+	drills: ActiveDrillDto[],
+};
 
 /**  What `EjectDestination` did. */
 export type EjectReportDto = {
@@ -2629,6 +2707,14 @@ export type LineState =
 /**  A restore job writes into this resource (SDD §14.3): it beats every other state. */
 "restoring" | "copying" | "healthy" | "pending" | "warning" | "error" | "offline" | "disabled";
 
+export type ListDrills = {
+	planId?: string | null,
+	versionId?: string | null,
+	page?: number,
+	/**  50 by default. */
+	pageSize?: number | null,
+};
+
 export type ListRemoteDir = {
 	serverId: string,
 	access: FsAccessDto | null,
@@ -2908,6 +2994,12 @@ export type PhaseDto = {
 	outcome?: string | null,
 };
 
+/**  The cadence of a task: `inherit`, `off` or `every` (with `everyDays`). */
+export type PlanCadenceDto = {
+	mode: CadenceModeDto,
+	everyDays?: number | null,
+};
+
 /**  Output of `GetPlan`: the same shapes `CreatePlan` / `UpdatePlan` take. */
 export type PlanDefinitionDto = {
 	id: string,
@@ -2935,6 +3027,23 @@ export type PlanDetailDto = {
 	versions: VersionDto[],
 	/**  Biggest first. */
 	breakdown: BreakdownItemDto[],
+};
+
+/**  One task in Ajustes → Prueba de restauración. */
+export type PlanDrillDto = {
+	planId: string,
+	planName: string,
+	serverId: string,
+	serverName: string,
+	/**  `database` or `files`. */
+	kind: string,
+	cadence: PlanCadenceDto,
+	testServer: TestServerChoiceDto,
+	/**  The cadence that applies (`None`: off). */
+	effectiveEveryDays?: number | null,
+	lastDrillAt?: string | null,
+	/**  When its next scheduled drill is due (it runs in the next quiet hours after it). */
+	nextDueAt?: string | null,
 };
 
 /**  A row of the Tasks screen (`ListPlans`). */
@@ -3189,6 +3298,25 @@ export type ReportAlertDto = {
 	/**  `info`, `warning`, `critical`. */
 	severity: string,
 	count: number,
+};
+
+/**  A restore drill that failed in the period. */
+export type ReportDrillFailureDto = {
+	planId: string,
+	planName: string,
+	serverName: string,
+	versionCreatedAt: string,
+	reason: string,
+	at: string,
+};
+
+/**  The restore drills of the period (SDD §10.11). */
+export type ReportDrillsDto = {
+	passed: number,
+	failed: number,
+	skipped: number,
+	reduced: number,
+	failures: ReportDrillFailureDto[],
 };
 
 export type ReportFailureDto = {
@@ -4090,6 +4218,12 @@ export type ServerSummaryDto = {
 	accessDetails?: AccessDetailDto[] | null,
 };
 
+export type SetPlanDrill = {
+	planId: string,
+	cadence: PlanCadenceDto,
+	testServer: TestServerChoiceDto,
+};
+
 /**  Output of `GetSettings`. */
 export type SettingsDto = {
 	repositoryRoot: string,
@@ -4411,6 +4545,22 @@ export type TestHook = {
 	planName?: string | null,
 };
 
+/**  A server that can be a test server (it has a MySQL/MariaDB or PostgreSQL access). */
+export type TestServerCandidateDto = {
+	serverId: string,
+	name: string,
+	/**  `mysql` and/or `postgres`. */
+	engines: string[],
+};
+
+/**  The test server of a task: `inherit`, `none` or `server` (with `serverId`). */
+export type TestServerChoiceDto = {
+	mode: TestServerModeDto,
+	serverId?: string | null,
+};
+
+export type TestServerModeDto = "inherit" | "none" | "server";
+
 /**  TLS of a database access. */
 export type TlsModeInput = "disabled" | "preferred" | "required" | "verifyIdentity";
 
@@ -4635,6 +4785,13 @@ export type UpdateDailySettings = {
 	emailAlerts?: EmailAlertPrefsDto | null,
 };
 
+export type UpdateDrillSettings = {
+	enabled: boolean,
+	everyDays: number,
+	/**  `None`: no test server (only the SQLite conversion). */
+	testServerId?: string | null,
+};
+
 export type UpdatePlan = {
 	planId: string,
 	name?: string | null,
@@ -4771,6 +4928,22 @@ export type VersionCopyDto = {
 	localPath: string | null,
 };
 
+/**
+ *  The last drill of a version, on its row of the Registro ("Restauración probada hace 3
+ *  días ✓") and on the timeline of the resource panel.
+ */
+export type VersionDrillDto = {
+	drillId: string,
+	/**  `passed`, `failed` or `skipped`. */
+	outcome: string,
+	reason?: string | null,
+	method: string,
+	reduced: boolean,
+	checked: number,
+	total: number,
+	finishedAt: string,
+};
+
 /**  One row of the registry of copies. */
 export type VersionDto = {
 	id: string,
@@ -4799,6 +4972,8 @@ export type VersionDto = {
 	warnings: number,
 	/**  Its copies, one per destination (SDD §8.1: "Este Mac ✓ · Pendrive azul ⏳"). */
 	copies?: VersionCopyDto[],
+	/**  Its last restore drill (SDD §10.11): "Restauración probada hace 3 días ✓". */
+	drill?: VersionDrillDto | null,
 };
 
 /**  An entry of one folder of a files version (the tree of the wizard). */
@@ -4937,6 +5112,7 @@ export type WeeklyReportDto = {
 	lowSpace: ReportSpaceDto[],
 	alerts: ReportAlertDto[],
 	verification: ReportVerificationDto,
+	drills: ReportDrillsDto,
 };
 
 export type WriteIgnoreFile = {

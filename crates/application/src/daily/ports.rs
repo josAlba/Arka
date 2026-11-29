@@ -448,6 +448,28 @@ pub struct VerificationSummary {
     pub damaged_now: u32,
 }
 
+/// A restore drill that failed in the period (SDD §10.11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrillFailureLine {
+    pub plan_id: PlanId,
+    pub plan_name: String,
+    pub server_name: String,
+    pub version_created_at: DateTime<Utc>,
+    pub reason: String,
+    pub at: DateTime<Utc>,
+}
+
+/// The restore drills of a period.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DrillReportSummary {
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
+    /// Passed with the reduced check (no index).
+    pub reduced: u32,
+    pub failures: Vec<DrillFailureLine>,
+}
+
 /// What the report and the calendar read.
 #[async_trait]
 pub trait DailyReader: Send + Sync {
@@ -468,6 +490,14 @@ pub trait DailyReader: Send + Sync {
         from: DateTime<Utc>,
         to: DateTime<Utc>,
     ) -> Result<VerificationSummary, RepoError>;
+    /// The restore drills that ended in `[from, to)` (none where they are not recorded).
+    async fn drills_between(
+        &self,
+        _from: DateTime<Utc>,
+        _to: DateTime<Utc>,
+    ) -> Result<DrillReportSummary, RepoError> {
+        Ok(DrillReportSummary::default())
+    }
 }
 
 // --- ~/.ssh/config (SDD §14.4) ---------------------------------------------------------------

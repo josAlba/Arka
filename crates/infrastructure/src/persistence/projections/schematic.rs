@@ -92,7 +92,8 @@ fn work(event: &DomainEvent) -> Work {
         | E::SourceControl(_)
         | E::Space(_)
         | E::Alert(_)
-        | E::TargetsChanged { .. } => Work::Nothing,
+        | E::TargetsChanged { .. }
+        | E::VersionDrilled { .. } => Work::Nothing,
         // A copy deleted by the retention of a destination changes what the plan keeps.
         E::Storage(arka_domain::storage::StorageEvent::VersionCopyDeleted { plan_id, .. }) => {
             Work::Resource(plan_id.to_string())

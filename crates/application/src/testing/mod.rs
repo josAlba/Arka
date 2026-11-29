@@ -182,6 +182,7 @@ pub fn version_dto(plan: PlanId, file: &str) -> VersionDto {
         trigger: TriggerDto::Scheduled,
         warnings: 0,
         copies: Vec::new(),
+        drill: None,
     }
 }
 

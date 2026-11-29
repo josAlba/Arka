@@ -123,6 +123,11 @@ uuid_id!(
     AlertId,
     "alert_id"
 );
+uuid_id!(
+    /// Identifier of a [`crate::drill::RestoreDrill`] (a restore drill, SDD §10.11).
+    DrillId,
+    "drill_id"
+);
 
 #[cfg(test)]
 mod tests {

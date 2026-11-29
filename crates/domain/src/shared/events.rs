@@ -2,12 +2,14 @@
 
 use chrono::{DateTime, Utc};
 
+use super::DrillId;
 use super::{
     Appearance, ByteSize, DestinationId, IdentityColor, PlanId, RunId, ServerGroupId, ServerId,
     VersionId,
 };
 use crate::catalog::{DeletionReason, RepositoryPath};
 use crate::containers::ContainerEvent;
+use crate::drill::{DrillMethod, DrillOutcome, DrillTrigger};
 use crate::execution::{RunError, RunPhase, RunTrigger, SkipReason};
 use crate::inventory::{AccessKind, Host, ServerGroupName, ServerHealth, ServerName};
 use crate::ops::{AlertEvent, SpaceEvent};
@@ -307,6 +309,28 @@ pub enum DomainEvent {
         after: Option<String>,
         occurred_at: DateTime<Utc>,
     },
+
+    // --- Restore drills ----------------------------------------------------------
+    /// A restore drill of a version ended (SDD §10.11): passed, failed or skipped.
+    VersionDrilled {
+        drill_id: DrillId,
+        version_id: VersionId,
+        /// When the drilled version was made ("la copia del 26/11").
+        version_created_at: DateTime<Utc>,
+        plan_id: PlanId,
+        server_id: ServerId,
+        trigger: DrillTrigger,
+        method: DrillMethod,
+        outcome: DrillOutcome,
+        /// Tables or files compared.
+        checked: u64,
+        /// Tables or files of the version.
+        total: u64,
+        /// Only the archive was checked (no index): "comprobación reducida".
+        reduced: bool,
+        duration_ms: u64,
+        occurred_at: DateTime<Utc>,
+    },
 }
 
 impl DomainEvent {
@@ -352,7 +376,8 @@ impl DomainEvent {
             | Self::VersionVerified { occurred_at, .. }
             | Self::VersionCorruptDetected { occurred_at, .. }
             | Self::VersionMissingDetected { occurred_at, .. }
-            | Self::PlanHooksChanged { occurred_at, .. } => *occurred_at,
+            | Self::PlanHooksChanged { occurred_at, .. }
+            | Self::VersionDrilled { occurred_at, .. } => *occurred_at,
             Self::Restore(event) => event.occurred_at(),
             Self::Containers(event) => event.occurred_at(),
             Self::SourceControl(event) => event.occurred_at(),
@@ -411,6 +436,7 @@ impl DomainEvent {
             Self::Space(event) => event.name(),
             Self::Alert(event) => event.name(),
             Self::PlanHooksChanged { .. } => "PlanHooksChanged",
+            Self::VersionDrilled { .. } => "VersionDrilled",
         }
     }
 }

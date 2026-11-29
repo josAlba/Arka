@@ -18,6 +18,7 @@ import { BackendError } from '../errors';
 import { MOCK_SNAPSHOT_SECRET, MockDestinations } from './destinations';
 import { buildConfigXml } from './config-xml';
 import { MockDaily } from './daily';
+import { MockDrill } from './drill';
 import { MockTerminal } from './terminal';
 import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
@@ -73,6 +74,8 @@ export interface MockBackend extends Backend {
   /** The destinations (SDD §6.11): volumes, copies and the synchronizer. */
   readonly destinations: MockDestinations;
   readonly daily: MockDaily;
+  /** Restore drills (SDD §10.11). */
+  readonly drill: MockDrill;
   stop(): void;
 }
 
@@ -198,6 +201,24 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   const destinations = new MockDestinations((keys) => engine.invalidated.emit({ keys }), now, !options.empty && !options.stress);
   const daily = new MockDaily(engine, (keys) => engine.invalidated.emit({ keys }), options.battery === true, (plans) => destinations.decoratePlans(plans));
   const allVersions = () => [...world.plans, ...world.deletedPlans].flatMap((p) => p.versions);
+  const drill = new MockDrill(world, (keys) => engine.invalidated.emit({ keys }), now, !options.empty && !options.stress);
+  drill.onFailed = (d, versionCreatedAt) =>
+    alerts.raise(
+      'drillFailed',
+      'critical',
+      'version',
+      d.versionId,
+      { planName: d.planName, serverName: d.serverName, planId: d.planId, versionId: d.versionId, versionCreatedAt, message: d.reason ?? '' },
+      { planId: d.planId },
+      Date.now(),
+    );
+  if (typeof window !== 'undefined') {
+    // The e2e lock a version (its only readable copy is encrypted) to see a skipped drill.
+    (window as unknown as { __arkaMockDrill?: unknown }).__arkaMockDrill = {
+      lock: (versionId: string) => drill.locked.add(versionId),
+      fail: (versionId: string) => drill.failing.add(versionId),
+    };
+  }
   // "Recuperar desde mis copias" (SDD §16.2): the snapshot of the KINGSTON pen drive is this
   // story as an Arka exported it (encrypted secrets), lazily built.
   destinations.snapshotXml = () => {
@@ -239,6 +260,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
       ops.tick(t);
       containers.tick(t);
       files.tick(Math.max(0, Math.min(1_000, t - lastTick)));
+      drill.tick(t);
       lastTick = t;
     }, TICK_MS);
   }
@@ -259,13 +281,18 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     tray,
     destinations,
     daily,
+    drill,
     capabilities: MOCK_CAPABILITIES,
     stop: () => {
       if (timer) clearInterval(timer);
       timer = null;
     },
     getSchematic: () => delay(latency, () => destinations.decorateSchematic(engine.schematic(Date.now()), allVersions(), engine.listPlans(Date.now()))),
-    getPlanDetail: (planId) => delay(latency, () => engine.planDetail(planId, Date.now())),
+    getPlanDetail: (planId) =>
+      delay(latency, () => {
+        const detail = engine.planDetail(planId, Date.now());
+        return { ...detail, versions: drill.decorate(detail.versions) };
+      }),
     runPlanNow: (planId) => delay(latency, () => engine.startRun(planId, 'manual', Date.now())),
     cancelRun: (runId) => delay(latency, () => engine.cancelRun(runId, Date.now())),
     setPlanEnabled: (planId, enabled) => delay(latency, () => engine.setPlanEnabled(planId, enabled)),
@@ -318,7 +345,11 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     previewSchedule: (schedule) => delay(latency / 2, () => engine.previewSchedule(schedule, Date.now())),
     previewRetention: (req) => delay(latency / 2, () => engine.previewRetention(req, Date.now())),
 
-    listVersions: (filter, req) => delay(latency, () => destinations.decorateVersions(engine.listVersions(filter, req), allVersions())),
+    listVersions: (filter, req) =>
+      delay(latency, () => {
+        const page = destinations.decorateVersions(engine.listVersions(filter, req), allVersions());
+        return { ...page, items: drill.decorate(page.items) };
+      }),
     listActivity: (filter, req) => delay(latency, () => engine.listActivity(filter, req)),
     listRunOutcomes: (filter) => delay(latency, () => engine.listRunOutcomes(filter)),
     getRunDetail: (runId) => delay(latency, () => engine.runDetail(runId, Date.now())),
@@ -554,13 +585,26 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     testHook: (req) => delay(latency * 3, () => daily.testHook(req)),
     checkRunConditions: (planId) => delay(latency / 2, () => daily.check(planId)),
     listDeferredRuns: () => delay(latency / 2, () => daily.deferred(Date.now())),
-    getWeeklyReport: (period) => delay(latency * 2, () => daily.report(period, Date.now())),
+    getWeeklyReport: (period) =>
+      delay(latency * 2, () => {
+        const report = daily.report(period, Date.now());
+        const drills = drill.report(Date.parse(report.from), Date.parse(report.to));
+        return { ...report, drills, allGood: report.allGood && drills.failed === 0 };
+      }),
     sendReportNow: () => delay(latency * 3, () => daily.sendReport(Date.now())),
     exportReportHtml: () => delay(latency, () => '~/Downloads/arka-informe.html'),
     getCalendar: (from, to) => delay(latency, () => daily.calendar(from, to, Date.now())),
     previewRetime: (req) => delay(latency / 2, () => daily.retime(req, Date.now())),
     previewSshImport: () => delay(latency * 2, () => daily.sshPreview()),
     importSshHosts: (hosts) => delay(latency * 3, () => daily.sshImport(hosts)),
+    // Restore drills (SDD §10.11).
+    startDrill: (versionId) => delay(latency, () => drill.start(versionId, Date.now())),
+    cancelDrill: (drillId) => delay(latency, () => drill.cancel(drillId)),
+    getDrillStatus: () => delay(latency / 2, () => drill.status()),
+    listDrills: (query) => delay(latency, () => drill.list(query)),
+    getDrillSettings: () => delay(latency, () => drill.settings(Date.now())),
+    updateDrillSettings: (input) => delay(latency, () => drill.updateSettings(input)),
+    setPlanDrill: (input) => delay(latency, () => drill.setPlan(input)),
     onAppNotification: (listener) => engine.appNotification.on(listener),
     onAppNavigate: (listener) => engine.appNavigate.on(listener),
   };

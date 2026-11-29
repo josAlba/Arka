@@ -272,6 +272,8 @@ export class MockDaily {
       lowSpace: [{ subject: 'web-01', path: '/var/www', freeBytes: 3_100_000_000, totalBytes: 80_000_000_000, level: 'low' }],
       alerts: runs.failed > 0 ? [{ title: `Copia fallida · ${[...failures.values()][0]?.planName ?? ''}`, severity: 'critical', count: runs.failed }] : [],
       verification: { passes: 1, damaged: 0, damagedNow: 0 },
+      // The restore drills are filled by the drill mock.
+      drills: { passed: 0, failed: 0, skipped: 0, reduced: 0, failures: [] },
     };
   }
 

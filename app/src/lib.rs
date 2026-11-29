@@ -8,6 +8,7 @@
 
 pub mod app;
 pub mod daily_runtime;
+pub mod drill_runtime;
 pub mod events;
 pub mod ipc;
 pub mod logging;

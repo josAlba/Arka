@@ -42,6 +42,9 @@ struct StoreState {
     remote: bool,
     free: u64,
     fail_store: Option<StoreError>,
+    /// The versions are kept only encrypted and this destination is locked: reading them
+    /// answers `StoreError::Locked`.
+    locked: Option<String>,
 }
 
 /// The staging area and the default destination (repository root
@@ -81,6 +84,14 @@ impl MemoryStorage {
 
     pub fn set_free(&self, bytes: u64) {
         lock(&self.state).free = bytes;
+    }
+
+    /// Reading a version answers `Locked(destination)` and nothing is read in place (an
+    /// encrypted destination whose password was not given).
+    pub fn lock_reads(&self, destination: &str) {
+        let mut state = lock(&self.state);
+        state.locked = Some(destination.to_owned());
+        state.remote = true;
     }
 
     /// The next delivery to the destination fails with `error`.
@@ -401,6 +412,9 @@ impl DestinationStore for MemoryStorage {
         path: &RepositoryPath,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
         self.mounted()?;
+        if let Some(id) = lock(&self.state).locked.clone() {
+            return Err(StoreError::Locked(id));
+        }
         let bytes = self
             .file(path.as_str())
             .ok_or_else(|| StoreError::NotFound(path.to_string()))?;

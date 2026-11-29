@@ -40,10 +40,13 @@ pub enum AlertKind {
     MissedSchedule,
     /// The copies of Arka are over the maximum space of a destination (SDD §6.11.3).
     DestinationQuota,
+    /// A restore drill could not restore a version, or what it restored does not match
+    /// its index (SDD §10.11). A skipped drill never opens it.
+    DrillFailed,
 }
 
 impl AlertKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::RunFailed,
         Self::RestoreFailed,
         Self::ServerDown,
@@ -58,6 +61,7 @@ impl AlertKind {
         Self::ContainerProblem,
         Self::MissedSchedule,
         Self::DestinationQuota,
+        Self::DrillFailed,
     ];
 
     /// Stable name (`runFailed`): stored, in the DTOs and in the i18n keys of the UI.
@@ -78,6 +82,7 @@ impl AlertKind {
             Self::ContainerProblem => "containerProblem",
             Self::MissedSchedule => "missedSchedule",
             Self::DestinationQuota => "destinationQuota",
+            Self::DrillFailed => "drillFailed",
         }
     }
 

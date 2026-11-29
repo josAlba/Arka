@@ -10,8 +10,9 @@ use crate::bus::{Query, QueryHandler};
 use crate::context::AppContext;
 use crate::daily::DailyContext;
 use crate::daily::dto::{
-    ReportAlertDto, ReportFailureDto, ReportHtmlDto, ReportRunsDto, ReportSpaceDto, ReportStaleDto,
-    ReportStorageDto, ReportVerificationDto, WeeklyReportDto,
+    ReportAlertDto, ReportDrillFailureDto, ReportDrillsDto, ReportFailureDto, ReportHtmlDto,
+    ReportRunsDto, ReportSpaceDto, ReportStaleDto, ReportStorageDto, ReportVerificationDto,
+    WeeklyReportDto,
 };
 use crate::daily::ports::DailyStore;
 use crate::daily::report::{WeeklyReport, render_html, report_period};
@@ -131,6 +132,25 @@ pub fn report_dto(r: &WeeklyReport) -> WeeklyReportDto {
             passes: r.verification.passes,
             damaged: r.verification.damaged,
             damaged_now: r.verification.damaged_now,
+        },
+        drills: ReportDrillsDto {
+            passed: r.drills.passed,
+            failed: r.drills.failed,
+            skipped: r.drills.skipped,
+            reduced: r.drills.reduced,
+            failures: r
+                .drills
+                .failures
+                .iter()
+                .map(|f| ReportDrillFailureDto {
+                    plan_id: f.plan_id.to_string(),
+                    plan_name: f.plan_name.clone(),
+                    server_name: f.server_name.clone(),
+                    version_created_at: timestamp(f.version_created_at),
+                    reason: f.reason.clone(),
+                    at: timestamp(f.at),
+                })
+                .collect(),
         },
     }
 }

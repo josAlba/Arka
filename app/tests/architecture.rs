@@ -504,3 +504,28 @@ fn ui_prefs_query_handlers_never_write() {
         "CQRS: a query never changes state (no preference is written)",
     );
 }
+
+/// The queries of the restore drills (SDD §10.11) read the settings, the history and the
+/// progress: they never queue, cancel or record a drill, nor save settings.
+#[test]
+fn drill_query_handlers_never_write() {
+    assert_sources_avoid(
+        "crates/application/src/drill/queries",
+        &[
+            ".save(",
+            ".save_settings(",
+            ".save_plan(",
+            ".submit(",
+            ".cancel(",
+            ".queued(",
+            ".finished(",
+            ".begin(",
+            ".end(",
+            "CommandBus",
+            ".dispatch(",
+            "pull_events",
+            "enqueue(",
+        ],
+        "CQRS: a query never changes state (no drills queued, cancelled or recorded)",
+    );
+}

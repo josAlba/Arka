@@ -667,6 +667,29 @@ ipc_struct!(
 );
 
 ipc_struct!(
+    /// A restore drill that failed in the period.
+    pub struct ReportDrillFailureDto {
+        pub plan_id: String,
+        pub plan_name: String,
+        pub server_name: String,
+        pub version_created_at: String,
+        pub reason: String,
+        pub at: String,
+    }
+);
+
+ipc_struct!(
+    /// The restore drills of the period (SDD §10.11).
+    pub struct ReportDrillsDto {
+        pub passed: u32,
+        pub failed: u32,
+        pub skipped: u32,
+        pub reduced: u32,
+        pub failures: Vec<ReportDrillFailureDto>,
+    }
+);
+
+ipc_struct!(
     /// `GetWeeklyReport`.
     pub struct WeeklyReportDto {
         pub from: String,
@@ -681,6 +704,7 @@ ipc_struct!(
         pub low_space: Vec<ReportSpaceDto>,
         pub alerts: Vec<ReportAlertDto>,
         pub verification: ReportVerificationDto,
+        pub drills: ReportDrillsDto,
     }
 );
 

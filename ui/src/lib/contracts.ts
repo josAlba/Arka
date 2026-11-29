@@ -5,6 +5,7 @@
  * (`serde(rename_all = "camelCase")` + specta). The later blocks add the event
  * payloads (SDD §15) and the screens.
  */
+import type { VersionDrillDto } from './contracts-drill';
 import type { HooksInput, RunConditionsInput } from './contracts-daily';
 
 import type { NotificationSettingsDto, VerificationStatusDto } from './contracts-ops';
@@ -90,6 +91,8 @@ export interface VersionDto {
   runId?: string;
   /** Its copies, one per destination (SDD §8.1). */
   copies?: VersionCopyDto[];
+  /** Its last restore drill (SDD §10.11): "Restauración probada hace 3 días ✓". */
+  drill?: VersionDrillDto;
 }
 export interface ActivityDto {
   id: number; ts: string; category: 'run' | 'retention' | 'health' | 'config' | 'system' | 'restore' | 'terminal' | 'files' | 'git' | 'containers';

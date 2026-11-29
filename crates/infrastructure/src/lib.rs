@@ -48,3 +48,6 @@ pub mod storage;
 
 // Scripts, run conditions, report and e-mail, calendar, ~/.ssh/config and VSS.
 pub mod daily;
+
+// restore drills (SDD §10.11).
+pub mod drill;

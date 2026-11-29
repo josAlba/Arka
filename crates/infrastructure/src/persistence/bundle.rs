@@ -85,7 +85,9 @@ impl Persistence {
             // `rm_destination_stats`.
             .with(Arc::new(crate::storage::DestinationStatsProjector::new(
                 db.clone(),
-            )));
+            )))
+            // `rm_drills` (after the catalog: the names of the versions).
+            .with(Arc::new(crate::drill::DrillProjector::new(db.clone())));
         Self {
             servers: Arc::new(SqliteServerRepository::new(db.clone())),
             server_groups: Arc::new(SqliteServerGroupRepository::new(db.clone())),

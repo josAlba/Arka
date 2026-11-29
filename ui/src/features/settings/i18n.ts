@@ -20,6 +20,7 @@ export const settingsEs = {
     conditions: 'Condiciones',
     report: 'Informe',
     email: 'Email',
+    drill: 'Prueba de restauración',
   },
   containers: {
     title: 'Monitorización de contenedores',
@@ -135,6 +136,7 @@ export const settingsEn: DeepString<typeof settingsEs> = {
     conditions: 'Conditions',
     report: 'Report',
     email: 'E-mail',
+    drill: 'Restore drill',
   },
   containers: {
     title: 'Container monitoring',

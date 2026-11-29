@@ -65,6 +65,9 @@ fn ids(event: &DomainEvent) -> (Option<ServerId>, Option<PlanId>) {
             (None, Some(*plan_id))
         }
         E::ServerHealthChanged { server_id, .. } => (Some(*server_id), None),
+        E::VersionDrilled {
+            server_id, plan_id, ..
+        } => (Some(*server_id), Some(*plan_id)),
         E::Space(SpaceEvent::SpaceLevelChanged { subject, .. }) => (subject.server(), None),
         E::Containers(c) => (container_server(c), None),
         E::Storage(

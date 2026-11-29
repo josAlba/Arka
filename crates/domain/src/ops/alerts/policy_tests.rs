@@ -679,3 +679,71 @@ fn destination_quota_and_failed_transfers() {
         ]
     );
 }
+
+fn drilled(version: VersionId, plan: PlanId, outcome: crate::drill::DrillOutcome) -> DomainEvent {
+    DomainEvent::VersionDrilled {
+        drill_id: crate::shared::DrillId::new(),
+        version_id: version,
+        version_created_at: Utc::now(),
+        plan_id: plan,
+        server_id: ServerId::new(),
+        trigger: crate::drill::DrillTrigger::Scheduled,
+        method: crate::drill::DrillMethod::Sqlite,
+        outcome,
+        checked: 3,
+        total: 3,
+        reduced: false,
+        duration_ms: 1_000,
+        occurred_at: Utc::now(),
+    }
+}
+
+#[test]
+fn a_failed_drill_is_critical_a_skipped_one_opens_nothing_and_a_pass_resolves() {
+    use crate::drill::{DrillOutcome, DrillSkipReason};
+    let mut p = AlertPolicy::new();
+    let (version, plan) = (VersionId::new(), PlanId::new());
+    let failed = drilled(
+        version,
+        plan,
+        DrillOutcome::Failed {
+            reason: "La tabla `orders` tiene 3 filas y la copia tenía 4".into(),
+        },
+    );
+    let signals = p.on_event(&failed, &facts());
+    assert_eq!(
+        summary(&signals),
+        vec![(AlertKind::DrillFailed, Some(Severity::Critical))]
+    );
+    let AlertSignal::Open { params, .. } = &signals[0] else {
+        panic!("not an open signal")
+    };
+    assert_eq!(params.get("planName").map(String::as_str), Some("shop"));
+    assert!(params.contains_key("versionCreatedAt"));
+    let skipped = drilled(
+        version,
+        plan,
+        DrillOutcome::Skipped {
+            reason: DrillSkipReason::DestinationLocked,
+        },
+    );
+    assert!(p.on_event(&skipped, &facts()).is_empty());
+    let passed = drilled(version, plan, DrillOutcome::Passed);
+    assert_eq!(
+        summary(&p.on_event(&passed, &facts())),
+        vec![(AlertKind::DrillFailed, None)]
+    );
+    let deleted = DomainEvent::VersionDeleted {
+        version_id: version,
+        plan_id: plan,
+        reason: crate::catalog::DeletionReason::Manual,
+        occurred_at: Utc::now(),
+    };
+    assert_eq!(
+        summary(&p.on_event(&deleted, &facts())),
+        vec![
+            (AlertKind::VersionDamaged, None),
+            (AlertKind::DrillFailed, None)
+        ]
+    );
+}

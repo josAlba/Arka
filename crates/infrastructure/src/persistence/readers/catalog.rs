@@ -150,6 +150,7 @@ impl VersionRmRow {
                 _ => TriggerDto::Manual,
             },
             warnings: u32_of(self.warnings)?,
+            drill: None,
         })
     }
 }
@@ -228,7 +229,7 @@ impl CatalogReader for SqliteCatalogReader {
         page: PageRequest,
     ) -> Result<Page<VersionDto>, RepoError> {
         let filter = filter.clone();
-        let (total, rows, names) = read(&self.db, move |c| {
+        let (total, rows, names, drills) = read(&self.db, move |c| {
             Box::pin(async move {
                 let mut count = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM rm_versions");
                 push_filters(&mut count, &filter);
@@ -259,7 +260,10 @@ impl CatalogReader for SqliteCatalogReader {
                         .fetch_all(&mut *c)
                         .await
                         .map_err(db_err)?;
-                Ok((total, rows, names))
+                // the last restore drill of each version of the page.
+                let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+                let drills = crate::drill::latest_by_version(c, &ids).await?;
+                Ok((total, rows, names, drills))
             })
         })
         .await?;
@@ -267,9 +271,16 @@ impl CatalogReader for SqliteCatalogReader {
             .into_iter()
             .map(|(id, name, kind)| (id, (name, kind)))
             .collect();
+        let mut drills = drills;
         Ok(page_of(
             rows.into_iter()
-                .map(|r| r.into_dto(&names))
+                .map(|r| {
+                    let drill = drills.remove(&r.id);
+                    r.into_dto(&names).map(|mut v| {
+                        v.drill = drill;
+                        v
+                    })
+                })
                 .collect::<Result<_, _>>()?,
             total,
             page,
