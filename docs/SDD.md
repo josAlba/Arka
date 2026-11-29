@@ -652,6 +652,15 @@ pub struct BackupOptions {
 - **Qué cambia en cada función**: la tabla del punto 1 del ADR-013. En resumen: la ejecución (§10.15), el formato en el destino (§12.4), la retención y la compactación (§7.5), las copias entre destinos (§10.6, §6.11.2), la verificación (§10.8), la restauración (§10.7) y la recuperación sin Arka (§16.4).
 - **En el asistente** (§14.4), el paso *Opciones* de una tarea de ficheros ofrece el modo, recomendando el incremental cuando el origen supera 5 GB o 10 000 ficheros.
 
+**Detalle de lo implementado (dominio, ADR-013)**: todavía no lo usa ninguna ejecución ni la UI; es el modelo sobre el que se construirán.
+
+- **Value objects** (`shared`): `VersionFormat` (`zip` | `dedup`), `ChunkId` y `PackId` (32 bytes) y `DedupKeyId` (8 bytes), con su forma hexadecimal en minúsculas; `DedupRepoId` (UUID, el `repo_id` de `repo.json`); `RateLimit` (≥ 64 KiB/s), `DaySet`, `BandwidthWindow` (`from ≠ to`; la parte tras la medianoche pertenece al día en que empieza), `BandwidthPolicy` (≤ 16 franjas; `limits_at`, `is_unlimited`) y `BandwidthLimits::strictest`. En *Tasks*, `FullReadInterval` (1–365 días, 30 por defecto); en *Inventory*, `ServerBandwidth { policy, apply_to_databases }`; en *Catalog*, `DedupStats` (lo nuevo y lo reutilizado no superan lo lógico; los fragmentos nuevos no superan los de la versión).
+- **`BackupOptions::with_format(format, full_read_every)`**: `full_read_every` solo con `Dedup`. El invariante del modo frente al origen es de la tarea (`check_format`, en `create` y `change_options`). Cambiar el modo emite `PlanFormatChanged`; crear una tarea ya incremental **no** lo emite (`PlanCreated` basta).
+- **`BackupVersion`**: `NewVersion.dedup: Option<DedupStats>`; el formato es `Dedup` exactamente cuando hay estadísticas, y entonces `original_size` y `stored_size` se toman de ellas (`logical_bytes`, `new_stored_bytes`). `VersionRecorded` lleva `format` y `dedup`.
+- **Eventos de los repositorios**: los emite el agregado `Destination` (`dedup_repository_initialized`, `dedup_repository_pruned` —nada si no borró ni rehízo nada—, `dedup_repository_damaged` —paquetes ordenados y sin repetir; nada si no hay—) y `set_bandwidth` (`DestinationBandwidthChanged`); `Server::set_bandwidth` emite `ServerBandwidthChanged`. Una política sin ningún límite equivale a ninguna. `DedupRepositoryDamaged` no abre una alerta propia: la abren las copias que pasan a `Corrupt`.
+- **Servicios puros** (`services`): `ChangeDetector::decide` (con el motivo de cada lectura: `New`, `NotStored`, `OtherEpoch`, `LostChunks`, `FullRead`, `CoarseTimestamps`, `NoMtime`, `Racy`, `SizeChanged`, `MtimeChanged`, `IdentityChanged`); `SharedSpace` (rasgo) y `RepositorySpace` (implementación con recuentos de referencias por árbol; el reparto de lo atribuido es exacto: el resto de la división va byte a byte a las primeras tareas por id, así que las tareas suman exactamente el físico menos la basura); `PrunePlanner::plan` (paquetes muertos, a rehacer y huérfanos; los fragmentos que hay que copiar —una vez, y solo si no los guarda un paquete que se queda—; los fragmentos vivos que ningún paquete indexado guarda se informan como perdidos y un paquete sin segmento que los contenga no se borra).
+- Ninguno de estos valores lleva `serde`: su JSON está en la infraestructura (§13).
+
 ### 6.4 Agregado `BackupRun` (contexto *Execution*)
 
 ```mermaid
@@ -1100,6 +1109,7 @@ pub enum QuotaPolicy {
 - **`FreeOldest`**: `DestinationQuotaEvaluator::evaluate` recibe un `&dyn SharedSpace` (puro, construido por la aplicación desde la caché del índice) en lugar de sumar `stored_size`. Simula los borrados de uno en uno, del más antiguo al más nuevo, y cada borrado libera solo lo **exclusivo** que queda tras los anteriores; con zip, lo exclusivo de una copia es su `stored_size`, así que el comportamiento de hoy no cambia. Las salvaguardas son las mismas. Si borra algo en un destino con repositorio deduplicado, pide una **compactación inmediata** (con rehecho de paquetes si el destino está desbloqueado o en claro).
 - **`fits` y `floor`** usan lo mismo; la próxima versión incremental se estima con la media de sus `new_stored_bytes` × 1,2 (con un mínimo de 64 MiB por el árbol y el último paquete).
 - **Propiedades adicionales** (`proptest`): con fragmentos compartidos, lo liberado por `evaluate` es exactamente lo exclusivo del conjunto elegido (nunca la suma de lo atribuido); y si devuelve borrados, tras compactar lo físico queda ≤ cuota o informa del exceso. Un borrado que no libera nada por sí solo (sus fragmentos los usa una versión más nueva) se permite, porque puede hacer exclusivos los de otra.
+- *Implementado*: en vez de cambiar la firma de `evaluate`, `fits` y `floor`, el evaluador tiene sus variantes `evaluate_shared`, `fits_shared`, `floor_shared` y `usage_shared`, que reciben el `&dyn SharedSpace`; las de siempre no cambian (una copia incremental sin repositorio cuenta su `stored_size`). Una versión cuenta como compartida si es `Dedup` y su árbol está en el repositorio. `QuotaDecision.compact` dice que hay que pedir la compactación inmediata: se activa al liberar alguna versión incremental y también cuando el repositorio tiene basura, porque la compactación que la cuota pide la borra (por eso `used_after` ya la descuenta). Con `StopAndWarn` no se pide nada.
 
 ### 6.12 Agregado `RestoreJob` (contexto *Restore*)
 
@@ -2544,7 +2554,12 @@ outbox(id PK AUTOINCREMENT, event_type, payload_json, created_at, dispatched_at)
 settings(key PK, value_json)   -- también server_concurrency, run_log_retention_days, notifications, webhook (solo la
                                 --   referencia al llavero y la forma visible), verification y verification_last_pass_at
 ui_prefs(key PK, value_json CHECK (json_valid(value_json)), updated_at)   -- preferencias de interfaz (§14.3); migración 0015
--- Copias incrementales (ADR-013), en una migración nueva:
+-- Copias incrementales y ancho de banda (ADR-013): migración 0020 (las dos partes en una), con lo
+-- que el dominio necesita guardar: versions.format y dedup_json, destinations.bandwidth_json y
+-- servers.bandwidth_json (los JSON se validan con json_valid). Las columnas de bytes lógicos y nuevos
+-- (que en el dominio son original_size y stored_size, también en version_copies.stored_size), los
+-- read models y dedup_repositories llegarán con el cableado de la infraestructura.
+-- Diseño completo:
 --   versions + format ('zip' | 'dedup', por defecto 'zip'), logical_bytes, new_bytes, dedup_json NULL (DedupStats)
 --   version_copies + new_bytes (lo que esa entrega añadió al destino)
 --   plans.options_json gana format y full_read_every (sin migración: ausentes = zip)

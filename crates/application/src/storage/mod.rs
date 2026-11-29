@@ -207,7 +207,11 @@ pub fn invalidated_keys(event: &StorageEvent) -> Vec<Vec<String>> {
         | StorageEvent::DestinationEncryptionEnabled { .. }
         | StorageEvent::DestinationEncryptionDisabled { .. }
         | StorageEvent::DestinationPasswordChanged { .. }
-        | StorageEvent::DestinationKeyRotated { .. } => vec![
+        | StorageEvent::DestinationKeyRotated { .. }
+        | StorageEvent::DestinationBandwidthChanged { .. }
+        | StorageEvent::DedupRepositoryInitialized { .. }
+        | StorageEvent::DedupRepositoryPruned { .. }
+        | StorageEvent::DedupRepositoryDamaged { .. } => vec![
             key("destinations"),
             destination,
             key("schematic"),

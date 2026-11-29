@@ -4,7 +4,7 @@
 use arka_application::ports::RepoError;
 use arka_domain::catalog::{CopyParts, CopyState, VersionCopy};
 use arka_domain::inventory::{Host, SecretRef, Username};
-use arka_domain::shared::ByteSize;
+use arka_domain::shared::{ByteSize, PackId};
 use arka_domain::storage::{AccessKeyId, BucketName, HttpsUrl, S3Provider, S3Region};
 use arka_domain::storage::{
     DestinationKind, DestinationLocation, DestinationName, DestinationQuota, DestinationStatus,
@@ -14,6 +14,7 @@ use arka_domain::tasks::{RemotePath, TargetRole};
 use serde::{Deserialize, Serialize};
 
 use crate::persistence::codec::{corrupt, opt_ts, parse, parse_opt_ts, parse_ts, ts, valid};
+use crate::persistence::model::dedup::BandwidthJson;
 use crate::persistence::model::enums;
 use crate::persistence::model::inventory::AccessJson;
 
@@ -458,6 +459,37 @@ pub(crate) enum StorageEventJson {
         to: String,
         occurred_at: String,
     },
+    DestinationBandwidthChanged {
+        destination_id: String,
+        name: String,
+        #[serde(default)]
+        from: Option<BandwidthJson>,
+        #[serde(default)]
+        to: Option<BandwidthJson>,
+        occurred_at: String,
+    },
+    DedupRepositoryInitialized {
+        destination_id: String,
+        name: String,
+        repo_id: String,
+        key: String,
+        occurred_at: String,
+    },
+    DedupRepositoryPruned {
+        destination_id: String,
+        name: String,
+        packs_deleted: u32,
+        packs_repacked: u32,
+        bytes_freed: u64,
+        bytes_rewritten: u64,
+        occurred_at: String,
+    },
+    DedupRepositoryDamaged {
+        destination_id: String,
+        name: String,
+        packs: Vec<String>,
+        occurred_at: String,
+    },
     DestinationSpeedMeasured {
         destination_id: String,
         direction: String,
@@ -692,6 +724,60 @@ impl From<&StorageEvent> for StorageEventJson {
                 name: name.as_str().to_owned(),
                 from: from.as_str().to_owned(),
                 to: to.as_str().to_owned(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DestinationBandwidthChanged {
+                destination_id,
+                name,
+                from,
+                to,
+                occurred_at,
+            } => Self::DestinationBandwidthChanged {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                from: from.as_ref().map(BandwidthJson::from),
+                to: to.as_ref().map(BandwidthJson::from),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DedupRepositoryInitialized {
+                destination_id,
+                name,
+                repo_id,
+                key,
+                occurred_at,
+            } => Self::DedupRepositoryInitialized {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                repo_id: repo_id.to_string(),
+                key: key.to_hex(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DedupRepositoryPruned {
+                destination_id,
+                name,
+                packs_deleted,
+                packs_repacked,
+                bytes_freed,
+                bytes_rewritten,
+                occurred_at,
+            } => Self::DedupRepositoryPruned {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                packs_deleted: *packs_deleted,
+                packs_repacked: *packs_repacked,
+                bytes_freed: bytes_freed.bytes(),
+                bytes_rewritten: bytes_rewritten.bytes(),
+                occurred_at: ts(*occurred_at),
+            },
+            S::DedupRepositoryDamaged {
+                destination_id,
+                name,
+                packs,
+                occurred_at,
+            } => Self::DedupRepositoryDamaged {
+                destination_id: destination_id.to_string(),
+                name: name.as_str().to_owned(),
+                packs: packs.iter().map(PackId::to_hex).collect(),
                 occurred_at: ts(*occurred_at),
             },
             S::DestinationSpeedMeasured {
@@ -1002,6 +1088,60 @@ impl StorageEventJson {
                 name: name(n)?,
                 from: valid(KeyId::new(from))?,
                 to: valid(KeyId::new(to))?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DestinationBandwidthChanged {
+                destination_id,
+                name: n,
+                from,
+                to,
+                occurred_at,
+            } => S::DestinationBandwidthChanged {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                from: from.map(BandwidthJson::into_domain).transpose()?,
+                to: to.map(BandwidthJson::into_domain).transpose()?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DedupRepositoryInitialized {
+                destination_id,
+                name: n,
+                repo_id,
+                key,
+                occurred_at,
+            } => S::DedupRepositoryInitialized {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                repo_id: parse(&repo_id)?,
+                key: parse(&key)?,
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DedupRepositoryPruned {
+                destination_id,
+                name: n,
+                packs_deleted,
+                packs_repacked,
+                bytes_freed,
+                bytes_rewritten,
+                occurred_at,
+            } => S::DedupRepositoryPruned {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                packs_deleted,
+                packs_repacked,
+                bytes_freed: ByteSize::new(bytes_freed),
+                bytes_rewritten: ByteSize::new(bytes_rewritten),
+                occurred_at: parse_ts(&occurred_at)?,
+            },
+            Self::DedupRepositoryDamaged {
+                destination_id,
+                name: n,
+                packs,
+                occurred_at,
+            } => S::DedupRepositoryDamaged {
+                destination_id: parse(&destination_id)?,
+                name: name(n)?,
+                packs: packs.iter().map(|p| parse(p)).collect::<Result<_, _>>()?,
                 occurred_at: parse_ts(&occurred_at)?,
             },
             Self::DestinationSpeedMeasured {

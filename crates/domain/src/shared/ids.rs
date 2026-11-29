@@ -128,6 +128,12 @@ uuid_id!(
     DrillId,
     "drill_id"
 );
+uuid_id!(
+    /// Identifier of a deduplicated repository inside a destination (`repo_id` of its
+    /// `repo.json`, ADR-013).
+    DedupRepoId,
+    "dedup_repo_id"
+);
 
 #[cfg(test)]
 mod tests {

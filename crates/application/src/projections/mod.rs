@@ -93,12 +93,14 @@ fn read_model_keys(event: &DomainEvent) -> Vec<Vec<String>> {
         | E::AccessAdded { .. }
         | E::AccessRemoved { .. }
         | E::ServerHealthChanged { .. }
+        | E::ServerBandwidthChanged { .. }
         | E::ServerRemoved { .. } => {
             vec![schematic(), servers(), groups(), activity(), containers()]
         }
         E::PlanCreated { plan_id, .. }
         | E::PlanUpdated { plan_id, .. }
         | E::PlanHooksChanged { plan_id, .. }
+        | E::PlanFormatChanged { plan_id, .. }
         | E::PlanEnabled { plan_id, .. }
         | E::PlanDisabled { plan_id, .. }
         | E::PlanDeleted { plan_id, .. }

@@ -832,6 +832,7 @@ impl BackupPipeline {
             sha256: verified.sha256,
             contents: packed.contents,
             warnings: packed.warnings.saturating_add(exec.run_warnings),
+            dedup: None,
         };
         let mut version = match primary_id {
             Some(primary) => {

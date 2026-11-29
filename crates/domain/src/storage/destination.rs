@@ -7,7 +7,10 @@ use super::{
     AgeRecipient, DestinationEncryption, DestinationKind, DestinationLocation, DestinationName,
     DestinationQuota, DestinationStatus, KeyId, StorageEvent,
 };
-use crate::shared::{ByteSize, DestinationId, DomainError, DomainEvent};
+use crate::shared::{
+    BandwidthPolicy, ByteSize, DedupKeyId, DedupRepoId, DestinationId, DomainError, DomainEvent,
+    PackId,
+};
 
 /// Id of the default destination, *Este Mac* (the repository of the settings). Fixed so the
 /// migration of existing data and every install agree on it.
@@ -33,6 +36,8 @@ pub struct Destination {
     quota: Option<DestinationQuota>,
     /// The copies are over the quota (`DestinationQuotaExceeded` was emitted).
     quota_exceeded: bool,
+    /// The bandwidth limit of its reads and writes (SDD §10.17); `None` = no limit.
+    bandwidth: Option<BandwidthPolicy>,
     status: DestinationStatus,
     enabled: bool,
     removed: bool,
@@ -50,6 +55,7 @@ pub struct DestinationParts {
     pub encryption: Option<DestinationEncryption>,
     pub quota: Option<DestinationQuota>,
     pub quota_exceeded: bool,
+    pub bandwidth: Option<BandwidthPolicy>,
     pub status: DestinationStatus,
     pub enabled: bool,
     pub removed: bool,
@@ -79,6 +85,7 @@ impl Destination {
             encryption: None,
             quota: None,
             quota_exceeded: false,
+            bandwidth: None,
             status: DestinationStatus::Unknown,
             enabled: true,
             removed: false,
@@ -104,6 +111,7 @@ impl Destination {
             encryption: None,
             quota: None,
             quota_exceeded: false,
+            bandwidth: None,
             status: DestinationStatus::Unknown,
             enabled: true,
             removed: false,
@@ -130,6 +138,7 @@ impl Destination {
             encryption,
             quota,
             quota_exceeded,
+            bandwidth,
             status,
             enabled,
             removed,
@@ -143,6 +152,7 @@ impl Destination {
             encryption,
             quota,
             quota_exceeded,
+            bandwidth,
             status,
             enabled,
             removed,
@@ -207,6 +217,98 @@ impl Destination {
             occurred_at: now,
         });
         Ok(true)
+    }
+
+    /// Sets (or removes, with `None`) the bandwidth limit of the destination (SDD §10.17).
+    /// A policy without any limit is the same as none. Emits `DestinationBandwidthChanged`
+    /// when it changes; returns whether it changed.
+    pub fn set_bandwidth(
+        &mut self,
+        bandwidth: Option<BandwidthPolicy>,
+        now: DateTime<Utc>,
+    ) -> Result<bool, DomainError> {
+        self.ensure_alive()?;
+        let bandwidth = bandwidth.filter(|b| !b.is_unlimited());
+        if self.bandwidth == bandwidth {
+            return Ok(false);
+        }
+        let from = std::mem::replace(&mut self.bandwidth, bandwidth.clone());
+        self.push(StorageEvent::DestinationBandwidthChanged {
+            destination_id: self.id,
+            name: self.name.clone(),
+            from,
+            to: bandwidth,
+            occurred_at: now,
+        });
+        Ok(true)
+    }
+
+    /// The first incremental write created the deduplicated repository of this destination
+    /// (ADR-013). Emits `DedupRepositoryInitialized`.
+    pub fn dedup_repository_initialized(
+        &mut self,
+        repo_id: DedupRepoId,
+        key: DedupKeyId,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        self.push(StorageEvent::DedupRepositoryInitialized {
+            destination_id: self.id,
+            name: self.name.clone(),
+            repo_id,
+            key,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// A compaction of its deduplicated repository ended (SDD §10.16). Emits
+    /// `DedupRepositoryPruned` when it deleted or rewrote something.
+    pub fn dedup_repository_pruned(
+        &mut self,
+        packs_deleted: u32,
+        packs_repacked: u32,
+        bytes_freed: ByteSize,
+        bytes_rewritten: ByteSize,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        if packs_deleted == 0 && packs_repacked == 0 && bytes_freed.is_zero() {
+            return Ok(());
+        }
+        self.push(StorageEvent::DedupRepositoryPruned {
+            destination_id: self.id,
+            name: self.name.clone(),
+            packs_deleted,
+            packs_repacked,
+            bytes_freed,
+            bytes_rewritten,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// Packs of its deduplicated repository are missing or do not match their name
+    /// (SDD §10.8). Emits `DedupRepositoryDamaged` (sorted, without repetitions) when there
+    /// is any.
+    pub fn dedup_repository_damaged(
+        &mut self,
+        mut packs: Vec<PackId>,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        packs.sort_unstable();
+        packs.dedup();
+        if packs.is_empty() {
+            return Ok(());
+        }
+        self.push(StorageEvent::DedupRepositoryDamaged {
+            destination_id: self.id,
+            name: self.name.clone(),
+            packs,
+            occurred_at: now,
+        });
+        Ok(())
     }
 
     /// What the copies of Arka use now (after a delivery and its retention), and whether a
@@ -493,6 +595,12 @@ impl Destination {
         self.encryption.as_ref()
     }
 
+    /// The bandwidth limit of the destination (`None` = no limit).
+    #[must_use]
+    pub const fn bandwidth(&self) -> Option<&BandwidthPolicy> {
+        self.bandwidth.as_ref()
+    }
+
     #[must_use]
     pub const fn quota(&self) -> Option<&DestinationQuota> {
         self.quota.as_ref()
@@ -723,5 +831,53 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn bandwidth_and_dedup_repository_events() {
+        use crate::shared::{BandwidthPolicy, DedupKeyId, DedupRepoId, PackId, RateLimit};
+        let mut d = usb();
+        d.pull_events();
+        let limit =
+            BandwidthPolicy::new(Some(RateLimit::new(2_000_000).unwrap()), None, vec![]).unwrap();
+        assert!(d.set_bandwidth(Some(limit.clone()), now()).unwrap());
+        assert!(!d.set_bandwidth(Some(limit.clone()), now()).unwrap());
+        assert_eq!(d.bandwidth(), Some(&limit));
+        // A policy without any limit is no policy.
+        assert!(
+            d.set_bandwidth(Some(BandwidthPolicy::UNLIMITED), now())
+                .unwrap()
+        );
+        assert_eq!(d.bandwidth(), None);
+        assert!(!d.set_bandwidth(None, now()).unwrap());
+        let names: Vec<_> = d.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(
+            names,
+            vec!["DestinationBandwidthChanged", "DestinationBandwidthChanged"]
+        );
+
+        d.dedup_repository_initialized(DedupRepoId::new(), DedupKeyId::from_bytes([1; 8]), now())
+            .unwrap();
+        d.dedup_repository_pruned(0, 0, ByteSize::ZERO, ByteSize::ZERO, now())
+            .unwrap();
+        d.dedup_repository_pruned(3, 1, ByteSize::new(10), ByteSize::new(4), now())
+            .unwrap();
+        d.dedup_repository_damaged(vec![], now()).unwrap();
+        let pack = PackId::from_bytes([9; 32]);
+        d.dedup_repository_damaged(vec![pack, pack], now()).unwrap();
+        let events = d.pull_events();
+        let names: Vec<_> = events.iter().map(DomainEvent::name).collect();
+        assert_eq!(
+            names,
+            vec![
+                "DedupRepositoryInitialized",
+                "DedupRepositoryPruned",
+                "DedupRepositoryDamaged"
+            ]
+        );
+        assert!(matches!(
+            &events[2],
+            DomainEvent::Storage(StorageEvent::DedupRepositoryDamaged { packs, .. }) if packs == &vec![pack]
+        ));
     }
 }

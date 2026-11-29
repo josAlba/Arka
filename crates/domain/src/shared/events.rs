@@ -5,13 +5,15 @@ use chrono::{DateTime, Utc};
 use super::DrillId;
 use super::{
     Appearance, ByteSize, DestinationId, IdentityColor, PlanId, RunId, ServerGroupId, ServerId,
-    VersionId,
+    VersionFormat, VersionId,
 };
-use crate::catalog::{DeletionReason, RepositoryPath};
+use crate::catalog::{DedupStats, DeletionReason, RepositoryPath};
 use crate::containers::ContainerEvent;
 use crate::drill::{DrillMethod, DrillOutcome, DrillTrigger};
 use crate::execution::{RunError, RunPhase, RunTrigger, SkipReason};
-use crate::inventory::{AccessKind, Host, ServerGroupName, ServerHealth, ServerName};
+use crate::inventory::{
+    AccessKind, Host, ServerBandwidth, ServerGroupName, ServerHealth, ServerName,
+};
 use crate::ops::{AlertEvent, SpaceEvent};
 use crate::restore::RestoreEvent;
 use crate::source_control::SourceControlEvent;
@@ -100,6 +102,13 @@ pub enum DomainEvent {
         name: ServerGroupName,
         occurred_at: DateTime<Utc>,
     },
+    /// The bandwidth limit of a server changed (SDD §10.17, audit; `None` = no limit).
+    ServerBandwidthChanged {
+        server_id: ServerId,
+        from: Option<ServerBandwidth>,
+        to: Option<ServerBandwidth>,
+        occurred_at: DateTime<Utc>,
+    },
 
     // --- Tasks -----------------------------------------------------------------------------
     PlanCreated {
@@ -154,6 +163,16 @@ pub enum DomainEvent {
         server_id: ServerId,
         primary: DestinationId,
         copies: Vec<DestinationId>,
+        occurred_at: DateTime<Utc>,
+    },
+
+    /// The backup mode of the plan changed (SDD §6.3.3, audit): only the next versions use
+    /// the new format.
+    PlanFormatChanged {
+        plan_id: PlanId,
+        server_id: ServerId,
+        from: VersionFormat,
+        to: VersionFormat,
         occurred_at: DateTime<Utc>,
     },
 
@@ -242,6 +261,9 @@ pub enum DomainEvent {
         run_id: RunId,
         file: RepositoryPath,
         stored_size: ByteSize,
+        /// `Dedup` exactly when `dedup` is `Some` (ADR-013).
+        format: VersionFormat,
+        dedup: Option<DedupStats>,
         occurred_at: DateTime<Utc>,
     },
     VersionPinned {
@@ -351,6 +373,8 @@ impl DomainEvent {
             | Self::ServerGroupAppearanceChanged { occurred_at, .. }
             | Self::ServerGroupsReordered { occurred_at, .. }
             | Self::ServerGroupDeleted { occurred_at, .. }
+            | Self::ServerBandwidthChanged { occurred_at, .. }
+            | Self::PlanFormatChanged { occurred_at, .. }
             | Self::PlanCreated { occurred_at, .. }
             | Self::PlanUpdated { occurred_at, .. }
             | Self::PlanEnabled { occurred_at, .. }
@@ -404,6 +428,7 @@ impl DomainEvent {
             Self::ServerGroupAppearanceChanged { .. } => "ServerGroupAppearanceChanged",
             Self::ServerGroupsReordered { .. } => "ServerGroupsReordered",
             Self::ServerGroupDeleted { .. } => "ServerGroupDeleted",
+            Self::ServerBandwidthChanged { .. } => "ServerBandwidthChanged",
             Self::PlanCreated { .. } => "PlanCreated",
             Self::PlanUpdated { .. } => "PlanUpdated",
             Self::PlanEnabled { .. } => "PlanEnabled",
@@ -412,6 +437,7 @@ impl DomainEvent {
             Self::RetentionChanged { .. } => "RetentionChanged",
             Self::RetentionQuotaExceeded { .. } => "RetentionQuotaExceeded",
             Self::TargetsChanged { .. } => "TargetsChanged",
+            Self::PlanFormatChanged { .. } => "PlanFormatChanged",
             Self::RunQueued { .. } => "RunQueued",
             Self::RunStarted { .. } => "RunStarted",
             Self::RunPhaseStarted { .. } => "RunPhaseStarted",

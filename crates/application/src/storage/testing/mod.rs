@@ -79,6 +79,7 @@ fn parts(d: &Destination, version: u64) -> arka_domain::storage::DestinationPart
         enabled: d.is_enabled(),
         removed: d.is_removed(),
         version,
+        bandwidth: d.bandwidth().cloned(),
     }
 }
 

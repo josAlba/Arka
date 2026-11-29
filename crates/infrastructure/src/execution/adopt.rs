@@ -257,6 +257,7 @@ impl VersionAdopter for ZipVersionAdopter {
                 sha256: Sha256::new(&hex)?,
                 contents,
                 warnings,
+                dedup: None,
             },
             self.clock.now(),
         );

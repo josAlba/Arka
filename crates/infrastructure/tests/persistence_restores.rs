@@ -94,6 +94,7 @@ async fn version(db: &Database, kind: SourceKind) -> BackupVersion {
                 breakdown: vec![],
             },
             warnings: 0,
+            dedup: None,
         },
         t0(),
     );

@@ -201,6 +201,14 @@ pub enum DomainError {
     /// strength of 3 out of 4.
     #[error("the password is too weak")]
     WeakPassword,
+
+    /// The backup mode does not fit the source (SDD §6.3.3): incremental deduplicated
+    /// copies are only for file sources for now.
+    #[error("a {source_kind} source cannot use the {format} backup mode")]
+    FormatNotSupportedBySource {
+        source_kind: &'static str,
+        format: &'static str,
+    },
 }
 
 impl DomainError {

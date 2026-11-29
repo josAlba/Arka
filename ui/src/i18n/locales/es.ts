@@ -433,6 +433,8 @@ export const es = {
       copyNotTransferred: 'La copia aún no está comprobada en el destino nuevo.',
       weakPassword: 'La contraseña es demasiado débil.',
       encryptionState: 'El destino ya cifra sus copias, o no las cifra.',
+      formatNotSupportedBySource:
+        'La copia incremental solo está disponible para tareas de ficheros.',
     },
     crypto: {
       wrongPassword: 'La contraseña no es correcta.',

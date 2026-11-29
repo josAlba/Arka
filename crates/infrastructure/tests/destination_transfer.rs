@@ -220,6 +220,7 @@ async fn a_volume_to_volume_move_survives_a_disconnection_and_resumes() {
                     breakdown: vec![],
                 },
                 warnings: 0,
+                dedup: None,
             },
             old.id(),
             (size, sha),

@@ -100,6 +100,7 @@ fn version(plan: &BackupPlan, day: i64) -> BackupVersion {
                 }
             },
             warnings: 0,
+            dedup: None,
         },
         at,
     )

@@ -502,7 +502,13 @@ impl AlertPolicy {
             | S::DestinationEncryptionDisabled { .. }
             | S::DestinationPasswordChanged { .. }
             | S::DestinationKeyRotated { .. }
-            | S::DestinationSpeedMeasured { .. } => Vec::new(),
+            | S::DestinationSpeedMeasured { .. }
+            | S::DestinationBandwidthChanged { .. }
+            | S::DedupRepositoryInitialized { .. }
+            | S::DedupRepositoryPruned { .. }
+            // The corrupt copies of a damaged repository raise their own alerts
+            // (`VersionCorruptDetected`).
+            | S::DedupRepositoryDamaged { .. } => Vec::new(),
         }
     }
 

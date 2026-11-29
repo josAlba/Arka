@@ -265,6 +265,9 @@ const fn domain_message_key(error: &DomainError) -> &'static str {
         DomainError::CopyNotTransferred => "errors.validation.copyNotTransferred",
         DomainError::EncryptionState(_) => "errors.validation.encryptionState",
         DomainError::WeakPassword => "errors.validation.weakPassword",
+        DomainError::FormatNotSupportedBySource { .. } => {
+            "errors.validation.formatNotSupportedBySource"
+        }
     }
 }
 

@@ -441,6 +441,7 @@ pub(crate) fn version_file(
                 breakdown: vec![],
             },
             warnings: 0,
+            dedup: None,
         },
         created_at,
     );
