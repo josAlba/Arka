@@ -242,6 +242,103 @@ pub struct CompactionOutcome {
     pub locked: bool,
 }
 
+/// How [`DedupRepositories::replicate`] takes the destination it writes to (one writer
+/// per destination in this computer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetLock {
+    /// The caller already holds it (the synchronizer, a transfer).
+    Held,
+    /// Waits for it at most this long (a run delivering its copies): busy longer, the copy
+    /// stays pending for the synchronizer.
+    Wait(std::time::Duration),
+}
+
+/// One version to copy from the repository of a destination to another one (ADR-013 §6).
+#[derive(Debug, Clone)]
+pub struct ReplicateRequest {
+    /// The plan of the version (the owner of its tree in the local cache).
+    pub plan: PlanId,
+    /// The tree as the registry names it (`<server>/<task>/<version>.tree.zst`, clear).
+    pub tree: RepositoryPath,
+    /// SHA-256 of the clear tree (the SHA-256 of the version).
+    pub sha256: Sha256,
+    pub lock: TargetLock,
+}
+
+/// A version copied to another repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplicatedCopy {
+    /// The tree as stored in the new destination (`.age` when it encrypts).
+    pub file: RepositoryPath,
+    /// What the copy added to the destination: the packs, the segment and the tree sent.
+    pub stored_size: ByteSize,
+    /// SHA-256 of the tree as stored there (its `.sha256`).
+    pub stored_sha256: Sha256,
+    /// The key of the destination it was encrypted with (`None`: in clear).
+    pub key: Option<arka_domain::storage::KeyId>,
+    /// Chunks the destination lacked and received.
+    pub chunks_sent: u64,
+    /// Chunks of the version it already had.
+    pub chunks_present: u64,
+    /// Bytes of the packs sent (as stored, encrypted when it encrypts).
+    pub pack_bytes_sent: u64,
+    /// The tree was already there with every chunk it names: nothing was written.
+    pub already_there: bool,
+}
+
+/// Why a version could not be copied to another repository.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ReplicateError {
+    /// Reading the source: `Locked` (encrypted and locked: the copy waits), unreachable
+    /// or a hiccup (transient), `NotFound` (the source lacks the tree or chunks of it:
+    /// another source may have them).
+    #[error("source: {0}")]
+    Source(StoreError),
+    /// Opening or writing the destination.
+    #[error("destination: {0}")]
+    Target(DedupOpenError),
+    /// The destination stayed busy (`TargetLock::Wait`): the copy waits.
+    #[error("destination busy")]
+    Busy,
+    #[error("cancelled")]
+    Cancelled,
+}
+
+impl ReplicateError {
+    /// Worth retrying later: the copy stays pending. The others fail it.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Source(e) => !matches!(e, StoreError::NotFound(_)),
+            Self::Busy | Self::Cancelled => true,
+            Self::Target(DedupOpenError::Store(e)) => e.is_transient(),
+            Self::Target(
+                DedupOpenError::InUse(_) | DedupOpenError::KeyLocked | DedupOpenError::Cancelled,
+            ) => true,
+            Self::Target(_) => false,
+        }
+    }
+
+    /// The store error of a permanent failure (its code and message for the copy).
+    #[must_use]
+    pub fn as_store_error(&self) -> StoreError {
+        match self {
+            Self::Source(e) | Self::Target(DedupOpenError::Store(e)) => e.clone(),
+            other => StoreError::Io(other.to_string()),
+        }
+    }
+}
+
+/// A deduplicated version written as a plain zip (`ExportVersionAsZip`, SDD §16.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedZip {
+    pub path: PathBuf,
+    pub size: ByteSize,
+    /// SHA-256 of the zip.
+    pub sha256: Sha256,
+    pub files: u64,
+}
+
 /// The deduplicated repositories of the destinations.
 #[async_trait]
 pub trait DedupRepositories: Send + Sync {
@@ -332,6 +429,43 @@ pub trait DedupRepositories: Send + Sync {
     ) -> Result<CompactionOutcome, DedupOpenError> {
         let _ = (destination, cancel);
         Ok(CompactionOutcome::default())
+    }
+
+    /// Copies a version from the repository of `from` to the one of `to` (ADR-013 §6):
+    /// only the chunks `to` lacks are read from `from` (in place on a volume, decrypted
+    /// when it encrypts) and written to new packs for `to` (encrypted for it when it
+    /// encrypts), in the safe order: packs → segment → presence check → `.sha256` → tree
+    /// (read back and checked). Repeating it after a cut sends only what is still missing.
+    async fn replicate(
+        &self,
+        from: &Destination,
+        to: &Destination,
+        request: ReplicateRequest,
+        ctx: &TransferContext,
+    ) -> Result<ReplicatedCopy, ReplicateError> {
+        let _ = (from, to, request, ctx);
+        Err(ReplicateError::Target(DedupOpenError::Format(
+            "copias incrementales no disponibles".into(),
+        )))
+    }
+
+    /// Writes the version `tree` of `destination` as a plain zip named `name` (or
+    /// `name (2)`… if taken) in `folder` of this computer, with its `manifest.json` and its
+    /// index like a zip version and its `.sha256` next to it, every file checked against
+    /// its SHA-256 while it is read. Nothing is left in `folder` if it fails.
+    async fn export_zip(
+        &self,
+        destination: &Destination,
+        tree: &RepositoryPath,
+        sha256: &Sha256,
+        folder: &std::path::Path,
+        name: &str,
+        ctx: &TransferContext,
+    ) -> Result<ExportedZip, ArchiveError> {
+        let _ = (destination, tree, sha256, folder, name, ctx);
+        Err(ArchiveError::Corrupt(
+            "copias incrementales no disponibles".into(),
+        ))
     }
 }
 

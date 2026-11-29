@@ -10,6 +10,7 @@ pub mod disable_destination_encryption;
 pub mod eject_destination;
 pub mod eject_volume;
 pub mod enable_destination_encryption;
+pub mod export_version_as_zip;
 pub mod move_destination_root;
 pub mod observe_destination;
 pub mod open_recovery_source;
@@ -40,6 +41,9 @@ pub use eject_destination::{EjectDestination, EjectDestinationHandler};
 pub use eject_volume::{EjectVolume, EjectVolumeHandler};
 pub use enable_destination_encryption::{
     EnableDestinationEncryption, EnableDestinationEncryptionHandler,
+};
+pub use export_version_as_zip::{
+    ExportVersionAsZip, ExportVersionAsZipHandler, ExportedZipDto, export_file_name,
 };
 pub use move_destination_root::{MoveDestinationRoot, MoveDestinationRootHandler};
 pub use observe_destination::{

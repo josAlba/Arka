@@ -84,22 +84,22 @@ impl std::fmt::Debug for DedupService {
 }
 
 /// A tree read from its destination.
-struct LoadedTree {
-    plain: PathBuf,
+pub(super) struct LoadedTree {
+    pub(super) plain: PathBuf,
     _guard: Temp,
-    plain_sha256: String,
-    stored_sha256: String,
-    stored_size: u64,
+    pub(super) plain_sha256: String,
+    pub(super) stored_sha256: String,
+    pub(super) stored_size: u64,
 }
 
 /// What a tree says about its version.
-struct TreeInfo {
-    meta: IndexMeta,
-    dedup: TreeDedup,
-    files: u64,
-    directories: u64,
+pub(super) struct TreeInfo {
+    pub(super) meta: IndexMeta,
+    pub(super) dedup: TreeDedup,
+    pub(super) files: u64,
+    pub(super) directories: u64,
     /// The distinct chunks it names.
-    chunks: HashSet<arka_dedup::ChunkId>,
+    pub(super) chunks: HashSet<arka_dedup::ChunkId>,
 }
 
 fn to_u64(n: i64) -> u64 {
@@ -207,7 +207,7 @@ impl DedupService {
     }
 
     /// Reads what a tree says (meta, `dedup` row, counts and chunks).
-    async fn describe(compressed: &Path, dir: &Path) -> Result<TreeInfo, String> {
+    pub(super) async fn describe(compressed: &Path, dir: &Path) -> Result<TreeInfo, String> {
         tokio::fs::create_dir_all(dir)
             .await
             .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -387,7 +387,7 @@ impl DedupService {
     /// The key of the destination an encrypted tree was sealed with (the current one: the
     /// identity holds every key, so any opens it). `None` for a tree in clear, or when the
     /// destination no longer encrypts.
-    fn copy_key(destination: &Destination, stored: &RepositoryPath) -> Option<KeyId> {
+    pub(super) fn copy_key(destination: &Destination, stored: &RepositoryPath) -> Option<KeyId> {
         stored
             .is_sealed()
             .then(|| destination.encryption().map(|e| e.key.clone()))
@@ -397,7 +397,7 @@ impl DedupService {
     /// A tree of the destination, as stored and decrypted: its clear file in `dir`, the
     /// SHA-256 of both and the size as stored. `Locked` when it is encrypted and the
     /// destination is locked.
-    async fn load_tree(
+    pub(super) async fn load_tree(
         repo: &Repo,
         object: &ObjectKey,
         dir: &Path,
@@ -425,7 +425,7 @@ impl DedupService {
     }
 
     /// The `.sha256` of a tree (`None` if it has none).
-    async fn sidecar(objects: &dyn RepositoryObjects, tree: &str) -> Option<String> {
+    pub(super) async fn sidecar(objects: &dyn RepositoryObjects, tree: &str) -> Option<String> {
         let object = key(&format!("{tree}.sha256")).ok()?;
         let bytes = read_all(objects, &object).await.ok()?;
         crate::ops::parse_sha256_sidecar(&String::from_utf8_lossy(&bytes))
@@ -721,6 +721,32 @@ impl DedupRepositories for DedupService {
         cancel: &CancellationToken,
     ) -> Result<arka_application::storage::dedup::CompactionOutcome, DedupOpenError> {
         self.compact_impl(destination, cancel).await
+    }
+
+    async fn replicate(
+        &self,
+        from: &Destination,
+        to: &Destination,
+        request: arka_application::storage::dedup::ReplicateRequest,
+        ctx: &TransferContext,
+    ) -> Result<
+        arka_application::storage::dedup::ReplicatedCopy,
+        arka_application::storage::dedup::ReplicateError,
+    > {
+        self.replicate_impl(from, to, request, ctx).await
+    }
+
+    async fn export_zip(
+        &self,
+        destination: &Destination,
+        tree: &RepositoryPath,
+        sha256: &Sha256,
+        folder: &Path,
+        name: &str,
+        ctx: &TransferContext,
+    ) -> Result<arka_application::storage::dedup::ExportedZip, ArchiveError> {
+        self.export_zip_impl(destination, tree, sha256, folder, name, ctx)
+            .await
     }
 }
 

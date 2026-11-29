@@ -23,11 +23,12 @@ use arka_domain::inventory::AccessKind;
 use arka_domain::services::{
     ChangeDetector, DetectionContext, LocalIdentity, ObservedFile, TimePrecision, VersionNamer,
 };
-use arka_domain::shared::{ByteSize, VersionId};
+use arka_domain::shared::{ByteSize, DestinationId, VersionId};
+use arka_domain::storage::{Destination, SpeedDirection, SpeedOrigin};
 use arka_domain::tasks::{Source, TargetRole};
 use chrono::{DateTime, TimeDelta, Utc};
 
-use super::{BackupPipeline, Exec, Work, check, clamp, with_item};
+use super::{BackupPipeline, Exec, StorageDeps, Work, check, clamp, with_item};
 use crate::error::AppError;
 use crate::execution::breakdown::file_type_breakdown;
 use crate::execution::failure::{Failure, code, insufficient_space};
@@ -37,10 +38,26 @@ use crate::ports::{
     IndexFileStatus, IndexIgnoreFile, IndexMeta, IndexServer, ProgressUpdate, RemoteEntry,
     ResolvedAccess, StoreError,
 };
-use crate::storage::dedup::{DedupOpenError, DedupWriteRequest};
+use crate::storage::dedup::{
+    CommittedVersion, DedupOpenError, DedupWriteRequest, ReplicateRequest, ReplicatedCopy,
+    TargetLock,
+};
+use crate::storage::support::{observe_quota, quota_fit, quota_reached_message, record_speed};
+use crate::storage::sync::copy_failure_message;
 
 /// The index format of a version tree (ADR-013, format §7): the version index plus chunks.
 const TREE_FORMAT_VERSION: u32 = INDEX_FORMAT_VERSION + 1;
+
+/// How long a run waits for a copy destination that another writer holds (the
+/// synchronizer, a compaction); busy longer, the copy stays pending.
+const COPY_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The delivery of a deduplicated version to one copy destination.
+enum DedupCopy {
+    Stored(DestinationId, ReplicatedCopy),
+    Pending(DestinationId),
+    Failed(DestinationId, String, String),
+}
 
 fn permanent(c: &str, message: impl Into<String>) -> Failure {
     Failure::Run(RunError::permanent(code(c), message))
@@ -471,11 +488,20 @@ impl BackupPipeline {
             .committed
             .push((primary_store.clone(), committed.file.clone()));
         storage.ctx.observer.delivered(primary.id());
+        // The copies: each destination of the plan that is connected receives the chunks it
+        // lacks, its segment and the tree (ADR-013 §6). A copy never fails the run.
+        let copies = self
+            .deliver_dedup_copies(exec, storage, &primary, &target, &committed)
+            .await?;
+        let delivered = 1 + copies
+            .iter()
+            .filter(|c| matches!(c, DedupCopy::Stored(..)))
+            .count();
         self.complete(
             exec,
             RunPhase::Storing,
             committed.stats.new_stored_bytes(),
-            1,
+            u64::try_from(delivered).unwrap_or(u64::MAX),
         )
         .await?;
 
@@ -514,27 +540,23 @@ impl BackupPipeline {
         if let Some(key) = committed.key.clone() {
             version.seal_copy(primary.id(), Some(key))?;
         }
-        // The copies of a deduplicated version are delivered later (by the synchronizer
-        // once it handles repositories): they wait as pending.
-        let mut seen = HashSet::new();
-        for copy in snapshot.targets().copies() {
-            let id = copy.destination();
-            if !seen.insert(id) {
-                continue;
-            }
-            match storage.ctx.destinations.get(id).await? {
-                Some(d) if !d.is_removed() => {
-                    version.copy_pending(id, TargetRole::Copy, now)?;
-                    exec.journal.log(
+        for copy in copies {
+            match copy {
+                DedupCopy::Stored(id, copy) => {
+                    version.copy_stored(
+                        id,
+                        TargetRole::Copy,
+                        (copy.stored_size, copy.stored_sha256.clone()),
                         now,
-                        "info",
-                        format!(
-                            "Copia incremental en {} pendiente: se entregará más adelante",
-                            d.name()
-                        ),
-                    );
+                    )?;
+                    if copy.key.is_some() {
+                        version.seal_copy(id, copy.key.clone())?;
+                    }
                 }
-                _ => {}
+                DedupCopy::Pending(id) => version.copy_pending(id, TargetRole::Copy, now)?,
+                DedupCopy::Failed(id, code, message) => {
+                    version.copy_failed(id, TargetRole::Copy, code, message, now)?;
+                }
             }
         }
         self.d.versions.save(&mut version).await?;
@@ -547,6 +569,154 @@ impl BackupPipeline {
         )
         .await?;
         Ok(version)
+    }
+
+    /// Copies the version just committed in the primary to every other destination of the
+    /// plan (ADR-013 §6): each receives only the chunks it lacks (read from the primary),
+    /// its segment and the tree. A destination that is not connected, busy or failing keeps
+    /// the copy pending (the synchronizer delivers it later) or failed, never the run.
+    async fn deliver_dedup_copies(
+        &self,
+        exec: &mut Exec,
+        storage: &StorageDeps,
+        primary: &Destination,
+        target: &RepositoryPath,
+        committed: &CommittedVersion,
+    ) -> Result<Vec<DedupCopy>, Failure> {
+        let Some(dedup) = self.dedup.clone() else {
+            return Ok(Vec::new());
+        };
+        let plan = exec.run.plan().plan_id();
+        let copies: Vec<_> = exec.run.plan().targets().copies().copied().collect();
+        let total = u64::try_from(copies.len() + 1).unwrap_or(u64::MAX);
+        let mut seen = HashSet::new();
+        let mut outcomes = Vec::with_capacity(copies.len());
+        for (i, copy) in copies.iter().enumerate() {
+            let id = copy.destination();
+            if !seen.insert(id) || id == primary.id() {
+                continue;
+            }
+            let destination = match storage.ctx.destinations.get(id).await? {
+                Some(d) if !d.is_removed() => d,
+                _ => {
+                    tracing::warn!(destination = %id, "copy skipped: the destination no longer exists");
+                    continue;
+                }
+            };
+            let now = self.now();
+            if !destination.is_enabled() {
+                outcomes.push(DedupCopy::Pending(id));
+                continue;
+            }
+            let store = match storage.ctx.stores.store(&destination).await {
+                Ok(store) => store,
+                Err(e) if e.is_transient() => {
+                    outcomes.push(DedupCopy::Pending(id));
+                    continue;
+                }
+                Err(e) => {
+                    outcomes.push(DedupCopy::Failed(
+                        id,
+                        e.code().to_owned(),
+                        copy_failure_message(&destination, &e),
+                    ));
+                    continue;
+                }
+            };
+            if !store.status().await.is_ok_and(|s| s.mounted) {
+                tracing::info!(destination = %id, "copy pending: destination not connected");
+                exec.journal.log(
+                    now,
+                    "info",
+                    format!(
+                        "Copia incremental en {} pendiente: se entregará al volver a conectarse",
+                        destination.name()
+                    ),
+                );
+                outcomes.push(DedupCopy::Pending(id));
+                continue;
+            }
+            // `StopAndWarn`: a copy that does not fit in the maximum space fails (SDD §6.11.3).
+            if destination
+                .quota()
+                .is_some_and(|q| q.when_full() == arka_domain::storage::QuotaPolicy::StopAndWarn)
+                && let Some(fit) = quota_fit(
+                    &storage.ctx,
+                    &destination,
+                    committed.stats.new_stored_bytes(),
+                )
+                .await?
+                && !fit.fits()
+            {
+                observe_quota(&storage.ctx, id, None, true).await;
+                outcomes.push(DedupCopy::Failed(
+                    id,
+                    crate::storage::sync::QUOTA_REACHED.to_owned(),
+                    quota_reached_message(&destination),
+                ));
+                continue;
+            }
+            let ctx = self.transfer(
+                exec,
+                RunPhase::Storing,
+                0,
+                Some(total.saturating_sub(u64::try_from(i + 1).unwrap_or(0))),
+            );
+            let started = std::time::Instant::now();
+            let request = ReplicateRequest {
+                plan,
+                tree: target.clone(),
+                sha256: committed.sha256.clone(),
+                lock: TargetLock::Wait(COPY_LOCK_WAIT),
+            };
+            match dedup.replicate(primary, &destination, request, &ctx).await {
+                Ok(copy) => {
+                    storage.ctx.observer.delivered(id);
+                    record_speed(
+                        &*storage.ctx.outbox,
+                        id,
+                        SpeedDirection::Write,
+                        SpeedOrigin::Storing,
+                        copy.stored_size,
+                        crate::storage::support::elapsed_ms(started),
+                        None,
+                        self.now(),
+                    )
+                    .await;
+                    exec.journal.log(
+                        self.now(),
+                        "info",
+                        format!(
+                            "Copia incremental guardada en {}: {} fragmentos nuevos, {} ya estaban",
+                            destination.name(),
+                            copy.chunks_sent,
+                            copy.chunks_present
+                        ),
+                    );
+                    outcomes.push(DedupCopy::Stored(id, copy));
+                }
+                Err(e) if e.is_transient() => {
+                    tracing::warn!(destination = %id, error = %e, "copy pending after an error");
+                    exec.journal.warn(
+                        self.now(),
+                        "CopyPending",
+                        None,
+                        format!("Copia pendiente en {}: {e}", destination.name()),
+                    );
+                    outcomes.push(DedupCopy::Pending(id));
+                }
+                Err(e) => {
+                    tracing::warn!(destination = %id, error = %e, "copy failed");
+                    let error = e.as_store_error();
+                    outcomes.push(DedupCopy::Failed(
+                        id,
+                        error.code().to_owned(),
+                        copy_failure_message(&destination, &error),
+                    ));
+                }
+            }
+        }
+        Ok(outcomes)
     }
 
     fn vanished(&self, exec: &mut Exec, file: &RemoteEntry, message: &str) {

@@ -224,6 +224,13 @@ export function useSetDestinationQuota() {
   });
 }
 
+/** `ExportVersionAsZip` ("Exportar como zip"): an incremental version as a plain zip. */
+export function useExportVersionAsZip() {
+  return useMutation({
+    mutationFn: ({ versionId, folder }: { versionId: string; folder: string }) => getBackend().exportVersionAsZip(versionId, folder),
+  });
+}
+
 /** `CompactRepository` ("Compactar ahora"): the summary arrives in the activity. */
 export function useCompactRepository() {
   const invalidate = useInvalidateDestinations();

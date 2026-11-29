@@ -141,7 +141,7 @@ impl QueryHandler<PreviewDestinationTransfer> for PreviewDestinationTransferHand
                 if v.is_transferred(from.id(), to.id()) {
                     dto.already_present += 1;
                     dto.already_present_bytes += size.bytes();
-                } else if max_file.is_some_and(|m| size.bytes() > m) {
+                } else if !v.format().is_dedup() && max_file.is_some_and(|m| size.bytes() > m) {
                     dto.too_large.push(TransferVersionDto {
                         version_id: v.id().to_string(),
                         plan_id: plan.id().to_string(),

@@ -678,3 +678,277 @@ fn the_retention_waits_while_a_transfer_runs() {
     let report = block_on(sync.deliver(w.fakes.this_mac(), &CancellationToken::new())).unwrap();
     assert_eq!(report.retention_deleted, 2);
 }
+
+// --- Deduplicated versions (ADR-013 §6) -------------------------------------------------------
+
+mod dedup {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+
+    use arka_domain::catalog::{
+        BackupVersion, ContentsSummary, DedupStats, DedupStatsParts, NewVersion, RepositoryPath,
+    };
+    use arka_domain::shared::{ByteSize, DedupKeyId, DestinationId, RunId, Sha256, VersionId};
+    use arka_domain::storage::Destination;
+    use arka_domain::tasks::{PlanTarget, PlanTargets, TargetRole};
+    use async_trait::async_trait;
+    use chrono::{TimeDelta, Utc};
+    use futures::executor::block_on;
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::dedup::{
+        DedupOpenError, DedupRepositories, DedupWriteRequest, DedupWriter, ReplicateError,
+        ReplicateRequest, ReplicatedCopy, TreeAdoption,
+    };
+    use super::super::ports::CompactionReason;
+    use super::{CopySynchronizer, NoProgress, TransferModeDto, World, world};
+    use crate::ops::ports::RepositoryScan;
+    use crate::ports::{
+        ArchiveEntries, ArchiveError, PlanRepository, StoreError, TransferContext,
+        VersionRepository,
+    };
+    use crate::testing::fake_sha256;
+
+    /// A repository service that copies trees on request: some come back with another
+    /// SHA-256 (not verified in the new destination), some cannot be read in the source.
+    #[derive(Default)]
+    struct Repos {
+        wrong: Mutex<HashSet<String>>,
+        unreadable: Mutex<HashSet<String>>,
+        copied: Mutex<Vec<(DestinationId, DestinationId, String)>>,
+        deleted: Mutex<Vec<(DestinationId, String)>>,
+    }
+
+    #[async_trait]
+    impl DedupRepositories for Repos {
+        async fn begin_write(
+            &self,
+            _destination: &Destination,
+            _request: DedupWriteRequest,
+        ) -> Result<Box<dyn DedupWriter>, DedupOpenError> {
+            Err(DedupOpenError::Format("not in these tests".into()))
+        }
+        async fn open_version(
+            &self,
+            _destination: &Destination,
+            _tree: &RepositoryPath,
+            _sha256: &Sha256,
+            _ctx: &TransferContext,
+        ) -> Result<Box<dyn ArchiveEntries>, ArchiveError> {
+            Err(ArchiveError::Io("not in these tests".into()))
+        }
+        async fn adopt(
+            &self,
+            _destination: &Destination,
+            _folder: &str,
+            _run: RunId,
+            _known: &HashSet<String>,
+        ) -> Result<TreeAdoption, StoreError> {
+            Ok(TreeAdoption::Nothing)
+        }
+        async fn scan(
+            &self,
+            _destination: &Destination,
+            _folders: &[String],
+        ) -> Result<RepositoryScan, StoreError> {
+            Ok(RepositoryScan::default())
+        }
+        async fn delete_tree(
+            &self,
+            destination: &Destination,
+            tree: &RepositoryPath,
+        ) -> Result<bool, StoreError> {
+            self.deleted
+                .lock()
+                .unwrap()
+                .push((destination.id(), tree.as_str().to_owned()));
+            Ok(true)
+        }
+        async fn replicate(
+            &self,
+            from: &Destination,
+            to: &Destination,
+            request: ReplicateRequest,
+            _ctx: &TransferContext,
+        ) -> Result<ReplicatedCopy, ReplicateError> {
+            let tree = request.tree.as_str().to_owned();
+            if self.unreadable.lock().unwrap().contains(&tree) {
+                return Err(ReplicateError::Source(StoreError::NotFound(tree)));
+            }
+            self.copied
+                .lock()
+                .unwrap()
+                .push((from.id(), to.id(), tree.clone()));
+            let sha = if self.wrong.lock().unwrap().contains(&tree) {
+                fake_sha256(b"another tree")
+            } else {
+                request.sha256
+            };
+            Ok(ReplicatedCopy {
+                file: request.tree,
+                stored_size: ByteSize::new(500),
+                stored_sha256: sha,
+                key: None,
+                chunks_sent: 1,
+                chunks_present: 3,
+                pack_bytes_sent: 400,
+                already_there: false,
+            })
+        }
+    }
+
+    fn dedup_version(w: &World, day: i64, pending_in: Option<DestinationId>) -> BackupVersion {
+        let created = Utc::now() - TimeDelta::days(20 - day);
+        let file = RepositoryPath::new(format!("web-01/db-shop/v{day}.tree.zst")).unwrap();
+        w.env.store.put_file(file.as_str(), b"tree");
+        let stats = DedupStats::new(DedupStatsParts {
+            logical_bytes: ByteSize::new(4000),
+            new_raw_bytes: ByteSize::new(1000),
+            new_stored_bytes: ByteSize::new(1000),
+            reused_bytes: ByteSize::new(3000),
+            files_read: 1,
+            files_reused: 0,
+            chunks_total: 4,
+            chunks_new: 1,
+            key: DedupKeyId::from_bytes([4; 8]),
+            parent: None,
+        })
+        .unwrap();
+        let mut v = BackupVersion::record(
+            NewVersion {
+                id: VersionId::new(),
+                plan: w.plan.id(),
+                server: w.plan.server_id(),
+                run: RunId::new(),
+                kind: w.plan.source().kind(),
+                created_at: created,
+                file,
+                original_size: ByteSize::new(4000),
+                stored_size: ByteSize::new(1000),
+                sha256: fake_sha256(format!("tree {day}").as_bytes()),
+                contents: ContentsSummary::Files {
+                    files: 1,
+                    directories: 0,
+                    breakdown: vec![],
+                },
+                warnings: 0,
+                dedup: Some(stats),
+            },
+            created,
+        );
+        if let Some(d) = pending_in {
+            v.copy_pending(d, TargetRole::Copy, created).unwrap();
+        }
+        v.pull_events();
+        block_on(w.env.versions.save(&mut v)).unwrap();
+        v
+    }
+
+    #[test]
+    fn the_synchronizer_delivers_a_pending_dedup_copy_from_the_primary() {
+        let mut w = world();
+        let repos = Arc::new(Repos::default());
+        w.fakes.ctx.repositories = repos.clone();
+        let (usb, _) = w.fakes.seed_usb(&w.env, "Pendrive", "1234-ABCD");
+        let mut plan = w.env.plan(w.plan.id());
+        plan.change_targets(
+            PlanTargets::new(vec![
+                PlanTarget::primary(w.fakes.this_mac()),
+                PlanTarget::copy(usb.id()),
+            ])
+            .unwrap(),
+            Utc::now(),
+        )
+        .unwrap();
+        block_on(PlanRepository::save(&*w.env.plans, &mut plan)).unwrap();
+        let delivered = dedup_version(&w, 1, Some(usb.id()));
+        let unreadable = dedup_version(&w, 2, Some(usb.id()));
+        repos
+            .unreadable
+            .lock()
+            .unwrap()
+            .insert(unreadable.file().as_str().to_owned());
+
+        let sync = CopySynchronizer::new(w.fakes.ctx.clone(), Arc::new(NoProgress));
+        let report = block_on(sync.deliver(usb.id(), &CancellationToken::new())).unwrap();
+        assert_eq!(report.delivered, 1, "{report:?}");
+        assert_eq!(report.still_pending, 1, "no source can give it now");
+        let v = w.env.version(delivered.id());
+        let copy = v.copy(usb.id()).unwrap();
+        assert!(copy.state().is_available(), "{copy:?}");
+        assert_eq!(copy.stored_size(), Some(ByteSize::new(500)));
+        assert_eq!(
+            repos.copied.lock().unwrap().as_slice(),
+            &[(
+                w.fakes.this_mac(),
+                usb.id(),
+                delivered.file().as_str().to_owned()
+            )],
+            "read from the primary"
+        );
+        assert!(
+            w.env
+                .version(unreadable.id())
+                .copy(usb.id())
+                .unwrap()
+                .state()
+                .is_pending()
+        );
+    }
+
+    #[test]
+    fn moving_dedup_versions_never_releases_one_that_is_not_verified() {
+        let mut w = world();
+        let repos = Arc::new(Repos::default());
+        w.fakes.ctx.repositories = repos.clone();
+        let (disk, _) = w.disk("Disco nuevo", "NEW-1");
+        let good = dedup_version(&w, 1, None);
+        let wrong = dedup_version(&w, 2, None);
+        let unreadable = dedup_version(&w, 3, None);
+        repos
+            .wrong
+            .lock()
+            .unwrap()
+            .insert(wrong.file().as_str().to_owned());
+        repos
+            .unreadable
+            .lock()
+            .unwrap()
+            .insert(unreadable.file().as_str().to_owned());
+
+        let id = w.transfer(disk.id(), TransferModeDto::Move);
+        let done = w.run_transfer(id);
+        assert_eq!(done.copied, 1, "{done:?}");
+        assert_eq!(done.failed, 2, "{done:?}");
+        assert_eq!(done.released, 1, "{done:?}");
+        let mac = w.fakes.this_mac();
+        // The verified one moved: its tree in the source deleted through the repository.
+        let v = w.env.version(good.id());
+        assert!(v.copy(disk.id()).unwrap().state().is_available());
+        assert!(v.copy(mac).unwrap().state().is_deleted());
+        assert_eq!(
+            repos.deleted.lock().unwrap().as_slice(),
+            &[(mac, good.file().as_str().to_owned())],
+            "only the verified tree left the source"
+        );
+        // The others stay in the source.
+        for kept in [&wrong, &unreadable] {
+            let v = w.env.version(kept.id());
+            assert!(
+                v.copy(mac).unwrap().state().is_available(),
+                "{} kept",
+                kept.file()
+            );
+            assert!(!v.copy(disk.id()).is_some_and(|c| c.state().is_available()));
+        }
+        // Their packs are freed by a compaction of the source.
+        assert!(
+            w.fakes
+                .compaction
+                .requests
+                .lock()
+                .unwrap()
+                .contains(&(mac, CompactionReason::Manual))
+        );
+    }
+}

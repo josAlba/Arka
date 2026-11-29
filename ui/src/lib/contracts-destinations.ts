@@ -135,6 +135,9 @@ export interface DestinationsBackend {
   deliverPendingCopies(destinationId?: string): Promise<DeliveryRequestDto>;
   /** `CompactRepository` ("Compactar ahora", SDD §10.16): runs in the background. */
   compactRepository(destinationId: string): Promise<void>;
+  /** `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): an incremental version as a
+   *  plain zip in a folder of this computer. */
+  exportVersionAsZip(versionId: string, folder: string): Promise<B.ExportedZipDto>;
   /** `destination://progress`: the deliveries of the synchronizer in flight. */
   onDestinationProgress(listener: (progress: DeliveryProgressDto[]) => void): () => void;
   /** `PreviewDestinationTransfer`: the summary of the transfer wizard. */

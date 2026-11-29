@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupByDay, headerIndexFor, savings, shortHash } from './rows';
+import { groupByDay, headerIndexFor, isIncremental, savings, shortHash } from './rows';
 
 const iso = (d: number, h: number) => new Date(2026, 10, d, h).toISOString();
 
@@ -34,5 +34,12 @@ describe('version figures', () => {
   it('abbreviates hashes', () => {
     expect(shortHash('9f2c0000000000000000e41a')).toBe('9f2c…e41a');
     expect(shortHash('abc')).toBe('abc');
+  });
+});
+
+describe('incremental versions', () => {
+  it('are the ones whose file is a tree', () => {
+    expect(isIncremental({ file: 'web-01/files-www/2026-11-26_031500.tree.zst' })).toBe(true);
+    expect(isIncremental({ file: 'web-01/files-www/2026-11-26_031500.zip' })).toBe(false);
   });
 });

@@ -213,6 +213,11 @@ export const commands = {
 	 *  background and leaves its summary in the activity.
 	 */
 	compactRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("compact_repository", { destinationId }, options),
+	/**
+	 *  `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): a deduplicated version as a
+	 *  plain zip in a folder of this computer.
+	 */
+	exportVersionAsZip: (versionId: string, folder: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportedZipDto>("export_version_as_zip", { versionId, folder }, options),
 	/**  `ChangePlanTargets`: the primary destination and the copies of a task. */
 	changePlanTargets: (planId: string, targets: TargetInput[], options?: InvokeOptions) => __TAURI_INVOKE<null>("change_plan_targets", { planId, targets }, options),
 	/**  `TransferDestination` ("Transferir a otro destino…", SDD §6.11.2) → the id of the transfer. */
@@ -2098,6 +2103,14 @@ export type ExportedReportDto = {
 	/**  `informe-shop-2026-11-26_031500.html`. */
 	fileName: string,
 	html: string,
+};
+
+/**  The zip written. */
+export type ExportedZipDto = {
+	path: string,
+	sizeBytes: number,
+	sha256: string,
+	files: number,
 };
 
 /**  How a file or a table differs between two versions. */

@@ -11,6 +11,7 @@ import {
   Check,
   Copy,
   Database,
+  FileArchive,
   FileSearch,
   FileText,
   FlaskConical,
@@ -43,6 +44,7 @@ import { formatBytes, formatClock, formatDateTime, formatDuration, formatPercent
 import { useLocale } from '@/lib/hooks';
 import { useActivity, useCapabilities, usePinVersion, useRevealInFinder, useVersions } from '@/lib/ipc';
 import { useVerifyNow } from '../hooks/useVerifyNow';
+import { useExportZip } from '../hooks/useExportZip';
 import { DrillBadge } from '@/features/drill/components/DrillBadge';
 import { DrillPanel } from '@/features/drill/components/DrillPanel';
 import { activeDrillOf } from '@/features/drill/model/drill';
@@ -205,6 +207,7 @@ function VersionRow({
   const finder = useFinderTool(v);
   const openReport = useCatalogUi((s) => s.openReport);
   const startDrill = useDrillTool(v);
+  const exportZip = useExportZip(v);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
@@ -335,6 +338,17 @@ function VersionRow({
                 : []),
               ...(verify.available
                 ? [{ key: 'verify', label: verify.pending ? t('ops.verify.running') : t('ops.verify.now'), icon: <ShieldCheck size={14} />, onSelect: verify.verify, disabled: verify.pending }]
+                : []),
+              ...(exportZip.available
+                ? [
+                    {
+                      key: 'exportZip',
+                      label: exportZip.pending ? t('catalog.version.exportZipRunning') : t('catalog.version.exportZip'),
+                      icon: <FileArchive size={14} />,
+                      onSelect: exportZip.exportZip,
+                      disabled: exportZip.pending,
+                    },
+                  ]
                 : []),
               { key: 'finder', label: t('catalog.version.showInFinder'), icon: <FolderOpen size={14} />, onSelect: finder.reveal, disabled: !finder.available },
               ...(!ghost

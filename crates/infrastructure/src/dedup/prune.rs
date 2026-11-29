@@ -824,6 +824,22 @@ impl DedupService {
         keys: Arc<HashMap<KeyId, Keys>>,
         cancel: &CancellationToken,
     ) -> Result<SegmentPack, StoreError> {
+        Self::close_pack_with(
+            repo,
+            target,
+            keys,
+            &TransferContext::detached(cancel.clone()),
+        )
+        .await
+    }
+
+    /// [`Self::close_pack`] reporting the bytes uploaded to `ctx`.
+    pub(super) async fn close_pack_with(
+        repo: &Repo,
+        target: OpenPack,
+        keys: Arc<HashMap<KeyId, Keys>>,
+        ctx: &TransferContext,
+    ) -> Result<SegmentPack, StoreError> {
         let OpenPack {
             writer,
             path,
@@ -858,8 +874,7 @@ impl DedupService {
             }
         };
         let object = repo.pack_key(&id)?;
-        let ctx = TransferContext::detached(cancel.clone());
-        let stored = repo.objects.put(&object, &upload, &ctx).await;
+        let stored = repo.objects.put(&object, &upload, ctx).await;
         let _ = tokio::fs::remove_file(&upload).await;
         let stored = stored?;
         if stored.size.bytes() != size {
@@ -893,14 +908,18 @@ enum Repack {
 }
 
 /// A new pack being written in the scratch folder.
-struct OpenPack {
-    writer: PackWriter<BufWriter<File>>,
+pub(super) struct OpenPack {
+    pub(super) writer: PackWriter<BufWriter<File>>,
     path: PathBuf,
     key_id: KeyId,
 }
 
 impl OpenPack {
-    fn start(scratch: &Path, key_id: KeyId, repo_id: [u8; 16]) -> Result<Self, StoreError> {
+    pub(super) fn start(
+        scratch: &Path,
+        key_id: KeyId,
+        repo_id: [u8; 16],
+    ) -> Result<Self, StoreError> {
         let path = scratch.join(format!("{}.pack", uuid::Uuid::now_v7()));
         let file = File::create(&path).map_err(|e| io(format!("{}: {e}", path.display())))?;
         let writer = PackWriter::new(BufWriter::new(file), PackHeader { key_id, repo_id })
@@ -915,7 +934,11 @@ impl OpenPack {
 
 /// Deletes new packs no segment names yet (a compaction that stopped before its segment).
 /// A new pack that came out the same as one already there is that pack: never deleted.
-async fn discard(repo: &Repo, written: &[SegmentPack], existing: &BTreeMap<PackId, StoredObject>) {
+pub(super) async fn discard(
+    repo: &Repo,
+    written: &[SegmentPack],
+    existing: &BTreeMap<PackId, StoredObject>,
+) {
     for pack in written
         .iter()
         .filter(|p| !existing.contains_key(&p.pack_id))

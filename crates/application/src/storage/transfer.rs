@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::StorageContext;
 use super::crypto::UnlockedIdentity;
+use super::dedup::{DedupOpenError, ReplicateError, ReplicateRequest, TargetLock};
 use super::dto::{DeliveryProgressDto, DestinationTransferDto, TransferProgressDto};
 use super::support::load_destination;
 use super::sync::DeliveryProgressSink;
@@ -111,11 +112,19 @@ impl DestinationTransferService {
         cancel: &CancellationToken,
         shutdown: &CancellationToken,
     ) -> Result<DestinationTransferDto, AppError> {
-        let result = self.drive(id, cancel, shutdown).await;
+        let mut trees_released = false;
+        let result = self.drive(id, cancel, shutdown, &mut trees_released).await;
         self.progress.finished(id);
         if let Ok(t) = &result {
             self.lines.finished(t.from());
             self.lines.finished(t.to());
+            // Moving released trees of deduplicated versions: their packs are freed by a
+            // compaction of the source (ADR-013 §6).
+            if trees_released {
+                self.ctx
+                    .compaction
+                    .compact(t.from(), super::ports::CompactionReason::Manual);
+            }
             // The retention (and the quota) that waited, and the copies pending for them.
             self.ctx.sync.deliver_now(Some(t.from()));
             self.ctx.sync.deliver_now(Some(t.to()));
@@ -128,6 +137,7 @@ impl DestinationTransferService {
         id: TransferId,
         cancel: &CancellationToken,
         shutdown: &CancellationToken,
+        trees_released: &mut bool,
     ) -> Result<DestinationTransfer, AppError> {
         let stop = Stop { cancel, shutdown };
         // The versions already handled by a pass of this run (the final pass only takes the
@@ -183,7 +193,7 @@ impl DestinationTransferService {
         if t.mode() == TransferMode::Move {
             t.begin_cleaning()?;
             self.save(&mut t).await?;
-            match self.clean(&mut t, &sides, &stop).await? {
+            match self.clean(&mut t, &sides, &stop, trees_released).await? {
                 Step::Done => {}
                 Step::Cancelled | Step::Failed => return Ok(t),
             }
@@ -295,11 +305,8 @@ impl DestinationTransferService {
                     .list_by_plan(plan.id())
                     .await?
                     .into_iter()
-                    // Deduplicated versions stay in the source until transfers move chunks
-                    // (ADR-013 §6): a tree alone would name packs the new destination lacks.
                     .filter(|v| {
                         !v.status().is_deleted()
-                            && !v.format().is_dedup()
                             && v.copy(t.from()).is_some_and(|c| c.state().is_available())
                     }),
             );
@@ -340,7 +347,8 @@ impl DestinationTransferService {
                 t.record_present(size)?;
                 continue;
             }
-            if max_file.is_some_and(|max| size.bytes() > max) {
+            // A deduplicated version travels as packs of at most 64 MiB: no file limit.
+            if !version.format().is_dedup() && max_file.is_some_and(|max| size.bytes() > max) {
                 tracing::info!(version_id = %version.id(), "transfer: version too large for the new destination");
                 t.record_too_large(size)?;
                 self.save(t).await?;
@@ -409,6 +417,11 @@ impl DestinationTransferService {
         started: chrono::DateTime<chrono::Utc>,
         cancel: &CancellationToken,
     ) -> Result<Copied, (DestinationId, String)> {
+        if version.format().is_dedup() {
+            return self
+                .copy_one_dedup(t, sides, version, started, cancel)
+                .await;
+        }
         let path = version.copy_file(t.from());
         let source_key = version.copy(t.from()).and_then(|c| c.key().cloned());
         let target_key = sides.to.encryption().map(|e| e.key.clone());
@@ -507,6 +520,96 @@ impl DestinationTransferService {
             key: target_key,
             resealed: !as_is,
             elapsed_ms,
+        })
+    }
+
+    /// Copies one deduplicated version (ADR-013 §6): only the chunks the new destination
+    /// lacks, read from the source (decrypted when it encrypts: it must be unlocked) and
+    /// encrypted for the new destination when it encrypts, then the tree, read back and
+    /// checked there. Both destinations are held by the runtime of the transfer.
+    async fn copy_one_dedup(
+        &self,
+        t: &DestinationTransfer,
+        sides: &Sides,
+        version: &BackupVersion,
+        started: chrono::DateTime<chrono::Utc>,
+        cancel: &CancellationToken,
+    ) -> Result<Copied, (DestinationId, String)> {
+        let source_key = version.copy(t.from()).and_then(|c| c.key().cloned());
+        let locked = |d: &Destination| {
+            (
+                d.id(),
+                format!("Desbloquea «{}» para pasar sus copias cifradas", d.name()),
+            )
+        };
+        if source_key.is_some() && sides.from_identity.is_none() {
+            return Err(locked(&sides.from));
+        }
+        let ctx = self.transfer_context(t, version, started, cancel);
+        let request = ReplicateRequest {
+            plan: version.plan_id(),
+            tree: version.file().clone(),
+            sha256: version.sha256().clone(),
+            lock: TargetLock::Held,
+        };
+        let write_started = std::time::Instant::now();
+        let result = self
+            .ctx
+            .repositories
+            .replicate(&sides.from, &sides.to, request, &ctx)
+            .await;
+        let copy = match result {
+            Ok(copy) => copy,
+            Err(_) if cancel.is_cancelled() => return Ok(Copied::Cancelled),
+            Err(ReplicateError::Cancelled) => return Ok(Copied::Cancelled),
+            Err(ReplicateError::Source(StoreError::Locked(_))) => {
+                return Err(locked(&sides.from));
+            }
+            Err(ReplicateError::Source(StoreError::NotFound(m))) => {
+                return Ok(Copied::Skipped(format!("ilegible en el origen: {m}")));
+            }
+            Err(ReplicateError::Source(e)) => {
+                if e.is_transient() || is_destination_gone(&e) {
+                    return Err(store_failure(&sides.from, &e));
+                }
+                return Ok(Copied::Skipped(format!("ilegible en el origen: {e}")));
+            }
+            Err(ReplicateError::Target(DedupOpenError::Store(e))) => {
+                if e.is_transient()
+                    || is_destination_gone(&e)
+                    || matches!(e, StoreError::Denied(_) | StoreError::DiskFull(_))
+                {
+                    return Err(store_failure(&sides.to, &e));
+                }
+                return Ok(Copied::Skipped(e.to_string()));
+            }
+            Err(ReplicateError::Target(DedupOpenError::KeyLocked)) => {
+                return Err((
+                    t.to(),
+                    format!(
+                        "Desbloquea «{}» una vez para guardar copias incrementales",
+                        sides.to.name()
+                    ),
+                ));
+            }
+            Err(ReplicateError::Target(DedupOpenError::InUse(host))) => {
+                return Err((
+                    t.to(),
+                    format!(
+                        "Otro equipo ({host}) está usando {} para sus copias incrementales",
+                        sides.to.name()
+                    ),
+                ));
+            }
+            Err(e @ (ReplicateError::Busy | ReplicateError::Target(_))) => {
+                return Ok(Copied::Skipped(e.to_string()));
+            }
+        };
+        Ok(Copied::Yes {
+            resealed: source_key != copy.key,
+            stored: (copy.stored_size, copy.stored_sha256),
+            key: copy.key,
+            elapsed_ms: super::support::elapsed_ms(write_started),
         })
     }
 
@@ -762,6 +865,7 @@ impl DestinationTransferService {
         t: &mut DestinationTransfer,
         sides: &Sides,
         stop: &Stop<'_>,
+        trees_released: &mut bool,
     ) -> Result<Step, AppError> {
         let (from, to) = (t.from(), t.to());
         for version in self.candidates(t).await? {
@@ -779,8 +883,20 @@ impl DestinationTransferService {
                 tracing::info!(version_id = %version.id(), error = %e, "transfer: copy kept in the source");
                 continue;
             }
-            match sides.from_store.delete(&fresh.copy_file(from)).await {
-                Ok(()) | Err(StoreError::NotFound(_)) => {}
+            // The copy of a deduplicated version is its tree: deleted through its
+            // repository (its chunks wait for the compaction of the source).
+            let file = fresh.copy_file(from);
+            match super::support::delete_copy_file(
+                &self.ctx,
+                from,
+                &*sides.from_store,
+                &fresh,
+                &file,
+            )
+            .await
+            {
+                Ok(tree) => *trees_released |= tree,
+                Err(StoreError::NotFound(_)) => {}
                 Err(e) if is_destination_gone(&e) || e.is_transient() => {
                     self.fail(t, from, true, store_failure(&sides.from, &e).1)
                         .await?;

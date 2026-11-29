@@ -5,10 +5,10 @@ use arka_application::commands::inputs::TargetInput;
 use arka_application::storage::commands::{
     AddDestination, CancelDestinationTransfer, ChangeDestinationPassword, ChangePlanTargets,
     CompactRepository, DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption,
-    EjectDestination, EjectVolume, EnableDestinationEncryption, LockDestination,
-    MoveDestinationRoot, OpenRecoverySource, RemoveDestination, ResumeDestinationTransfer,
-    RotateDestinationKey, SetDestinationQuota, TestDestination, TransferDestination,
-    TrustDestinationHostKey, UnlockDestination, UpdateDestination,
+    EjectDestination, EjectVolume, EnableDestinationEncryption, ExportVersionAsZip, ExportedZipDto,
+    LockDestination, MoveDestinationRoot, OpenRecoverySource, RemoveDestination,
+    ResumeDestinationTransfer, RotateDestinationKey, SetDestinationQuota, TestDestination,
+    TransferDestination, TrustDestinationHostKey, UnlockDestination, UpdateDestination,
 };
 use arka_application::storage::dto::{
     DeliveryProgressDto, DeliveryRequestDto, DestinationDetailDto, DestinationDto,
@@ -253,6 +253,21 @@ pub async fn compact_repository(
         .dispatch(CompactRepository { destination_id })
         .await?;
     Ok(())
+}
+
+/// `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): a deduplicated version as a
+/// plain zip in a folder of this computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_version_as_zip(
+    state: State<'_, AppState>,
+    version_id: String,
+    folder: String,
+) -> Result<ExportedZipDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(ExportVersionAsZip { version_id, folder })
+        .await?)
 }
 
 /// `ChangePlanTargets`: the primary destination and the copies of a task.

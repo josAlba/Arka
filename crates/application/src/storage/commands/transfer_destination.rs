@@ -146,7 +146,9 @@ pub(crate) async fn sealed_in_scope(
                 continue;
             };
             if let Some(key) = copy.key() {
-                if target_key.as_ref() != Some(key) {
+                // A deduplicated copy is always read chunk by chunk (decrypted), whatever
+                // the key of the new destination.
+                if target_key.as_ref() != Some(key) || v.format().is_dedup() {
                     out.needs_identity = true;
                 }
                 if target_key.is_none() {

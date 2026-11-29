@@ -1,5 +1,5 @@
 //! A files plan in incremental deduplicated mode (ADR-013 §9) through the pipeline, with a
-//! scripted repository: the phases, the change detection, the copies left pending, the
+//! scripted repository: the phases, the change detection, the copies delivered in the run, the
 //! errors of the repository, and a cancellation in every phase that never leaves a version
 //! and always cleans the write up.
 
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use arka_domain::catalog::{DedupStats, DedupStatsParts, RepositoryPath};
 use arka_domain::execution::{RunPhase, RunState};
 use arka_domain::services::{LocalIdentity, PreviousFile};
-use arka_domain::shared::{ByteSize, DedupKeyId, Sha256, VersionFormat};
+use arka_domain::shared::{ByteSize, DedupKeyId, DestinationId, Sha256, VersionFormat};
 use arka_domain::tasks::{BackupPlan, FullReadInterval, PlanTarget, PlanTargets};
 use async_trait::async_trait;
 use futures::executor::block_on;
@@ -24,7 +24,8 @@ use crate::ports::{
 };
 use crate::storage::dedup::{
     AddedFile, CommittedVersion, DedupCleanup, DedupOpenError, DedupRepositories,
-    DedupWriteRequest, DedupWriter, TreeAdoption, TreeCheck, WriteStats,
+    DedupWriteRequest, DedupWriter, ReplicateError, ReplicateRequest, ReplicatedCopy, TreeAdoption,
+    TreeCheck, WriteStats,
 };
 use crate::storage::ports::DestinationRepository;
 use crate::storage::testing::StorageFakes;
@@ -47,6 +48,8 @@ struct Script {
     cancel_at: Option<Stage>,
     refuse: Option<DedupOpenError>,
     fail_commit: bool,
+    /// The copy to another destination fails with this error.
+    replicate_error: Option<ReplicateError>,
     /// Rows of the previous tree (path → size, mtime).
     previous: HashMap<String, PreviousFile>,
 }
@@ -58,6 +61,8 @@ struct Record {
     reused: Vec<String>,
     entries: Vec<String>,
     committed: Vec<RepositoryPath>,
+    /// `(from, to, tree)` of every copy to another destination.
+    replicated: Vec<(DestinationId, DestinationId, RepositoryPath)>,
     metas: Vec<IndexMeta>,
 }
 
@@ -262,6 +267,32 @@ impl DedupRepositories for Repo {
     ) -> Result<RepositoryScan, StoreError> {
         Ok(RepositoryScan::default())
     }
+    async fn replicate(
+        &self,
+        from: &arka_domain::storage::Destination,
+        to: &arka_domain::storage::Destination,
+        request: ReplicateRequest,
+        _ctx: &TransferContext,
+    ) -> Result<ReplicatedCopy, ReplicateError> {
+        if let Some(e) = self.script.lock().unwrap().replicate_error.clone() {
+            return Err(e);
+        }
+        self.record
+            .lock()
+            .unwrap()
+            .replicated
+            .push((from.id(), to.id(), request.tree.clone()));
+        Ok(ReplicatedCopy {
+            file: request.tree,
+            stored_size: ByteSize::new(4096),
+            stored_sha256: request.sha256,
+            key: None,
+            chunks_sent: 1,
+            chunks_present: 2,
+            pack_bytes_sent: 3000,
+            already_there: false,
+        })
+    }
 }
 
 fn versions_of(lab: &Lab) -> Vec<arka_domain::catalog::BackupVersion> {
@@ -421,8 +452,12 @@ fn unchanged_files_are_reused_and_the_previous_tree_is_named() {
     );
 }
 
-#[test]
-fn the_copies_of_a_dedup_version_stay_pending() {
+/// A plan with *Este Mac* as primary and a pen drive as copy.
+fn lab_with_copy() -> (
+    Lab,
+    arka_domain::storage::Destination,
+    Arc<crate::storage::testing::FakeCopyStore>,
+) {
     let lab = lab();
     let (usb, usb_store) = lab.fakes.seed_usb(&lab.env, "Pendrive", "1234-ABCD");
     let mut stored = lab.env.plan(lab.plan.id());
@@ -441,13 +476,83 @@ fn the_copies_of_a_dedup_version_stay_pending() {
         plan: lab.env.plan(lab.plan.id()),
         ..lab
     };
+    (lab, usb, usb_store)
+}
+
+#[test]
+fn the_copies_of_a_dedup_version_are_delivered_in_the_run() {
+    let (lab, usb, usb_store) = lab_with_copy();
     let (_, outcome) = lab.execute(CancellationToken::new());
     let RunOutcome::Succeeded { version, .. } = outcome else {
         panic!("{outcome:?}");
     };
     let v = lab.env.version(version);
-    assert!(v.copy(usb.id()).unwrap().state().is_pending());
-    assert!(usb_store.zips().is_empty(), "nothing written to the copy");
+    let copy = v.copy(usb.id()).unwrap();
+    assert!(copy.state().is_available(), "{copy:?}");
+    assert_eq!(
+        copy.stored_size(),
+        Some(ByteSize::new(4096)),
+        "what it added"
+    );
+    let record = lab.record();
+    assert_eq!(
+        record.replicated,
+        vec![(lab.fakes.this_mac(), usb.id(), v.file().clone())],
+        "from the primary, the tree just committed"
+    );
+    assert!(usb_store.zips().is_empty(), "no zip written to the copy");
+}
+
+#[test]
+fn a_dedup_copy_waits_when_its_destination_is_away_or_busy_and_fails_when_it_refuses() {
+    // Unplugged: pending, nothing tried.
+    let (lab, usb, usb_store) = lab_with_copy();
+    usb_store.unplug();
+    let (_, outcome) = lab.execute(CancellationToken::new());
+    let RunOutcome::Succeeded { version, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        lab.env
+            .version(version)
+            .copy(usb.id())
+            .unwrap()
+            .state()
+            .is_pending()
+    );
+    assert!(lab.record().replicated.is_empty());
+
+    // Busy (another writer holds it): pending, the run still succeeds.
+    let (lab, usb, _) = lab_with_copy();
+    lab.repo.script.lock().unwrap().replicate_error = Some(ReplicateError::Busy);
+    let (_, outcome) = lab.execute(CancellationToken::new());
+    let RunOutcome::Succeeded { version, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        lab.env
+            .version(version)
+            .copy(usb.id())
+            .unwrap()
+            .state()
+            .is_pending()
+    );
+
+    // Refused (credentials): failed, the run still succeeds.
+    let (lab, usb, _) = lab_with_copy();
+    lab.repo.script.lock().unwrap().replicate_error = Some(ReplicateError::Target(
+        DedupOpenError::Store(StoreError::Denied("nope".into())),
+    ));
+    let (_, outcome) = lab.execute(CancellationToken::new());
+    let RunOutcome::Succeeded { version, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    let v = lab.env.version(version);
+    let copy = v.copy(usb.id()).unwrap();
+    assert!(
+        matches!(copy.state(), arka_domain::catalog::CopyState::Failed { .. }),
+        "{copy:?}"
+    );
 }
 
 #[test]
