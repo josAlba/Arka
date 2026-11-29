@@ -1,9 +1,15 @@
 # SDD — Arka Backup
 
-> **Software Design Document** · versión 0.4 · 2026-11-26 · estado: *borrador para validar*
+> **Software Design Document** · versión 0.5 · 2026-11-28 · estado: *borrador para validar*
 >
 > Nombre en clave del producto: **Arka** (arka = cofre donde se guarda lo valioso).
 > Este documento es la **fuente de verdad** del diseño. Cualquier cambio de arquitectura se refleja aquí antes de implementarse (ver `AGENTS.md`).
+>
+> **Cambios en la v0.5** ([ADR-013](adr/0013-copias-incrementales-deduplicadas.md), formato en [`docs/format/arka-dedup-1.md`](format/arka-dedup-1.md))
+> - **Copias incrementales deduplicadas** para las tareas de ficheros (RF-66): cada versión sigue siendo completa al restaurar, pero solo se lee del servidor y se guarda lo que ha cambiado, en **fragmentos** agrupados en **paquetes** compartidos por todas las tareas del destino (§6.3.3, §10.15, §12.4). El zip sigue siendo el modo por defecto.
+> - **Compactación** de los repositorios deduplicados tras la retención, con espacio **físico** frente a **lógico** y la cuota del destino teniendo en cuenta los fragmentos compartidos (§7.5, §10.16).
+> - **Límite de ancho de banda** general, por destino y por servidor, con franjas horarias (RF-67, §10.17).
+> - **`arka-restore`**: herramienta independiente para recuperar copias incrementales sin Arka (RF-68, §16.4).
 >
 > **Cambios en la v0.4** ([ADR-011](adr/0011-destinos-de-guardado-y-cifrado.md))
 > - **Varios destinos de guardado** por tarea: este Mac, discos externos, pendrives, NAS, SFTP, FTP/FTPS, WebDAV, S3-compatibles (Amazon S3, Cloudflare R2, Backblaze B2, MinIO…), Google Drive, Dropbox y OneDrive (§6.11).
@@ -65,7 +71,7 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 - Dar de alta **servidores** y sus **accesos** (MySQL, PostgreSQL, SFTP, FTP/FTPS…).
 - Crear **tareas de backup** sobre un recurso de un servidor (una base de datos o una ruta de ficheros), con programación, retención y opciones.
 - Ejecutarlas de forma programada o manual, cada una aislada en su propia tarea o hilo.
-- Guardar cada ejecución como una **versión** `.zip` en el **repositorio local** del Mac y en los demás **destinos** de la tarea (discos, pendrives, NAS, SFTP, FTP o la nube), cifrada con contraseña si el destino lo pide.
+- Guardar cada ejecución como una **versión** `.zip` en el **repositorio local** del Mac y en los demás **destinos** de la tarea (discos, pendrives, NAS, SFTP, FTP o la nube), cifrada con contraseña si el destino lo pide. Las tareas de ficheros pueden guardarla en modo **incremental deduplicado** (§6.3.3): solo se lee y se guarda lo que ha cambiado.
 - Aplicar la **política de retención** (cuántas versiones se mantienen).
 - Mantener el **registro** de versiones y de actividad.
 - Mostrarlo todo en tiempo real en el **esquema** animado.
@@ -108,6 +114,18 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | Contenedor de BD | `DbContainer` | Una base de datos dentro de un contenedor Docker, copiada con `docker exec` (RF-33). |
 | Grupo | `ContainerGroup` | Agrupación creada por el usuario para ordenar contenedores (p. ej. "Tienda online", "Monitorización"). Puede reunir contenedores de varios servidores. |
 | Regla de pertenencia | `MembershipSelector` | Criterio **estable** que dice qué contenedores entran en un grupo: por nombre, por servicio o proyecto compose, o por patrón. Nunca por el id de Docker, que cambia al recrear el contenedor. |
+| Modo de copia | `VersionFormat` | Cómo guarda una tarea de ficheros sus versiones: **copia completa (zip)** (`Zip`, por defecto) o **incremental deduplicada** (`Dedup`). Las BD siempre en zip (§6.3.3). |
+| Copia incremental deduplicada | `VersionFormat::Dedup` | Versión que solo lee del origen los ficheros cambiados y solo guarda los **fragmentos** que el destino no tenía. Al restaurar es una versión completa, como un zip. |
+| Fragmento | `Chunk` / `ChunkId` | Trozo de un fichero (512 KiB–8 MiB, cortado por contenido con FastCDC) que se guarda una sola vez por destino. Su id es un HMAC-SHA256 con la clave de deduplicación, nunca el SHA-256 del contenido. |
+| Paquete | `Pack` / `PackId` | Fichero de ~32 MiB que agrupa fragmentos comprimidos en un repositorio deduplicado. Su id es el SHA-256 del fichero guardado. |
+| Índice del repositorio | `index/*.idx` | Dónde está cada fragmento (paquete y posición). Es la unión de sus **segmentos**; este equipo guarda una **caché** (§12.4). |
+| Árbol de la versión | `VersionTree` (`.tree.zst`) | La versión deduplicada: su índice (§12.3, formato 3) con la lista de fragmentos de cada fichero. Que exista en el destino es lo que la confirma. |
+| Repositorio deduplicado | `DedupRepository` | `.arka/dedup/` de un destino: paquetes, índice, claves y candados, compartidos por todas sus tareas incrementales. Convive con las versiones zip. |
+| Clave de deduplicación | `DedupKey` | 32 bytes por instalación de Arka, en el llavero; de ella salen los ids de los fragmentos y los cortes. Viaja cifrada en los destinos que cifran (`key.age`). Una clave nueva es otra **época**. |
+| Compactación | `Prune` | Trabajo de segundo plano que borra los paquetes que ya no usa ningún árbol y rehace los que están casi vacíos (§10.16). |
+| Espacio físico / lógico | `physical` / `logical` | Lo que ocupa de verdad un repositorio deduplicado frente a lo que ocuparían sus versiones sin deduplicar. **Bytes nuevos**: lo que añadió una versión; **reutilizados**: lo que ya estaba. |
+| Límite de ancho de banda | `BandwidthPolicy` | Velocidad máxima de subida y de bajada, general, por destino o por servidor, con franjas horarias opcionales (§10.17). |
+| Herramienta de recuperación | `arka-restore` | CLI independiente que lista, restaura y exporta a zip versiones incrementales sin Arka (§16.4). |
 
 ---
 
@@ -130,7 +148,8 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 ### 2.3 No-objetivos (por ahora)
 
 - Imagen de disco completo o bare-metal.
-- Incrementales a nivel de bloque o binlog/WAL; los ficheros incrementales por hash quedan para la fase 4.
+- Incrementales de bases de datos a nivel de binlog/WAL. Los **ficheros** incrementales ya no son un no-objetivo: están diseñados como copias incrementales deduplicadas por contenido (ADR-013, §6.3.3) y planificados en la fase 4 (§19); los volcados de BD siguen siendo completos (su deduplicación queda para más adelante, tras medir con volcados reales).
+- Sincronización bidireccional o copia de un disco entero bloque a bloque: la deduplicación trabaja sobre los ficheros que la tarea lista.
 - Multiusuario o servidor central.
 - Ser una herramienta general de sincronización de carpetas: en los destinos, Arka solo escribe y borra **sus propias versiones**.
 - Orquestar contenedores (Kubernetes, Swarm) o sustituir a una plataforma de monitorización (APM, Prometheus). La vista de contenedores es de **solo lectura** y de consulta rápida; las acciones (reiniciar, parar, logs) quedan para la fase 3.
@@ -150,7 +169,7 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | RF-05 | Recurso BD: elegir esquemas y tablas, y excluir datos de tablas concretas (p. ej. `logs`, `sessions`). | 1 |
 | RF-06 | Volcado `.sql` consistente (snapshot transaccional) guardado en local. | 1 |
 | RF-07 | Recurso ficheros: ruta remota con *globs* de inclusión y exclusión; se conservan la estructura, los permisos y las fechas. | 1 |
-| RF-08 | Comprimir cada ejecución en un `.zip` (Deflate; Zstd opcional) con `manifest.json` → una **versión**. | 1 |
+| RF-08 | Comprimir cada ejecución en un `.zip` (Deflate; Zstd opcional) con `manifest.json` → una **versión**. En modo incremental (RF-66), la versión es un árbol que nombra fragmentos. | 1 |
 | RF-08b | **Índice de la versión** (`index.sqlite`, §12.3) dentro del zip y al lado: metadatos completos de cada fichero (fechas, permisos, propietario y SHA-256) y de cada tabla (filas, tamaños, DDL y huella), avisos, fases y log. Habilita el informe de la versión, la búsqueda de un fichero en todas las versiones y la comparación entre versiones. | 2 |
 | RF-09 | Verificar cada versión (integridad del zip + SHA-256) antes de registrarla. | 1 |
 | RF-10 | Programación: cron, intervalo o selector visual (días y hora), con vista previa de las próximas ejecuciones. | 1 |
@@ -181,6 +200,9 @@ La interfaz es moderna y muy visual: la pantalla principal es un **esquema vivo*
 | RF-63 | **Transferir un destino a otro** (§6.11.2): pasar las versiones de un destino a otro (todas o las de algunas tareas), moviéndolas o copiándolas, con verificación antes de borrar nada del origen, cambio de las tareas al destino nuevo, progreso, cancelación y reanudación; y cambiar la carpeta de un destino dentro del mismo sitio. | 2 |
 | RF-64 | **Espacio máximo por destino** (§6.11.3): fijar cuánto puede ocupar Arka en cada destino; al acercarse avisa y, según se elija, libera las copias más antiguas (respetando las protegidas y el mínimo de cada tarea) o deja de guardar y avisa. | 2 |
 | RF-65 | **Ficheros `.arkaignore` en el origen** (§6.3.2): un fichero al estilo `.gitignore` en cualquier carpeta del origen excluye ficheros y carpetas de la copia; Arka lo respeta al listar, lo muestra en la vista previa con la regla que excluye cada cosa y permite crearlo y editarlo desde el asistente y el explorador, con plantillas. | 2 |
+| RF-66 | **Copias incrementales deduplicadas** (§6.3.3, §10.15, §12.4, ADR-013): una tarea de ficheros puede elegir el modo *Incremental deduplicada*: solo se leen del origen los ficheros cambiados (tamaño, fecha e *inode*, con lectura completa periódica), se trocean por contenido y solo se guardan en cada destino los fragmentos que no tenía, en paquetes compartidos por todas las tareas del destino, cifrados con `age` si el destino cifra y sin contraseña para copiar. Cada versión se restaura completa; retención, cuota, copias pendientes, transferencias, verificación, prueba de restauración, informe, búsqueda y comparación funcionan igual, y una **compactación** libera el espacio de las versiones borradas. Muestra bytes nuevos frente a reutilizados y espacio físico frente a lógico. Las BD siguen en zip. | 4 |
+| RF-67 | **Límite de ancho de banda** (§10.17): límites de subida y bajada general, por destino y por servidor (extracción, restauraciones y explorador), con franjas horarias opcionales ("de 9 a 18 h"); la ETA lo tiene en cuenta y las medidas de velocidad de los destinos ignoran lo limitado. | 4 |
+| RF-68 | **Recuperar copias incrementales sin Arka** (§16.4): formato abierto documentado (`docs/format/arka-dedup-1.md`), la CLI independiente `arka-restore` en cada release (y en los destinos de volumen), `RECOVERY.md` en cada repositorio deduplicado y "Exportar como zip" de cualquier versión incremental. | 4 |
 | RF-20 | Impedir que el Mac entre en reposo mientras haya copias en curso. | 1 |
 | RF-21 | Notificaciones de macOS (fallo siempre; éxito opcional) y webhook opcional. | 2 |
 | RF-22b | **Exportar e importar la configuración en XML** (§9.5): servidores con sus accesos, grupos, apariencia, tareas y ajustes, todo o solo una selección; secretos excluidos por defecto o incluidos cifrados con una contraseña; importación con vista previa y resolución de conflictos. | 2 |
@@ -303,6 +325,14 @@ Completo en [`docs/adr/0011-destinos-de-guardado-y-cifrado.md`](adr/0011-destino
 - **Contexto**: todas las copias estaban en un solo Mac; pendrives, discos, NAS, SFTP o la nube no se distinguían; y las copias se guardaban en claro.
 - **Decisión**: agregado `Destination` (contexto *Storage*) con tipos de volumen (este Mac, disco externo, pendrive, NAS) y remotos (SFTP, FTP/FTPS, WebDAV, S3-compatibles, Drive, Dropbox y OneDrive). Cada tarea tiene un destino principal y copias. La versión se construye y se verifica en el staging del Mac, y la fase `Storing` la entrega a cada destino de forma atómica a través del puerto `DestinationStore`. Las copias para destinos ausentes quedan pendientes y las entrega el sincronizador desde el principal. Cifrado `age` por destino: una identidad X25519 protegida con contraseña y guardada en el propio destino, de modo que cifrar no necesita la contraseña.
 - **Consecuencias**: fase nueva, retención por destino, cuarta columna en el esquema, pantalla Destinos y dependencias `age` y `opendal`. Sustituye a RF-24 y RF-26.
+
+### ADR-013 · Copias incrementales deduplicadas y límite de ancho de banda
+
+Completo en [`docs/adr/0013-copias-incrementales-deduplicadas.md`](adr/0013-copias-incrementales-deduplicadas.md); formato en [`docs/format/arka-dedup-1.md`](format/arka-dedup-1.md).
+
+- **Contexto**: cada versión de ficheros es un zip completo: orígenes grandes que cambian poco se descargan, se guardan y se suben enteros en cada copia, y no hay forma de limitar el tráfico.
+- **Decisión**: modo de copia por tarea de ficheros (zip por defecto, o incremental deduplicada). Troceado por contenido (FastCDC 512 KiB/1 MiB/8 MiB, tabla *gear* con clave), ids HMAC-SHA256, zstd por fragmento, paquetes de 32 MiB nombrados por su SHA-256, índice en segmentos y el índice de la versión (§12.3, formato 3) como árbol de la versión, que es el punto de confirmación. Cifrado `age` del destino para todo; una clave de deduplicación por instalación en el llavero (copias sin contraseña). Compactación en segundo plano. Límite de ancho de banda con cubos de fichas por ámbito y franjas. CLI `arka-restore` independiente.
+- **Consecuencias**: dos formatos de versión (`VersionReader`), caché local del índice, trabajo de compactación, crates `arka-dedup` y `arka-restore`, ninguna crate externa nueva.
 
 ---
 
@@ -594,6 +624,27 @@ pub enum Schedule { Manual, Cron(CronExpr), Interval(Duration), WhenConnected { 
   - **UI**: en el paso *Recurso*, el botón del explorador remoto (y el propio `.arkaignore` de la lista) abre el editor (`IgnoreEditorDialog`, compartido con el explorador): plantillas que se suman (cada una añade solo las reglas que faltan, bajo un comentario con su nombre), CodeMirror con el lenguaje `arkaignore` (resaltado propio y las líneas inválidas subrayadas en rojo, las que excluyen todo en ámbar) y la lista de problemas con su línea; avisa si la carpeta está fuera de la raíz de la tarea (no se aplicaría) y si una regla excluye todo. Los interruptores "Usar los .arkaignore del origen" y "Usar también los .gitignore" están junto a los demás del origen (no en *Opciones*), porque cambian la vista previa, que muestra lo excluido, los ficheros (cada uno editable) y "Por qué se excluye" (`.arkaignore:2 · vendor/`). En el explorador de ficheros, "Nuevo .arkaignore" en el menú de una carpeta y en la barra (o "Editar .arkaignore" si ya existe); el editor de un `.arkaignore` o `.gitignore` muestra las mismas comprobaciones. La lógica de la UI (`ui/src/lib/ignore.ts`) replica la del dominio.
   - **Limitaciones**: un servidor FTP que no muestra los ficheros ocultos en sus listados (`LIST` sin `-a`) no deja ver sus `.arkaignore`; los volúmenes Docker (fase 3) los aplicarán cuando lleguen. La edición de una tarea existente aún no envía su origen, así que los interruptores se fijan al crearla (como los *globs*).
 
+#### 6.3.3 Modo de copia: zip o incremental deduplicada
+
+> Responde a: *¿por qué cada copia de esta carpeta de 200 GB descarga y guarda 200 GB si solo cambian unos MB?* ([ADR-013](adr/0013-copias-incrementales-deduplicadas.md))
+
+```rust
+pub enum VersionFormat { Zip, Dedup }          // shared: también lo usa Catalog
+
+pub struct BackupOptions {
+    // … lo de hoy (compresión, nivel, tiempos, reintentos, scripts, condiciones)
+    format: VersionFormat,                     // por defecto Zip
+    full_read_every: Option<Days>,             // solo Dedup: lectura completa periódica; por defecto 30 días, None = nunca
+}
+```
+
+- **Invariante**: `format = Dedup` exige `Source::Files` (`DomainError::FormatNotSupportedBySource`); `full_read_every` solo con `Dedup` (1–365 días). La compresión y el nivel del zip no se usan con `Dedup` (zstd nivel 3 por fragmento, fijo en el formato).
+- **Cambiar el modo** (`UpdatePlan`) emite `PlanFormatChanged { from, to }` (auditoría de configuración) y solo afecta a las versiones **siguientes**: las anteriores conservan su formato y siguen siendo válidas; la retención cuenta las dos clases juntas.
+- **Destinos**: `check_targets` rechaza como destino de una tarea `Dedup` un destino cuyo tipo no admite repositorios deduplicados (hoy todos los admiten: volúmenes, SFTP, FTP/FTPS, S3 y WebDAV; los OAuth de la fase 4 se decidirán al llegar).
+- **Las BD siguen en zip**: el volcado ya se comprime mucho y la restauración y el explorador de datos leen el `.sql` de un zip. Su deduplicación (útil para volcados grandes que cambian poco) queda para más adelante (ADR-013), tras medir con volcados reales; solo requerirá permitir `Dedup` con `Source::Database` gracias a `VersionReader` (§11.1).
+- **Qué cambia en cada función**: la tabla del punto 1 del ADR-013. En resumen: la ejecución (§10.15), el formato en el destino (§12.4), la retención y la compactación (§7.5), las copias entre destinos (§10.6, §6.11.2), la verificación (§10.8), la restauración (§10.7) y la recuperación sin Arka (§16.4).
+- **En el asistente** (§14.4), el paso *Opciones* de una tarea de ficheros ofrece el modo, recomendando el incremental cuando el origen supera 5 GB o 10 000 ficheros.
+
 ### 6.4 Agregado `BackupRun` (contexto *Execution*)
 
 ```mermaid
@@ -673,16 +724,37 @@ pub enum DeletionReason { Retention{rule: String}, Manual, MissingOnDisk, Transf
 
 **Detalle de lo implementado**: cada copia guarda además su papel (`Primary` o `Copy`) y desde cuándo está pendiente (`pending_since`, la regla de 3 días de §10.10). `status` resume las copias: `Available` si alguna lo está, si no `Corrupt` si alguna lo está, si no `Missing`; sus cambios siguen emitiendo `VersionVerified`, `VersionCorruptDetected` y `VersionMissingDetected`. `delete_copy` aplica la retención de un destino (y falla si la versión está protegida o si es la copia del principal con copias pendientes); `delete` borra todas. Las versiones anteriores a la migración 0010 tienen una copia en *Este Mac* con el estado que tenían. El `RetentionEvaluator` se aplica a la "vista" de cada destino (`BackupVersion::as_seen_in`) desde `DestinationRetention`.
 
+**Versiones deduplicadas** (ADR-013): `BackupVersion` gana `format: VersionFormat` (`Zip` en todas las anteriores) y, con `Dedup`, `dedup: Option<DedupStats>`:
+
+```rust
+pub struct DedupStats {
+    logical_bytes: ByteSize,     // lo que ocupan sus ficheros sin deduplicar (= original_size)
+    new_raw_bytes: ByteSize,     // fragmentos nuevos, sin comprimir
+    new_stored_bytes: ByteSize,  // lo que añadió al principal (paquetes + árbol)
+    reused_bytes: ByteSize,      // ficheros reutilizados del árbol anterior o fragmentos que ya estaban
+    files_read: u64, files_reused: u64, chunks_total: u64, chunks_new: u64,
+    key: DedupKeyId,             // época de la clave de deduplicación
+    parent: Option<VersionId>,   // el árbol anterior usado para detectar cambios
+}
+```
+
+- `file` es la ruta del **árbol** (`<servidor>/<tarea>/<versión>.tree.zst`); `sha256` es el SHA-256 del árbol comprimido **antes** de cifrar (igual en todos los destinos); `stored_size` es `new_stored_bytes`.
+- En cada copia, `VersionCopy.stored_size` es lo que esa entrega **añadió a ese destino** (paquetes nuevos y árbol) y `sha256` el del árbol tal como está guardado (cifrado o no). Borrar la copia es borrar su árbol; el espacio lo libera la compactación (§7.5).
+- `is_transferred` y `copy_transferred` (§6.11.2) aceptan una copia deduplicada cuando el árbol del destino nuevo coincide con `sha256` (descifrado) y todos sus fragmentos están en el índice del destino nuevo.
+
 ### 6.6 Value Objects
 
-`ServerId`, `PlanId`, `RunId`, `VersionId`, `DestinationId` (UUID v7) · `Host` · `Port` · `CronExpr` · `RetentionPolicy` · `ByteSize` · `Sha256` · `Glob` · `RemotePath` · `RepositoryPath` · `CompressionLevel(0..=9)` · `NamingTemplate` · `VolumeUuid` · `BucketName` · `AgeRecipient`.
+`ServerId`, `PlanId`, `RunId`, `VersionId`, `DestinationId` (UUID v7) · `Host` · `Port` · `CronExpr` · `RetentionPolicy` · `ByteSize` · `Sha256` · `Glob` · `RemotePath` · `RepositoryPath` · `CompressionLevel(0..=9)` · `NamingTemplate` · `VolumeUuid` · `BucketName` · `AgeRecipient` · `VersionFormat` · `ChunkId` y `PackId` (32 bytes) · `DedupKeyId` (8 bytes) · `DedupStats` · `RateLimit` (≥ 64 KiB/s) · `BandwidthWindow` · `BandwidthPolicy`.
 Todos se validan en el constructor (`TryFrom`).
 
 ### 6.7 Servicios de dominio
 
 - `RetentionEvaluator`: es puro. Recibe la política, las versiones y la hora actual, y devuelve las versiones que se borran con su motivo (§7).
 - `NextFireCalculator`: recibe `Schedule` y `Clock`, y devuelve la próxima ejecución y las N siguientes, que se usan en la vista previa.
-- `VersionNamer`: genera `2026-11-26_031500.zip` (UTC, ordenable). Si coincide con un nombre existente añade `_2`.
+- `VersionNamer`: genera `2026-11-26_031500.zip` (UTC, ordenable). Si coincide con un nombre existente añade `_2`. En modo incremental, el mismo nombre con `.tree.zst`.
+- `ChangeDetector` (ADR-013): decide, fichero a fichero, si una versión deduplicada **reutiliza** la fila del árbol anterior o **lee** el fichero (§10.15).
+- `PrunePlanner` (ADR-013): con los árboles presentes y el índice, decide qué paquetes se borran y cuáles se rehacen (§10.16).
+- `SharedSpace` (ADR-013): lo atribuido a cada tarea y lo exclusivo de un conjunto de versiones en un repositorio deduplicado (§7.5).
 
 ### 6.8 Agregado `ContainerInventory` (contexto *Containers*)
 
@@ -829,6 +901,7 @@ pub struct Destination {
     location: DestinationLocation,
     encryption: Option<DestinationEncryption>,
     quota: Option<DestinationQuota>,  // espacio máximo que puede ocupar Arka aquí (§6.11.3)
+    bandwidth: Option<BandwidthPolicy>, // límite de subida y bajada de este destino (§10.17)
     status: DestinationStatus,        // Connected | Disconnected{since} | Unavailable{reason}
     enabled: bool,
     version: u64,
@@ -864,6 +937,7 @@ pub struct DestinationEncryption {
 - **Cifrado**: el agregado solo guarda datos **públicos** (la clave pública y su id). La identidad privada vive cifrada con la contraseña dentro del propio destino, y la contraseña nunca entra en el dominio (§16.1). Desactivar el cifrado solo afecta a las versiones siguientes.
 - **Invariantes**: nombre único; el tipo es coherente con la ubicación (un tipo de volumen exige `Volume`, `Sftp` exige `Sftp`…); un destino que es principal o copia de alguna tarea no se puede borrar (primero se cambian los destinos de esas tareas); un volumen de solo lectura no se puede dar de alta.
 - **Eventos**: `DestinationAdded`, `DestinationUpdated`, `DestinationRemoved`, `DestinationConnected`, `DestinationDisconnected`, `DestinationEncryptionEnabled`, `DestinationEncryptionDisabled`, `DestinationPasswordChanged` y `DestinationKeyRotated`. Todos, salvo conectar y desconectar, quedan en la auditoría de configuración.
+- **Eventos de las copias incrementales y del ancho de banda** (ADR-013): `DedupRepositoryInitialized { repo_id, key }` (la primera escritura incremental en el destino), `DedupRepositoryPruned { packs_deleted, packs_repacked, bytes_freed, bytes_rewritten }` (actividad, §10.16), `DedupRepositoryDamaged { packs }` (alerta, §10.8) y `DestinationBandwidthChanged { from, to }` (auditoría de configuración). En *Inventory*, `ServerBandwidthChanged`; en *Tasks*, `PlanFormatChanged`.
 
 **Detalle de lo implementado**
 
@@ -916,6 +990,8 @@ pub struct DestinationEncryption {
 - **Recomendación**: el asistente marca **"Recomendado como principal"** el destino con mejor puntuación entre los conectados, ponderando disponibilidad (el principal tiene que estar siempre), velocidad y espacio libre para las próximas copias (§10.9); y **"Recomendado como copia fuera de este equipo"** el mejor que no sea un volumen local. Avisa si se elige como principal un destino *Tortuga* o con disponibilidad < 90 % ("Las copias tardarán ~40 min y este destino a menudo no está conectado: mejor como copia"). Es una sugerencia: nunca cambia nada sola.
 - **Degradación**: si la velocidad medida cae a menos de la mitad de su mediana en tres entregas seguidas, el destino muestra un aviso discreto ("Más lento de lo habitual") en su panel; no abre una alerta.
 - **Pruebas**: `SpeedTier` en los límites de cada nivel; la mediana con muestras atípicas; la puntuación de la recomendación (propiedades: un destino desconectado nunca se recomienda como principal, más disponibilidad nunca empeora la puntuación); la medida rápida se borra siempre, también al cancelar.
+- **Con límite de ancho de banda** (§10.17): una transferencia que un límite ha frenado marca su muestra (`DestinationSpeedMeasured { throttled: true }`) y **no** cuenta para el nivel, la mediana ni la degradación (mediría el límite, no el destino). La medida rápida de "Probar" nunca se limita. Las estimaciones de tiempo usan el menor entre la velocidad medida y el límite vigente.
+- **Con copias incrementales** (ADR-013): las estimaciones por tarea usan los **bytes nuevos** medios de sus últimas versiones (`DedupStats.new_stored_bytes`), no su tamaño lógico.
 
 **Detalle de lo implementado**
 
@@ -955,6 +1031,7 @@ pub enum TransferMode { Move, Copy }
 - **Comprobaciones antes de empezar** (`PreviewDestinationTransfer`): los dos destinos conectados; espacio libre en el nuevo para lo que falta por copiar (§10.9), con el aviso si no cabe; límites del sistema de ficheros (FAT32 con versiones de más de 4 GB: esas versiones se listan y se saltan con aviso, y en `Move` se quedan en el origen); duración estimada con la velocidad medida de los dos (§6.11.1); y qué tareas cambiarían. Un destino nuevo que **es el mismo sitio** que el origen (mismo volumen y carpeta, o el mismo servidor y ruta) se rechaza.
 - **Cifrado** (§16.1): si los dos destinos usan la misma clave, el fichero cifrado se copia tal cual; si el destino nuevo cifra con otra clave, se descifra del origen (pide su contraseña) y se vuelve a cifrar para el nuevo en *streaming*; si el origen cifra y el nuevo no, el asistente avisa de que las copias quedarán **sin cifrar** y lo exige confirmar.
   - *Implementado*: la decisión es por copia (`VersionCopy.key` frente a la clave del destino nuevo). Descifrar comprueba el SHA-256 del contenido contra el de la versión antes de volver a cifrar; la copia se registra con `copy_resealed`. `TransferDestination` rechaza con `decrypt_not_confirmed` si alguna copia quedaría en claro sin `allowDecrypt`, y con `destination_locked` si hay que descifrar y el origen está bloqueado; `PreviewDestinationTransfer` lo adelanta (`decrypts`, `reencrypts`, `needsUnlock`). Si la sesión caduca a mitad, la transferencia se pausa (reanudable).
+- **Versiones incrementales** (ADR-013 punto 6): una versión deduplicada del alcance se pasa enviando **solo los fragmentos que le faltan** al destino nuevo (comparando ids con su índice: la clave de deduplicación es la misma en todos los destinos de esta instalación), leídos del origen (en su sitio si es un volumen; desbloqueado si cifra), reempaquetados y subidos con su segmento; después el árbol, que confirma la copia. Mover libera la copia del origen borrando su **árbol**; sus paquetes los recoge la compactación del origen (§10.16), que se pide al acabar. El resumen cuenta bytes lógicos y bytes realmente enviados. Si la transferencia saca de un destino todas sus versiones incrementales, la compactación final deja `.arka/dedup/` con solo `repo.json` y `RECOVERY.md`.
 - **Concurrencia**: usa el semáforo del sincronizador (una entrega a la vez por destino, sobre el origen y el nuevo), así que no coincide con las entregas de copias pendientes a esos destinos; las ejecuciones siguen funcionando y lo que guarden en el origen lo recoge la pasada final. La retención **no** se aplica al origen ni al nuevo mientras la transferencia esté en curso. Una sola transferencia a la vez por destino. Mantiene la *power assertion*.
 - **Errores**: un fallo transitorio (red, volumen desmontado) **pausa** la transferencia (`Failed { resumable: true }`): "Reanudar" sigue donde se quedó. Un error de una versión concreta (ilegible en el origen, huella distinta) la salta con aviso y no la borra del origen. Cancelar deja todo coherente: lo copiado queda registrado en el destino nuevo y el origen intacto.
 - **Cambiar la carpeta** de un destino (`MoveDestinationRoot`) es el caso de un mismo destino: en un volumen o servidor donde se puede renombrar, mueve la raíz con un *rename* (instantáneo); si no (otro volumen, otro sistema de ficheros), lo hace como una transferencia a una ubicación temporal con el mismo orden seguro y, al terminar, actualiza la ubicación del destino.
@@ -1009,6 +1086,13 @@ pub enum QuotaPolicy {
 - **Comando** `SetDestinationQuota(destinationId, quota?)`: guarda, recalcula si está por encima (eventos) y, con `FreeOldest`, pide una pasada del sincronizador, que libera en ese momento si el destino está conectado (si no, al volver). **Consulta** `PreviewDestinationQuota(destinationId, quota)` → `QuotaPreviewDto`: ocupado, máximo, disco, las copias que se liberarían y sus bytes, si seguiría por encima, las tareas que no podrían guardar su próxima copia (`StopAndWarn`) y, por tarea, su media y cuántas versiones caben.
 - **Persistencia**: columnas `destinations.quota_json` y `destinations.quota_exceeded` (migración `0013`).
 - **UI**: `QuotaEditor` (interruptor "Limitar el espacio que usa Arka aquí", barra del disco con lo de Arka, el resto, el libre y la marca del límite, deslizador y campo en GB, política y la vista previa con "caben ~38 versiones de *shop*") en el resumen del asistente de alta y en el diálogo "Espacio máximo" del panel, que pide confirmación si el límite liberaría copias o bloquearía tareas. El anillo del nodo, la tarjeta y el panel muestra lo ocupado frente al máximo con la marca del aviso y el texto "462 / 500 GB"; el *tooltip* añade el espacio real del disco. El paso *Destinos* del asistente de tareas muestra "quedan 38 GB de 500 GB" junto a cada destino con máximo (en rojo si está lleno).
+
+**Con repositorios deduplicados** (ADR-013 punto 5, §7.5):
+
+- **Qué cuenta**: el espacio **físico** del repositorio deduplicado (paquetes, segmentos y árboles), una sola vez aunque lo compartan varias tareas, más las copias zip. La basura pendiente de compactar cuenta hasta que la compactación la borra.
+- **`FreeOldest`**: `DestinationQuotaEvaluator::evaluate` recibe un `&dyn SharedSpace` (puro, construido por la aplicación desde la caché del índice) en lugar de sumar `stored_size`. Simula los borrados de uno en uno, del más antiguo al más nuevo, y cada borrado libera solo lo **exclusivo** que queda tras los anteriores; con zip, lo exclusivo de una copia es su `stored_size`, así que el comportamiento de hoy no cambia. Las salvaguardas son las mismas. Si borra algo en un destino con repositorio deduplicado, pide una **compactación inmediata** (con rehecho de paquetes si el destino está desbloqueado o en claro).
+- **`fits` y `floor`** usan lo mismo; la próxima versión incremental se estima con la media de sus `new_stored_bytes` × 1,2 (con un mínimo de 64 MiB por el árbol y el último paquete).
+- **Propiedades adicionales** (`proptest`): con fragmentos compartidos, lo liberado por `evaluate` es exactamente lo exclusivo del conjunto elegido (nunca la suma de lo atribuido); y si devuelve borrados, tras compactar lo físico queda ≤ cuota o informa del exceso. Un borrado que no libera nada por sí solo (sus fragmentos los usa una versión más nueva) se permite, porque puede hacer exclusivos los de otra.
 
 ### 6.12 Agregado `RestoreJob` (contexto *Restore*)
 
@@ -1155,6 +1239,19 @@ El asistente muestra una **previsualización**: una línea temporal simulada de 
 - Proteger una versión (`pinned`) la protege en **todos** los destinos.
 - Propiedades adicionales con `proptest`: ninguna copia pendiente se queda sin origen y la retención nunca deja un destino por debajo de `min_keep` copias disponibles.
 
+### 7.5 Retención de versiones incrementales y compactación
+
+> ADR-013 punto 5. Detalle de la compactación en §10.16.
+
+- **Las reglas no cambian**: el `RetentionEvaluator` decide igual qué versiones de cada (tarea, destino) se borran, sean zip o incrementales, con las protegidas, `min_keep`, la más reciente correcta, las pendientes y "nunca tras un fallo".
+- **Borrar una versión incremental** en un destino es borrar su árbol y su `.sha256`; la copia pasa a `Deleted` con el motivo de siempre. Ningún otro árbol depende de él: cada versión nombra **todos** sus fragmentos, así que borrar la versión de en medio nunca rompe las siguientes (a diferencia de los incrementales encadenados).
+- **El espacio no vuelve hasta la compactación**: los fragmentos que solo usaba esa versión pasan a ser **basura** del repositorio. Tras `Retention`, la ejecución (o el sincronizador) pide una compactación si la basura estimada supera el mayor de **5 %** del físico o **256 MiB** y la última fue hace más de **24 h** en volúmenes o **7 días** en remotos; la cuota la pide al momento.
+- **Espacio de una tarea** en un destino (`SharedSpace`):
+  - **atribuido** = `Σ` del tamaño guardado de cada fragmento que usa alguna de sus versiones ÷ número de tareas que lo usan, más sus árboles. Las tareas suman el físico menos la basura;
+  - **exclusivo** de un conjunto de versiones = lo que liberaría borrarlas (fragmentos que nadie más usa), calculado a demanda con los recuentos de referencias de la caché;
+  - el registro muestra de cada versión sus **bytes nuevos** (lo que añadió) y su tamaño **lógico**.
+- `PreviewRetention` (§7.3) estima el espacio de una tarea incremental con sus bytes nuevos medios por versión, no con su tamaño lógico.
+
 ---
 
 ## 8. Registro
@@ -1177,8 +1274,9 @@ Una fila por versión, también las borradas, que conservan su histórico:
 | Copias | Este Mac ✓ · Pendrive azul ⏳ pendiente · R2 offsite 🔒 ✓ (cada una con su ruta; en los volúmenes, Mostrar en Finder) |
 | Estado | 🟢 Disponible · 📌 Protegida · ⚪ Eliminada (retención: "últimas 7") · 🔴 Corrupta |
 | Origen | Programada / Manual / Reintento |
+| Modo | Copia completa (zip) / **incremental · 120 MB nuevos de 4,2 GB** (ADR-013: bytes nuevos guardados frente al tamaño lógico; *tooltip* con ficheros leídos y reutilizados) |
 
-Acciones: proteger o desproteger, verificar ahora, mostrar en Finder, entregar ahora las copias pendientes, restaurar (fase 3) y eliminar.
+Acciones: proteger o desproteger, verificar ahora, mostrar en Finder, entregar ahora las copias pendientes, restaurar (fase 3) y eliminar; en una versión incremental, además, **Exportar como zip…** (`ExportVersionAsZip`).
 
 ### 8.2 Registro de actividad
 
@@ -1221,15 +1319,15 @@ pub trait QueryHandler<Q: Query>: Send + Sync {
 |---|---|
 | Inventory | `RegisterServer` (con `group?`), `UpdateServer`, `AddAccess`, `RemoveAccess`, `RemoveServer`, `TestAccess`, `TestTunnel` ("Probar SSH": solo el túnel de una BD, su latencia y su huella), `TrustHostKey`, `CreateServerGroup`, `RenameServerGroup`, `ReorderServerGroups`, `DeleteServerGroup`, `MoveServerToGroup`, `SetServerAppearance`, `SetServerGroupAppearance` (recolorear un grupo es un caso de este), `UploadImage` · consulta `GetImage` (§6.10.1) |
 | Tasks (por grupo) | `RunServerGroupNow(group)` (lanza `RunPlanNow` de cada tarea habilitada; las que ya corren quedan `Skipped`), `EnableServerGroupPlans(group)` / `DisableServerGroupPlans(group)` |
-| Tasks | `CreatePlan`, `UpdatePlan`, `ChangeRetention`, `ChangePlanTargets`, `EnablePlan`, `DisablePlan`, `DuplicatePlan`, `DeletePlan` |
+| Tasks | `CreatePlan`, `UpdatePlan`, `ChangeRetention`, `ChangePlanTargets`, `EnablePlan`, `DisablePlan`, `DuplicatePlan`, `DeletePlan`. `UpdatePlan` cambia también el modo de copia (`PlanFormatChanged`, §6.3.3); `RequestFullRead(plan)` hace que la próxima copia incremental lea todos los ficheros (ADR-013) |
 | Execution | `RunPlanNow`, `CancelRun`, `RetryRun` |
-| Catalog | `PinVersion`, `UnpinVersion`, `DeleteVersion`, `VerifyVersion` (devuelve el resultado: `VersionIntegrityDto`), `StartVerification` ("Verificar todo ahora", en segundo plano), `RebuildCatalog` (§10.8), `ExportCatalog` |
+| Catalog | `PinVersion`, `UnpinVersion`, `DeleteVersion`, `VerifyVersion` (devuelve el resultado: `VersionIntegrityDto`), `StartVerification` ("Verificar todo ahora", en segundo plano), `RebuildCatalog` (§10.8), `ExportCatalog`, `ExportVersionAsZip(version, folder)` (una versión incremental como zip normal en una carpeta de este equipo, §16.4) |
 | Restore | `StartRestore(items, safety_backup)` (un trabajo con uno o varios elementos; pide la contraseña si alguna versión elegida está cifrada), `CancelRestore` |
 | Explorador de ficheros (§14.12) | `CreateRemoteFolder`, `RenameRemotePath`, `DeleteRemotePaths`, `SaveTextFile`, `WriteIgnoreFile(server, access?, dir, content, expected?, force)` (el `.arkaignore` de una carpeta, §6.3.2: `Saved{stamp}` o `Conflict{current}`), `EnqueueUpload`, `EnqueueDownload`, `CancelTransfer`, `RetryTransfer`, `ClearTransfers` |
 | Explorador de datos (§14.13) | `OpenDataExplorer(version, tables?, sampleRows?, createIndexes)` → id (valida la versión y el espacio libre, y encola la conversión), `CloseDataExplorer(explorer)` (cancela, detiene sus sentencias y borra la base temporal), `StopExplorerQuery(explorer, queryId)` ("Detener") |
-| Storage | `AddDestination`, `UpdateDestination`, `RemoveDestination`, `TestDestination` (con `measure`: la medida rápida, §6.11.1), `UnlockDestination`, `LockDestination`, `OpenRecoverySource` (§16.2), `ConnectOAuthDestination`, `MoveDestinationRoot` (cambiar la carpeta de un destino, §6.11.2), `TransferDestination(from, to, mode, scope, retargetPlans, removeSource)` → id, `ResumeDestinationTransfer`, `CancelDestinationTransfer` (§6.11.2), `SetDestinationQuota(destination, quota?)` (§6.11.3), `EnableDestinationEncryption`, `ChangeDestinationPassword`, `RotateDestinationKey`, `DisableDestinationEncryption`, `EjectDestination`, `DeliverPendingCopies(destination?)`, `EjectVolume(volume? \| plan?)` («Ya puedes expulsarlo»), `ObserveDestination` (interno: el `VolumeWatcher` y las comprobaciones de los remotos, sin IPC). `ChangePlanTargets` está en *Tasks* |
+| Storage | `AddDestination`, `UpdateDestination`, `RemoveDestination`, `TestDestination` (con `measure`: la medida rápida, §6.11.1), `UnlockDestination`, `LockDestination`, `OpenRecoverySource` (§16.2), `ConnectOAuthDestination`, `MoveDestinationRoot` (cambiar la carpeta de un destino, §6.11.2), `TransferDestination(from, to, mode, scope, retargetPlans, removeSource)` → id, `ResumeDestinationTransfer`, `CancelDestinationTransfer` (§6.11.2), `SetDestinationQuota(destination, quota?)` (§6.11.3), `EnableDestinationEncryption`, `ChangeDestinationPassword`, `RotateDestinationKey`, `DisableDestinationEncryption`, `EjectDestination`, `DeliverPendingCopies(destination?)`, `EjectVolume(volume? \| plan?)` («Ya puedes expulsarlo»), `ObserveDestination` (interno: el `VolumeWatcher` y las comprobaciones de los remotos, sin IPC), `PruneDestination(destination, repack?)` ("Compactar ahora", §10.16), `CancelPrune(destination)`, `CheckDedupRepository(destination, readData)` (comprobación completa a mano, §10.8), `RepairDedupRepository(destination)` (vuelve a subir los fragmentos perdidos desde otro destino), `SetDestinationBandwidth(destination, policy?)` (§10.17), `StartFreshDedupKey` (una época nueva de la clave de deduplicación cuando no se puede recuperar la anterior, §16.1). `ChangePlanTargets` está en *Tasks* |
 | Preferencias de interfaz (§14.3) | `SetUiPreferences(key, value?)` (un objeto JSON por clave; `None` lo olvida; sin transacción ni eventos: no es estado de dominio) |
-| Settings | `UpdateSettings` (también los límites por servidor, los días de los logs, las notificaciones y la programación de la verificación, y los de segundo plano: `dockIcon` y `openWindowAtLogin`, §14.15), `SetWebhook(url?)` (la URL al llavero), `TestWebhook(url?)`; los umbrales de espacio por defecto (`Settings.space`, §10.9) |
+| Settings | `UpdateSettings` (también los límites por servidor, los días de los logs, las notificaciones y la programación de la verificación, y los de segundo plano: `dockIcon` y `openWindowAtLogin`, §14.15), `SetWebhook(url?)` (la URL al llavero), `TestWebhook(url?)`; los umbrales de espacio por defecto (`Settings.space`, §10.9); `SetGlobalBandwidth(policy?)` y `SetServerBandwidth(server, policy?, applyToDatabases)` (§10.17) |
 | Segundo plano (§14.15) | `PauseSchedule(until?)` y `ResumeSchedule` (contexto `application::background`; la pausa se guarda en `settings.schedule_pause` y queda en la actividad: `schedule.paused`, `schedule.resumed`) |
 | Avisos (§10.9, §10.10) | `SetSpaceWatch(subject, enabled, policy?)` (vigilar o no el espacio de un servidor o un destino, con su umbral propio o el general), `CheckSpaceNow(subject)` (mide ahora: "Comprobar ahora", el monitor y tras probar un acceso), `ObserveSpace(subject, measures)` (interno: una observación medida por otro componente, sin IPC), `MarkAlertsRead(ids \| all)`, `ResolveAlert(id)` (resolver a mano), `ClearResolvedAlerts(olderThanDays?)` ("Limpiar resueltas"; el motor purga a diario las de más de 90 días), `ApplyAlertSignals(signals)` (interno: solo lo despacha el `AlertEngine`, sin IPC) |
 | Configuración | `ImportConfig(xml, password?, decisions, defaultAction)` (§9.5) |
@@ -1267,6 +1365,9 @@ El filtro de grupo (`groupId`) de `ListPlans`, `ListServers`, `ListVersions` y `
 | `GetPlanStats(plan, range)` | `rm_plan_stats` | Gráficas de tamaño, duración y éxito |
 | `GetStorageGrowth(destination?, range)` | `rm_storage_history` + `rm_space` | Crecimiento de lo que Arka guarda en un destino (por día), proyección de cuándo se llena y *sunburst* de espacio por servidor y tarea |
 | `PreviewRetention(policy, plan?)` | cálculo puro | Previsualización en el asistente |
+| `GetDedupRepository(destination)` | `dedup_repositories` + caché del índice | Panel del destino: físico, lógico, ahorro, basura pendiente de compactar, paquetes, épocas de la clave, última compactación y comprobación, y lo atribuido y exclusivo de cada tarea (§7.5) |
+| `PreviewPrune(destination)` | caché del índice + `PrunePlanner` | Qué borraría y rehará la compactación, cuánto liberaría y cuánto tráfico costaría; si hace falta desbloquear |
+| `GetBandwidth` | ajustes + destinos + servidores | Ajustes → *Red*: los límites y franjas de cada ámbito y los que rigen ahora (§10.17) |
 | `PreviewSchedule(schedule)` | cálculo puro | Próximas 5 ejecuciones |
 | `GetTrayStatus` | `rm_resources` + `rm_alerts` + restauraciones activas + pausa + volumen | Panel rápido y icono de la barra de menús (§14.15): tareas por estado, copias y restauraciones en curso, recuento y 3 alertas abiertas más recientes, 3 próximas copias, pausa y espacio libre. Solo lee (regla de arquitectura `background_query_handlers_never_write`) |
 | `GetUiPreferences(key)` | `ui_prefs` | La disposición personal del esquema de un modo (§14.3); `None` si nunca se guardó |
@@ -1293,7 +1394,7 @@ El filtro de grupo (`groupId`) de `ListPlans`, `ListServers`, `ListVersions` y `
 | `GetContainerMetricsHistory(server, container_name, range)` | `container_metrics` | Gráficas 24 h (minutos), 7 d y 30 d (horas) del panel lateral |
 | `ListContainerDatabases(server, container_name, engine, user, password)` | en vivo (`docker exec`) | Asistente "Crear tarea de copia": prueba el login y lista las BD; no guarda nada |
 | `ListDockerVolumes(server)` | en vivo (lista de solo lectura de Docker) | Asistente de tareas, origen «Volumen Docker» (RF-58): volúmenes, su carpeta en el servidor y los contenedores que los montan con su estado |
-| `ListDestinations` | `rm_destinations` | Pantalla Destinos y cuarta columna del esquema: tipo, estado, espacio, cifrado, versiones y copias pendientes. `GetSchematic` los incluye |
+| `ListDestinations` | `rm_destinations` | Pantalla Destinos y cuarta columna del esquema: tipo, estado, espacio, cifrado, versiones y copias pendientes; con repositorio deduplicado, físico, lógico y basura. `GetSchematic` los incluye |
 | `GetDestinationDetail(destination)` | `rm_destinations` + `version_copies` | Panel lateral del destino: espacio por tarea, copias pendientes y cifrado |
 | `DetectVolumes` | en vivo (`VolumeWatcher`) | Asistente: volúmenes montados con su tipo detectado, sistema de ficheros y espacio |
 | `BrowseDestination(destination, path)` | en vivo (destino) | Asistente: elegir la carpeta raíz en un volumen, servidor o bucket |
@@ -1446,6 +1547,8 @@ flowchart LR
 
 En la UI, `Extracting` + `Compressing` se muestran como "Descargando" o "Volcando" y "Comprimiendo", y `Storing` como "Guardando en 3 destinos".
 
+Una tarea en modo **incremental deduplicada** (§6.3.3) recorre las mismas fases con otro contenido: lee solo lo cambiado, empaqueta los fragmentos nuevos, sube los paquetes mientras lee y confirma la versión escribiendo su árbol (§10.15). En la UI, "Leyendo cambios", "Empaquetando" y "Guardando".
+
 ### 10.3 Cancelación y errores
 
 - La cancelación se comprueba en puntos seguros (entre tablas, cada N MB y entre ficheros) y sigue el camino `Cancelling → Cleanup → Cancelled`, sin dejar `.partial` ni staging.
@@ -1498,6 +1601,7 @@ Entrega las copias `Pending` a sus destinos fuera de las ejecuciones (ADR-011):
 - **Después** de entregar, aplica la retención pendiente de ese destino (§7.4).
 - **Progreso**: `destination://progress` (§15), dibujado como partículas en la línea Mac → destino.
 - **Errores**: los transitorios (red, volumen desmontado) dejan la copia pendiente; los permanentes (credenciales, FAT32 con versiones de más de 4 GB, cuota llena) la dejan con error, con la línea en rojo y un mensaje accionable. Nada de esto cambia el resultado de la ejecución que creó la versión.
+- **Versiones incrementales** (ADR-013 punto 6): para una copia pendiente, el sincronizador lee el árbol del principal, calcula con la caché del índice del destino qué fragmentos le faltan (los ids son iguales en todos los destinos: misma clave de deduplicación), lee **solo esos** del principal (en su sitio si es un volumen; descargando sus paquetes si no; desbloqueado si el principal cifra, como hoy), los reempaqueta en paquetes nuevos (cifrados para el destino si cifra), sube paquetes y segmento y confirma con el árbol, en ese orden (§12.4). El límite FAT32 no aplica (los paquetes miden ≤ 64 MiB). Tras sus retenciones, puede pedir una compactación (§10.16), que ejecuta este mismo *runtime*.
 
 **Detalle de lo implementado**
 
@@ -1505,7 +1609,7 @@ Entrega las copias `Pending` a sus destinos fuera de las ejecuciones (ADR-011):
 - `infrastructure::scheduling::SyncRuntime` la dirige: peticiones por `SyncHandle` ("Entregar ahora", un volumen montado, un destino que vuelve), pasada periódica de 60 s con *backoff* por destino (1 min → 1 h), semáforo de 2 entregas y una por destino, y la *power assertion*.
 - `DestinationMonitor` escucha el `VolumeWatcher`: al montarse un volumen, sus destinos pasan a `Connected` (y se pide entregar) y, tras 10 s, lanza las tareas «Al conectarlo» de ese volumen si pasó su intervalo mínimo; al desmontarse, `Disconnected`. Cada 5 min comprueba los destinos remotos.
 - Tras cada entrega (`Storing` y sincronizador) se mide el espacio del destino (`CheckSpaceNow` con `SpaceSubject::Destination`, §10.9).
-- **Restaurar, verificar y explorar** leen la versión del destino que la tenga (`CatalogReadStore`: primero *Este Mac*, después cada volumen conectado y, para `open`, los remotos). `VerifyVersion` comprueba cada copia de un destino conectado; `DeleteVersion` borra cada copia (la de un destino desconectado se borra cuando vuelve). `RebuildCatalog` escanea todos los destinos conectados.
+- **Restaurar, verificar y explorar** leen la versión del destino que la tenga (`CatalogReadStore`: primero *Este Mac*, después cada volumen conectado y, para `open`, los remotos). `VerifyVersion` comprueba cada copia de un destino conectado; `DeleteVersion` borra cada copia (la de un destino desconectado se borra cuando vuelve). `RebuildCatalog` escanea todos los destinos conectados. Las versiones incrementales se leen con `VersionReader` (§11.1), igual desde cualquier destino que tenga su árbol y sus fragmentos.
 
 ---
 
@@ -1530,6 +1634,7 @@ Orden real: `Preparing` de cada elemento (por servidor, en paralelo y con su pla
 - **Cancelación**: se comprueba entre fases, sentencias y ficheros (una sentencia en curso se mata con `KILL`). El elemento en curso cierra su fase como cancelada, ejecuta `Cleanup` y termina `Cancelled`; los preparados también limpian; los pendientes quedan `Skipped`. Un trabajo cuyos elementos ya habían terminado conserva su resultado.
 - **Fallos internos y reinicios**: si el pipeline falla o entra en pánico, el ejecutor da por fallidos los elementos pendientes. Al arrancar, los trabajos `Queued` se vuelven a enviar y los `Running` se cierran como fallidos (`Interrupted`).
 - **Persistencia**: `restores` (con los elementos en `items_json`) en la migración `0005`, y el historial en `rm_restores` / `rm_restore_servers`, proyectados de los eventos `Restore*`.
+- **Versiones incrementales** (ADR-013 punto 7): `Fetching` descarga el **árbol** (o lo lee en su sitio) y, después, solo los **paquetes** que contienen fragmentos de lo seleccionado, en orden de paquete, a una caché del staging (1 GiB como mucho, con las mismas reglas de borrado); en un volumen se leen en su sitio. `Verifying` comprueba el árbol contra su `.sha256` y que todo lo necesario está indexado y presente. El **contenido** se comprueba al escribir: cada fragmento con la suma de su *frame* zstd y su HMAC (si hay clave), y cada fichero con su SHA-256 del árbol antes del *rename* de su escritura atómica; un fichero que no cuadra no sustituye nunca al del destino y el elemento falla con el motivo ("La copia de `a.php` está dañada en *R2 offsite*"). Restaurar solo `config/` de una versión de 400 GB descarga solo sus paquetes. El resto (conflictos, copia previa, validación, plazas) no cambia.
 
 ### 10.8 Notificaciones, verificación periódica y reconstrucción del registro
 
@@ -1544,8 +1649,9 @@ Orden real: `Preparing` de cada elemento (por servidor, en paralelo y con su pla
 
 - `VerifyVersion` (`VolumeVerifier`): SHA-256 del fichero contra el del registro → `Available`, `Corrupt` o `Missing` (un volumen desconectado es `unavailable`, no una versión desaparecida). Si la versión está bien y tiene índice al lado, se compara con el de dentro del zip y, si difiere, se **regenera** desde él (temporal → *rename*). `mark_verified` solo emite `VersionVerified` cuando el estado cambia (una pasada semanal de cientos de versiones no llena la actividad).
 - Las versiones corruptas o desaparecidas cuentan en `rm_resources.damaged_versions` (migración `0006`): la línea del esquema pasa a **Aviso** y el Registro muestra el estado.
+- **Repositorios deduplicados** (ADR-013 punto 7), por destino conectado y en la misma pasada: cada árbol contra su `.sha256` (como un zip); la lista de paquetes contra la caché (presencia y tamaño, una vez por pasada); y una **muestra rotatoria** de paquetes —los verificados hace más tiempo primero, hasta 2 GiB o un 5 % del repositorio por pasada, así que en unas 20 pasadas se releen todos— cuyo SHA-256 tiene que ser su nombre (sin contraseña, también cifrados). Si el destino está en claro o desbloqueado, los fragmentos de esa muestra además se descomprimen y se comprueba su HMAC. Un paquete ausente o que no cuadra emite `DedupRepositoryDamaged { destination, packs }`, marca sus fragmentos como **perdidos** en la caché y pasa a `Corrupt` las copias cuyos árboles los usan (`VersionCorruptDetected`, alerta de §10.10). **Autorreparación**: la siguiente copia de esas tareas vuelve a leer los ficheros afectados (`ChangeDetector` no reutiliza fragmentos perdidos) y, si el origen no ha cambiado, la versión nueva vuelve a estar completa; `RepairDedupRepository` sube los fragmentos perdidos desde otro destino que los tenga y vuelve a verificar las copias. `CheckDedupRepository(readData)` hace la comprobación completa a mano.
 
-**`RebuildCatalog`** (RF-25, `PreviewRebuildCatalog` para la vista previa): `VolumeScanner` recorre `<servidor>/<tarea>/<versión>.zip` y describe cada versión con su **índice de al lado** (§12.3: id de la versión, ejecución, tarea, servidor, fechas, tamaños, contenido) o, si no lo hay, con su `manifest.json` y su `.sha256` (sin `.sha256`, calcula el SHA-256). Después compara con el registro:
+**`RebuildCatalog`** (RF-25, `PreviewRebuildCatalog` para la vista previa): `VolumeScanner` recorre `<servidor>/<tarea>/<versión>.zip` (y `<versión>.tree.zst[.age]`, las versiones incrementales: su árbol es su índice, ADR-013; cifrado, su entrada de `.arka/catalog.json` o el árbol si el destino está desbloqueado; además reconstruye la caché del índice de ese destino desde sus segmentos) y describe cada versión con su **índice de al lado** (§12.3: id de la versión, ejecución, tarea, servidor, fechas, tamaños, contenido) o, si no lo hay, con su `manifest.json` y su `.sha256` (sin `.sha256`, calcula el SHA-256). Después compara con el registro:
 
 - **añade** las versiones que no conoce, a la tarea que nombra su índice o su manifiesto o, si no existe, a la tarea cuya carpeta las contiene (tras importar la configuración, las tareas conservan su carpeta); conserva el id de la versión del índice si está libre;
 - **marca como desaparecidas** las del registro cuyo fichero ya no está, y **recupera** las desaparecidas que vuelven con el mismo SHA-256;
@@ -1621,6 +1727,9 @@ Guarda **lo que necesita atención**, a diferencia del registro de actividad (§
 | Contenedor con problemas (con monitorización `Always`) | detenido con error, *unhealthy*, bucle de reinicios, Docker inaccesible | vuelve a estar en marcha y sano |
 | Verificación con problemas | una pasada con versiones dañadas | ver "versión corrupta" |
 | Copia programada perdida | un *misfire* con `Skip` | — |
+| Copias incrementales sin clave (ADR-013) | `RunFailed` con `DedupKeyMissing` | la clave vuelve al llavero (`adopt_from`) o `StartFreshDedupKey` |
+| Otro equipo usa el destino (ADR-013) | `RunFailed` con `RepositoryInUse` | la siguiente copia correcta en ese destino |
+| Repositorio incremental dañado (ADR-013) | `DedupRepositoryDamaged` | `RepairDedupRepository` o una verificación sin daños |
 
 - **Agrupación**: mientras una alerta del mismo tipo y del mismo sujeto esté abierta, una repetición solo suma `count` y actualiza `last_at` ("Copia fallida · shop · 4 veces desde ayer 03:15"), y vuelve a marcarla como no leída.
 - **Persistencia**: tabla `alerts` y read model `rm_alerts`; las resueltas se conservan **90 días** y nunca se borran las abiertas. El estado se reconstruye desde el outbox, así que una reinstalación con el registro recuperado (§16.2) no pierde lo pendiente.
@@ -1644,6 +1753,7 @@ Guarda **lo que necesita atención**, a diferencia del registro de actividad (§
   - Todo en el staging, con comprobación previa de espacio, y se borra siempre al terminar.
 - **Cuándo**: cada **30 días** por tarea por defecto (configurable, o desactivado), en las horas de poca actividad de la verificación, la versión más reciente; y a mano con "Probar restauración" en una versión del Registro.
 - **Resultado**: `VersionDrilled { version, outcome: Passed | Failed { reason }, checked, duration }`; la versión muestra "Restauración probada hace 3 días ✓" en el Registro y en la línea temporal del panel; un fallo abre una alerta crítica (§10.10) "La copia de *shop* del 26/11 no se pudo restaurar".
+- **Versiones incrementales**: la misma muestra de ficheros, leída de los fragmentos (§10.7) y comprobada contra el árbol; con un servidor de pruebas no cambia nada (solo hay BD en zip).
 - **Pruebas**: una versión buena pasa, una con una tabla truncada o un fichero cambiado falla, el temporal se borra también al cancelar, y no coincide nunca con una copia en curso.
 
 **Detalle de lo implementado** (`domain::drill`, `application::drill`, `infrastructure::drill`, `app/src/drill_runtime.rs`, migración `0018`)
@@ -1697,6 +1807,74 @@ Guarda **lo que necesita atención**, a diferencia del registro de actividad (§
 - **HTML** (`render_html`): página autocontenida, sin *scripts*, clara y oscura, con enlaces `arka://plan/<id>`; también desde Registro → Informe → "Exportar a HTML".
 - **Email** (`SmtpEmailSender`): `lettre` no está en el árbol de dependencias, así que es un cliente SMTP mínimo sobre la pila rustls (*ring*) del webhook: `EHLO` → `STARTTLS` (o TLS desde el primer byte) → `AUTH PLAIN`/`LOGIN` → `MAIL FROM` → `RCPT TO` → `DATA` (base64 UTF-8, `multipart/alternative`) → `QUIT`. Con `STARTTLS` un servidor que no lo ofrece se rechaza; sin cifrar solo si el usuario lo elige. El certificado se valida con las raíces de Mozilla; direcciones validadas y asunto sin saltos de línea. La contraseña va al llavero (`SetEmailPassword`, `arka/email/smtp`); `DailySettings` (clave `daily_ops` de `settings`) solo guarda la referencia.
 - **Avisos por email**: `NotificationCenter::with_email(EmailAlerts)`, con preferencia por tipo independiente de la notificación del sistema y el **mismo *throttling***.
+
+### 10.15 Pipeline de una copia incremental deduplicada
+
+> RF-66, [ADR-013](adr/0013-copias-incrementales-deduplicadas.md) punto 9. Formato en §12.4.
+
+Mismas fases que §10.2 y mismas garantías: nada visible con su nombre definitivo antes de verificarlo, `Cleanup` siempre, la retención solo tras una ejecución correcta y el éxito solo con el principal confirmado.
+
+| Fase | Qué hace | Progreso |
+|---|---|---|
+| `Preparing` | Lo de §10.2 y además: abre el repositorio deduplicado del principal (lo **inicializa** si no existe: `repo.json` y, si el destino cifra, `key.age`); toma el candado del destino (`DestinationLocks`, cancelando una compactación en curso) y el del repositorio (`locks/<install-id>.json`; si otra instalación lo tiene vigente, `Permanent(RepositoryInUse)`); obtiene la clave de deduplicación del llavero (si falta: ver §16.1); pone al día la caché del índice con los segmentos nuevos del destino; carga el **árbol anterior** de la tarea (el de su última versión `Available` en el principal, de la caché o descargándolo); y estima los bytes nuevos con el listado (los ficheros que parecen cambiados) para la comprobación de espacio y la ETA | indeterminado |
+| `Extracting` ("Leyendo cambios") | Lista el origen (con `.arkaignore` y *globs*, §6.3.2) y, para cada fichero, `ChangeDetector` decide **reutilizar** (copia su fila del árbol anterior: fragmentos, SHA-256 y metadatos, sin abrirlo) o **leer**. Lo que se lee pasa por un canal acotado a un hilo bloqueante que calcula su SHA-256 y lo trocea (FastCDC, §12.4); cada fragmento se identifica con su HMAC | ficheros leídos y reutilizados, bytes leídos |
+| `Compressing` ("Empaquetando"), a la vez | Un fragmento que no está en la caché del índice ni en esta ejecución es **nuevo**: se comprime (zstd 3, o tal cual si no ahorra un 3 %) y se añade al paquete abierto del staging. Al llegar a 32 MiB, el paquete se cierra, se **verifica** (se relee su tabla, se descomprime cada fragmento y se comprueba su HMAC) y pasa a la cola de subida | bytes nuevos y reutilizados |
+| `Storing`, solapado | Cada paquete verificado se cifra para cada destino que cifra y se sube **en cuanto se cierra** a todos los destinos de la tarea conectados (cola de 4 paquetes por destino: ≤ 128 MiB de staging; una copia lenta frena la ejecución, como hoy en `Storing`). Al terminar la lectura: último paquete, **segmento** del índice, **comprobación de presencia** (`stat` o lista de lo subido) y, solo entonces, `.sha256` y **árbol** de la versión: la confirmación. En cada copia, el árbol se escribe solo si su índice tiene ya todos los fragmentos que nombra; si no (estaba atrasada), recibe los paquetes nuevos y queda `Pending` para el sincronizador | bytes subidos por destino |
+| `Verifying` | El **árbol** antes de confirmarlo: cada fragmento que nombra está en el índice o en un paquete de esta ejecución, cada fichero guardado tiene su lista de fragmentos y las sumas de tamaños cuadran. (Los paquetes se verifican uno a uno al cerrarse, antes de subirlos.) | — |
+| `Cataloging` | `BackupVersion { format: Dedup, dedup: DedupStats }` con sus copias. Marca como confirmados en la caché los fragmentos de los segmentos escritos | — |
+| `Retention` | Igual que hoy (§7.5): borra árboles; si toca, pide una compactación (§10.16) | n/total |
+| `Cleanup` | Siempre: borra los paquetes y el árbol del staging, aborta las subidas en curso y borra los paquetes que esta ejecución subió sin llegar a escribir su segmento (lo que no pueda, la compactación tras 24 h); suelta los candados | — |
+
+El orden real es `Preparing → Extracting (+ Compressing y subida de paquetes) → Verifying (árbol) → Storing (segmento y confirmación) → Cataloging → Retention → Cleanup`; el Gantt de fases (§8.2) muestra la subida solapada como parte de `Extracting` y el final de la subida y la confirmación como `Storing`.
+
+**Detección de cambios** (`ChangeDetector`, puro):
+
+- **Reutilizar** exige que la fila anterior exista, esté `stored`, tenga fragmentos de la **misma época** de la clave, ninguno marcado como perdido en la caché, y que coincidan el tamaño y la fecha de modificación a la precisión del origen (nanosegundos en local; segundos en SFTP y en FTP con `MLSD`), y en local además `inode`, dispositivo y `ctime`.
+- **Leer siempre**: un fichero cuya fecha cae a menos de **2 s** del inicio del listado (se está escribiendo); FTP sin `MLSD` (fechas de minuto o de día); la primera copia de una época nueva; y la **lectura completa periódica** (`full_read_every`, 30 días por defecto, o `RequestFullRead`), que también renueva los ficheros cuyo contenido cambiara sin cambiar fecha ni tamaño.
+- Un fichero leído cuyo SHA-256 es igual al anterior cuenta como "sin cambios de contenido" (sus fragmentos ya existían: no añade nada).
+- Los estados de §12.3 (`changed`, `vanished`, `unreadable`, `skipped`) y sus avisos son los mismos que con zip; un fichero ilegible **no** hereda el contenido de la versión anterior.
+
+**Telemetría**: `RunProgress` (§10.4) gana `bytes_read` (del origen), `bytes_new` y `bytes_reused` (sin comprimir), `bytes_uploaded` (por destino, ya comprimido y cifrado), `files_read`, `files_reused` y `chunks_new`. La ETA suma lo que queda por leer (los ficheros a leer y sus tamaños se conocen tras la detección) y lo que queda por subir (lo nuevo comprimido, estimado con la razón de compresión hasta ese momento), cada parte a su velocidad medida o al límite de ancho de banda (§10.17) si es menor.
+
+**Cancelación**: entre ficheros, entre fragmentos y entre subidas de paquetes; sigue el camino `Cancelling → Cleanup → Cancelled` sin árbol y sin paquetes con nombre definitivo sin segmento (o los borra la compactación).
+
+**Errores**: los de §10.3. Además: `Permanent(RepositoryInUse)` (otra instalación escribe), `Permanent(DedupKeyMissing)` ("Desbloquea *X* una vez para continuar las copias incrementales", §16.1), `Permanent(RepositoryFormat)` (versión de formato desconocida) y `Transient` para la falta momentánea de un paquete en la comprobación de presencia (se reintenta la subida).
+
+**Recuperación tras un cierre** (§10.1): una ejecución que murió con el árbol ya confirmado en el principal se **adopta** (el árbol se comprueba contra su `.sha256` y contra el índice); si no llegó a confirmarlo, se cierra como `Interrupted` y sus paquetes sin segmento los borra la compactación.
+
+### 10.16 Compactación de los repositorios deduplicados
+
+> ADR-013 punto 5. Libera el espacio de las versiones borradas.
+
+- **Qué es**: un trabajo de segundo plano por destino (`PruneJob`), dirigido por el mismo *runtime* que el sincronizador (§10.6), con el candado del destino y el del repositorio (`kind: prune`), cancelable, con progreso (`destination://progress` con `phase: "prune"`) y un resumen en la actividad (categoría `system`: "Compactado *Backup SSD*: liberados 12,4 GB · 38 paquetes borrados · 6 rehechos"). Es idempotente: cortado o cancelado, la siguiente lo continúa.
+- **Cede el sitio**: si una ejecución, una entrega o una transferencia necesita el destino, la compactación termina el paso en curso, suelta los candados y se reprograma.
+- **Vivo**: todo fragmento nombrado por **cualquier árbol presente** en el destino (la lista de `*.tree.zst[.age]`, no solo los del registro). Antes de empezar se lista el destino; un árbol que la caché no conoce se descarga para leer sus fragmentos (si el destino cifra y está bloqueado, la compactación se limita a lo que no depende de él y avisa).
+- **Plan** (`PrunePlanner`, puro): con los árboles vivos y el índice, cada paquete es **muerto** (nada vivo: se borra sin leerlo), **a rehacer** (vivo < 50 % —80 % en volúmenes— o de menos de 8 MiB) o se queda. En remotos, como mucho **2 GiB** reescritos por compactación (configurable en el destino; 0 = solo borrar).
+- **Orden seguro**: (1) copiar los fragmentos vivos de los paquetes a rehacer a paquetes nuevos (leyéndolos: en un destino cifrado, solo desbloqueado); (2) segmento de esos paquetes; (3) **segmento consolidado** con todo lo vivo; (4) borrar los segmentos anteriores; (5) borrar los paquetes muertos y los rehechos; (6) borrar los paquetes sin segmento de más de 24 h (restos de escrituras cortadas). En cualquier corte, todo fragmento vivo sigue en algún paquete indexado.
+- **Cuándo**: tras `Retention` o una retención del sincronizador, si la basura estimada (con la caché, sin I/O) supera el mayor de 5 % del físico o 256 MiB y la última compactación fue hace más de 24 h (volúmenes) o 7 días (remotos); al momento si lo pide la cuota (§6.11.3); con "Compactar ahora" (`PruneDestination`); y nunca con una transferencia de ese destino en curso.
+- **Sin contraseña** (destino cifrado y bloqueado): borra paquetes muertos, escribe el segmento consolidado (se cifra con la clave pública) y no rehace; el panel dice "Desbloquea *R2 offsite* para recuperar 3,2 GB más".
+- **Coste**: la vista previa (`PreviewPrune`) dice cuánto se descargará y subirá. Los umbrales y el límite de reescritura se pueden cambiar por destino (por ejemplo, desactivar el rehecho en un proveedor con mínimo de retención, como Wasabi).
+- **Eventos**: `DedupRepositoryPruned { destination, packs_deleted, packs_repacked, bytes_freed, bytes_rewritten }`; un paquete que falta o no cuadra durante la compactación emite `DedupRepositoryDamaged` (§10.8) y no se toca.
+
+### 10.17 Límite de ancho de banda
+
+> RF-67, ADR-013 punto 10.
+
+- **Política** (`BandwidthPolicy`, VO puro del dominio compartido): `upload` y `download` (`Option<RateLimit>`, 64 KiB/s como mínimo) y `windows: Vec<BandwidthWindow { days: DaySet, from: LocalTime, to: LocalTime, upload?, download? }>` (como mucho 16; `to < from` cruza la medianoche). `limits_at(hora local) → (subida?, bajada?)`: la primera franja que contiene la hora y, fuera de todas, los límites base. Ejemplo: base sin límite y "lun–vie 9:00–18:00 · 2 MB/s de subida".
+- **Ámbitos**, que se aplican todos a la vez (manda el más restrictivo):
+
+| Ámbito | Dónde se configura | Qué limita |
+|---|---|---|
+| General | Ajustes → *Red* (`settings.bandwidth`) | todo el tráfico de red de Arka: destinos remotos, NAS montados y servidores que no son *Este Mac* |
+| Destino | editor del destino (`Destination.bandwidth`) | escrituras (subida) y lecturas (bajada) de ese destino: entregas, sincronizador, transferencias, restauraciones, compactación, verificación y explorador de datos |
+| Servidor | editor del servidor (`Server.bandwidth`, con `apply_to_databases`) | extracción (bajada) y restauraciones y subidas del explorador (subida). Los volcados de BD solo si se marca "Aplicar también a las bases de datos", porque limitar un volcado alarga su transacción consistente |
+
+  Por defecto no hay ningún límite. *Este Mac* y los discos locales no se limitan nunca.
+- **Cubo de fichas**: uno por (ámbito, sentido), con capacidad de 1 s de su límite (256 KiB como mínimo) y recarga continua. El puerto `BandwidthGovernor` (§11.1) da a cada operación un `Throttle` con los cubos de sus ámbitos; `Throttle::acquire(bytes)` espera hasta tener fichas en **todos**. Las operaciones piden en trozos de 64 KiB. Una tarea de fondo revisa las franjas cada minuto (y al cambiar la hora del sistema) y cambia los límites en caliente.
+- **Dónde se engancha**: `TransferContext` gana `throttle: Option<Arc<dyn Throttle>>`; lo usan los adaptadores de `DestinationStore` y `RepositoryObjects` (escribir y leer), `FileSource::open`, `FileWriter::write_atomic`, `RemoteFs` y, si procede, el escritor de salida de `DatabaseDumper`. La aplicación decide los ámbitos de cada operación; los motores (`engines`) no saben nada de límites (reciben un lector o escritor ya envuelto).
+- **Progreso**: las muestras (`run://progress`, `destination://progress`, `transfer://progress`, `files://transfers`) llevan `limitBps` cuando un límite está frenando; la ETA usa el menor entre la velocidad medida y el límite. Las medidas de velocidad de los destinos no cuentan lo limitado (§6.11.1).
+- **Eventos**: `DestinationBandwidthChanged` (*Storage*) y `ServerBandwidthChanged` (*Inventory*), en la auditoría de configuración; el general queda en la actividad como cambio de ajustes.
+- **Pruebas**: el cubo con un reloj simulado (ráfaga inicial, media sostenida, cambio de límite en caliente, varios cubos a la vez); `limits_at` en los bordes de las franjas, cruzando medianoche y con el cambio de hora; e2e: una subida a MinIO limitada a 1 MB/s tarda lo esperado ±10 %, y una copia con el límite de su servidor no frena las de otro servidor.
 
 ## 11. Conectores (puertos y adaptadores)
 
@@ -1807,6 +1985,88 @@ pub trait VolumeWatcher: Send + Sync {
 ```
 
 - **Implementado**: `DestinationStore` mantiene la forma `store(fichero, destino, sha256, entrega)` (la escritura atómica `.partial` → *rename*, o temporal → `rename`/`RNFR`, va dentro de cada implementación) y añade `open`, `local_file`, `browse`, `scan` y `file_system`. Puertos nuevos del contexto *Storage* (`application::storage::ports`): `DestinationRepository`, `DestinationStores` (registro de *stores* por destino, con `wait_idle` para expulsar), `VolumeWatcher` (`mounted`, `subscribe`, `locate`, `eject`, `refresh`), `DestinationReader`, `CopyEncryptor` (gancho del cifrado, §16.1), `SyncTrigger` y `DeliveryObserver`. Un *store* que no puede escribir un fichero de ese tamaño responde `StoreError::TooLarge` (FAT32) y uno que rechaza las credenciales, `StoreError::Denied`; ambos son permanentes.
+- **Copias incrementales y ancho de banda** (ADR-013). Puertos nuevos; la mecánica del formato vive en el crate `arka-dedup` (§12.4), que la infraestructura adapta a ellos:
+
+```rust
+/// Los objetos de `.arka/dedup/` y los árboles de un destino. Lo da el `DestinationStore` de cada familia
+/// (`fn objects(&self) -> Option<Arc<dyn RepositoryObjects>>`; `None` = el destino no admite el modo).
+#[async_trait]
+pub trait RepositoryObjects: Send + Sync {
+    /// Escribe `file` (del staging) con el nombre `key` de forma atómica: nada visible con ese nombre
+    /// hasta que está completo (los mecanismos de §12.4). Comprueba el tamaño escrito.
+    async fn put(&self, key: &ObjectKey, file: &Path, ctx: &TransferContext) -> Result<StoredObject, StoreError>;
+    async fn get(&self, key: &ObjectKey, ctx: &TransferContext) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError>;
+    async fn get_range(&self, key: &ObjectKey, offset: u64, len: u64, ctx: &TransferContext)
+        -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError>;
+    async fn stat(&self, key: &ObjectKey) -> Result<Option<StoredObject>, StoreError>;
+    /// Todos los objetos bajo un prefijo (`packs/ab/`, `index/`), paginando por dentro.
+    async fn list(&self, prefix: &ObjectPrefix) -> Result<Vec<StoredObject>, StoreError>;
+    async fn delete(&self, key: &ObjectKey) -> Result<(), StoreError>;   // ausente = Ok
+    /// Temporales, subidas a medias (S3) y restos de `put` cortados bajo `.arka/dedup/`.
+    async fn remove_orphans(&self) -> Result<u32, StoreError>;
+    /// La ruta en este equipo, si es un volumen (lecturas en su sitio).
+    fn local_path(&self, key: &ObjectKey) -> Option<PathBuf>;
+}
+
+/// Un repositorio deduplicado abierto (infraestructura sobre `arka-dedup` + `RepositoryObjects`).
+#[async_trait]
+pub trait DedupRepositories: Send + Sync {
+    async fn open(&self, destination: &Destination, mode: OpenMode) -> Result<Arc<dyn DedupRepository>, StoreError>;
+}
+#[async_trait]
+pub trait DedupRepository: Send + Sync {
+    fn info(&self) -> DedupRepositoryInfo;                                   // repo_id, épocas, cifrado, físico…
+    async fn begin_write(&self, run: RunId, key: &DedupKeyHandle) -> Result<Box<dyn DedupWriter>, StoreError>;
+    async fn reader(&self, tree: &RepositoryPath) -> Result<Box<dyn ArchiveEntries>, StoreError>;
+    async fn missing(&self, tree: &VersionTreeRef) -> Result<MissingChunks, StoreError>; // copias y transferencias
+    async fn delete_tree(&self, tree: &RepositoryPath) -> Result<(), StoreError>;
+    async fn prune(&self, plan: &PrunePlan, ctx: &TransferContext) -> Result<PruneReport, StoreError>;
+    async fn check(&self, sample: CheckSample, ctx: &TransferContext) -> Result<CheckReport, StoreError>;
+    async fn refcounts(&self) -> Result<Arc<dyn SharedSpace>, StoreError>;   // §7.5, desde la caché
+}
+/// Una escritura: ficheros que entran, paquetes que salen; `commit` es el árbol (punto de confirmación).
+#[async_trait]
+pub trait DedupWriter: Send {
+    async fn add_file(&mut self, meta: &FileMeta, data: Box<dyn AsyncRead + Unpin + Send>, ctx: &TransferContext)
+        -> Result<FileChunks, StoreError>;
+    fn reuse(&mut self, row: &PreviousFile) -> Result<(), StoreError>;     // fila del árbol anterior
+    /// Fan-out a otro destino de la tarea (la misma escritura, otros paquetes cifrados).
+    fn tee(&mut self, other: Arc<dyn DedupRepository>) -> Result<(), StoreError>;
+    async fn commit(self: Box<Self>, tree: &Path, ctx: &TransferContext) -> Result<CommitReport, StoreError>;
+    async fn abort(self: Box<Self>) -> Result<(), StoreError>;
+}
+
+/// La clave de deduplicación: llavero (`arka/dedup/key`) y `key.age` de los destinos que cifran (§16.1).
+#[async_trait]
+pub trait DedupKeys: Send + Sync {
+    async fn current(&self) -> Result<Option<DedupKeyHandle>, AppError>;   // sin bytes en el dominio
+    async fn adopt_from(&self, destination: DestinationId) -> Result<Vec<DedupKeyId>, AppError>; // desbloqueado
+    async fn start_fresh(&self) -> Result<DedupKeyId, AppError>;
+    async fn seal_into(&self, destination: &Destination) -> Result<(), AppError>; // escribe key.age
+}
+
+/// Lee una versión sea cual sea su formato (zip o árbol): restaurar, prueba de restauración,
+/// "Versiones en las copias", exportar a zip y, si se deduplican los volcados, el explorador de datos.
+#[async_trait]
+pub trait VersionReader: Send + Sync {
+    async fn open(&self, version: &BackupVersion, from: DestinationId, ctx: &TransferContext)
+        -> Result<Box<dyn ArchiveEntries>, StoreError>;
+}
+
+/// Límite de ancho de banda (§10.17). La aplicación pide un `Throttle` con los ámbitos de cada operación.
+pub trait BandwidthGovernor: Send + Sync {
+    fn throttle(&self, scopes: &[BandwidthScope], direction: Direction) -> Option<Arc<dyn Throttle>>;
+}
+#[async_trait]
+pub trait Throttle: Send + Sync {
+    async fn acquire(&self, bytes: u64);          // espera hasta tener fichas en todos sus cubos
+    fn limit_bps(&self) -> Option<u64>;           // el que manda ahora (progreso y ETA)
+}
+```
+
+  - `DedupCache` (índice y último árbol de cada tarea en la carpeta de caché, §12.4) es interno de la infraestructura: `DedupRepository` lo usa y la aplicación no lo ve.
+  - **LSP**: `RepositoryObjects` tiene su propia **batería de contrato** (volumen, SFTP, FTP, S3 y WebDAV), igual que `DestinationStore`; `DedupRepository` se prueba una vez sobre un `RepositoryObjects` en memoria y otra sobre cada familia (`--ignored`).
+  - **Regla de dependencias**: `infrastructure → dedup` y `restore-cli → dedup`; `dedup` no conoce el dominio ni la aplicación (como `engines`). AGENTS.md §2 y §4.1 y `app/tests/architecture.rs` ya lo comprueban.
 - **ISP**: SFTP implementa `FileSource` + `HealthProbe`; MySQL implementa `DatabaseDumper` + `HealthProbe`; Docker implementa `ContainerProbe` y el probador de accesos (`AccessTester`), pero **no** `HealthProbe`: la salud periódica no debe abrir conexiones a Docker con la monitorización en `Off`. Cada familia de destinos (volumen, SFTP, FTP, WebDAV, S3 y OAuth) implementa `DestinationStore`; el cifrado es un `Encryptor` aparte que envuelve el *stream*, no una variante de cada destino.
 - **DIP**: los handlers reciben `Arc<dyn Puerto>` y el *wiring* se hace en `app/src/wiring.rs`.
 - **OCP**: un `ConnectorRegistry` resuelve la implementación por `AccessKind`, y un `DestinationRegistry` por `DestinationKind`.
@@ -2062,9 +2322,17 @@ Todos los destinos (este Mac, un pendrive, un bucket de R2…) guardan las versi
 │   │   ├── 2026-11-26_031500.index.sqlite   ← índice de la versión (§12.3)
 │   │   ├── 2026-11-25_031500.zip
 │   │   └── …
-│   └── files-var-www/
-│       ├── 2026-11-26_040000.zip
+│   ├── files-var-www/
+│   │   ├── 2026-11-26_040000.zip
+│   │   └── …
+│   └── files-uploads/                    ← tarea en modo incremental (§12.4)
+│       ├── 2026-11-26_041500.tree.zst     ← árbol de la versión (la versión en sí)
+│       ├── 2026-11-26_041500.tree.zst.sha256
 │       └── …
+├── .arka/dedup/                          ← repositorio deduplicado, compartido por las tareas incrementales (§12.4)
+│   ├── repo.json · key.age · RECOVERY.md · locks/
+│   ├── packs/<aa>/<pack-id>.pack
+│   └── index/<segmento>.idx
 └── crm-db/
     └── db-crm/
         └── …
@@ -2075,6 +2343,7 @@ Todos los destinos (este Mac, un pendrive, un bucket de R2…) guardan las versi
 - Un volumen "no conectado" es `/Volumes/<disco>` sin montar en macOS, y una letra de unidad o un recurso compartido (`E:\`, `\\nas\share\`) que no existe en Windows.
 - Si el **destino principal** no está disponible (disco desconectado, NAS apagado, credenciales rechazadas), las tareas fallan con `Permanent(DestinationUnavailable)` y su nodo se pinta en rojo con el motivo ("Disco no conectado"). Si lo que falta es una **copia**, solo queda pendiente.
 - En un destino cifrado, cada versión es `<nombre>.zip.age` y su `.sha256` es el del fichero cifrado (§16.1).
+- Las versiones **incrementales** (§6.3.3) conviven con las zip en la misma raíz: su árbol va en la carpeta de su tarea y sus datos en `.arka/dedup/` (§12.4). En un destino cifrado, todo lo de `.arka/dedup/` salvo `repo.json`, `RECOVERY.md`, `locks/` y `tools/` va cifrado (`.age`).
 
 ### 12.2 Contenido del zip
 
@@ -2156,7 +2425,7 @@ ignore_files(path, sha256, rules)                    -- los .arkaignore/.gitigno
   - **buscar un fichero en todas las versiones** ("¿cuándo cambió `config.php`?");
   - **comparar dos versiones** (ficheros añadidos, modificados y borrados; tablas con más o menos filas o con contenido distinto según `dump_sha256`);
   - verificar ficheros sueltos al restaurar;
-  - y es la base de los ficheros **incrementales por hash** de la fase 4.
+  - y es la base de las copias **incrementales deduplicadas** (§12.4): el árbol de una versión incremental es este índice en formato 3.
 - **Usos en Arka**:
   - el **informe de la versión** en el Registro (resumen, tablas, árbol de ficheros con sus fechas y permisos, avisos y log), exportable a HTML;
   - el **árbol de selección** de la restauración (§14.9), con fechas y tamaños reales;
@@ -2165,6 +2434,31 @@ ignore_files(path, sha256, rules)                    -- los .arkaignore/.gitigno
 - **Tamaño** (medido con 2 060 entradas de rutas de ~40 caracteres): **~250 bytes por entrada** en el de al lado (la huella en hexadecimal, 64 bytes, y la ruta repetida en `zip_entry` son lo que más ocupa) y **~15 bytes por entrada** comprimido dentro del zip. 1 millón de ficheros ≈ 250 MB al lado y ≈ 15 MB dentro del zip. La base de datos central `arka.db` **no** guarda los ficheros uno a uno: solo el resumen de cada versión.
 - **Compatibilidad**: `manifest.json` se mantiene. Una versión sin índice (anterior a esta función) se sigue pudiendo restaurar y explorar a partir del directorio del zip; su informe solo tiene el resumen del registro, la búsqueda la cuenta como "sin índice" y no se puede comparar.
 - **Consultas** (§9.3): `GetVersionReport`, `ListVersionFiles`, `SearchFiles`, `CompareVersions` y `ExportVersionReport`; `GetVersionContents` (restauración) usa el índice cuando existe.
+- **Formato 3** (ADR-013): añade columnas que admiten `NULL` —`files.chunks BLOB` (los ids de sus fragmentos, `n × 32` bytes), `files.inode`, `files.dev`, `files.reused`— y la tabla `dedup` (§12.4), y `backup.format` (`'zip'` o `'dedup'`). Los zip nuevos también se escriben en formato 3 (con esas columnas vacías); los lectores siguen aceptando 1 y 2. En una versión incremental el índice **no** va dentro de nada ni al lado: **es** la versión (`<versión>.tree.zst`), y `GetVersionReport`, `ListVersionFiles`, `SearchFiles`, `CompareVersions` y la selección de la restauración lo leen igual (el lector lo descomprime, y lo descifra si hace falta, en la carpeta temporal privada). El informe añade la sección *Deduplicación* (bytes nuevos y reutilizados, ficheros leídos y reutilizados, fragmentos, época). Se pueden comparar una versión zip y una incremental de la misma tarea.
+
+### 12.4 Repositorio deduplicado (copias incrementales)
+
+> RF-66, [ADR-013](adr/0013-copias-incrementales-deduplicadas.md). El formato completo, normativo y pensado para leerse sin Arka, está en [`docs/format/arka-dedup-1.md`](format/arka-dedup-1.md). Aquí, lo que necesita el resto del diseño.
+
+- **Piezas**:
+
+| Pieza | Dónde | Qué es |
+|---|---|---|
+| `repo.json` | `.arka/dedup/` (en claro, se escribe una vez) | formato (1), `repo_id`, si cifra y los parámetros del troceado y de los paquetes |
+| `key.age` | `.arka/dedup/` (solo destinos que cifran) | la clave de deduplicación de cada época, cifrada con la clave pública del destino (§16.1) |
+| Fragmento | dentro de un paquete | 512 KiB–8 MiB (FastCDC con tabla *gear* derivada de la clave; un fichero ≤ 512 KiB es un fragmento), comprimido con zstd 3 o tal cual si no ahorra un 3 %; id = `HMAC-SHA256(id_key, contenido)` |
+| Paquete | `.arka/dedup/packs/<aa>/<pack-id>.pack[.age]` | ~32 MiB (≤ 64 MiB) de fragmentos con su tabla al final; `pack-id` = SHA-256 del fichero guardado |
+| Segmento del índice | `.arka/dedup/index/<fecha>-<uuid>.idx[.age]` | qué fragmentos hay en cada paquete; el índice es la unión de los segmentos |
+| Árbol de la versión | `<servidor>/<tarea>/<versión>.tree.zst[.age]` + `.sha256` | el índice de §12.3 (formato 3) comprimido con zstd: la versión |
+| Candado | `.arka/dedup/locks/<install-id>.json` | quién escribe o compacta; renovado cada 5 min, caduca a los 30 |
+| `RECOVERY.md`, `tools/` | `.arka/dedup/` | cómo recuperar sin Arka y, en volúmenes, `arka-restore` para cada sistema (§16.4) |
+
+- **Escritura atómica** en cada tipo de destino: la de cada objeto es la que ya usan las versiones zip (§11.4, ADR-011 §4): `.partial` → `fsync` → *rename* → `fsync` de la carpeta en volúmenes; temporal → `fsync@openssh.com` si existe → `posix-rename` en SFTP; temporal → `RNFR`/`RNTO` en FTP; `PutObject` o *multipart* en S3; `.partial` → `MOVE` en WebDAV. Y el **orden** hace atómica la versión entera: paquetes → segmento → comprobación de presencia → `.sha256` → **árbol**. Un árbol presente es una versión confirmada; nada lo es antes.
+- **Un solo escritor** por repositorio: `DestinationLocks` (este equipo) más el candado del repositorio (otras instalaciones). Ejecuciones, sincronizador, transferencias y compactación lo respetan; la compactación cede el sitio.
+- **Restos de un cierre**: temporales y subidas a medias → `RepositoryObjects::remove_orphans` al abrir el repositorio; paquetes sin segmento → la compactación, pasadas 24 h; fragmentos indexados sin árbol → basura normal de la compactación; árbol confirmado sin catalogar → adopción al arrancar o `RebuildCatalog`.
+- **Caché local** (`~/Library/Caches/Arka/dedup/<destino>/`, `%LOCALAPPDATA%\Arka\dedup\<destino>\`, permisos `0700`): `index.sqlite` con los fragmentos (id, paquete, posición, tamaños, época, confirmado, perdido) y sus **recuentos de referencias** por árbol y por tarea, los segmentos ya leídos y los paquetes conocidos; y `trees/<tarea>.sqlite`, el último árbol de cada tarea (para detectar cambios sin descargarlo ni pedir la contraseña). Se pone al día al abrir el repositorio (lista de `index/`, barata), se contrasta con la lista completa de paquetes en la verificación (§10.8) y se reconstruye desde los segmentos si falta (desbloqueado si el destino cifra). Lo escrito por una ejecución queda *sin confirmar* hasta que su segmento está en el destino; al abrir, lo no confirmado se descarta. Se borra al quitar el destino; el árbol de una tarea, al borrarla.
+- **Rendimiento esperado**: el troceado y el HMAC corren en hilos bloqueantes (≥ 400 MB/s por núcleo en Apple Silicon; si no, en paralelo por fichero); la memoria está acotada por el canal de lectura (8 MiB), el fragmento en curso (≤ 8 MiB) y los búferes de zstd; el paquete abierto y la cola de subida (4 paquetes por destino) son ficheros del staging (≤ 128 MiB de disco por destino), así que RNF-02 se cumple también aquí. Un árbol ocupa ~80 bytes por fichero comprimido.
+- **Pruebas**: §18 (filas *Deduplicación*).
 
 ## 13. Persistencia
 
@@ -2212,6 +2506,19 @@ outbox(id PK AUTOINCREMENT, event_type, payload_json, created_at, dispatched_at)
 settings(key PK, value_json)   -- también server_concurrency, run_log_retention_days, notifications, webhook (solo la
                                 --   referencia al llavero y la forma visible), verification y verification_last_pass_at
 ui_prefs(key PK, value_json CHECK (json_valid(value_json)), updated_at)   -- preferencias de interfaz (§14.3); migración 0015
+-- Copias incrementales (ADR-013), en una migración nueva:
+--   versions + format ('zip' | 'dedup', por defecto 'zip'), logical_bytes, new_bytes, dedup_json NULL (DedupStats)
+--   version_copies + new_bytes (lo que esa entrega añadió al destino)
+--   plans.options_json gana format y full_read_every (sin migración: ausentes = zip)
+dedup_repositories(destination_id PK → destinations ON DELETE CASCADE, repo_id, encrypted, key_ids_json,
+                   created_at, physical_bytes, logical_bytes, garbage_bytes, packs, trees,
+                   last_prune_at NULL, last_prune_json NULL, last_pack_check_at NULL, prune_settings_json NULL,
+                   version)                         -- lo que se sabe de cada repositorio (la caché grande va aparte)
+-- Límite de ancho de banda (ADR-013), en otra migración:
+--   destinations + bandwidth_json NULL; servers + bandwidth_json NULL (con apply_to_databases)
+--   el límite general va en settings (clave bandwidth)
+-- Fuera de arka.db: la caché de cada repositorio deduplicado (índice, recuentos y último árbol de cada
+-- tarea) en la carpeta de caché del sistema (§12.4): es grande y se reconstruye desde los destinos.
 
 -- Lectura
 rm_servers(…, color, icon, group_color)     -- apariencia propia y color del grupo desnormalizado (§6.13)
@@ -2243,6 +2550,7 @@ rm_alerts(id PK, kind, severity, subject_kind, subject_id, server_id, plan_id, d
 rm_destination_stats(destination_id PK, samples_json, changes_json, deliveries_json, updated_at)
                                                                                     -- velocidad y fiabilidad (§6.11.1); migración 0014
 -- destinations.encryption_json (migración 0010) guarda ahora las claves públicas: {recipient, key, previous, enabled_at}
+-- rm_versions + format, logical_bytes, new_bytes; rm_destinations + physical_bytes, logical_bytes, garbage_bytes (copias incrementales)
 drills(id PK, version_id, plan_id, server_id, version_created_at, trigger, method, outcome, detail, checked, total,
        reduced, findings_json, started_at, finished_at)       -- pruebas de restauración terminadas (§10.11); migración 0018
 drill_journal(drill_id PK, version_id, test_json, started_at)  -- pruebas en marcha: la purga del arranque limpia lo que quede
@@ -2382,6 +2690,8 @@ Las transiciones entre estados son un *crossfade* de 400 ms entre tonalidades de
 - Si solo existe el destino *Este Mac*, se dibuja dentro del nodo del Mac y el esquema no cambia. En cuanto hay otro destino, aparece una **cuarta columna** a la derecha del Mac con un nodo por destino, en el orden de la pantalla Destinos. El Mac sigue siendo el hub.
 - **Nodo de destino**: icono de su tipo (silueta del Mac, `hard-drive` para un disco externo, `usb` para un pendrive, `server` con el rótulo "NAS", servidor con flecha para SFTP y FTP, `globe` para WebDAV y `cloud` con el nombre del proveedor), nombre, 🔒 si cifra (🔓 en FTP sin TLS), anillo de espacio o de cuota (ámbar en `Low`, rojo en `Critical`, con el texto "quedan 1,4 GB · la próxima copia no cabe" si es el caso), número de versiones y tamaño, "última entrega hace X" y, si las hay, "3 copias pendientes". Un clic abre su panel: estado, espacio por tarea, cifrado y las acciones Probar, Entregar ahora y Expulsar.
 - **Líneas Mac → destino**: una por destino, con el estado más relevante de sus copias y la **misma tabla y prioridad** que las líneas recurso → Mac: *Copiando* mientras entrega (partículas con la velocidad de la subida), *Al día*, *Pendiente* (hay copias esperando y el destino está conectado), *Aviso* (poco espacio, cuota cerca del límite, la próxima copia no cabe o copia que se reintenta), *Error* (credenciales rechazadas, FAT32 con más de 4 GB, huella SSH cambiada), *Sin conexión* (pendrive o disco desenchufado, NAS o servidor inaccesible; el nodo se desatura con "desconectado desde el martes · 3 pendientes") y *Desactivada*.
+- **Copias incrementales** (ADR-013 punto 11), sin estados ni animaciones nuevas: las partículas servidor → Mac son lo **leído** del servidor y las de Mac → destino lo **subido**, así que una copia incremental casi sin cambios apenas mueve partículas (es exactamente lo que pasa); la densidad sigue la velocidad real. La etiqueta de *Copiando* dice "12 % · 4 MB/s · 98 % sin cambios". Una **compactación** pone la línea Mac → destino en *Copiando* solo si rehace paquetes (partículas de lo que sube) y en el dock como un trabajo con su progreso; borrar paquetes no mueve nada. El anillo del nodo de un destino con repositorio deduplicado es su espacio **físico**; el *tooltip* añade "guarda 4,1 TB de versiones · ahorro ×13 · 3,2 GB pendientes de compactar".
+- **Límite de ancho de banda** (§10.17): una línea frenada por un límite añade al *tooltip* "limitada a 2 MB/s (horario de oficina)" y, en el dock, un icono `gauge` junto a la velocidad. Las partículas siguen la velocidad real, así que se ven más lentas sin ningún efecto añadido.
 - **Principal y copias**: al pasar el ratón por un recurso se resaltan sus destinos; la línea del principal es continua y la de cada copia lleva una pequeña etiqueta "copia".
 - **Enchufar y desenchufar**: al montar un volumen conocido, su nodo entra desde el borde derecho (`spring.soft`) y la línea se dibuja (`draw`); si tiene copias pendientes, empiezan las partículas. Un volumen que Arka aún no conoce aparece como nodo fantasma "¿Usar *KINGSTON* como destino?", que abre el asistente. Al desmontarlo, la línea pasa a *Sin conexión* con `stateCrossfade` y el nodo se queda en su sitio.
 - **Panel de *Este Mac***: además del repositorio local, una sección **Destinos** lista todos los destinos (*Este Mac* el primero) con el icono de su tipo, el estado de conexión, el anillo de espacio (o de lo ocupado frente a su espacio máximo), versiones y tamaño, copias pendientes y las tareas que lo usan como principal o como copia; cada uno abre su panel y "Ver todos los destinos" lleva a la pantalla Destinos. Así una copia a un disco externo se ve también desde el Mac. Lee `ListDestinations` y `ListPlans` (sus `targets`; una tarea sin destinos guarda en *Este Mac*).
@@ -2433,14 +2743,18 @@ La seguridad se ve en el esquema sin abrir ningún menú, con dos ideas distinta
   3. *Programación*: selector visual y próximas 5 ejecuciones en vivo.
   4. *Retención*: presets y editor, con la **previsualización en la línea temporal de 90 días** (§7.3) y el espacio estimado.
   5. *Destinos*: el principal (por defecto *Este Mac*) y las copias, cada una con su retención o "la de la tarea", con un aviso si ninguna copia queda fuera de este Mac.
-  6. *Opciones*: compresión (deslizador velocidad ↔ tamaño), reintentos y timeouts. El cifrado lo decide cada destino.
+  6. *Opciones*: compresión (deslizador velocidad ↔ tamaño), reintentos y timeouts. El cifrado lo decide cada destino. En una tarea de **ficheros**, primero el **modo de copia** (§6.3.3), como dos tarjetas seleccionables con icono y texto:
+     - *Copia completa (zip)*: "Cada copia es un zip independiente que se abre con cualquier programa. Cada copia lee y guarda todo el origen".
+     - *Incremental deduplicada*: "Solo se lee del servidor y se guarda lo que ha cambiado. Cada versión sigue siendo completa al restaurar. Para abrirla sin Arka hace falta la herramienta gratuita `arka-restore`".
+     
+     Si el origen supera 5 GB o 10 000 ficheros (de la vista previa del paso *Recurso*), la incremental lleva la etiqueta "Recomendada para este origen" y una estimación ("Con 30 versiones: ~210 GB en zip, ~9 GB incremental", con la tasa de cambio supuesta del 1 % diario y la indicación de que es aproximada). Con el modo incremental, la compresión desaparece y, en *Avanzado*, "Leer todos los ficheros cada N días" (30). Con una BD, el modo no se muestra.
   7. *Resumen*: mini-esquema animado servidor → recurso → Mac → destinos y botón "Crear y copiar ahora".
 - **Tareas** y **Registro** añaden el filtro por **grupo de servidores** a sus chips, y Tareas permite agrupar la tabla por grupo.
 - **Detalle de una tarea** (`#/tasks/<id>`): al pulsar una fila de la tabla, una tarjeta o un bloque del calendario (o Intro sobre ellos), se abre una vista propia de esa tarea; los controles de la fila (Copiar ahora / Cancelar, el interruptor y el menú ⋯) siguen haciendo lo suyo y no navegan, y un arrastre en el calendario no cuenta como clic. También se llega desde ⌘K ("Ver tarea…") y desde el panel del recurso en el esquema. Las rutas con parámetro (`#/tasks/<id>`, `#/servers/<id>`) entran en el historial: atrás y adelante del sistema funcionan, "← Tareas" vuelve a la pantalla anterior (o a la lista si se llegó por un enlace directo) y Escape hace lo mismo cuando ningún campo, menú ni diálogo lo usa.
   - **Cabecera**: icono del recurso con la identidad de su servidor, nombre, insignia de estado (el mismo vocabulario que las líneas del esquema, §14.3), servidor (enlaza a su detalle), acceso y contenedor; acciones Copiar ahora (o Cancelar), Pausar/Activar, Editar, Duplicar, Restaurar y Eliminar (con confirmación; al borrar vuelve a la lista).
   - **Secciones** (tarjetas en dos columnas, entrada escalonada con `smooth` + `stagger`; con movimiento reducido, *fade*): *Estado* (progreso en vivo con `LiveRun` mientras copia; si no, última y próxima copia, tamaño, espacio guardado y el último error), *Programación* (texto, expresión cron y las 5 próximas ejecuciones, `PreviewSchedule`), *Retención* (la línea temporal de 90 días del asistente, `PreviewRetention` con la tarea), *Destinos* (principal y copias con su anillo de espacio o de cuota, estado de conexión, versiones de la tarea allí, pendientes y fallidas, y si tienen retención propia; cada uno abre su panel), *Ejecuciones recientes* (las 10 últimas de 90 días con resultado y duración; cada una abre su Gantt de fases y su log), *Versiones* (la línea temporal del panel del recurso y las 8 últimas; cada una abre el Registro filtrado por la tarea y su fichero), *Tamaño y duración* (barras de las 24 últimas versiones) y *Qué se copia* (BD y tablas, o carpeta, *globs* y ficheros de exclusión §6.3.2, con el desglose por tablas o tipos).
   - **Datos**: `ListPlans`, `GetPlanDetail`, `PreviewSchedule`, `PreviewRetention`, `ListDestinations` y `ListRunOutcomes`, que devuelve además el inicio, la duración y el error de cada ejecución (`FinishedRunDto.startedAt`, `durationMs`, `error`). La UI solo elige y ordena lo que muestra (`features/tasks/detail/model.ts`); una versión sin sus copias (anterior a los destinos) cuenta en el principal.
-- **Registro**: dos pestañas, **Copias** (§8.1) y **Actividad** (§8.2). Arriba, un **heatmap** de 12 semanas (copias correctas y fallidas por día) que filtra al hacer clic en un día. Listas virtualizadas, filtros como *chips* animados, búsqueda y exportación. El detalle de una ejecución muestra un **Gantt de fases** y el log. Una fila de **Copias** se despliega al pulsarla (Intro o Espacio con el teclado) y se pliega al volver a pulsarla, al hacer clic **fuera** de ella o con **Escape**; su menú ⋯, los diálogos que abre ("Comparar con…", la confirmación de "Eliminar") y los avisos emergentes no cuentan como "fuera". La fila se pliega con `quick` (con movimiento reducido, un *fade*). Las filas de **Actividad** no se despliegan: abren el detalle de su ejecución.
+- **Registro**: dos pestañas, **Copias** (§8.1) y **Actividad** (§8.2). Arriba, un **heatmap** de 12 semanas (copias correctas y fallidas por día) que filtra al hacer clic en un día. Listas virtualizadas, filtros como *chips* animados, búsqueda y exportación. El detalle de una ejecución muestra un **Gantt de fases** y el log. Una fila de **Copias** se despliega al pulsarla (Intro o Espacio con el teclado) y se pliega al volver a pulsarla, al hacer clic **fuera** de ella o con **Escape**; su menú ⋯, los diálogos que abre ("Comparar con…", la confirmación de "Eliminar") y los avisos emergentes no cuentan como "fuera". La fila se pliega con `quick` (con movimiento reducido, un *fade*). Las filas de **Actividad** no se despliegan: abren el detalle de su ejecución. Las versiones incrementales llevan la insignia "incremental · 120 MB nuevos de 4,2 GB" (§8.1) y su detalle, la sección *Deduplicación* (ficheros leídos y reutilizados, bytes nuevos y reutilizados); el menú de la versión añade **Exportar como zip…**.
 - **Contenedores**: esquema propio de servidores → proyectos compose → contenedores, con estado y métricas en vivo. Ver §14.8.
 - **Apariencia** (servidores y grupos): en el editor, un selector con la **paleta de 12 colores de identidad** más un **círculo cromático** para un tono libre (con vista previa en vivo de la línea en sus estados: copiando, al día y aviso), y un selector de **icono**: rejilla con búsqueda de unos 60 iconos (servidor, base de datos, nube, tienda, edificio, globo, código, correo, etc.) o **"Subir imagen"** (arrastrar y soltar o selector de archivo, con recorte cuadrado previo). El nodo del esquema muestra el icono o la imagen dentro de un círculo con el color de identidad.
 - **Importar desde `~/.ssh/config`** (Servidores → Importar): lee los `Host` (sin comodines) con `HostName`, `User`, `Port`, `IdentityFile` y `ProxyJump`, muestra una vista previa con lo que ya existe, y crea los servidores con su acceso SFTP (y el bastión como túnel). Las claves se referencian por su ruta; con **agente SSH** (`SSH_AUTH_SOCK` en macOS/Linux, el agente de OpenSSH o Pageant en Windows) no hace falta pedir la frase de paso. La huella se confirma igual en la primera conexión (TOFU).
@@ -2448,14 +2762,17 @@ La seguridad se ve en el esquema sin abrir ningún menú, con dos ideas distinta
   - **Agente SSH** (`engines::ssh_auth`, común a SFTP, *exec*, terminales y túneles): una clave sin frase guardada se carga del fichero; si está cifrada, no existe o el servidor la rechaza, se prueban las identidades del agente (la de `<clave>.pub` primero, como mucho 5).
   - **Pendiente**: el acceso SFTP aún no salta por un bastión (`Access::Sftp` no tiene `tunnel`): un `ProxyJump` se muestra como aviso y el servidor se crea con conexión directa.
 - **Servidores**: tarjetas **agrupadas por grupo de servidores** (secciones plegables con cabecera de color y acciones de grupo), con arrastrar y soltar entre secciones, gestión de grupos (crear, renombrar, color, reordenar y borrar) y un selector de grupo en el alta y la edición de cada servidor. Cada tarjeta muestra salud, latencia, accesos y tareas. "Probar acceso" lanza una animación de *handshake* (puntos que van y vuelven por la línea) con el resultado: versión, latencia y huella SSH a confirmar. En el asistente de accesos, el acceso Docker ofrece "Usar las credenciales SFTP", elige el modo de monitorización (`OnDemand` preseleccionado) y avisa de que el acceso al socket de Docker equivale a `root`.
+  - *Límite de velocidad* (§10.17): en el editor del servidor, el mismo editor que en los destinos y la casilla "Aplicar también a las bases de datos" (desactivada, con la explicación de que alarga la transacción del volcado).
   - **Detalle de un servidor** (`#/servers/<id>`): al pulsar una tarjeta (o Intro sobre ella) se abre una vista propia del servidor, con el mismo diseño que el detalle de una tarea (§14.4 "Detalle de una tarea": "← Servidores", Escape, atrás y adelante); sus controles (terminal, "Probar acceso", menú ⋯) no navegan. También desde ⌘K ("Ver servidor…"), el panel del servidor en el esquema y el servidor de una tarea. Cabecera: identidad, nombre, host, grupo y salud con su latencia; acciones Editar, Probar acceso, Copiar todo ahora (cada tarea activa que no esté copiando), Exportar y Eliminar (al borrar, vuelve a la lista). Las secciones son **las mismas que el panel del servidor** del esquema (estado, accesos con su candado, tareas y las ranuras de las *features*: espacio §10.9, repositorios Git §14.10, y los botones Explorar ficheros, Abrir terminal y Restaurar a un momento), dibujadas como tarjetas (`ServerSectionChrome = 'card'`): una sección de ranura sirve para los dos sitios sin cambios. La vista añade el pulso de salud, el estado de la huella y "Probar" en cada acceso, un resumen de sus contenedores (en marcha, con problemas, monitorización; enlaza a Contenedores) si tiene Docker, sus alertas abiertas (§10.10) y su actividad reciente. Cada tarea abre su detalle.
   - **Acceso a una BD por pasos** (MySQL y PostgreSQL): el editor muestra el acceso como una lista de pasos numerados (divulgación progresiva, no un asistente), cada uno con una línea que dice por qué está y una marca ✓ cuando está completo (`features/servers/model/dbSteps.ts`): 1) **Cómo llegar**: *Este mismo servidor* (por defecto al activar el túnel), *Otro servidor (bastión)* o *Directamente*, con el host de la BD visto desde el servidor (vacío = `127.0.0.1`) y, con bastión, su host; 2) **Inicio de sesión SSH** (solo con túnel): "Usar las credenciales SFTP" activado si el servidor tiene acceso SFTP (si no, usuario y clave propios con puerto 22 y `~/.ssh/id_ed25519` por defecto) y **Probar SSH**, que confirma la huella con el TOFU de siempre; 3) **Base de datos**: puerto, usuario, contraseña y TLS; 4) **Guardar y probar**: la prueba completa. Los pasos entran y salen con `spring.soft` (con movimiento reducido, *fade*).
 - **Destinos**: tarjetas agrupadas en *En este Mac*, *Discos y pendrives*, *Red* (NAS, SFTP, FTP y WebDAV) y *Nube*, con icono, estado de conexión, espacio, cifrado, versiones y copias pendientes. El **asistente** tiene cuatro pasos: *Tipo* (los volúmenes montados aparecen ya detectados, con su sistema de ficheros y su espacio) → *Ubicación y acceso* (carpeta, servidor o bucket, credenciales y prueba con la animación `handshake`; en Drive, Dropbox y OneDrive se abre el navegador para autorizar) → *Cifrado* (contraseña dos veces, medidor de fortaleza, aviso de que no se puede recuperar y hoja de recuperación; opcional y desactivado por defecto) → *Resumen*. Los volúmenes tienen el botón **Expulsar**, que espera a que terminen las escrituras.
+  - *Copias incrementales* (ADR-013): si el destino guarda versiones incrementales, la tarjeta y el panel muestran **físico** frente a **lógico** ("Ocupa 310 GB · guarda 4,1 TB de versiones · ahorro ×13") y, si la hay, la basura "3,2 GB pendientes de compactar". El panel añade la sección *Copias incrementales*: espacio atribuido y exclusivo por tarea (barra apilada con los colores de identidad de sus servidores), paquetes, épocas de la clave, última compactación y comprobación, y las acciones **Compactar ahora** (con la vista previa de `PreviewPrune`: liberará, descargará, subirá), **Comprobar todo** y, si hay daños, **Reparar**. En *Avanzado*, los umbrales de la compactación y el límite de reescritura en remotos.
+  - *Límite de velocidad* (§10.17), en el editor: subida y bajada (MB/s, sin límite por defecto) y franjas ("Añadir horario": días, desde, hasta y límites), con la frase resumen "Sin límite salvo de lunes a viernes de 9:00 a 18:00 (2 MB/s de subida)".
 - **Git**: la pestaña de todos los repositorios de los servidores (§14.10).
 - **Bases de datos**: una tabla, con el lenguaje de Tareas y Git, de **todas las bases de datos de todos los servidores**. La consulta `ListDatabases` da los accesos de BD de cada servidor (MySQL/MariaDB, PostgreSQL; el motor es una columna abierta a MongoDB o Redis cuando lleguen) y las bases de datos que copia alguna tarea (también las de un contenedor, RF-33) con esas tareas (estado de su línea, última y próxima copia); cada acceso lista en vivo sus bases de datos con su tamaño y nº de tablas (`BrowseSource`, 3 conexiones a la vez como mucho, esqueleto mientras llega y el error en la fila). Columnas: motor y versión, servidor con su identidad, base de datos, tamaño, tablas, copias (las tareas con su estado, o "Sin copia" con **Crear tarea**, que abre el asistente con el servidor y la BD elegidos), última y próxima copia. Filtros (motor, servidor, grupo, "Sin copia"), búsqueda y orden por columna. Una fila (o Intro) abre el **detalle de la base de datos** (`#/databases/<servidor>/<acceso>/<bd>`, el mismo diseño que los otros detalles): datos, tareas que la copian, tablas con filas y tamaños (y el mapa por tamaño del panel del recurso), versiones de su primera tarea y las acciones Copiar ahora, Crear tarea, Explorar el último volcado (§14.13), Restaurar y Abrir tarea. ⌘K: "Ir a Bases de datos".
   - *Implementado*: en *Tipo*, la sección **En la nube** con *Almacenamiento S3* (icono `cloud`) y *WebDAV* (`globe`). En *Ubicación y acceso*, S3 elige el **proveedor** (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO u otro, `ui/src/features/destinations/model/cloud.ts`) y rellena con sus *presets*: Amazon S3 con una lista de regiones y el endpoint derivado (no editable); R2 pide el **ID de la cuenta** y compone `https://<cuenta>.r2.cloudflarestorage.com` con región `auto`; B2 y Wasabi derivan `https://s3.<región>.backblazeb2.com` / `…wasabisys.com`; MinIO y "otro" piden el endpoint (MinIO con *path-style* activado). Bucket (ya creado: Arka no crea buckets), carpeta dentro del bucket (`arka`), access key ID y secret access key ("se guarda en el llavero"), y la casilla de *path-style* (forzada si el bucket tiene puntos o mayúsculas). WebDAV pide la URL (con el ejemplo de Nextcloud), usuario, contraseña o contraseña de aplicación y carpeta. El asistente avisa antes de probar si falta algo o si la URL no es `https://` (salvo en este equipo). "Probar" dice "Conectado en N ms · escritura y borrado comprobados". En *Resumen*, la ubicación como `s3://bucket/carpeta` o la URL, el proveedor por su nombre y, en S3, la nota "S3 no informa del espacio libre: fija un espacio máximo" junto al editor de espacio máximo, cuyo deslizador llega a 5 TB (no hay disco que lo limite). En el esquema y en las tarjetas, el tipo se muestra con el nombre del proveedor ("Cloudflare R2") y el anillo de un S3 con cuota es lo ocupado frente al máximo.
 - **Restaurar** (§14.9): asistente para restaurar una BD, unos ficheros o un servidor completo a un momento, más el historial de restauraciones.
-- **Ajustes**: destino por defecto de las tareas nuevas, staging (ubicación y espacio libre), concurrencia, **Segundo plano** (§14.15: "Iniciar Arka con macOS / Windows / Linux" con su explicación propia de cada sistema —barra de menús, área de notificación junto al reloj, bandeja del sistema—, leído siempre del plugin de autoarranque y con el motivo en línea si el sistema no deja cambiarlo; "Al iniciar: solo en segundo plano / abrir la ventana"; "Mostrar Arka en el Dock" en macOS; en Windows, cómo fijar el icono del área de notificación; en Linux, la extensión AppIndicator de GNOME), notificaciones, tema, idioma, movimiento reducido, **monitorización de contenedores** (sección *Contenedores*: interruptor de pausa global y lista de los servidores con acceso Docker, cada uno con su modo Desactivada / Al mirar / Siempre; usa `set_container_monitoring_paused`, `set_container_monitoring` y `GetContainerMap`) y diagnóstico.
+- **Ajustes**: destino por defecto de las tareas nuevas, staging (ubicación y espacio libre), concurrencia, **Segundo plano** (§14.15: "Iniciar Arka con macOS / Windows / Linux" con su explicación propia de cada sistema —barra de menús, área de notificación junto al reloj, bandeja del sistema—, leído siempre del plugin de autoarranque y con el motivo en línea si el sistema no deja cambiarlo; "Al iniciar: solo en segundo plano / abrir la ventana"; "Mostrar Arka en el Dock" en macOS; en Windows, cómo fijar el icono del área de notificación; en Linux, la extensión AppIndicator de GNOME), notificaciones, tema, idioma, movimiento reducido, **monitorización de contenedores** (sección *Contenedores*: interruptor de pausa global y lista de los servidores con acceso Docker, cada uno con su modo Desactivada / Al mirar / Siempre; usa `set_container_monitoring_paused`, `set_container_monitoring` y `GetContainerMap`), **Red** (§10.17: límite general de subida y bajada y sus franjas, con una vista de la semana como la del calendario §14.16 que pinta las franjas con su límite, y la lista de destinos y servidores con límite propio) y diagnóstico.
 
 ### 14.5 Sistema de diseño
 
@@ -2870,6 +3187,8 @@ async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<Run
 - **SQLite**: `browse_source` acepta `sqliteFile` (las tablas de un fichero de un acceso `local` o `sftp`); `SourceInput::Database` y `RestoreTargetInput::Database` aceptan `file`.
 - **Espacio y centro de notificaciones** (§10.9, §10.10): `get_space_overview(subject?)`, `set_space_watch(subject, enabled, policy?)`, `check_space_now(subject)`, `list_alerts(filter, page)`, `get_alert_summary`, `mark_alerts_read(alertIds?)`, `resolve_alert(alertId)` y `clear_resolved_alerts`. Las claves invalidadas son `space` y `alerts`; `app://notification` y `app://navigate` pueden llevar `target = { kind: 'alert', alertId }`, y el error `server_busy` dice que una copia o una restauración tiene la plaza del servidor.
 
+- **Copias incrementales y ancho de banda** (ADR-013): `get_dedup_repository(destinationId)`, `preview_prune(destinationId)`, `prune_destination(destinationId, repack?)`, `cancel_prune(destinationId)`, `check_dedup_repository(destinationId, readData)`, `repair_dedup_repository(destinationId)`, `start_fresh_dedup_key`, `request_full_read(planId)`, `export_version_as_zip(versionId, folder)` (y `pick_export_folder`), `get_bandwidth`, `set_global_bandwidth(policy?)`, `set_destination_bandwidth(destinationId, policy?)` y `set_server_bandwidth(serverId, policy?, applyToDatabases)`. `PlanOptionsInput` gana `format` (`zip` | `dedup`) y `fullReadEveryDays`; `VersionDto`, `bytesNew`, `logicalBytes` y `format`; `DestinationDto`, `physicalBytes`, `logicalBytes` y `garbageBytes`. `run://progress` añade `bytesRead`, `bytesNew`, `bytesReused`, `bytesUploaded`, `filesRead`, `filesReused` y `chunksNew`; todas las muestras de progreso, `limitBps`. `destination://progress` lleva `phase: "deliver" | "prune"`. Claves invalidadas: `dedup` (con `destinations` y `versions` al compactar) y `bandwidth`. Errores: `repository_in_use`, `dedup_key_missing`, `repository_format`.
+
 - En el frontend, `ui/src/lib/ipc.ts` expone hooks (`useSchematic()`, `useRunPlanNow()`…) y un único `useBackendEvents()` en la raíz que reparte los eventos a zustand y react-query.
 
 ---
@@ -2890,6 +3209,7 @@ async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<Run
 - **Terminal**: sesiones solo hacia servidores ya verificados por TOFU (una huella sin confirmar no conecta: se confirma probando el acceso); no se graba su contenido ni se escribe en los logs (solo tamaños, ids y resultados).
 - **Explorador de ficheros**: validación de rutas (sin `..` fuera de lo que el usuario navega, nombres sin caracteres de control), escritura atómica, eliminación siempre confirmada y auditada, y el contenido de los ficheros nunca va a los logs.
 - **Logs**: un *layer* de redacción elimina credenciales y DSNs.
+- **Copias incrementales** (§16.4): todo lo de `.arka/dedup/` va cifrado en los destinos que cifran; la clave de deduplicación vive en el llavero y, cifrada, en esos destinos, nunca en claro en uno; los ids de los fragmentos son HMAC con esa clave, no el SHA-256 del contenido. La clave y los ids nunca van a los logs.
 - **Tauri**: *capabilities* mínimas, CSP estricta y acceso al FS solo a las raíces de los destinos de volumen, al staging y a los logs.
 - **Destinos de volumen y staging** con permisos `0700`. La UI avisa si un pendrive, un disco externo o un destino en la nube guarda copias sin cifrar.
 
@@ -2949,6 +3269,40 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 - En macOS y Windows sin firma de código, el sistema puede volver a pedir permiso tras actualizar; las notas de la release lo explican.
 - **Firma de la app en macOS**: la CI firma el `.app` con un certificado de firma de código **autofirmado** propio de Arka (secretos `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` y `APPLE_SIGNING_IDENTITY`, que el flujo exporta solo si existen los tres; sin ellos se compila sin firmar). Sin notarización (no hay Apple ID): Gatekeeper sigue avisando de que el desarrollador no está identificado. Lo que se gana es una identidad estable: el llavero ata su lista de acceso a la firma, así que tras un **Permitir siempre** las versiones nuevas conservan el acceso en vez de contar como otra app.
 
+### 16.4 Copias incrementales: cifrado, claves y recuperación sin Arka
+
+> RF-66 y RF-68, ADR-013 puntos 4 y 8.
+
+**Cifrado** (el de §16.1, sin cambios para el usuario):
+
+- En un destino que cifra, paquetes, segmentos, árboles y `key.age` se cifran con su **clave pública** (`age`, en *streaming*): **las copias programadas siguen sin necesitar la contraseña**. `repo.json`, `RECOVERY.md`, `locks/` y `tools/` van en claro y no dicen nada del contenido.
+- **Clave de deduplicación** (`DedupKey`): 32 bytes aleatorios **por instalación**, en el llavero (`arka/dedup/key`), con la que se calculan los ids de los fragmentos (HMAC-SHA256) y los cortes (tabla *gear*), derivadas con HKDF-SHA256 (§12.4 y el formato). No permite descifrar nada. Se escribe cifrada en `.arka/dedup/key.age` de cada destino que cifra (todas sus épocas) y **nunca** en claro en un destino; la instantánea de la configuración (§16.2) no la lleva (va en `key.age`). Una por instalación y no por destino para que las copias y transferencias comparen ids sin releer nada.
+- **Qué se ve sin la contraseña**: el número de paquetes y su tamaño, el tamaño de segmentos y árboles (proporcional al número de ficheros), las fechas, los nombres de servidor y tarea (como hoy) y cuántos bytes nuevos dejó cada copia. **No** se ven ids, tamaños de fragmentos ni nombres o tamaños de ficheros. Un id visible tampoco delataría el contenido: es un HMAC con una clave que el destino no tiene en claro.
+- **Necesitan el destino desbloqueado** (como desde 2B-crypt): restaurar, la prueba de restauración, rehacer paquetes al compactar, la comprobación profunda de fragmentos, reconstruir la caché del índice y entregar o transferir **desde** él. **No** lo necesitan: copiar, borrar versiones, borrar paquetes enteros, la verificación de paquetes y árboles (su SHA-256 es del fichero cifrado).
+- **Sin la clave en el llavero** (equipo nuevo, llavero borrado): al desbloquear un destino que cifra, Arka lee su `key.age` y la vuelve al llavero (`DedupKeys::adopt_from`); "Recuperar Arka" lo hace solo. Mientras no la haya, las tareas incrementales fallan en `Preparing` con `Permanent(DedupKeyMissing)` y una alerta: "Desbloquea *R2 offsite* una vez para continuar las copias incrementales", o "Empezar con una clave nueva" (`StartFreshDedupKey`) si solo hay destinos sin cifrar o se perdió la contraseña: es una **época** nueva, todo lo anterior sigue restaurable y la siguiente copia de cada tarea incremental es completa una vez (los fragmentos de épocas distintas no se deduplican entre sí; la compactación recoge los antiguos cuando la retención borra sus versiones).
+- **Rotar la clave del destino** (§16.1) no afecta a la de deduplicación: los objetos nuevos se cifran para la clave nueva y `key.age` se vuelve a escribir para ella. Cambiar la contraseña no toca nada de `.arka/dedup/`.
+- **Caché local** (§12.4): índices con ids y recuentos, sin nombres de ficheros, y el último árbol de cada tarea, que sí tiene nombres y tamaños; en la carpeta de caché del usuario con `0700`. Es lo mismo que ya está en claro en este equipo durante cada copia; lo protege el cifrado del disco del sistema (el aviso de FileVault o BitLocker de §16.2).
+
+**Recuperar Arka** (§16.2): `OpenRecoverySource` también adopta `key.age`; la vista previa dice cuántas versiones son incrementales ("1 240 versiones, 310 de ellas incrementales"); `RebuildCatalog` reconoce los árboles y reconstruye la caché. Si solo hay destinos sin cifrar, el asistente avisa: "La próxima copia de cada tarea incremental será completa una vez".
+
+**Recuperar sin Arka** (RF-68):
+
+- **Formato abierto**: [`docs/format/arka-dedup-1.md`](format/arka-dedup-1.md), normativo, con vectores de prueba en `crates/dedup/tests/vectors/`. Se puede escribir un lector con zstd, SHA-256, HMAC, SQLite y, si cifra, `age`.
+- **`arka-restore`** (crate `crates/restore-cli`, sobre `arka-dedup`; sin la app, sin red, sin dependencias del sistema más allá de libc): se publica en cada release de GitHub para macOS (universal), Windows x64 y Linux x64, junto a los instaladores (`release.yml` gana un trabajo que la compila). Lee repositorios en una carpeta de este equipo (uno remoto se descarga antes, por ejemplo con `rclone` o la CLI del proveedor):
+
+| Orden | Qué hace |
+|---|---|
+| `arka-restore list <repo>` | servidores, tareas y versiones, con su modo (incremental o zip) y su tamaño |
+| `arka-restore ls <repo> <versión> [ruta]` | el contenido de una versión incremental |
+| `arka-restore restore <repo> <versión> <carpeta> [--include <glob>]…` | restaura todo o una selección, comprobando el SHA-256 de cada fichero |
+| `arka-restore export-zip <repo> <versión> <fichero.zip>` | la versión como un zip normal (con `manifest.json` e índice) |
+| `arka-restore check <repo> [--read-data] [--rebuild-index]` | comprueba paquetes y árboles; reconstruye el índice desde los paquetes |
+
+  En un destino cifrado pide la contraseña (o las 24 palabras) y abre `.arka/keys/identity.age` (o `identity.recovery.age`) ella misma, o acepta `--identity <fichero>` con la identidad ya descifrada con `age -d`. Las versiones zip solo las lista: se abren con cualquier programa (descifrándolas antes con `age` si hace falta).
+- **En cada repositorio deduplicado**: `.arka/dedup/RECOVERY.md` (en claro, español e inglés: qué es la carpeta, que los datos están deduplicados y, si cifra, cifrados; dónde descargar `arka-restore` en las releases del repositorio público de Arka y los cinco comandos) y, en los destinos de **volumen**, una copia de `arka-restore` para cada sistema en `.arka/dedup/tools/` (~5 MB cada una, de la misma versión de Arka; se actualiza al actualizar Arka; desactivable en el editor del destino). En los remotos no se copia (coste y tráfico): `RECOVERY.md` enlaza la descarga.
+- **Hoja de recuperación** (§16.1): añade el párrafo "Copias incrementales" con los mismos pasos. El README del proyecto gana la sección "Recuperar copias incrementales sin Arka".
+- **Exportar como zip** desde la app (`ExportVersionAsZip`): cualquier versión incremental como zip normal en una carpeta de este equipo, para llevarla a otro sitio o abrirla sin Arka.
+
 ## 17. Observabilidad
 
 - `tracing` con *spans* por ejecución (`run_id`, `plan_id`, `server_id`), por fase y por conector.
@@ -2971,6 +3325,12 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 | Repositorio | Escritura atómica (`.partial` huérfanos tras un *kill* -9) y `RebuildCatalog` | `tempfile` |
 | Destinos | La misma batería de contrato para cada `DestinationStore` (volumen, SFTP, FTP, WebDAV y S3): nada visible con el nombre definitivo hasta `commit`, huérfanos limpiados, `scan` coherente. Volumen desmontado a mitad de escritura, FAT32 con más de 4 GB, sincronizador al volver un destino | `tempfile`, `testcontainers` (`atmoz/sftp`, FTP, WebDAV y MinIO), *fakes* HTTP para Drive, Dropbox y OneDrive |
 | Cifrado | Ida y vuelta (cifrar → descifrar con Arka y con la CLI `age` → mismos hashes), cambio de contraseña sin tocar versiones, contraseña errónea rechazada y ningún secreto en `arka.db` ni en los logs | `age`, `insta` |
+| Deduplicación · troceado | Determinismo (mismos cortes con cualquier tamaño de lectura y en dos pasadas), localidad (insertar o borrar *k* bytes solo cambia los fragmentos vecinos), límites `MIN`/`MAX`, y los **vectores de prueba** del formato byte a byte | `proptest`, *fixtures* |
+| Deduplicación · formato | Ida y vuelta de paquetes, segmentos y árboles; tablas y cabeceras corruptas o truncadas rechazadas sin *panic* (*fuzz* del lector); `arka-restore` reproduce los vectores y restaura repositorios de la app, en claro y cifrados | `cargo fuzz`, `insta` |
+| Deduplicación · objetos | La batería de contrato de `RepositoryObjects` en volumen, SFTP, FTP, S3 y WebDAV: nada visible antes de confirmar, listas por prefijo coherentes, lecturas por rango exactas, restos limpiados; **inyección de cortes** a mitad de cada objeto | `tempfile`, `testcontainers` (`atmoz/sftp`, FTP, MinIO, `rclone serve webdav`) |
+| Deduplicación · pipeline | Primera copia, segunda sin cambios (0 bytes leídos por SFTP), un cambio en medio de un fichero grande (≈ 1–2 fragmentos nuevos), fallos inyectados en cada paso de `Storing` (nunca un árbol sin sus fragmentos), cancelación en cada fase, adopción tras un cierre, copia atrasada que queda pendiente y se completa, restaurar todo y una selección con hashes iguales | *fakes* con fallos programables, e2e `--ignored` |
+| Deduplicación · compactación | **Seguridad** (`proptest` con secuencias de ejecuciones, borrados, compactaciones y cortes): todo fragmento nombrado por un árbol presente se puede leer; idempotencia; nunca concurre con un escritor; cede el sitio; la cuota con fragmentos compartidos (§6.11.3) | `proptest`, *fakes* |
+| Ancho de banda | Cubo de fichas con reloj simulado, franjas (bordes, medianoche, cambio de hora), varios ámbitos a la vez; e2e con MinIO limitado | `tokio::time::pause`, `testcontainers` |
 | Contenedores | `GroupMembershipResolver` (propiedades: cada contenedor en un solo grupo, prioridad por orden, regla exacta antes que patrón, un contenedor recreado conserva su grupo) y `MoveContainerToGroup` entre agregados. `ContainerInventory`: transiciones, bucle de reinicios y observaciones idénticas sin eventos. Monitor: con `Off` o en pausa **no se conecta**, `OnDemand` cierra a los 30 s y `Always` cambia de cadencia. Contrato de `ContainerProbe` (API y CLI) e integración con `docker:dind` + `sshd`; endpoints fuera de la lista blanca rechazados. Fase 3: las dos listas blancas no se solapan; acciones con confirmación, auditoría, espera de la plaza y monitorización activa (*fakes*); histórico (agregación por minuto, fusión en horas y purga con reloj fijo; muestras en paralelo con acciones en el runtime multihilo); integración con `docker:dind` + `sshd`: reiniciar/parar/arrancar, logs (cola y `follow` cancelado) e ida y vuelta de una BD MySQL y PostgreSQL en contenedor | `proptest`, *fakes* con `Clock`, `testcontainers` |
 | Frontend | Componentes y hooks con IPC simulado; lógica de estados de las líneas | `vitest`, `@testing-library/react` |
 | E2E / visual | Esquema con cada estado de línea y la expansión de nodos (*snapshots* en *frames* clave); flujo del asistente. Contra el *bundle* de producción (`vite build` + `vite preview`, el que carga la ventana de Tauri), no contra el servidor de desarrollo: allí cada contexto nuevo pedía ~650 módulos sin empaquetar y React en modo desarrollo, y el primer pintado del esquema rozaba los 5 s de `expect` en la CI. `E2E_SERVER=dev` usa el servidor de desarrollo | `playwright` |
@@ -2985,7 +3345,7 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 | **1 · MVP** | Copias reales y automáticas a este Mac | Servidores (MySQL, SFTP, Local), tareas de BD y ficheros, pipeline completo con verificación, **scheduler**, retención "últimas N" + `min_keep`, proteger versiones, **registro de copias y de actividad**, esquema en vivo, **grupos de servidores**, **restaurar BD, ficheros o ambos a un momento, con copia previa**, barra de menús, login item y anti-reposo |
 | **2 · Robustez** | Funciona sola durante meses | Retención completa (días, GFS, espacio máximo) con previsualización, reintentos, FTP/FTPS, PostgreSQL, túnel SSH, notificaciones, verificación periódica, `RebuildCatalog`, **destinos** (disco externo, pendrive, NAS, SFTP y FTP/FTPS, con copias pendientes y sincronizador), **cifrado con contraseña por destino** y **monitorización de contenedores** (acceso Docker, modos `Off`/`OnDemand`/`Always`, pestaña Contenedores, insignia en el esquema y actividad) |
 | **3 · Recuperación** | Cerrar el ciclo | Prueba de restauración, orígenes MongoDB, Redis y volúmenes Docker, Restaurar desde destinos remotos y cifrados, destinos **S3-compatibles** (Amazon S3, Cloudflare R2, Backblaze B2, MinIO) y **WebDAV**, SQLite, gráficas y *sunburst* de espacio, **acciones sobre contenedores** con confirmación, histórico reducido de métricas y copias desde contenedores de BD |
-| **4 · Más allá** | Escala y offsite | Scripts antes y después, condiciones de ejecución, informe semanal y email, calendario de copias, importar `~/.ssh/config`, VSS en Windows, Ficheros incrementales por hash, límite de ancho de banda, versiones para Windows y Linux |
+| **4 · Más allá** | Escala y offsite | Scripts antes y después, condiciones de ejecución, informe semanal y email, calendario de copias, importar `~/.ssh/config`, VSS en Windows, versiones para Windows y Linux; y, planificados en ADR-013: **copias incrementales deduplicadas** de ficheros (RF-66), **límite de ancho de banda** (RF-67, independiente del resto) y **`arka-restore`** (RF-68) |
 
 ---
 
@@ -3004,6 +3364,9 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 | El acceso al socket de Docker equivale a `root` | Solo lectura con lista blanca de endpoints, aviso en el asistente, `Off` sin conexión y pausa global |
 | El servidor prohíbe el reenvío de sockets o usa Docker *rootless* / Podman | Alternativa por `exec` + CLI y ruta del socket configurable; el error se explica en el nodo |
 | Muchos contenedores saturan la conexión o la UI | `stats` solo con alguien mirando, 8 canales como máximo, plegado y zoom semántico, y *sparklines* en canvas |
+| Un fallo en la compactación o en una escritura deja una versión incremental sin sus fragmentos | Árbol como punto de confirmación tras paquetes y segmento, orden seguro de la compactación, candados, comprobación de presencia, caché con confirmación por segmento, `proptest` con cortes inyectados y verificación rotatoria con autorreparación (ADR-013) |
+| Una versión incremental no se puede abrir sin Arka | Formato abierto con vectores de prueba, `arka-restore` en cada release y en los volúmenes, `RECOVERY.md` en cada repositorio y "Exportar como zip" (§16.4) |
+| Detección de cambios engañada (fecha y tamaño iguales con otro contenido) | `inode`/`ctime` en local, margen de 2 s, lectura completa periódica (30 días) y lectura siempre en FTP sin `MLSD` |
 | Contraseña de cifrado perdida | Clave de recuperación de 24 palabras (§16.1.10), aviso explícito, contraseña pedida dos veces, fortaleza mínima y hoja de recuperación imprimible. Sin contraseña ni clave de recuperación, Arka no puede recuperar las copias |
 | Reinstalar o cambiar de equipo | Todo lo necesario viaja con las copias en `.arka/` (configuración, claves cifradas y manifiestos): asistente "Recuperar Arka" con una sola contraseña (§16.2) |
 | Pendrive o disco desenchufado a mitad de escritura | Escritura atómica, limpieza de huérfanos al montar y botón Expulsar que espera a las escrituras |
@@ -3020,3 +3383,5 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 7. Contenedores: ¿los umbrales de "degradado" (CPU > 90 % durante 1 min, memoria > 90 %) deben ser configurables por servidor?
 8. Destinos cifrados: ¿hay que ocultar también los nombres de servidores y tareas en las carpetas del destino (nombres opacos)?
 9. ¿Se permite un destino remoto (S3, Drive…) como **principal**? El diseño lo admite, pero las copias pendientes se entregarían descargando desde él.
+10. Copias incrementales (ADR-013): ¿debe el asistente **elegir** el modo incremental por defecto para orígenes grandes, en vez de solo recomendarlo? (Recomendación: solo recomendarlo hasta tener datos de uso.)
+11. ¿Merece la pena deduplicar los **volcados de BD** ? Depende del tamaño y la tasa de cambio de los volcados reales; se medirá antes de decidir.
