@@ -6,6 +6,10 @@ test.use({ locale: 'es-ES' });
 async function open(page: Page) {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.addInitScript(() => localStorage.clear());
+  // The KPI figures count up from 0 (CountUp `fromZero`): read right after they appear, they
+  // still say "0". With reduced motion they show their value at once, so the figure read is the
+  // one the filter must match.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await expect(page.getByTestId('kpi-errors')).toBeVisible();
 }
