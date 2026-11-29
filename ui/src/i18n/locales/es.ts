@@ -362,6 +362,8 @@ export const es = {
       name_taken: 'ya existe otro con ese nombre',
       access_missing: 'el servidor no tiene ese acceso',
       access_in_use: 'una tarea usa ese acceso',
+      access_required_by: 'otro acceso del servidor depende de este (usa su usuario y contraseña, o sus credenciales SFTP)',
+      login_not_shareable: 'ese acceso no tiene un usuario y una contraseña que se puedan compartir',
       invalid_schedule: 'la programación no es válida',
       invalid_retention: 'la retención no es válida',
       invalid_input: 'hay datos que no son válidos',

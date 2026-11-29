@@ -1520,7 +1520,24 @@ export class MockEngine {
     };
   }
 
+  /** The stored access, with the reference to the login it borrows (SDD §6.2): no secret of its own. */
   private toConfig(host: string, a: AccessInputDto, previous: AccessConfigDto | undefined, sftp?: AccessInputDto): AccessConfigDto {
+    const config = this.toOwnConfig(host, a, previous, sftp);
+    const loginFrom = 'loginFrom' in a ? a.loginFrom : undefined;
+    if (!loginFrom) return config;
+    switch (config.kind) {
+      case 'mysql':
+      case 'postgres':
+      case 'mongo':
+      case 'ftp':
+      case 'redis':
+        return { ...config, loginFrom, hasSecret: false };
+      default:
+        return config;
+    }
+  }
+
+  private toOwnConfig(host: string, a: AccessInputDto, previous: AccessConfigDto | undefined, sftp?: AccessInputDto): AccessConfigDto {
     if (a.kind === 'local') return a.folder ? { kind: 'local', folder: structuredClone(a.folder) } : { kind: 'local' };
     const prevSecret = previous && previous.kind !== 'local' ? previous.hasSecret : false;
     if (a.kind === 'docker') return dockerConfig(host, a, previous, this.world.knownHosts);

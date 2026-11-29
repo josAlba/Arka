@@ -202,6 +202,7 @@ async fn encrypted_pen_drive_restore_and_recovery_on_a_new_arka() {
             tags: vec![],
             group_id: None,
             accesses: vec![AccessInput::Mysql {
+                login_from: None,
                 port: Some(3306),
                 user: "backup".into(),
                 password: Some(DB_PASSWORD.into()),

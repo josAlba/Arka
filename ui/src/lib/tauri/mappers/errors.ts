@@ -15,6 +15,8 @@ export function isIpcError(value: unknown): value is IpcError {
 const VALIDATION: Record<string, string> = {
   'errors.validation.serverHasPlans': 'server_has_plans',
   'errors.validation.accessInUse': 'access_in_use',
+  'errors.validation.accessRequiredBy': 'access_required_by',
+  'errors.validation.loginNotShareable': 'login_not_shareable',
   'errors.validation.accessNotFound': 'access_missing',
   'errors.validation.versionPinned': 'version_pinned',
   'errors.validation.versionDeleted': 'version_deleted',

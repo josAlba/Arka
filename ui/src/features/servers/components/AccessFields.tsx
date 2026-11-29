@@ -10,7 +10,7 @@ import type { FtpSecurity, SftpLoginDto } from '@/lib/contracts';
 import { shortFingerprint } from '../model/fingerprint';
 import { ftpPortFor, isDatabase, toAccessInput, tunnelOn, usesSftpLogin, withTrustedKey, type AccessForm } from '../model/form';
 import type { AccessIssues } from '../model/validation';
-import { KeyStatus, PasswordField, PortUserFields, SshAuthFields } from './AccessParts';
+import { KeyStatus, PasswordField, PortUserFields, SharedLoginToggle, SshAuthFields } from './AccessParts';
 import { AccessTestPanel } from './AccessTestPanel';
 import { DbAccessSteps } from './DbAccessSteps';
 import { DockerFields } from './DockerFields';
@@ -40,6 +40,8 @@ export interface AccessFieldsProps {
   hasSftp?: boolean;
   /** Its login, for a database tunnel that borrows it ("Probar SSH" in the mock backend). */
   sftp?: SftpLoginDto;
+  /** The access whose user and password this one can use (SDD §6.2). */
+  lender?: AccessForm | null;
 }
 
 /** Redis (RF-57): optional ACL user and password, and how the RDB is copied. */
@@ -49,34 +51,45 @@ function RedisFields({
   err,
   kept,
   hasSftp,
+  lender,
+  borrowed,
+  sharedError,
 }: {
   access: AccessForm;
   onChange: (patch: Partial<AccessForm>) => void;
   err: (key: keyof AccessIssues, text: string) => string | null;
   kept: boolean;
   hasSftp: boolean;
+  lender: AccessForm | null;
+  borrowed: AccessForm | null;
+  sharedError: string | null;
 }) {
   const { t } = useTranslation();
   const { t: ts } = useTranslation('sources');
+  const shared = a.loginFrom !== null;
   return (
     <>
+      <SharedLoginToggle access={a} lender={lender} onChange={onChange} error={sharedError} />
       <PortUserFields
         port={a.port}
-        user={a.user}
+        user={borrowed ? borrowed.user : a.user}
+        userReadOnly={shared}
         onPort={(port) => onChange({ port })}
         onUser={(user) => onChange({ user })}
         portError={err('port', t('servers.editor.errors.portRange'))}
         userError={null}
         userLabel={ts('redis.user')}
       />
-      <PasswordField
-        label={ts('redis.password')}
-        value={a.password}
-        kept={kept && !a.clearPassword}
-        error={null}
-        onChange={(password) => onChange({ password, clearPassword: false })}
-      />
-      {kept && (
+      {!shared && (
+        <PasswordField
+          label={ts('redis.password')}
+          value={a.password}
+          kept={kept && !a.clearPassword}
+          error={null}
+          onChange={(password) => onChange({ password, clearPassword: false })}
+        />
+      )}
+      {kept && !shared && (
         <div className="flex items-center gap-2 text-xs text-fg-2">
           <Switch
             checked={a.clearPassword}
@@ -130,6 +143,7 @@ export function AccessFields({
   saveBeforeTest,
   hasSftp = false,
   sftp,
+  lender = null,
 }: AccessFieldsProps) {
   const { t } = useTranslation();
   const { reduced } = useMotionPreference();
@@ -145,6 +159,8 @@ export function AccessFields({
   };
   const [tested, setTested] = useState(false);
   const tunnel = isDatabase(a.kind) && tunnelOn(a.tunnel) ? a.tunnel : null;
+  // The access whose login it borrows (SDD §6.2): the test uses that user and password.
+  const borrowed = a.loginFrom && lender?.kind === a.loginFrom ? lender : null;
   const testButton = (
     <Button
       size="sm"
@@ -152,7 +168,7 @@ export function AccessFields({
       disabled={
         saving ||
         (!host.trim() && a.kind !== 'local' && !(a.kind === 'docker' && a.docker.via === 'local')) ||
-        (a.kind !== 'local' && a.kind !== 'redis' && !(a.kind === 'docker' && a.docker.via !== 'ssh') && !a.user.trim()) ||
+        (a.kind !== 'local' && a.kind !== 'redis' && !(a.kind === 'docker' && a.docker.via !== 'ssh') && !(borrowed ? borrowed.user : a.user).trim()) ||
         (a.kind === 'redis' && a.redisCopy === 'ssh' && !hasSftp) ||
         (a.kind === 'docker' && a.docker.via === 'sftp' && !hasSftp) ||
         (tunnel !== null &&
@@ -169,7 +185,7 @@ export function AccessFields({
       {...(serverId ? { serverId } : {})}
       host={host.trim() || 'localhost'}
       serverName={serverName.trim() || host.trim() || 'localhost'}
-      access={toAccessInput(a)}
+      access={toAccessInput(a, borrowed)}
       kindLabel={t(`access.${a.kind}`)}
       runKey={runKey}
       {...(sftp ? { sftp } : {})}
@@ -185,6 +201,7 @@ export function AccessFields({
   const kindLabel = t(`access.${a.kind}`);
   const err = (key: keyof AccessIssues, text: string) => (showErrors && issues?.[key] ? text : null);
   const keptSecret = mode === 'edit' && a.hasSecret;
+  const sharedError = issues?.loginFrom ? t('servers.editor.sharedLogin.missing', { kind: t(`access.${a.loginFrom ?? 'sftp'}`) }) : null;
 
   return (
     <motion.section
@@ -232,6 +249,9 @@ export function AccessFields({
             testButton={wrappedTestButton}
             testPanel={testPanel}
             tested={tested}
+            lender={lender}
+            borrowed={borrowed}
+            sharedError={sharedError}
           />
         ) : a.kind === 'docker' ? (
           <DockerFields
@@ -272,19 +292,30 @@ export function AccessFields({
             }
           />
         ) : a.kind === 'redis' ? (
-          <RedisFields access={a} onChange={onChange} err={err} kept={keptSecret} hasSftp={hasSftp} />
+          <RedisFields
+            access={a}
+            onChange={onChange}
+            err={err}
+            kept={keptSecret}
+            hasSftp={hasSftp}
+            lender={lender}
+            borrowed={borrowed}
+            sharedError={sharedError}
+          />
         ) : (
           <>
+            {a.kind === 'ftp' && <SharedLoginToggle access={a} lender={lender} onChange={onChange} error={sharedError} />}
             <PortUserFields
               port={a.port}
-              user={a.user}
+              user={borrowed ? borrowed.user : a.user}
+              userReadOnly={a.loginFrom !== null}
               onPort={(port) => onChange({ port })}
               onUser={(user) => onChange({ user })}
               portError={err('port', t('servers.editor.errors.portRange'))}
               userError={err('user', t('servers.editor.errors.userRequired'))}
             />
 
-            {a.kind === 'sftp' ? (
+            {a.loginFrom !== null ? null : a.kind === 'sftp' ? (
               <SshAuthFields
                 auth={a.auth}
                 password={a.password}

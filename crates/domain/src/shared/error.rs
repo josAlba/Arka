@@ -39,6 +39,13 @@ pub enum DomainError {
         by: &'static str,
     },
 
+    /// The access cannot log in with the user and password of that other access.
+    #[error("the {access} access cannot use the user and password of the {from} access")]
+    LoginNotShareable {
+        access: &'static str,
+        from: &'static str,
+    },
+
     /// A server with plans cannot be removed.
     #[error("the server still has {0} backup plan(s)")]
     ServerHasPlans(usize),

@@ -388,15 +388,23 @@ export type TunnelInputDto =
   | (TunnelInputBase & { credentials: 'own'; port: number; user: string; auth: 'password'; password?: string })
   | (TunnelInputBase & { credentials: 'own'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string });
 
+/**
+ * The access whose user and password another one uses (SDD §6.2): «Usar el usuario y la
+ * contraseña de SFTP». A reference to its keychain item, not a copy.
+ */
+export type LoginLender = 'sftp' | 'ftp';
+
 /** A database access as stored (MySQL or PostgreSQL). */
 export interface DbAccessConfigDto<K extends 'mysql' | 'postgres' = 'mysql' | 'postgres'> {
   kind: K; port: number; user: string; tls: TlsMode; hasSecret: boolean;
   /** Reached through this SSH bastion. */
   tunnel?: TunnelConfigDto;
+  loginFrom?: LoginLender;
 }
 /** A database access as sent by the form. */
 export interface DbAccessInputDto<K extends 'mysql' | 'postgres' = 'mysql' | 'postgres'> {
   kind: K; port: number; user: string; tls: TlsMode; password?: string; tunnel?: TunnelInputDto;
+  loginFrom?: LoginLender;
 }
 
 /** An access as stored: secrets live in the keychain, only `hasSecret` travels. */
@@ -413,6 +421,7 @@ export type AccessConfigDto =
       kind: 'ftp'; port: number; user: string; security: FtpSecurity; hasSecret: boolean;
       /** Trusted TLS certificate (FTPS without a public CA). */
       certificate?: string;
+      loginFrom?: LoginLender;
     }
   /** `folder`: where the task wizard and the file explorer of the server start. */
   | { kind: 'local'; folder?: LocalFolderDto }
@@ -421,7 +430,7 @@ export type AccessConfigDto =
   /** MongoDB (RF-56): like a database, plus its authentication database. */
   | (Omit<DbAccessConfigDto, 'kind'> & { kind: 'mongo'; authSource: string })
   /** Redis (RF-57): optional ACL user and password; the RDB by SSH or over the network. */
-  | { kind: 'redis'; port: number; user?: string; hasSecret: boolean; copy: RedisCopy };
+  | { kind: 'redis'; port: number; user?: string; hasSecret: boolean; copy: RedisCopy; loginFrom?: LoginLender };
 
 /** How the RDB of Redis reaches this Mac: SSH (the SFTP login of the server) or `redis-cli --rdb`. */
 export type RedisCopy = 'ssh' | 'network';
@@ -432,12 +441,12 @@ export type AccessInputDto =
   | DbAccessInputDto<'postgres'>
   | { kind: 'sftp'; port: number; user: string; auth: 'password'; password?: string }
   | { kind: 'sftp'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string }
-  | { kind: 'ftp'; port: number; user: string; security: FtpSecurity; password?: string }
+  | { kind: 'ftp'; port: number; user: string; security: FtpSecurity; password?: string; loginFrom?: LoginLender }
   | { kind: 'local'; folder?: LocalFolderDto }
   | DockerAccessInputDto
   | (Omit<DbAccessInputDto, 'kind'> & { kind: 'mongo'; authSource?: string })
   /** `password: ''` removes the stored one; absent keeps it. */
-  | { kind: 'redis'; port: number; user?: string; password?: string; copy: RedisCopy };
+  | { kind: 'redis'; port: number; user?: string; password?: string; copy: RedisCopy; loginFrom?: LoginLender };
 
 export interface ServerDto extends ServerNodeDto {
   accessConfigs: AccessConfigDto[];

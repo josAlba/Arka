@@ -13,7 +13,9 @@ use crate::bus::{Command, CommandHandler};
 use crate::context::AppContext;
 use crate::error::AppError;
 use crate::ports::{Clock, SecretStore, ServerRepository};
-use crate::support::{ensure_server_name_free, load_server, parse_id, store_secrets};
+use crate::support::{
+    ensure_server_name_free, forget_secrets, load_server, parse_id, share_login, store_secrets,
+};
 
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -80,19 +82,48 @@ impl CommandHandler<UpdateServer> for UpdateServerHandler {
         ensure_server_name_free(&*self.servers, &name, Some(id)).await?;
         let now = self.clock.now();
         let mut secrets = Vec::new();
-        for input in &cmd.accesses {
+        let mut unused = Vec::new();
+        // The accesses that stop borrowing a login first, then the ones that lend it (SFTP, FTP)
+        // and last the ones that borrow it: so SFTP can give up its password once nobody uses
+        // it, and a new borrower sees the lender as it ends up.
+        let mut inputs: Vec<&AccessInput> = cmd.accesses.iter().collect();
+        inputs.sort_by_key(|i| {
+            if i.login_from().is_some() {
+                2
+            } else {
+                u8::from(i.kind().can_lend_login())
+            }
+        });
+        for input in inputs {
             let kind = input.kind();
             let existing = server
                 .access(kind)
                 .ok_or(DomainError::AccessNotFound(kind.as_str()))?;
-            let draft = input.build(id, Some(existing))?;
-            server.update_access(draft.access, now)?;
+            let was_shared = server.login_source(kind).is_some();
+            // Its own password, given up to share another one: forgotten once saved.
+            if !was_shared
+                && input.login_from().is_some()
+                && let Some((_, own)) = existing.password_login()
+            {
+                unused.push(own.clone());
+            }
+            let draft = input.build_with(id, Some(existing), was_shared)?;
+            let access = share_login(draft.access, input.login_from(), server.accesses())?;
+            server.update_access(access, now)?;
             secrets.extend(draft.secrets);
         }
         let host = Host::of_server(&cmd.host, server.accesses())?;
         server.update_details(name, host, parse_tags(&cmd.tags)?, now);
         store_secrets(&*self.secrets, &secrets).await?;
         self.servers.save(&mut server).await?;
+        // Never one another access still uses.
+        unused.retain(|r| {
+            !server
+                .accesses()
+                .iter()
+                .any(|a| a.password_login().is_some_and(|(_, s)| s == r))
+        });
+        forget_secrets(&*self.secrets, &unused).await;
         Ok(())
     }
 }
@@ -121,6 +152,7 @@ mod tests {
         let env = TestEnv::new();
         let server = env.seed_server("web-01", vec![mysql_access()]);
         let input = AccessInput::Mysql {
+            login_from: None,
             port: Some(3307),
             user: "root".into(),
             password: None,
@@ -162,6 +194,7 @@ mod tests {
         let env = TestEnv::new();
         let server = env.seed_server("web-01", vec![Access::local()]);
         let input = AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "u".into(),
             password: Some("p".into()),
@@ -211,5 +244,55 @@ mod tests {
         moved.host = "10.0.0.12".into();
         block_on(env.commands().dispatch(moved)).unwrap();
         assert!(host_key(&env, other.id()).is_none());
+    }
+
+    /// Stop sharing the SFTP password and switch SFTP to a key in the same edit.
+    #[test]
+    fn a_shared_login_can_be_given_up_while_the_lender_changes() {
+        let env = TestEnv::new();
+        let sftp = crate::testing::sftp_access(None);
+        let shared = mysql_access().sharing_login_of(&sftp).unwrap();
+        let server = env.seed_server("web-01", vec![sftp, shared]);
+        assert_eq!(
+            env.server(server.id()).login_source(AccessKind::MySql),
+            Some(AccessKind::Sftp)
+        );
+        let key = AccessInput::Sftp {
+            port: None,
+            user: "deploy".into(),
+            auth: crate::commands::inputs::SshAuthInput::PrivateKey {
+                key_path: "~/.ssh/id_ed25519".into(),
+                passphrase: None,
+            },
+        };
+        // Without a password of its own, MySQL cannot stop sharing.
+        let own = |password: Option<&str>| AccessInput::Mysql {
+            login_from: None,
+            port: None,
+            user: "backup".into(),
+            password: password.map(Into::into),
+            tls: None,
+            tunnel: None,
+        };
+        let err = block_on(env.commands().dispatch(cmd(
+            server.id(),
+            "web-01",
+            vec![key.clone(), own(None)],
+        )))
+        .unwrap_err();
+        assert_eq!(err.code(), "validation");
+        block_on(env.commands().dispatch(cmd(
+            server.id(),
+            "web-01",
+            vec![key, own(Some("own-pw"))],
+        )))
+        .unwrap();
+        let stored = env.server(server.id());
+        assert_eq!(stored.login_source(AccessKind::MySql), None);
+        let (_, secret) = stored
+            .access(AccessKind::MySql)
+            .and_then(Access::password_login)
+            .unwrap();
+        assert_ne!(secret.as_str(), "arka/web-01/sftp", "its own keychain item");
     }
 }

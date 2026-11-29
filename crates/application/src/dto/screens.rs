@@ -150,6 +150,13 @@ pub struct AccessDetailDto {
         specta(optional)
     )]
     pub folder: Option<crate::commands::inputs::LocalFolderInput>,
+    /// The access whose user and password this one uses (SDD §6.2), if it borrows them.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub login_from: Option<crate::dto::AccessKindDto>,
 }
 
 /// The SSH tunnel of a database access, without secrets.

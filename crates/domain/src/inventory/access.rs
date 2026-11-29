@@ -6,6 +6,7 @@ use super::{
     DockerTransport, FtpSecurity, HostKeyFingerprint, LocalFolder, MonitoringMode, Port, SecretRef,
     SshAuth, SshTunnel, TlsMode,
 };
+use crate::shared::DomainError;
 use crate::shared::text::text_newtype;
 use crate::tasks::DbName;
 
@@ -118,6 +119,73 @@ impl Access {
             Self::Local { folder } => folder.as_ref(),
             _ => None,
         }
+    }
+
+    /// The user and the password (its keychain reference) of the access, if it logs in with
+    /// both: databases, FTP, SFTP with a password and Redis with an ACL user and a password.
+    #[must_use]
+    pub const fn password_login(&self) -> Option<(&Username, &SecretRef)> {
+        match self {
+            Self::MySql { user, secret, .. }
+            | Self::Postgres { user, secret, .. }
+            | Self::Mongo { user, secret, .. }
+            | Self::Ftp { user, secret, .. }
+            | Self::Sftp {
+                user,
+                auth: SshAuth::Password(secret),
+                ..
+            }
+            | Self::Redis {
+                user: Some(user),
+                secret: Some(secret),
+                ..
+            } => Some((user, secret)),
+            _ => None,
+        }
+    }
+
+    /// The same access logging in with the user and password of `lender` (SDD §6.2, "usar el
+    /// usuario y la contraseña de SFTP"): it keeps a reference to the same keychain item, so
+    /// changing the password of the lender changes it for both.
+    pub fn sharing_login_of(&self, lender: &Self) -> Result<Self, DomainError> {
+        let refused = || DomainError::LoginNotShareable {
+            access: self.kind().as_str(),
+            from: lender.kind().as_str(),
+        };
+        if !self.kind().can_borrow_login()
+            || !lender.kind().can_lend_login()
+            || lender.kind() == self.kind()
+        {
+            return Err(refused());
+        }
+        let (user, secret) = lender.password_login().ok_or_else(refused)?;
+        let (user, secret) = (user.clone(), secret.clone());
+        let mut access = self.clone();
+        match &mut access {
+            Self::MySql {
+                user: u, secret: s, ..
+            }
+            | Self::Postgres {
+                user: u, secret: s, ..
+            }
+            | Self::Mongo {
+                user: u, secret: s, ..
+            }
+            | Self::Ftp {
+                user: u, secret: s, ..
+            } => {
+                *u = user;
+                *s = secret;
+            }
+            Self::Redis {
+                user: u, secret: s, ..
+            } => {
+                *u = Some(user);
+                *s = Some(secret);
+            }
+            _ => return Err(refused()),
+        }
+        Ok(access)
     }
 
     /// Reaches only this computer: `Local` and the Docker of this Mac. A server whose accesses
@@ -299,6 +367,25 @@ impl AccessKind {
             Self::MySql | Self::Postgres | Self::Mongo | Self::Redis
         )
     }
+
+    /// Can log in with the user and password of another access of the server.
+    #[must_use]
+    pub const fn can_borrow_login(self) -> bool {
+        matches!(
+            self,
+            Self::MySql | Self::Postgres | Self::Mongo | Self::Redis | Self::Ftp
+        )
+    }
+
+    /// Can lend its user and password to the other accesses (the account of the server, in
+    /// this order of preference: SFTP, then FTP).
+    #[must_use]
+    pub const fn can_lend_login(self) -> bool {
+        matches!(self, Self::Sftp | Self::Ftp)
+    }
+
+    /// The accesses that lend their login, in order of preference.
+    pub const LENDERS: [Self; 2] = [Self::Sftp, Self::Ftp];
 
     /// Can back up files (SFTP, FTP or Local).
     #[must_use]

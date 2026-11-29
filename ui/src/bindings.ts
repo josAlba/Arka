@@ -573,17 +573,34 @@ export type AccessDetailDto = {
 	hasPassword?: boolean | null,
 	/**  The starting folder of the `Local` access, if it has one. */
 	folder?: LocalFolderInput | null,
+	/**  The access whose user and password this one uses (SDD §6.2), if it borrows them. */
+	loginFrom?: AccessKindDto | null,
 };
 
 /**
  *  An access as typed in the server wizard. Secrets are only [`SecretString`]s: they go
  *  straight to the keychain and the server keeps `SecretRef`s.
  */
-export type AccessInput = { kind: "mysql"; port?: number | null; user: string; 
+export type AccessInput = { kind: "mysql"; 
+/**
+ *  Log in with the user and password of this other access of the server (SFTP, or
+ *  FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+ */
+loginFrom?: AccessKindDto | null; port?: number | null; user: string; 
 /**  Required when the access is new; `None` keeps the stored password when editing. */
 password?: string | null; tls?: TlsModeInput | null; 
 /**  `None`: the database is reached directly. */
-tunnel?: SshTunnelInput | null } | { kind: "postgres"; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null } | { kind: "sftp"; port?: number | null; user: string; auth: SshAuthInput } | { kind: "ftp"; 
+tunnel?: SshTunnelInput | null } | { kind: "postgres"; 
+/**
+ *  Log in with the user and password of this other access of the server (SFTP, or
+ *  FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+ */
+loginFrom?: AccessKindDto | null; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null } | { kind: "sftp"; port?: number | null; user: string; auth: SshAuthInput } | { kind: "ftp"; 
+/**
+ *  Log in with the user and password of this other access of the server (SFTP, or
+ *  FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+ */
+loginFrom?: AccessKindDto | null; 
 /**  Default: 21, or 990 with implicit TLS. */
 port?: number | null; user: string; password?: string | null; security?: FtpSecurityInput | null } | 
 /**
@@ -599,11 +616,21 @@ monitoring?: MonitoringModeDto | null } |
  *  MongoDB (RF-56). `tls`: `disabled`, `required` (no certificate check) or
  *  `verifyIdentity`; `preferred` counts as `disabled` (the tools have no "prefer").
  */
-{ kind: "mongo"; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null; 
+{ kind: "mongo"; 
+/**
+ *  Log in with the user and password of this other access of the server (SFTP, or
+ *  FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+ */
+loginFrom?: AccessKindDto | null; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null; 
 /**  `--authenticationDatabase` (default `admin`). */
 authSource?: string | null } | 
 /**  Redis (RF-57). Without a user, `requirepass`; without a password, no `AUTH`. */
-{ kind: "redis"; port?: number | null; user?: string | null; 
+{ kind: "redis"; 
+/**
+ *  Log in with the user and password of this other access of the server (SFTP, or
+ *  FTP): a reference to its keychain item, not a copy. `password` is then ignored.
+ */
+loginFrom?: AccessKindDto | null; port?: number | null; user?: string | null; 
 /**
  *  `None` keeps the stored password when editing (and means "none" for a new
  *  access); `Some("")` removes it.

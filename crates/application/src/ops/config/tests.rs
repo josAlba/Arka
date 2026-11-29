@@ -440,3 +440,52 @@ fn a_tunnel_through_the_server_with_the_sftp_login_survives_the_roundtrip() {
         .unwrap();
     assert_eq!(stored.tunnel(), Some(&tunnel));
 }
+
+#[test]
+fn a_shared_login_is_exported_as_a_reference_and_imported_as_one() {
+    let (a, b) = (TestEnv::new(), TestEnv::new());
+    let ops = OpsFakes::new();
+    let sftp = Access::Sftp {
+        port: Port::SSH,
+        user: Username::new("deploy").unwrap(),
+        auth: SshAuth::Password(SecretRef::new("k/sftp").unwrap()),
+        host_key: None,
+    };
+    let mysql = mysql_access().sharing_login_of(&sftp).unwrap();
+    a.seed_server("web-01", vec![sftp, mysql]);
+    a.secrets.insert("k/sftp", "sftp-pw");
+    let xml = export(
+        &a,
+        &ops,
+        SecretsModeInput::Encrypt {
+            password: pw("una contraseña"),
+        },
+    );
+    let doc = ops.codec.last().unwrap();
+    let node = doc.servers[0]
+        .accesses
+        .iter()
+        .find(|n| n.kind == "mysql")
+        .unwrap();
+    assert_eq!(node.credentials.as_deref(), Some("sftp"));
+    assert!(node.secrets.is_empty(), "no password of its own");
+    let result = import(
+        &b,
+        &ops,
+        &xml,
+        Some("una contraseña"),
+        ImportActionDto::Replace,
+    )
+    .unwrap();
+    assert!(result.missing_secrets.is_empty());
+    let server = &b.servers.all()[0];
+    assert_eq!(
+        server.login_source(arka_domain::inventory::AccessKind::MySql),
+        Some(arka_domain::inventory::AccessKind::Sftp)
+    );
+    let (user, _) = server
+        .access(arka_domain::inventory::AccessKind::MySql)
+        .and_then(Access::password_login)
+        .unwrap();
+    assert_eq!(user.as_str(), "deploy");
+}

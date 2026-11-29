@@ -112,6 +112,11 @@ export const serversEs = {
     hostHint: 'IP o nombre DNS. Para carpetas de este Mac, usa localhost.',
     hostOptionalHint: 'Opcional: con solo accesos locales el servidor es este equipo.',
     createTaskFromFolder: 'Crear tarea de esta carpeta',
+    sharedLogin: {
+      use: 'Usar el usuario y la contraseña de {{kind}}',
+      on: 'Entra como {{user}} con la contraseña de {{kind}}: es la misma, no una copia. Si cambias la de {{kind}}, cambia también aquí, y «Probar acceso» usa estas credenciales compartidas.',
+      missing: 'Este acceso usa el usuario y la contraseña de {{kind}}, pero el servidor no tiene un acceso {{kind}} con contraseña.',
+    },
     localFolder: {
       label: 'Carpeta',
       hint: 'Opcional: donde empiezan las tareas y el explorador de este servidor.',
@@ -396,6 +401,11 @@ export const serversEn: DeepString<typeof serversEs> = {
     hostHint: 'IP or DNS name. For folders on this Mac, use localhost.',
     hostOptionalHint: 'Optional: with only local accesses the server is this computer.',
     createTaskFromFolder: 'Create a task for this folder',
+    sharedLogin: {
+      use: 'Use the user and password of {{kind}}',
+      on: 'Logs in as {{user}} with the {{kind}} password: the same one, not a copy. Changing the {{kind}} password changes it here too, and «Test access» uses these shared credentials.',
+      missing: 'This access uses the user and password of {{kind}}, but the server has no {{kind}} access with a password.',
+    },
     localFolder: {
       label: 'Folder',
       hint: 'Optional: where the tasks and the file explorer of this server start.',

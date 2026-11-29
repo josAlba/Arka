@@ -12,7 +12,7 @@ use crate::context::AppContext;
 use crate::error::AppError;
 use crate::ports::{Clock, SecretStore, ServerGroupRepository, ServerRepository};
 use crate::support::{
-    ensure_server_name_free, forget_secrets, load_group, parse_id, store_secrets,
+    ensure_server_name_free, forget_secrets, load_group, parse_id, share_login, store_secrets,
 };
 
 #[derive(Debug, Clone)]
@@ -99,6 +99,15 @@ impl CommandHandler<RegisterServer> for RegisterServerHandler {
             accesses.push(draft.access);
             secrets.extend(draft.secrets);
         }
+        // «Usar el usuario y la contraseña de SFTP»: a reference to the lender's keychain item.
+        for input in &cmd.accesses {
+            if input.login_from().is_some()
+                && let Some(i) = accesses.iter().position(|a| a.kind() == input.kind())
+            {
+                let shared = share_login(accesses[i].clone(), input.login_from(), &accesses)?;
+                accesses[i] = shared;
+            }
+        }
         let mut server = Server::register(
             id,
             name,
@@ -130,6 +139,7 @@ mod tests {
 
     pub(crate) fn mysql() -> AccessInput {
         AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: Some("s3cret".into()),
@@ -242,6 +252,7 @@ mod tests {
     fn missing_password_is_rejected() {
         let env = TestEnv::new();
         let access = AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: None,

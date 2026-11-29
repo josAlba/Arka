@@ -125,6 +125,7 @@ impl Out {
             ("monitoring", a.monitoring.as_deref()),
             ("auth-source", a.auth_source.as_deref()),
             ("folder", a.folder.as_deref()),
+            ("credentials", a.credentials.as_deref()),
             ("volume-uuid", a.volume_uuid.as_deref()),
             ("volume-root", a.volume_root.as_deref()),
             ("volume-label", a.volume_label.as_deref()),

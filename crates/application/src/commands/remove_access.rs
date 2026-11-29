@@ -65,8 +65,15 @@ impl CommandHandler<RemoveAccess> for RemoveAccessHandler {
             .iter()
             .filter(|p| p.source().access() == kind)
             .count();
-        let refs = server.access(kind).map(secret_refs).unwrap_or_default();
+        let mut refs = server.access(kind).map(secret_refs).unwrap_or_default();
         server.remove_access(kind, using, self.clock.now())?;
+        // A shared password stays while the access it belongs to is there.
+        refs.retain(|r| {
+            !server
+                .accesses()
+                .iter()
+                .any(|a| a.password_login().is_some_and(|(_, s)| s == r))
+        });
         self.servers.save(&mut server).await?;
         forget_secrets(&*self.secrets, &refs).await;
         Ok(())

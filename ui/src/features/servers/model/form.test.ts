@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerDto } from '@/lib/contracts';
 import { chunkFingerprint, shortFingerprint } from './fingerprint';
-import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, toAccessInput, toServerInput, withTrustedKey, withTunnelMode } from './form';
+import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, loginLender, toAccessInput, toServerInput, withTrustedKey, withTunnelMode } from './form';
 import { hasErrors, validateAccess, validateHost, validateServerForm } from './validation';
 
 const existing = [
@@ -262,5 +262,47 @@ describe('fingerprints', () => {
     expect(chunkFingerprint('SHA256:abcdefghij')).toEqual({ hash: 'SHA256', groups: ['abcd', 'efgh', 'ij'] });
     expect(shortFingerprint('SHA256:abcdefghijkl')).toBe('SHA256:abcd…ijkl');
     expect(chunkFingerprint('abcd1234').hash).toBe('');
+  });
+});
+
+describe('a login borrowed from another access (SDD §6.2)', () => {
+  const sftp = { ...emptyAccess('sftp'), user: 'deploy', auth: 'password' as const, password: 'pw' };
+  const mysql = { ...emptyAccess('mysql'), loginFrom: 'sftp' as const };
+
+  it('SFTP with a password lends its login, then FTP; never to itself', () => {
+    const ftp = { ...emptyAccess('ftp'), user: 'web', password: 'x' };
+    expect(loginLender({ accesses: [sftp, ftp] }, 'mysql')?.kind).toBe('sftp');
+    expect(loginLender({ accesses: [{ ...sftp, auth: 'key' as const }, ftp] }, 'mysql')?.kind).toBe('ftp');
+    expect(loginLender({ accesses: [ftp] }, 'ftp')).toBeNull();
+    expect(loginLender({ accesses: [sftp] }, 'docker')).toBeNull();
+  });
+
+  it('sends the reference with the lender user and no password, and needs no fields of its own', () => {
+    const form = { name: 'web', host: 'web.lan', accesses: [sftp, mysql] };
+    expect(hasErrors(validateServerForm(form, existing, 'create'))).toBe(false);
+    expect(toServerInput(form).accesses[1]).toEqual({ kind: 'mysql', port: 3306, user: 'deploy', tls: 'preferred', loginFrom: 'sftp' });
+  });
+
+  it('without the lender (or with a key) the access says why', () => {
+    expect(validateServerForm({ name: 'web', host: 'web.lan', accesses: [mysql] }, existing, 'create').access.mysql).toEqual({ loginFrom: 'missing' });
+    const key = { ...sftp, auth: 'key' as const, privateKeyPath: '~/.ssh/id' };
+    expect(validateServerForm({ name: 'web', host: 'web.lan', accesses: [key, mysql] }, existing, 'create').access.mysql).toEqual({ loginFrom: 'missing' });
+  });
+
+  it('a stored borrowed login has no password of its own', () => {
+    const form = formFromServer({
+      id: 's',
+      name: 'web',
+      host: 'web.lan',
+      health: 'online',
+      accesses: ['sftp', 'ftp'],
+      identity: { hue: 163, source: 'accent' },
+      planIds: [],
+      accessConfigs: [
+        { kind: 'sftp', port: 22, user: 'deploy', auth: 'password', hasSecret: true },
+        { kind: 'ftp', port: 21, user: 'deploy', security: 'explicitTls', hasSecret: true, loginFrom: 'sftp' },
+      ],
+    });
+    expect(form.accesses[1]).toMatchObject({ loginFrom: 'sftp', hasSecret: false });
   });
 });

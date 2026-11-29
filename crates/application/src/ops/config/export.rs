@@ -544,7 +544,13 @@ pub(crate) async fn export_document(
     for s in &chosen.servers {
         let mut accesses = Vec::with_capacity(s.accesses().len());
         for access in s.accesses() {
-            accesses.push(writer.access(access).await?);
+            let mut node = writer.access(access).await?;
+            // A shared login is a reference (SDD §6.2): the password is the lender's.
+            if let Some(lender) = s.login_source(access.kind()) {
+                node.credentials = Some(access_kind(lender).to_owned());
+                node.secrets.retain(|secret| secret.name != "password");
+            }
+            accesses.push(node);
         }
         servers.push(ServerNode {
             id: s.id().to_string(),

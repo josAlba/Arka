@@ -32,6 +32,8 @@ import {
   formFromServer,
   hostIsOptional,
   isDatabase,
+  lenderOf,
+  loginLender,
   sftpLoginOf,
   usesSftpLogin,
   toServerInput,
@@ -89,8 +91,14 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
 
   const patchAccess = (kind: FormAccessKind, patch: Partial<AccessForm>) =>
     setForm((f) => ({ ...f, accesses: f.accesses.map((a) => (a.kind === kind ? { ...a, ...patch } : a)) }));
+  // With an SFTP (or FTP) login to borrow, a new database, FTP or Redis access uses it by
+  // default (SDD §6.2): «Usar el usuario y la contraseña de SFTP».
   const addAccess = (kind: FormAccessKind) =>
-    setForm((f) => ({ ...f, accesses: [...f.accesses, { ...emptyAccess(kind), ...(kind === 'local' ? {} : { user: '' }) }] }));
+    setForm((f) => {
+      const lender = loginLender(f, kind);
+      const loginFrom = lender?.kind === 'sftp' || lender?.kind === 'ftp' ? lender.kind : null;
+      return { ...f, accesses: [...f.accesses, { ...emptyAccess(kind), ...(kind === 'local' ? {} : { user: '' }), loginFrom }] };
+    });
   const removeAccess = (kind: FormAccessKind) => setForm((f) => ({ ...f, accesses: f.accesses.filter((a) => a.kind !== kind) }));
 
   /** Registers or updates the server. Resolves with its id, or `null` (invalid form or failure). */
@@ -287,6 +295,7 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
                 {...(saveBeforeTest ? { saveBeforeTest } : {})}
                 hasSftp={form.accesses.some((x) => x.kind === 'sftp')}
                 {...(sftpLoginOf(form) ? { sftp: sftpLoginOf(form) } : {})}
+                lender={a.loginFrom ? lenderOf(form, a) : loginLender(form, a.kind)}
               />
             ))}
           </AnimatePresence>

@@ -49,6 +49,7 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
         redis_copy: None,
         has_password: None,
         folder: None,
+        login_from: server.login_source(access.kind()).map(Into::into),
     };
     let auth_of = |auth: &SshAuth| match auth {
         SshAuth::Password(_) => ("password".to_owned(), None),

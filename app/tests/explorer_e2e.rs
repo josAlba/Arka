@@ -169,6 +169,7 @@ async fn explore_a_dump_while_backups_run() {
             group_id: None,
             accesses: vec![
                 AccessInput::Mysql {
+                    login_from: None,
                     port: Some(port),
                     user: "root".into(),
                     password: Some(ROOT_PW.into()),

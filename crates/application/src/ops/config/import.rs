@@ -476,7 +476,31 @@ fn build_access(
             }
         }
     };
+    if node.credentials.is_some() {
+        // The password is the one of the access it borrows from (`share_logins`).
+        needed.retain(|n| n.name != "password");
+    }
     Ok((access, needed))
+}
+
+/// The accesses that use the user and password of another access of the server
+/// (`credentials="sftp"`, SDD §6.2): a reference to the lender's keychain item.
+fn share_logins(nodes: &[AccessNode], accesses: &mut [Access]) -> Result<(), DomainError> {
+    for node in nodes {
+        let Some(from) = node.credentials.as_deref() else {
+            continue;
+        };
+        let (kind, from) = (parse_access_kind(&node.kind)?, parse_access_kind(from)?);
+        let lender = accesses
+            .iter()
+            .find(|a| a.kind() == from)
+            .cloned()
+            .ok_or(DomainError::AccessNotFound(from.as_str()))?;
+        if let Some(access) = accesses.iter_mut().find(|a| a.kind() == kind) {
+            *access = access.sharing_login_of(&lender)?;
+        }
+    }
+    Ok(())
 }
 
 fn server_draft(node: &ServerNode, now: DateTime<Utc>) -> Result<ServerDraft, DomainError> {
@@ -488,11 +512,12 @@ fn server_draft(node: &ServerNode, now: DateTime<Utc>) -> Result<ServerDraft, Do
         .map(Tag::new)
         .collect::<Result<Vec<_>, _>>()?;
     let probe = ServerId::new();
-    let accesses = node
+    let mut accesses = node
         .accesses
         .iter()
         .map(|a| build_access(a, probe).map(|(access, _)| access))
         .collect::<Result<Vec<_>, _>>()?;
+    share_logins(&node.accesses, &mut accesses)?;
     let kinds = accesses.iter().map(Access::kind).collect();
     // The invariants of the aggregate (at least one access, one per protocol…).
     Server::register(
@@ -1251,6 +1276,7 @@ impl Apply<'_> {
             }
             accesses.push(access);
         }
+        share_logins(&draft.accesses, &mut accesses)?;
         Ok(accesses)
     }
 

@@ -5,7 +5,7 @@
  * read models stay coherent; an import is all or nothing (the world is restored if
  * any step fails).
  */
-import type { AccessInputDto, AccessKind, AppearanceDto, IconRef, RetentionPolicyDto, ScheduleDto, ServerInputDto, SourceDto, TunnelInputDto, VersionDto } from '../contracts';
+import type { AccessInputDto, AccessKind, AppearanceDto, IconRef, LoginLender, RetentionPolicyDto, ScheduleDto, ServerInputDto, SourceDto, TunnelInputDto, VersionDto } from '../contracts';
 import type {
   ExportConfigRequestDto,
   ExportConfigResultDto,
@@ -491,9 +491,12 @@ export class MockOps {
       const { 'volume-uuid': uuid, 'volume-root': relativeRoot, 'volume-label': label } = a.attrs;
       return { kind: 'local', folder: { path, ...(uuid && relativeRoot ? { volume: { uuid, relativeRoot, label: label ?? '' } } : {}) } };
     }
+    const credentials = a.attrs.credentials;
+    const lender: LoginLender | undefined = credentials === 'sftp' || credentials === 'ftp' ? credentials : undefined;
+    const shared: { loginFrom?: LoginLender } = lender ? { loginFrom: lender } : {};
     if (kind === 'mysql' || kind === 'postgres') {
       const pw = secret(a.secrets, 'password');
-      if (!pw) missing();
+      if (!pw && !lender) missing();
       const t = a.tunnel;
       const tls = a.attrs.tls === 'disabled' || a.attrs.tls === 'required' ? a.attrs.tls : 'preferred';
       // Format 1 before "same server": no `via` = a bastion with its own login.
@@ -512,7 +515,7 @@ export class MockOps {
             : t.attrs.auth === 'privateKey'
               ? { ...where, credentials: 'own', port: Number(t.attrs.port ?? 22), user: t.attrs.user ?? '', auth: 'key', privateKeyPath: t.attrs['key-path'] ?? '', ...(secret(t.secrets, 'tunnel-passphrase') ? { passphrase: secret(t.secrets, 'tunnel-passphrase') ?? '' } : {}) }
               : { ...where, credentials: 'own', port: Number(t.attrs.port ?? 22), user: t.attrs.user ?? '', auth: 'password', ...(secret(t.secrets, 'tunnel-password') ? { password: secret(t.secrets, 'tunnel-password') ?? '' } : {}) };
-      return { kind, port, user, tls, ...(pw ? { password: pw } : {}), ...(tunnel ? { tunnel } : {}) };
+      return { kind, port, user, tls, ...(pw ? { password: pw } : {}), ...(tunnel ? { tunnel } : {}), ...shared };
     }
     if (kind === 'sftp') {
       if (a.attrs.auth === 'privateKey') {
@@ -524,9 +527,9 @@ export class MockOps {
       return { kind: 'sftp', port, user, auth: 'password', ...(pw ? { password: pw } : {}) };
     }
     const pw = secret(a.secrets, 'password');
-    if (!pw) missing();
+    if (!pw && !lender) missing();
     const security = a.attrs.security === 'plain' || a.attrs.security === 'implicitTls' ? a.attrs.security : 'explicitTls';
-    return { kind: 'ftp', port, user, security, ...(pw ? { password: pw } : {}) };
+    return { kind: 'ftp', port, user, security, ...(pw ? { password: pw } : {}), ...shared };
   }
 
   private unique(base: string, taken: (name: string) => boolean): string {
@@ -715,8 +718,9 @@ export class MockOps {
 /** A stored access as form input (keeps its stored secret: no password travels). */
 function configToInput(c: MockWorld['servers'][number]['accessConfigs'][number]): AccessInputDto {
   if (c.kind === 'local') return c.folder ? { kind: 'local', folder: c.folder } : { kind: 'local' };
-  if (c.kind === 'mysql' || c.kind === 'postgres') return { kind: c.kind, port: c.port, user: c.user, tls: c.tls };
-  if (c.kind === 'ftp') return { kind: 'ftp', port: c.port, user: c.user, security: c.security };
+  const shared = 'loginFrom' in c && c.loginFrom ? { loginFrom: c.loginFrom } : {};
+  if (c.kind === 'mysql' || c.kind === 'postgres') return { kind: c.kind, port: c.port, user: c.user, tls: c.tls, ...shared };
+  if (c.kind === 'ftp') return { kind: 'ftp', port: c.port, user: c.user, security: c.security, ...shared };
   if (c.kind === 'docker') {
     if (c.via !== 'ssh') return { kind: 'docker', via: c.via, socket: c.socket, monitoring: c.monitoring };
     const ssh = { kind: 'docker' as const, via: 'ssh' as const, socket: c.socket, monitoring: c.monitoring, port: c.port ?? 22, user: c.user ?? 'root' };

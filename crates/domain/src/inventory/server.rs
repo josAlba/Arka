@@ -172,23 +172,96 @@ impl Server {
     /// credentials…). Emits `ServerUpdated` if it changed.
     pub fn update_access(&mut self, access: Access, now: DateTime<Utc>) -> Result<(), DomainError> {
         let kind = access.kind();
-        let slot = self
-            .accesses
-            .iter_mut()
-            .find(|a| a.kind() == kind)
+        let current = self
+            .access(kind)
             .ok_or(DomainError::AccessNotFound(kind.as_str()))?;
-        if *slot == access {
+        if *current == access {
             return Ok(());
         }
+        let borrowers = self.login_borrowers(kind);
+        let Some(slot) = self.accesses.iter_mut().find(|a| a.kind() == kind) else {
+            return Err(DomainError::AccessNotFound(kind.as_str()));
+        };
         let previous = std::mem::replace(slot, access);
-        if let Err(e) = check_docker_dependency(&self.accesses) {
+        // The accesses that log in with its user and password follow it: the same keychain
+        // item (it cannot stop having one) and its new user.
+        let lent = self
+            .access(kind)
+            .and_then(Access::password_login)
+            .map(|(u, s)| (u.clone(), s.clone()));
+        let shared = match (&lent, previous.password_login()) {
+            (Some((_, new)), Some((_, old))) => new == old,
+            _ => false,
+        };
+        let check = if !borrowers.is_empty() && !shared {
+            Err(DomainError::AccessRequiredBy {
+                access: kind.as_str(),
+                by: borrowers[0].as_str(),
+            })
+        } else {
+            check_docker_dependency(&self.accesses)
+        };
+        if let Err(e) = check {
             if let Some(slot) = self.accesses.iter_mut().find(|a| a.kind() == kind) {
                 *slot = previous;
             }
             return Err(e);
         }
+        if let Some(lender) = self.access(kind).cloned() {
+            for borrower in borrowers {
+                if let Some(slot) = self.accesses.iter_mut().find(|a| a.kind() == borrower) {
+                    *slot = slot.sharing_login_of(&lender)?;
+                }
+            }
+        }
         self.push_updated(now);
         Ok(())
+    }
+
+    /// The access of `kind` logs in with the user and password of `lender` (SDD §6.2, SFTP
+    /// with a password or FTP): it keeps a reference to the same keychain item. Emits
+    /// `ServerUpdated` if it changed.
+    pub fn borrow_login(
+        &mut self,
+        kind: AccessKind,
+        lender: AccessKind,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        let source = self
+            .access(lender)
+            .ok_or(DomainError::AccessNotFound(lender.as_str()))?;
+        let access = self
+            .access(kind)
+            .ok_or(DomainError::AccessNotFound(kind.as_str()))?
+            .sharing_login_of(source)?;
+        self.update_access(access, now)
+    }
+
+    /// The access whose user and password the access of `kind` uses, if it borrows them:
+    /// the first lender (SFTP, then FTP) with the same keychain reference.
+    #[must_use]
+    pub fn login_source(&self, kind: AccessKind) -> Option<AccessKind> {
+        if !kind.can_borrow_login() {
+            return None;
+        }
+        let (_, secret) = self.access(kind)?.password_login()?;
+        AccessKind::LENDERS.into_iter().find(|lender| {
+            *lender != kind
+                && self
+                    .access(*lender)
+                    .and_then(Access::password_login)
+                    .is_some_and(|(_, s)| s == secret)
+        })
+    }
+
+    /// The accesses that log in with the user and password of the access of `kind`.
+    #[must_use]
+    pub fn login_borrowers(&self, kind: AccessKind) -> Vec<AccessKind> {
+        self.accesses
+            .iter()
+            .map(Access::kind)
+            .filter(|k| *k != kind && self.login_source(*k) == Some(kind))
+            .collect()
     }
 
     /// Removes an access. `plans_using_it` is the number of backup plans of this server whose
@@ -211,6 +284,12 @@ impl Server {
         }
         if self.accesses.len() == 1 {
             return Err(DomainError::NoAccesses);
+        }
+        if let Some(by) = self.login_borrowers(kind).first() {
+            return Err(DomainError::AccessRequiredBy {
+                access: kind.as_str(),
+                by: by.as_str(),
+            });
         }
         if kind == AccessKind::Sftp
             && let Some(by) = self.sftp_credentials_user()
@@ -659,6 +738,82 @@ mod tests {
             tls: TlsMode::Preferred,
             tunnel: Some(tunnel),
         }
+    }
+
+    #[test]
+    fn an_access_logs_in_with_the_user_and_password_of_sftp() {
+        let mut s = server(vec![sftp(), mysql()]).unwrap();
+        assert_eq!(s.login_source(AccessKind::MySql), None);
+        s.borrow_login(AccessKind::MySql, AccessKind::Sftp, now())
+            .unwrap();
+        assert_eq!(s.login_source(AccessKind::MySql), Some(AccessKind::Sftp));
+        assert_eq!(s.login_borrowers(AccessKind::Sftp), vec![AccessKind::MySql]);
+        let (user, secret) = s
+            .access(AccessKind::MySql)
+            .unwrap()
+            .password_login()
+            .unwrap();
+        assert_eq!(user.as_str(), "deploy");
+        assert_eq!(secret.as_str(), "arka/web-01/sftp");
+
+        // A new SFTP user is the new user of MySQL too; the keychain item is the same one.
+        let renamed = Access::Sftp {
+            port: Port::SSH,
+            user: Username::new("ana").unwrap(),
+            auth: SshAuth::Password(SecretRef::new("arka/web-01/sftp").unwrap()),
+            host_key: None,
+        };
+        s.update_access(renamed, now()).unwrap();
+        let (user, _) = s
+            .access(AccessKind::MySql)
+            .unwrap()
+            .password_login()
+            .unwrap();
+        assert_eq!(user.as_str(), "ana");
+
+        // SFTP cannot stop having a password, nor be removed, while MySQL uses it.
+        let key = Access::Sftp {
+            port: Port::SSH,
+            user: Username::new("ana").unwrap(),
+            auth: SshAuth::PrivateKey {
+                path: crate::inventory::KeyFilePath::new("~/.ssh/id_ed25519").unwrap(),
+                passphrase: None,
+            },
+            host_key: None,
+        };
+        assert!(matches!(
+            s.update_access(key, now()),
+            Err(DomainError::AccessRequiredBy {
+                access: "sftp",
+                by: "mysql"
+            })
+        ));
+        assert!(matches!(
+            s.remove_access(AccessKind::Sftp, 0, now()),
+            Err(DomainError::AccessRequiredBy {
+                access: "sftp",
+                by: "mysql"
+            })
+        ));
+        // Its own password again: free.
+        s.update_access(mysql(), now()).unwrap();
+        assert_eq!(s.login_source(AccessKind::MySql), None);
+        s.remove_access(AccessKind::Sftp, 0, now()).unwrap();
+    }
+
+    #[test]
+    fn only_a_login_with_a_password_can_be_shared() {
+        let mut s = server(vec![mysql(), Access::local()]).unwrap();
+        assert!(matches!(
+            s.borrow_login(AccessKind::MySql, AccessKind::Local, now()),
+            Err(DomainError::LoginNotShareable { .. })
+        ));
+        let mut s2 = server(vec![sftp(), mysql()]).unwrap();
+        assert!(matches!(
+            s2.borrow_login(AccessKind::Sftp, AccessKind::MySql, now()),
+            Err(DomainError::LoginNotShareable { .. })
+        ));
+        assert!(s.login_borrowers(AccessKind::MySql).is_empty());
     }
 
     fn sftp_tunnel() -> SshTunnel {
