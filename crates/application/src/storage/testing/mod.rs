@@ -755,6 +755,18 @@ impl SyncTrigger for RecordingSync {
     }
 }
 
+/// Records the compactions asked for.
+#[derive(Default)]
+pub struct RecordingCompaction {
+    pub requests: Mutex<Vec<(DestinationId, super::ports::CompactionReason)>>,
+}
+
+impl super::ports::CompactionTrigger for RecordingCompaction {
+    fn compact(&self, destination: DestinationId, reason: super::ports::CompactionReason) {
+        lock(&self.requests).push((destination, reason));
+    }
+}
+
 /// Records the deliveries.
 #[derive(Default)]
 pub struct RecordingObserver {
@@ -777,6 +789,7 @@ pub struct StorageFakes {
     pub space: Arc<MemorySpaceWatches>,
     pub transfers: Arc<MemoryTransfers>,
     pub transfer_runtime: Arc<RecordingTransferRuntime>,
+    pub compaction: Arc<RecordingCompaction>,
     pub ctx: StorageContext,
 }
 
@@ -796,6 +809,7 @@ impl StorageFakes {
         let space = Arc::new(MemorySpaceWatches::default());
         let transfers = Arc::new(MemoryTransfers::new(env.outbox.clone()));
         let transfer_runtime = Arc::new(RecordingTransferRuntime::default());
+        let compaction = Arc::new(RecordingCompaction::default());
         let reader = Arc::new(FakeDestinationReader {
             destinations: destinations.clone(),
             env_versions: env.versions.clone(),
@@ -831,6 +845,8 @@ impl StorageFakes {
             calendar: env.ctx.calendar.clone(),
             transfers: transfers.clone(),
             transfer_runtime: transfer_runtime.clone(),
+            repositories: Arc::new(super::dedup::NoDedupRepositories),
+            compaction: compaction.clone(),
         };
         Self {
             destinations,
@@ -841,6 +857,7 @@ impl StorageFakes {
             space,
             transfers,
             transfer_runtime,
+            compaction,
             ctx,
         }
     }

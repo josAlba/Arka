@@ -208,6 +208,11 @@ export const commands = {
 	ejectVolume: (volumeUuid: string | null, planId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<EjectReportDto>("eject_volume", { volumeUuid, planId }, options),
 	/**  `DeliverPendingCopies` ("Entregar ahora"). */
 	deliverPendingCopies: (destinationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<DeliveryRequestDto>("deliver_pending_copies", { destinationId }, options),
+	/**
+	 *  `CompactRepository` ("Compactar ahora", SDD §10.16): the compaction runs in the
+	 *  background and leaves its summary in the activity.
+	 */
+	compactRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("compact_repository", { destinationId }, options),
 	/**  `ChangePlanTargets`: the primary destination and the copies of a task. */
 	changePlanTargets: (planId: string, targets: TargetInput[], options?: InvokeOptions) => __TAURI_INVOKE<null>("change_plan_targets", { planId, targets }, options),
 	/**  `TransferDestination` ("Transferir a otro destino…", SDD §6.11.2) → the id of the transfer. */

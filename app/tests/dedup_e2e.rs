@@ -112,6 +112,10 @@ async fn start(dir: &Path, repository: Option<&Path>) -> Backend {
 }
 
 async fn plan(backend: &Backend, source: &Path) -> String {
+    plan_keeping(backend, source, 10).await
+}
+
+async fn plan_keeping(backend: &Backend, source: &Path, keep_last: u32) -> String {
     let server = backend
         .dispatch(RegisterServer {
             name: "este-mac".into(),
@@ -142,7 +146,7 @@ async fn plan(backend: &Backend, source: &Path) -> String {
             schedule: ScheduleInput::Manual,
             misfire: None,
             retention: RetentionInput {
-                keep_last: Some(10),
+                keep_last: Some(keep_last),
                 ..RetentionInput::default()
             },
             options: Some(OptionsInput {
@@ -405,4 +409,69 @@ async fn incremental_copies_read_only_what_changed_and_restore_with_equal_hashes
         "version 2 has the original big file"
     );
     backend.shutdown().await;
+}
+
+/// Bytes of every pack of the repository.
+fn pack_bytes(repository: &Path) -> u64 {
+    packs(repository)
+        .iter()
+        .map(|p| std::fs::metadata(p).unwrap().len())
+        .sum()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_retention_deletes_trees_and_the_compaction_frees_their_chunks() {
+    use arka_application::storage::commands::CompactRepository;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("site");
+    std::fs::create_dir_all(&source).unwrap();
+    let a = source.join("a.bin");
+    std::fs::write(&a, noise(41, 3 * 1024 * 1024)).unwrap();
+    std::fs::write(source.join("b.bin"), noise(42, 2 * 1024 * 1024)).unwrap();
+    for f in ["a.bin", "b.bin"] {
+        age(&source.join(f), 10);
+    }
+    let repository = dir.path().join("ArkaBackups");
+    let backend = start(dir.path(), Some(&repository)).await;
+    let plan = plan_keeping(&backend, &source, 1).await;
+    assert_eq!(run(&backend, &plan).await, RunStateDto::Succeeded);
+    let first = versions_n(&backend, &plan, 1).await;
+    let first_tree = repository.join(&first[0].file);
+    assert!(first_tree.is_file());
+
+    // `a.bin` changes completely: the second copy keeps only itself (keep_last = 1), so
+    // the tree of the first one goes and its chunks of `a.bin` become garbage.
+    std::fs::write(&a, noise(43, 3 * 1024 * 1024)).unwrap();
+    age(&a, 5);
+    assert_eq!(run(&backend, &plan).await, RunStateDto::Succeeded);
+    let both = versions_n(&backend, &plan, 2).await;
+    eventually("the first tree deleted by the retention", 30, || async {
+        (!first_tree.exists()).then_some(())
+    })
+    .await;
+    assert!(
+        !repository
+            .join(format!("{}.sha256", first[0].file))
+            .exists()
+    );
+    let before = pack_bytes(&repository);
+
+    backend
+        .dispatch(CompactRepository {
+            destination_id: arka_domain::storage::THIS_MAC_DESTINATION.to_string(),
+        })
+        .await
+        .unwrap();
+    let after = eventually("the compaction to free the old chunks", 60, || async {
+        let now = pack_bytes(&repository);
+        (now + 2 * 1024 * 1024 < before).then_some(now)
+    })
+    .await;
+    assert!(after > 0);
+
+    // The version that stays restores with the same hashes.
+    let second = both.iter().find(|v| v.id != first[0].id).unwrap();
+    let target = dir.path().join("restored");
+    restore(&backend, &second.id, &target, vec![]).await;
+    assert_eq!(tree_hashes(&target), tree_hashes(&source));
 }

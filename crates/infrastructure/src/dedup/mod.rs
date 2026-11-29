@@ -10,6 +10,7 @@
 //! - [`FormatVersionReader`]: reads a version whatever its format.
 
 mod keys;
+mod prune;
 mod reader;
 mod repo;
 mod service;

@@ -3,7 +3,7 @@
  * encryption slot and the actions Probar, Entregar ahora, Expulsar (volumes), Editar, Mover
  * carpeta and Eliminar (with confirmation; "in use" explains why it cannot go).
  */
-import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Trash2, TrendingDown } from 'lucide-react';
+import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Shrink, Trash2, TrendingDown } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, ConfirmDialog, Dialog, TextInput } from '@/design-system/primitives';
@@ -14,6 +14,7 @@ import { errorText } from '@/lib/errors';
 import { formatBytes, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import {
+  useCompactRepository,
   useDeliverPendingCopies,
   useDestinationDetail,
   useOpenTransfers,
@@ -61,6 +62,7 @@ export function DestinationDetail() {
   const toast = useToasts((s) => s.push);
   const test = useTestDestination();
   const deliver = useDeliverPendingCopies();
+  const compact = useCompactRepository();
   const eject = useEjectDestination();
   const remove = useRemoveDestination();
   const move = useMoveDestinationRoot();
@@ -184,6 +186,20 @@ export function DestinationDetail() {
               }
             >
               {t('actions.deliver')}
+            </Button>
+            <Button
+              icon={<Shrink size={14} aria-hidden />}
+              disabled={d.status !== 'connected' || compact.isPending}
+              title={t('actions.compactHint')}
+              onClick={() =>
+                compact.mutate(d.id, {
+                  onSuccess: () => toast({ tone: 'info', text: t('toast.compacting', { name: d.name }) }),
+                  onError: fail,
+                })
+              }
+              data-testid="destination-compact"
+            >
+              {t('actions.compact')}
             </Button>
             {d.location.kind === 'volume' && d.mounted && (
               <Button

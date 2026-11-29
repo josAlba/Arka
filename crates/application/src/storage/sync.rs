@@ -496,8 +496,18 @@ impl CopySynchronizer {
             if !deleted || !seen.insert(file.clone()) {
                 continue;
             }
-            if matches!(store.exists(&file).await, Ok(true)) && store.delete(&file).await.is_ok() {
+            if !matches!(store.exists(&file).await, Ok(true)) {
+                continue;
+            }
+            if let Ok(tree) =
+                super::support::delete_copy_file(&self.ctx, destination, store, &v, &file).await
+            {
                 purged += 1;
+                if tree {
+                    self.ctx
+                        .compaction
+                        .compact(destination, super::ports::CompactionReason::AfterRetention);
+                }
             }
         }
         purged

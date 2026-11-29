@@ -680,7 +680,7 @@ async fn remote_round_trip(f: &Fixture) {
     let mut changed = files.clone();
     changed.get_mut("big.bin").unwrap()[6 * 1024 * 1024] ^= 0xff;
     let reuse: HashSet<&str> = ["a.txt", "dir/b.bin", "dir/empty"].into();
-    let (tree3, sha3, stats3) = write(f, &changed, Some((version, tree2)), &reuse, "v3")
+    let (tree3, sha3, stats3) = write(f, &changed, Some((version, tree2.clone())), &reuse, "v3")
         .await
         .unwrap();
     assert!((1..=2).contains(&stats3.chunks_new()), "{stats3:?}");
@@ -701,6 +701,35 @@ async fn remote_round_trip(f: &Fixture) {
             .any(|k| k.contains("v4")),
         "no tree of the failed write"
     );
+    assert!(listed(f, ".arka/dedup/locks").await.is_empty());
+
+    // Retention and compaction (SDD §7.5, §10.16): the trees of v1 and v2 go; the
+    // compaction lists the whole destination, frees the chunks only they used and v3 still
+    // reads back; a second pass does nothing.
+    assert!(f.service.delete_tree(&f.destination, &tree1).await.unwrap());
+    assert!(f.service.delete_tree(&f.destination, &tree2).await.unwrap());
+    let settings = arka_domain::services::PruneSettings {
+        orphan_grace: chrono::TimeDelta::zero(),
+        ..arka_domain::services::PruneSettings::defaults(true)
+    };
+    let first = f
+        .service
+        .compact_with(&f.destination, &CancellationToken::new(), Some(settings))
+        .await
+        .unwrap();
+    assert!(!first.interrupted && first.damaged.is_empty(), "{first:?}");
+    assert_eq!(read_all(f, &tree3, &sha3).await, changed);
+    let second = f
+        .service
+        .compact_with(&f.destination, &CancellationToken::new(), Some(settings))
+        .await
+        .unwrap();
+    assert_eq!(
+        (second.packs_deleted, second.packs_written),
+        (0, 0),
+        "{second:?}"
+    );
+    assert_eq!(read_all(f, &tree3, &sha3).await, changed);
     assert!(listed(f, ".arka/dedup/locks").await.is_empty());
 }
 

@@ -234,6 +234,7 @@ pub(crate) async fn apply_retention(
     }
     let versions = versions_repo.list_by_plan(plan.id).await?;
     let now = ctx.clock.now();
+    let mut trees_deleted = 0u32;
     let decision = ctx.calendar.destination_retention(
         &policy,
         &versions,
@@ -259,27 +260,112 @@ pub(crate) async fn apply_retention(
             .copy(destination)
             .and_then(arka_domain::catalog::VersionCopy::stored_size)
             .unwrap_or_else(|| version.stored_size());
+        let file = version.copy_file(destination);
         if let Err(e) = version.delete_copy(destination, *reason, now) {
             tracing::warn!(version_id = %id, error = %e, "retention cannot delete the copy");
             continue;
         }
-        match store.delete(&version.copy_file(destination)).await {
-            Ok(()) | Err(StoreError::NotFound(_)) => {}
+        let tree = match delete_copy_file(ctx, destination, store, &version, &file).await {
+            Ok(tree) => tree,
             Err(e) => {
                 tracing::warn!(version_id = %id, %destination, error = %e, "retention: file not deleted");
                 continue;
             }
-        }
+        };
         if let Err(e) = versions_repo.save(&mut version).await {
             tracing::error!(version_id = %id, error = %e, "retention: not recorded");
             continue;
         }
         outcome.deleted += 1;
-        outcome.freed = outcome.freed + size;
+        if tree {
+            // Its chunks are freed by the compaction (SDD §7.5).
+            trees_deleted += 1;
+        } else {
+            outcome.freed = outcome.freed + size;
+        }
+    }
+    if trees_deleted > 0 {
+        ctx.compaction
+            .compact(destination, super::ports::CompactionReason::AfterRetention);
     }
     outcome.quota_exceeded = decision.quota_exceeded;
     outcome.kept = decision.kept_size;
     Ok(outcome)
+}
+
+/// Deletes the file of a copy (`file`, the name it has in `destination`). The copy of a
+/// deduplicated version is its tree, deleted through the repository so its references are
+/// uncounted (its chunks stay until the compaction, SDD §7.5); anything else goes through
+/// the store. Absent is fine. Returns whether it was a tree.
+pub(crate) async fn delete_copy_file(
+    ctx: &StorageContext,
+    destination: DestinationId,
+    store: &dyn DestinationStore,
+    version: &BackupVersion,
+    file: &RepositoryPath,
+) -> Result<bool, StoreError> {
+    if version.format().is_dedup()
+        && let Ok(Some(d)) = ctx.destinations.get(destination).await
+        && ctx.repositories.delete_tree(&d, file).await?
+    {
+        return Ok(true);
+    }
+    match store.delete(file).await {
+        Ok(()) | Err(StoreError::NotFound(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The shared space of the deduplicated repository of `destination` (`None`: none of
+/// `versions` is a deduplicated copy there, or it cannot be read): what the maximum space
+/// counts instead of the stored sizes of those copies (ADR-013 §5).
+pub(crate) async fn shared_space_of(
+    repositories: &dyn super::dedup::DedupRepositories,
+    destination: &Destination,
+    versions: &[BackupVersion],
+) -> Option<arka_domain::services::RepositorySpace> {
+    let id = destination.id();
+    let dedup: Vec<&BackupVersion> = versions
+        .iter()
+        .filter(|v| v.format().is_dedup() && v.copy(id).is_some())
+        .collect();
+    if dedup.is_empty() {
+        return None;
+    }
+    let trees: std::collections::HashMap<String, (VersionId, arka_domain::shared::PlanId)> = dedup
+        .iter()
+        .filter(|v| v.copy(id).is_some_and(|c| c.state().holds_file()))
+        .map(|v| (v.copy_file(id).as_str().to_owned(), (v.id(), v.plan_id())))
+        .collect();
+    match repositories.space(destination, &trees).await {
+        Ok(space) => space,
+        Err(e) => {
+            tracing::warn!(destination = %id, error = %e, "shared space not read: counted by copies");
+            None
+        }
+    }
+}
+
+/// [`shared_space_of`] with the repositories of the context.
+pub(crate) async fn shared_space(
+    ctx: &StorageContext,
+    destination: &Destination,
+    versions: &[BackupVersion],
+) -> Option<arka_domain::services::RepositorySpace> {
+    shared_space_of(&*ctx.repositories, destination, versions).await
+}
+
+/// What the copies use in `destination`, the shared repository counted once.
+pub(crate) fn quota_usage(
+    versions: &[BackupVersion],
+    destination: DestinationId,
+    space: Option<&arka_domain::services::RepositorySpace>,
+) -> ByteSize {
+    use arka_domain::services::DestinationQuotaEvaluator as Q;
+    match space {
+        Some(space) => Q::usage_shared(versions, destination, space),
+        None => Q::usage(versions, destination),
+    }
 }
 
 /// Parses the location typed in the wizard. A remote access is built like a server access
@@ -599,15 +685,24 @@ pub(crate) async fn quota_fit(
         return Ok(None);
     };
     let (versions, min_keep) = quota_inputs(ctx, destination.id()).await?;
-    Ok(Some(
-        arka_domain::services::DestinationQuotaEvaluator::fits(
+    let space = shared_space(ctx, destination, &versions).await;
+    Ok(Some(match &space {
+        Some(space) => arka_domain::services::DestinationQuotaEvaluator::fits_shared(
+            quota,
+            &versions,
+            destination.id(),
+            &min_keep,
+            incoming,
+            space,
+        ),
+        None => arka_domain::services::DestinationQuotaEvaluator::fits(
             quota,
             &versions,
             destination.id(),
             &min_keep,
             incoming,
         ),
-    ))
+    }))
 }
 
 /// The message of a version refused by the maximum space (actionable Spanish).
@@ -640,7 +735,8 @@ pub(crate) async fn observe_quota(
             Some(u) => u,
             None => match quota_inputs(ctx, destination).await {
                 Ok((versions, _)) => {
-                    arka_domain::services::DestinationQuotaEvaluator::usage(&versions, destination)
+                    let space = shared_space(ctx, &d, &versions).await;
+                    quota_usage(&versions, destination, space.as_ref())
                 }
                 Err(e) => {
                     tracing::warn!(%destination, error = %e, "quota usage not read");
@@ -692,12 +788,22 @@ pub(crate) async fn enforce_quota(
         return Ok(QuotaOutcome::default());
     };
     let (versions, min_keep) = quota_inputs(ctx, destination).await?;
-    let decision = arka_domain::services::DestinationQuotaEvaluator::evaluate(
-        &quota,
-        &versions,
-        destination,
-        &min_keep,
-    );
+    let space = shared_space(ctx, &d, &versions).await;
+    let decision = match &space {
+        Some(space) => arka_domain::services::DestinationQuotaEvaluator::evaluate_shared(
+            &quota,
+            &versions,
+            destination,
+            &min_keep,
+            space,
+        ),
+        None => arka_domain::services::DestinationQuotaEvaluator::evaluate(
+            &quota,
+            &versions,
+            destination,
+            &min_keep,
+        ),
+    };
     let mut outcome = QuotaOutcome::default();
     let mut used = decision.used;
     let now = ctx.clock.now();
@@ -713,24 +819,33 @@ pub(crate) async fn enforce_quota(
                 continue;
             }
         };
+        let file = version.copy_file(destination);
         if let Err(e) = version.delete_copy(destination, reason, now) {
             tracing::warn!(version_id = %id, error = %e, "quota cannot free the copy");
             continue;
         }
-        match store.delete(&version.copy_file(destination)).await {
-            Ok(()) | Err(StoreError::NotFound(_)) => {}
+        let tree = match delete_copy_file(ctx, destination, store, &version, &file).await {
+            Ok(tree) => tree,
             Err(e) => {
                 tracing::warn!(version_id = %id, %destination, error = %e, "quota: file not deleted");
                 continue;
             }
-        }
+        };
         if let Err(e) = ctx.versions.save(&mut version).await {
             tracing::error!(version_id = %id, error = %e, "quota: not recorded");
             continue;
         }
         outcome.deleted += 1;
-        outcome.freed = outcome.freed + *size;
-        used = used.saturating_sub(*size);
+        // A tree frees its chunks only when the compaction deletes them: until then the
+        // destination still uses them (ADR-013 §5).
+        if !tree {
+            outcome.freed = outcome.freed + *size;
+            used = used.saturating_sub(*size);
+        }
+    }
+    if decision.compact {
+        ctx.compaction
+            .compact(destination, super::ports::CompactionReason::Quota);
     }
     outcome.exceeded = quota.is_exceeded(used);
     if outcome.deleted > 0 {

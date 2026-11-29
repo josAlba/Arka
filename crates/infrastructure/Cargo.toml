@@ -88,6 +88,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["full", "test-util"] }
 
 pretty_assertions = "1"
+proptest = "1"
 
 # Integration tests against containers (`--ignored`).
 testcontainers = "0.28"

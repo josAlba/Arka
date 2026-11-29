@@ -117,6 +117,19 @@ impl ObjectPrefix {
         Ok(Self(trimmed.to_owned()))
     }
 
+    /// The root of the destination: every object, the trees of every task included (the
+    /// compaction needs every tree present, SDD §10.16).
+    #[must_use]
+    pub fn root() -> Self {
+        Self(String::new())
+    }
+
+    /// Whether it is [`Self::root`].
+    #[must_use]
+    pub fn is_root(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// `.arka/dedup`: everything of the repository but the trees.
     #[must_use]
     pub fn dedup() -> Self {
@@ -302,6 +315,9 @@ mod tests {
             ".arka/dedup/index"
         );
         assert_eq!(ObjectPrefix::dedup().as_str(), DEDUP_PREFIX);
+        let root = ObjectPrefix::root();
+        assert!(root.is_root() && root.as_str().is_empty());
+        assert!(ObjectKey::new("a/b.tree.zst").unwrap().is_under(&root));
         for bad in ["", "/", "/a", "a/../b"] {
             assert!(ObjectPrefix::new(bad).is_err(), "{bad:?}");
         }

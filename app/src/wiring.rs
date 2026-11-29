@@ -438,6 +438,11 @@ impl Backend {
                 connectors: connectors.clone(),
                 emitter: config.emitter.clone(),
                 volumes: config.volumes.clone(),
+                dedup_owner: arka_application::storage::objects::LockOwner {
+                    install_id: install_id(&config.database).await,
+                    host: system.host_name(),
+                },
+                dedup_cache_root: config.staging_root.with_file_name("dedup"),
             },
             &cancel,
         )
@@ -445,25 +450,9 @@ impl Backend {
         // Reads a version from whichever destination holds it.
         let read_store: Arc<dyn arka_application::ports::DestinationStore> =
             storage_parts.read_store.clone();
-        // The deduplicated repositories (ADR-013): one writer per destination, the lock of
-        // each repository for this installation, and the index caches next to the staging.
+        // The deduplicated repositories (ADR-013), built with the destinations.
         let dedup: Arc<dyn arka_application::storage::dedup::DedupRepositories> =
-            Arc::new(arka_infrastructure::dedup::DedupService::new(
-                arka_infrastructure::dedup::DedupServiceDeps {
-                    stores: storage_parts.registry.clone(),
-                    destination_locks: storage_parts.locks.clone(),
-                    repository_locks: Arc::new(arka_infrastructure::destinations::ObjectLocks),
-                    owner: arka_application::storage::objects::LockOwner {
-                        install_id: install_id(&config.database).await,
-                        host: system.host_name(),
-                    },
-                    cache_root: config.staging_root.with_file_name("dedup"),
-                    keys: Arc::new(arka_infrastructure::dedup::KeychainDedupKeys::new(
-                        secrets.clone(),
-                    )),
-                    clock: clock.clone(),
-                },
-            ));
+            storage_parts.dedup.clone();
 
         // 5. Context and buses.
         let ctx = AppContext {
@@ -502,6 +491,7 @@ impl Backend {
             destinations: p.destinations.clone(),
             stores: storage_parts.registry.clone(),
             versions: p.versions.clone(),
+            repositories: dedup.clone(),
         });
         space.measurer = Arc::new(arka_application::space::SpaceMeasurer::new(
             space.ctx.clone(),

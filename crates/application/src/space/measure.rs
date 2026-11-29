@@ -603,9 +603,20 @@ async fn with_quota(
     else {
         return observation;
     };
-    let used = match quota.when_full() {
-        QuotaPolicy::StopAndWarn => DestinationQuotaEvaluator::usage(&versions, destination.id()),
-        QuotaPolicy::FreeOldest => {
+    let space =
+        crate::storage::support::shared_space_of(&*storage.repositories, destination, &versions)
+            .await;
+    let used = match (quota.when_full(), &space) {
+        (QuotaPolicy::StopAndWarn, Some(space)) => {
+            DestinationQuotaEvaluator::usage_shared(&versions, destination.id(), space)
+        }
+        (QuotaPolicy::StopAndWarn, None) => {
+            DestinationQuotaEvaluator::usage(&versions, destination.id())
+        }
+        (QuotaPolicy::FreeOldest, Some(space)) => {
+            DestinationQuotaEvaluator::floor_shared(&versions, destination.id(), &min_keep, space)
+        }
+        (QuotaPolicy::FreeOldest, None) => {
             DestinationQuotaEvaluator::floor(&versions, destination.id(), &min_keep)
         }
     };

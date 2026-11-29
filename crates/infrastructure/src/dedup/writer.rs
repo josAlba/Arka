@@ -344,6 +344,7 @@ pub(crate) fn spawn_refresher(
     objects: Arc<dyn RepositoryObjects>,
     owner: LockOwner,
     clock: Arc<dyn Clock>,
+    kind: arka_application::storage::objects::RepositoryLockKind,
     stop: CancellationToken,
 ) {
     tokio::spawn(async move {
@@ -352,14 +353,7 @@ pub(crate) fn spawn_refresher(
                 () = stop.cancelled() => return,
                 () = tokio::time::sleep(LOCK_REFRESH) => {}
             }
-            let refreshed = locks
-                .refresh(
-                    &*objects,
-                    &owner,
-                    arka_application::storage::objects::RepositoryLockKind::Write,
-                    clock.now(),
-                )
-                .await;
+            let refreshed = locks.refresh(&*objects, &owner, kind, clock.now()).await;
             if let Err(e) = refreshed {
                 tracing::warn!(error = %e, "repository lock not renewed");
             }

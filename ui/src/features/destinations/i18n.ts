@@ -61,6 +61,8 @@ export const destinationsEs = {
   actions: {
     test: 'Probar',
     deliver: 'Entregar ahora',
+    compact: 'Compactar ahora',
+    compactHint: 'Libera el espacio de las copias incrementales borradas',
     eject: 'Expulsar',
     edit: 'Editar',
     move: 'Mover carpeta',
@@ -118,6 +120,7 @@ export const destinationsEs = {
     delivering_other: 'Entregando {{count}} copias pendientes',
     nothingPending: 'No hay copias pendientes',
     waitingConnection: 'Las copias se entregarán al conectarlo',
+    compacting: 'Compactando {{name}}: el resumen quedará en la actividad',
   },
   wizard: {
     title: 'Nuevo destino',
@@ -620,6 +623,8 @@ export const destinationsEn: DeepString<typeof destinationsEs> = {
   actions: {
     test: 'Test',
     deliver: 'Deliver now',
+    compact: 'Compact now',
+    compactHint: 'Frees the space of the deleted incremental copies',
     eject: 'Eject',
     edit: 'Edit',
     move: 'Move folder',
@@ -677,6 +682,7 @@ export const destinationsEn: DeepString<typeof destinationsEs> = {
     delivering_other: 'Delivering {{count}} pending copies',
     nothingPending: 'No pending copies',
     waitingConnection: 'The copies will be delivered when it is plugged in',
+    compacting: 'Compacting {{name}}: the summary will be in the activity',
   },
   wizard: {
     title: 'New destination',

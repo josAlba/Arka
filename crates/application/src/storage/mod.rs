@@ -3,6 +3,7 @@
 //! computer, and the encryption of the copies with `age` ([`crypto`]).
 
 pub mod commands;
+pub mod compaction;
 mod context;
 pub mod crypto;
 pub mod dedup;
@@ -30,6 +31,7 @@ use std::sync::Arc;
 
 use arka_domain::storage::StorageEvent;
 
+pub use compaction::RepositoryCompactor;
 pub use context::StorageContext;
 pub use support::{QuotaOutcome, RetentionOutcome};
 pub use sync::{CopySynchronizer, DeliveryProgressSink, NoProgress, SyncReport};
@@ -38,17 +40,18 @@ pub use transfer::{DestinationTransferService, NoTransferProgress, TransferProgr
 use self::commands::{
     AddDestination, AddDestinationHandler, CancelDestinationTransfer,
     CancelDestinationTransferHandler, ChangeDestinationPassword, ChangeDestinationPasswordHandler,
-    ChangePlanTargets, ChangePlanTargetsHandler, DeliverPendingCopies, DeliverPendingCopiesHandler,
-    DisableDestinationEncryption, DisableDestinationEncryptionHandler, EjectDestination,
-    EjectDestinationHandler, EjectVolume, EjectVolumeHandler, EnableDestinationEncryption,
-    EnableDestinationEncryptionHandler, LockDestination, LockDestinationHandler,
-    MoveDestinationRoot, MoveDestinationRootHandler, ObserveDestination, ObserveDestinationHandler,
-    OpenRecoverySource, OpenRecoverySourceHandler, RemoveDestination, RemoveDestinationHandler,
-    ResumeDestinationTransfer, ResumeDestinationTransferHandler, RotateDestinationKey,
-    RotateDestinationKeyHandler, SetDestinationQuota, SetDestinationQuotaHandler, TestDestination,
-    TestDestinationHandler, TransferDestination, TransferDestinationHandler,
-    TrustDestinationHostKey, TrustDestinationHostKeyHandler, UnlockDestination,
-    UnlockDestinationHandler, UpdateDestination, UpdateDestinationHandler,
+    ChangePlanTargets, ChangePlanTargetsHandler, CompactRepository, CompactRepositoryHandler,
+    DeliverPendingCopies, DeliverPendingCopiesHandler, DisableDestinationEncryption,
+    DisableDestinationEncryptionHandler, EjectDestination, EjectDestinationHandler, EjectVolume,
+    EjectVolumeHandler, EnableDestinationEncryption, EnableDestinationEncryptionHandler,
+    LockDestination, LockDestinationHandler, MoveDestinationRoot, MoveDestinationRootHandler,
+    ObserveDestination, ObserveDestinationHandler, OpenRecoverySource, OpenRecoverySourceHandler,
+    RemoveDestination, RemoveDestinationHandler, ResumeDestinationTransfer,
+    ResumeDestinationTransferHandler, RotateDestinationKey, RotateDestinationKeyHandler,
+    SetDestinationQuota, SetDestinationQuotaHandler, TestDestination, TestDestinationHandler,
+    TransferDestination, TransferDestinationHandler, TrustDestinationHostKey,
+    TrustDestinationHostKeyHandler, UnlockDestination, UnlockDestinationHandler, UpdateDestination,
+    UpdateDestinationHandler,
 };
 use self::queries::{
     BrowseDestination, BrowseDestinationHandler, DetectRecoverySources,
@@ -80,6 +83,7 @@ pub fn register_commands(
         .handler::<EjectDestination>(Arc::new(EjectDestinationHandler::new(ctx)))
         .handler::<EjectVolume>(Arc::new(EjectVolumeHandler::new(ctx)))
         .handler::<DeliverPendingCopies>(Arc::new(DeliverPendingCopiesHandler::new(ctx)))
+        .handler::<CompactRepository>(Arc::new(CompactRepositoryHandler::new(ctx)))
         .handler::<ObserveDestination>(Arc::new(ObserveDestinationHandler::new(ctx)))
         .handler::<ChangePlanTargets>(Arc::new(ChangePlanTargetsHandler::new(ctx, settings)))
         .handler::<TransferDestination>(Arc::new(TransferDestinationHandler::new(ctx)))

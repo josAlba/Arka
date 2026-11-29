@@ -224,6 +224,12 @@ export function useSetDestinationQuota() {
   });
 }
 
+/** `CompactRepository` ("Compactar ahora"): the summary arrives in the activity. */
+export function useCompactRepository() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({ mutationFn: (id: string) => getBackend().compactRepository(id), onSettled: invalidate });
+}
+
 export function useDeliverPendingCopies() {
   const invalidate = useInvalidateDestinations();
   return useMutation({ mutationFn: (id?: string) => getBackend().deliverPendingCopies(id), onSettled: invalidate });

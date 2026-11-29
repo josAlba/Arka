@@ -23,7 +23,7 @@ use crate::segment::{Segment, SegmentKind};
 use crate::{DedupError, Result};
 
 /// `PRAGMA user_version` of the cache.
-pub const CACHE_VERSION: i64 = 1;
+pub const CACHE_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -42,7 +42,11 @@ CREATE TABLE pack_segments (
     pack_id BLOB NOT NULL, segment TEXT NOT NULL, PRIMARY KEY (pack_id, segment)
 ) WITHOUT ROWID;
 CREATE INDEX pack_segments_by_segment ON pack_segments (segment);
-CREATE TABLE trees (name TEXT PRIMARY KEY, owner TEXT) WITHOUT ROWID;
+CREATE TABLE trees (
+    tree INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, owner TEXT,
+    size INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE tree_chunks (tree INTEGER NOT NULL, id BLOB NOT NULL, PRIMARY KEY (tree, id)) WITHOUT ROWID;
 CREATE TABLE refs (id BLOB PRIMARY KEY, count INTEGER NOT NULL) WITHOUT ROWID;
 "#;
 
@@ -87,6 +91,31 @@ pub struct PackUsage {
     pub blob_bytes: u64,
     /// Blob bytes of its referenced chunks.
     pub live_bytes: u64,
+}
+
+/// A tree the cache counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountedTree {
+    /// Its key in the destination.
+    pub name: String,
+    /// Its task.
+    pub owner: Option<String>,
+    /// Bytes stored (0 if unknown).
+    pub size: u64,
+}
+
+/// A pack as the cache knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedPack {
+    pub pack_id: PackId,
+    pub stored_size: u64,
+    pub key_id: KeyId,
+    /// A segment in the destination names it.
+    pub confirmed: bool,
+    /// Marked damaged or absent.
+    pub missing: bool,
+    /// Its table.
+    pub entries: Vec<PackEntry>,
 }
 
 /// The index cache of a repository.
@@ -310,12 +339,16 @@ impl IndexCache {
             params![name, owner],
         )?;
         if added == 1 {
+            let tree = tx.last_insert_rowid();
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO refs (id, count) VALUES (?1, 1)
                  ON CONFLICT (id) DO UPDATE SET count = count + 1",
             )?;
+            let mut own =
+                tx.prepare_cached("INSERT OR IGNORE INTO tree_chunks (tree, id) VALUES (?1, ?2)")?;
             for id in &distinct {
                 stmt.execute([id.0])?;
+                own.execute(params![tree, id.0])?;
             }
         }
         tx.commit()?;
@@ -331,17 +364,147 @@ impl IndexCache {
     ) -> Result<bool> {
         let distinct: BTreeSet<ChunkId> = ids.into_iter().collect();
         let tx = self.conn.transaction()?;
-        let removed = tx.execute("DELETE FROM trees WHERE name = ?1", [name])?;
-        if removed == 1 {
-            let mut dec = tx.prepare_cached("UPDATE refs SET count = count - 1 WHERE id = ?1")?;
-            let mut del = tx.prepare_cached("DELETE FROM refs WHERE id = ?1 AND count <= 0")?;
-            for id in &distinct {
-                dec.execute([id.0])?;
-                del.execute([id.0])?;
-            }
-        }
+        let removed = uncount_tree(&tx, name, Some(&distinct))?;
         tx.commit()?;
-        Ok(removed == 1)
+        Ok(removed)
+    }
+
+    /// Uncounts a tree deleted from the destination with the ids recorded when it was
+    /// counted (no need to read it). Returns `false` if the tree was not counted.
+    pub fn forget_tree(&mut self, name: &str) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let removed = uncount_tree(&tx, name, None)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Records the stored size of a counted tree (the space of the repository).
+    pub fn set_tree_size(&mut self, name: &str, size: u64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE trees SET size = ?2 WHERE name = ?1",
+            params![name, size],
+        )?;
+        Ok(())
+    }
+
+    /// The counted trees: name, owner and stored size, by name.
+    pub fn trees(&self) -> Result<Vec<CountedTree>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, owner, size FROM trees ORDER BY name")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(CountedTree {
+                    name: r.get(0)?,
+                    owner: r.get(1)?,
+                    size: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The distinct chunks a counted tree names (empty if it is not counted).
+    pub fn tree_chunks(&self, name: &str) -> Result<Vec<ChunkId>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT c.id FROM tree_chunks c JOIN trees t ON t.tree = c.tree
+             WHERE t.name = ?1 ORDER BY c.id",
+        )?;
+        let ids = stmt
+            .query_map([name], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|b| ChunkId::from_slice(b)).collect())
+    }
+
+    /// Every chunk some counted tree names (alive, for the compaction).
+    pub fn referenced(&self) -> Result<BTreeSet<ChunkId>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM refs WHERE count > 0")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids.iter().filter_map(|b| ChunkId::from_slice(b)).collect())
+    }
+
+    /// Every pack the cache knows, with its table: confirmed or not, present or missing.
+    pub fn packs(&self) -> Result<Vec<CachedPack>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.pack_id, p.stored_size, p.key_id, p.missing,
+                EXISTS (SELECT 1 FROM pack_segments s WHERE s.pack_id = p.pack_id)
+             FROM packs p ORDER BY p.pack_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, bool>(3)?,
+                    r.get::<_, bool>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut entries = self.conn.prepare_cached(
+            r#"SELECT id, "offset", stored_len, raw_len, flags FROM chunks
+               WHERE pack_id = ?1 ORDER BY "offset""#,
+        )?;
+        let mut out = Vec::with_capacity(rows.len());
+        for (pack, stored_size, key, missing, confirmed) in rows {
+            let pack_id = PackId::from_slice(&pack)
+                .ok_or_else(|| DedupError::corrupt("index cache", "bad pack id"))?;
+            let key_id = KeyId::from_slice(&key)
+                .ok_or_else(|| DedupError::corrupt("index cache", "bad key id"))?;
+            let table = entries
+                .query_map([pack.as_slice()], |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, u32>(1)?,
+                        r.get::<_, u32>(2)?,
+                        r.get::<_, u32>(3)?,
+                        r.get::<_, u8>(4)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut list = Vec::with_capacity(table.len());
+            for (id, offset, stored_len, raw_len, flags) in table {
+                let id = ChunkId::from_slice(&id)
+                    .ok_or_else(|| DedupError::corrupt("index cache", "bad chunk id"))?;
+                list.push(PackEntry {
+                    id,
+                    kind: crate::pack::KIND_FILE_DATA,
+                    flags,
+                    offset,
+                    stored_len,
+                    raw_len,
+                });
+            }
+            out.push(CachedPack {
+                pack_id,
+                stored_size,
+                key_id,
+                confirmed,
+                missing,
+                entries: list,
+            });
+        }
+        Ok(out)
+    }
+
+    /// A value of the cache's own metadata (e.g. when the last compaction ended).
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Sets a value of the cache's own metadata.
+    pub fn set_meta(&mut self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
     }
 
     /// Whether a tree is counted.
@@ -431,6 +594,42 @@ impl IndexCache {
             })
             .collect()
     }
+}
+
+/// Removes a tree and decrements the references of its chunks (`ids`, or the ones recorded
+/// for it).
+fn uncount_tree(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    ids: Option<&BTreeSet<ChunkId>>,
+) -> Result<bool> {
+    let tree: Option<i64> = tx
+        .query_row("SELECT tree FROM trees WHERE name = ?1", [name], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let Some(tree) = tree else {
+        return Ok(false);
+    };
+    let ids: BTreeSet<ChunkId> = match ids {
+        Some(ids) => ids.clone(),
+        None => {
+            let mut stmt = tx.prepare_cached("SELECT id FROM tree_chunks WHERE tree = ?1")?;
+            let raw = stmt
+                .query_map([tree], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            raw.iter().filter_map(|b| ChunkId::from_slice(b)).collect()
+        }
+    };
+    let mut dec = tx.prepare_cached("UPDATE refs SET count = count - 1 WHERE id = ?1")?;
+    let mut del = tx.prepare_cached("DELETE FROM refs WHERE id = ?1 AND count <= 0")?;
+    for id in &ids {
+        dec.execute([id.0])?;
+        del.execute([id.0])?;
+    }
+    tx.execute("DELETE FROM tree_chunks WHERE tree = ?1", [tree])?;
+    tx.execute("DELETE FROM trees WHERE tree = ?1", [tree])?;
+    Ok(true)
 }
 
 fn insert_pack(

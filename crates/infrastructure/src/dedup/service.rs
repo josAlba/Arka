@@ -59,9 +59,12 @@ type OpenCache = ([u8; 16], Arc<Mutex<IndexCache>>);
 
 /// See the module docs.
 pub struct DedupService {
-    d: DedupServiceDeps,
+    pub(super) d: DedupServiceDeps,
     /// The index cache of each repository (one connection per repository in this process).
     caches: tokio::sync::Mutex<HashMap<DestinationId, OpenCache>>,
+    /// The compaction running on each destination: a write that needs the destination
+    /// cancels it (it gives the destination up and goes on later, SDD §10.16).
+    pub(super) pruning: Mutex<HashMap<DestinationId, CancellationToken>>,
 }
 
 impl std::fmt::Debug for DedupService {
@@ -112,7 +115,7 @@ fn sha256_file(path: &Path) -> Result<String, StoreError> {
 }
 
 /// A temporary file removed when dropped.
-struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
 
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -126,15 +129,16 @@ impl DedupService {
         Self {
             d: deps,
             caches: tokio::sync::Mutex::new(HashMap::new()),
+            pruning: Mutex::new(HashMap::new()),
         }
     }
 
-    fn scratch_dir(&self, destination: DestinationId) -> PathBuf {
+    pub(super) fn scratch_dir(&self, destination: DestinationId) -> PathBuf {
         self.d.cache_root.join(destination.to_string()).join("tmp")
     }
 
     /// Opens the repository of `destination` (`None`: it has none and `create` is false).
-    async fn open(
+    pub(super) async fn open(
         &self,
         destination: &Destination,
         create: bool,
@@ -180,7 +184,7 @@ impl DedupService {
 
     /// A tree of the destination as a local file: in place on a volume, downloaded to
     /// `dir` otherwise (removed with the returned guard).
-    async fn fetch(
+    pub(super) async fn fetch(
         objects: &dyn RepositoryObjects,
         object: &ObjectKey,
         dir: &Path,
@@ -357,6 +361,10 @@ impl DedupRepositories for DedupService {
             return Err(DedupOpenError::Encrypted);
         }
         let id = destination.id();
+        // A compaction of this destination gives it up (it goes on later).
+        if let Some(prune) = lock(&self.pruning).get(&id) {
+            prune.cancel();
+        }
         if !self
             .d
             .destination_locks
@@ -567,6 +575,34 @@ impl DedupRepositories for DedupService {
         }
         Ok(out)
     }
+
+    async fn delete_tree(
+        &self,
+        destination: &Destination,
+        tree: &RepositoryPath,
+    ) -> Result<bool, StoreError> {
+        self.delete_tree_impl(destination, tree).await
+    }
+
+    async fn space(
+        &self,
+        destination: &Destination,
+        trees: &HashMap<String, (VersionId, arka_domain::shared::PlanId)>,
+    ) -> Result<Option<arka_domain::services::RepositorySpace>, StoreError> {
+        self.space_impl(destination, trees).await
+    }
+
+    async fn compaction_due(&self, destination: &Destination) -> Result<bool, StoreError> {
+        self.compaction_due_impl(destination).await
+    }
+
+    async fn compact(
+        &self,
+        destination: &Destination,
+        cancel: &CancellationToken,
+    ) -> Result<arka_application::storage::dedup::CompactionOutcome, DedupOpenError> {
+        self.compact_impl(destination, cancel).await
+    }
 }
 
 impl DedupService {
@@ -651,6 +687,7 @@ impl DedupService {
                     objects,
                     self.d.owner.clone(),
                     self.d.clock.clone(),
+                    RepositoryLockKind::Write,
                     refresher,
                 );
                 Ok(writer)

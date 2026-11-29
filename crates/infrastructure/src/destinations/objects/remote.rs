@@ -161,7 +161,11 @@ impl RemoteObjects {
                 if name.is_empty() || name == "." || name == ".." {
                     continue;
                 }
-                let path = format!("{dir}/{name}");
+                let path = if dir.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{dir}/{name}")
+                };
                 match entry.kind {
                     EntryKind::Directory if depth < MAX_DEPTH => pending.push((path, depth + 1)),
                     EntryKind::File => out.push((path, entry.size, entry.modified)),

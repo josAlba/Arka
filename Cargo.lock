@@ -369,6 +369,7 @@ dependencies = [
  "nix 0.31.4",
  "plist",
  "pretty_assertions",
+ "proptest",
  "quick-xml",
  "rusqlite",
  "rustls",

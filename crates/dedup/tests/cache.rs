@@ -166,3 +166,47 @@ fn duplicates_missing_packs_and_compaction() {
     assert_eq!(c.locate(&id(1)).unwrap().unwrap().pack_id, PackId([1; 32]));
     assert_eq!(c.stats().unwrap().garbage_bytes, 0);
 }
+
+#[test]
+fn trees_remember_their_chunks_and_the_packs_are_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = IndexCache::open(&dir.path().join("i.sqlite"), VECTOR_REPO_ID).unwrap();
+    c.apply_segment("s1.idx", &seg(&[(1, &[1, 2]), (2, &[3])]))
+        .unwrap();
+    c.record_pack(&PackId([5; 32]), 1000, &KEY, &entries(&[9], 100))
+        .unwrap();
+    assert!(c.add_tree("a/t1", Some("plan-a"), [id(1), id(2)]).unwrap());
+    assert!(c.add_tree("b/t2", None, [id(2)]).unwrap());
+    c.set_tree_size("a/t1", 4321).unwrap();
+    let trees = c.trees().unwrap();
+    assert_eq!(trees.len(), 2);
+    assert_eq!((trees[0].name.as_str(), trees[0].size), ("a/t1", 4321));
+    assert_eq!(c.tree_chunks("a/t1").unwrap(), vec![id(1), id(2)]);
+    assert_eq!(
+        c.referenced().unwrap().into_iter().collect::<Vec<_>>(),
+        vec![id(1), id(2)]
+    );
+
+    // Forgotten without saying which chunks it named.
+    assert!(c.forget_tree("a/t1").unwrap());
+    assert!(!c.forget_tree("a/t1").unwrap());
+    assert_eq!(c.refcount(&id(1)).unwrap(), 0);
+    assert_eq!(c.refcount(&id(2)).unwrap(), 1);
+    assert!(c.tree_chunks("a/t1").unwrap().is_empty());
+
+    let packs = c.packs().unwrap();
+    assert_eq!(packs.len(), 3);
+    let p1 = packs.iter().find(|p| p.pack_id == PackId([1; 32])).unwrap();
+    assert!(p1.confirmed && !p1.missing);
+    assert_eq!(p1.entries.len(), 2);
+    let p5 = packs.iter().find(|p| p.pack_id == PackId([5; 32])).unwrap();
+    assert!(!p5.confirmed, "recorded, not in a segment yet");
+
+    assert_eq!(c.meta("last_prune_at").unwrap(), None);
+    c.set_meta("last_prune_at", "2026-11-29T03:00:00Z").unwrap();
+    c.set_meta("last_prune_at", "2026-11-30T03:00:00Z").unwrap();
+    assert_eq!(
+        c.meta("last_prune_at").unwrap().as_deref(),
+        Some("2026-11-30T03:00:00Z")
+    );
+}

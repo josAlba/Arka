@@ -3,18 +3,23 @@
 //! ([`DedupWriter`]), to read one ([`crate::ports::ArchiveEntries`]), to adopt the tree a
 //! run committed before a crash and to find the trees of a destination (`RebuildCatalog`).
 //!
+//! It also deletes the tree of a version (the retention, `DeleteVersion`), models the shared
+//! space of the repository for the maximum space of the destination ([`RepositorySpace`])
+//! and compacts it ([`DedupRepositories::compact`], SDD §10.16).
+//!
 //! The format (chunks, packs, segments, trees) lives in the `arka-dedup` crate, which only
 //! the infrastructure knows. The application decides *what* to read (the change detection
 //! of [`arka_domain::services::ChangeDetector`]) and when each step happens; the writer does
 //! the chunking, the packing and the atomic writes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use arka_domain::catalog::{DedupStats, RepositoryPath};
+use arka_domain::services::RepositorySpace;
 use arka_domain::services::{LocalIdentity, PreviousFile};
-use arka_domain::shared::{ByteSize, DedupKeyId, PlanId, RunId, Sha256, VersionId};
+use arka_domain::shared::{ByteSize, DedupKeyId, PackId, PlanId, RunId, Sha256, VersionId};
 use arka_domain::storage::Destination;
 use async_trait::async_trait;
 use futures::io::AsyncRead;
@@ -192,6 +197,30 @@ pub trait DedupWriter: Send {
     ) -> Result<CommittedVersion, StoreError>;
 }
 
+/// What a compaction did (SDD §10.16).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompactionOutcome {
+    /// Packs deleted: with nothing alive, rewritten, or leftovers of cut writes.
+    pub packs_deleted: u32,
+    /// Packs whose alive chunks were copied to new packs (counted in `packs_deleted` too).
+    pub packs_repacked: u32,
+    /// New packs written.
+    pub packs_written: u32,
+    /// Bytes freed in the destination (deleted minus rewritten).
+    pub bytes_freed: ByteSize,
+    /// Bytes of alive chunks copied to new packs.
+    pub bytes_rewritten: ByteSize,
+    /// What the packs left for later could still free (cap reached).
+    pub deferred_bytes: ByteSize,
+    /// Indexed packs that are not in the destination (`DedupRepositoryDamaged`): untouched.
+    pub damaged: Vec<PackId>,
+    /// Alive chunks no present pack holds.
+    pub missing_chunks: u64,
+    /// The pass stopped before the end (cancelled, or it gave the destination to a run):
+    /// what it did is safe and the next pass goes on.
+    pub interrupted: bool,
+}
+
 /// The deduplicated repositories of the destinations.
 #[async_trait]
 pub trait DedupRepositories: Send + Sync {
@@ -229,4 +258,97 @@ pub trait DedupRepositories: Send + Sync {
         destination: &Destination,
         folders: &[String],
     ) -> Result<RepositoryScan, StoreError>;
+
+    /// Deletes the tree of a version (and its `.sha256`) from the repository of
+    /// `destination` and uncounts its references (SDD §7.5): its chunks stay until the
+    /// compaction. `false`: this destination has no repository this Arka can open (the
+    /// caller deletes the files through the store).
+    async fn delete_tree(
+        &self,
+        destination: &Destination,
+        tree: &RepositoryPath,
+    ) -> Result<bool, StoreError> {
+        let _ = (destination, tree);
+        Ok(false)
+    }
+
+    /// The space of the repository of `destination` (`None`: it has none). `trees` maps the
+    /// key of each tree the registry knows to its version and plan; a tree it does not know
+    /// still counts (and is never freed).
+    async fn space(
+        &self,
+        destination: &Destination,
+        trees: &HashMap<String, (VersionId, PlanId)>,
+    ) -> Result<Option<RepositorySpace>, StoreError> {
+        let _ = (destination, trees);
+        Ok(None)
+    }
+
+    /// Whether a compaction is due after a retention (ADR-013 §5): the garbage estimated
+    /// from the local cache, without I/O, is over the greater of 5 % of the physical space
+    /// and 256 MiB, and the last one was more than 24 h ago (volumes) or 7 days (remote).
+    async fn compaction_due(&self, destination: &Destination) -> Result<bool, StoreError> {
+        let _ = destination;
+        Ok(false)
+    }
+
+    /// Compacts the repository of `destination` (SDD §10.16): waits for the destination
+    /// (one writer per destination), takes the repository lock, plans with the domain's
+    /// `PrunePlanner` and frees the space of the deleted versions in the safe order. Gives
+    /// the destination up to a run that needs it (`interrupted`). Idempotent.
+    async fn compact(
+        &self,
+        destination: &Destination,
+        cancel: &CancellationToken,
+    ) -> Result<CompactionOutcome, DedupOpenError> {
+        let _ = (destination, cancel);
+        Ok(CompactionOutcome::default())
+    }
+}
+
+/// No deduplicated repositories (tests, and the installations without them).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoDedupRepositories;
+
+#[async_trait]
+impl DedupRepositories for NoDedupRepositories {
+    async fn begin_write(
+        &self,
+        _destination: &Destination,
+        _request: DedupWriteRequest,
+    ) -> Result<Box<dyn DedupWriter>, DedupOpenError> {
+        Err(DedupOpenError::Format(
+            "copias incrementales no disponibles".into(),
+        ))
+    }
+
+    async fn open_version(
+        &self,
+        _destination: &Destination,
+        _tree: &RepositoryPath,
+        _sha256: &Sha256,
+        _ctx: &TransferContext,
+    ) -> Result<Box<dyn ArchiveEntries>, ArchiveError> {
+        Err(ArchiveError::Corrupt(
+            "copias incrementales no disponibles".into(),
+        ))
+    }
+
+    async fn adopt(
+        &self,
+        _destination: &Destination,
+        _folder: &str,
+        _run: RunId,
+        _known: &HashSet<String>,
+    ) -> Result<TreeAdoption, StoreError> {
+        Ok(TreeAdoption::Nothing)
+    }
+
+    async fn scan(
+        &self,
+        _destination: &Destination,
+        _folders: &[String],
+    ) -> Result<RepositoryScan, StoreError> {
+        Ok(RepositoryScan::default())
+    }
 }

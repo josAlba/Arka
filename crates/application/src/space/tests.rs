@@ -252,6 +252,7 @@ fn a_destination_is_measured_where_its_volume_is_mounted() {
         destinations: fakes.destinations.clone(),
         stores: fakes.stores.clone(),
         versions: env.base.versions.clone(),
+        repositories: std::sync::Arc::new(crate::storage::dedup::NoDedupRepositories),
     });
     let dto = check(&env, SpaceSubject::Destination(usb.id())).unwrap();
     assert_eq!(dto.paths.len(), 1);

@@ -80,7 +80,9 @@ pub struct PrunePlan {
 
 /// Pure. Alive = any chunk named by any tree present in the destination. Never plans the
 /// loss of an alive chunk: after the plan, every alive chunk held by an indexed pack is
-/// still in a kept pack or in the chunks to copy.
+/// still in a kept pack or in the chunks to copy. A small pack that is fully alive is only
+/// rewritten together with another one (alone it would come out the same), so a second
+/// pass right after a first one plans nothing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PrunePlanner;
 
@@ -116,6 +118,9 @@ impl PrunePlanner {
 
         // Candidates to rewrite, the emptiest first (they free the most per byte copied).
         let mut candidates: Vec<(usize, ByteSize)> = Vec::new();
+        // Small packs that are fully alive: rewriting one alone would give the same pack
+        // again (a pass that never ends), so they are only merged with others.
+        let mut small_full: Vec<(usize, ByteSize)> = Vec::new();
         let mut keep: BTreeSet<usize> = BTreeSet::new();
         for (i, pack) in packs.iter().enumerate() {
             if !pack.indexed {
@@ -135,11 +140,18 @@ impl PrunePlanner {
             }
             let sparse = u128::from(live.bytes()) * 100
                 < u128::from(pack.size.bytes()) * u128::from(settings.repack_below_percent);
-            if sparse || pack.size < settings.small_pack {
+            if sparse {
                 candidates.push((i, live));
+            } else if pack.size < settings.small_pack {
+                small_full.push((i, live));
             } else {
                 keep.insert(i);
             }
+        }
+        if candidates.len() + small_full.len() >= 2 {
+            candidates.extend(small_full);
+        } else {
+            keep.extend(small_full.into_iter().map(|(i, _)| i));
         }
         candidates.sort_by_key(|(i, live)| {
             let size = packs[*i].size.bytes().max(1);
@@ -230,6 +242,24 @@ mod tests {
             indexed,
             written_at: now() - TimeDelta::hours(age_h),
         }
+    }
+
+    #[test]
+    fn a_small_full_pack_alone_is_kept_and_small_ones_merge() {
+        let alive: BTreeSet<ChunkId> = [chunk(1), chunk(2), chunk(3)].into_iter().collect();
+        let settings = PruneSettings::defaults(false);
+        // Alone, rewriting it would give the same pack: the second pass would never end.
+        let one = [pack(1, &[(1, 1), (2, 1)], true, 48)];
+        let plan = PrunePlanner::plan(&one, &alive, &settings, now());
+        assert!(plan.repack.is_empty() && plan.copy.is_empty(), "{plan:?}");
+        // Two of them merge into one.
+        let two = [
+            pack(1, &[(1, 1), (2, 1)], true, 48),
+            pack(2, &[(3, 1)], true, 48),
+        ];
+        let plan = PrunePlanner::plan(&two, &alive, &settings, now());
+        assert_eq!(plan.repack.len(), 2);
+        assert_eq!(plan.copy.len(), 3);
     }
 
     #[test]

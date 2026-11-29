@@ -4,6 +4,7 @@ pub mod add_destination;
 pub mod cancel_destination_transfer;
 pub mod change_destination_password;
 pub mod change_plan_targets;
+pub mod compact_repository;
 pub mod deliver_pending_copies;
 pub mod disable_destination_encryption;
 pub mod eject_destination;
@@ -30,6 +31,7 @@ pub use change_destination_password::{
     ChangeDestinationPassword, ChangeDestinationPasswordHandler,
 };
 pub use change_plan_targets::{ChangePlanTargets, ChangePlanTargetsHandler};
+pub use compact_repository::{CompactRepository, CompactRepositoryHandler};
 pub use deliver_pending_copies::{DeliverPendingCopies, DeliverPendingCopiesHandler};
 pub use disable_destination_encryption::{
     DisableDestinationEncryption, DisableDestinationEncryptionHandler,

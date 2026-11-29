@@ -1,12 +1,14 @@
 //! Planning runtime: the [`Scheduler`] of scheduled plans and the [`HealthMonitor`] of the
 //! servers.
 
+mod compaction;
 mod copy_sync;
 mod destination_monitor;
 mod health_monitor;
 mod scheduler;
 mod transfers;
 
+pub use compaction::{COMPACTION_RETRY, CompactionHandle, CompactionRuntime};
 pub use copy_sync::{DestinationLocks, MAX_PARALLEL, SyncHandle, SyncRuntime};
 pub use destination_monitor::{DestinationMonitor, DestinationMonitorDeps, REMOTE_EVERY, SETTLE};
 pub use health_monitor::{HealthMonitor, ReportObserver};

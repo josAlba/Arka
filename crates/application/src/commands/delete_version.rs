@@ -93,9 +93,15 @@ impl CommandHandler<DeleteVersion> for DeleteVersionHandler {
                 tracing::info!(destination = %id, "copy deleted while its destination is away");
                 continue;
             }
-            match store.delete(&version.copy_file(id)).await {
-                Ok(()) | Err(StoreError::NotFound(_)) => {}
-                Err(e) => return Err(e.into()),
+            let file = version.copy_file(id);
+            let tree =
+                crate::storage::support::delete_copy_file(storage, id, &*store, &version, &file)
+                    .await?;
+            if tree {
+                // The chunks only it used are freed by the compaction (SDD §7.5).
+                storage
+                    .compaction
+                    .compact(id, crate::storage::ports::CompactionReason::AfterRetention);
             }
         }
         self.versions.save(&mut version).await?;

@@ -4,11 +4,11 @@
 use arka_application::commands::inputs::TargetInput;
 use arka_application::storage::commands::{
     AddDestination, CancelDestinationTransfer, ChangeDestinationPassword, ChangePlanTargets,
-    DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption, EjectDestination,
-    EjectVolume, EnableDestinationEncryption, LockDestination, MoveDestinationRoot,
-    OpenRecoverySource, RemoveDestination, ResumeDestinationTransfer, RotateDestinationKey,
-    SetDestinationQuota, TestDestination, TransferDestination, TrustDestinationHostKey,
-    UnlockDestination, UpdateDestination,
+    CompactRepository, DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption,
+    EjectDestination, EjectVolume, EnableDestinationEncryption, LockDestination,
+    MoveDestinationRoot, OpenRecoverySource, RemoveDestination, ResumeDestinationTransfer,
+    RotateDestinationKey, SetDestinationQuota, TestDestination, TransferDestination,
+    TrustDestinationHostKey, UnlockDestination, UpdateDestination,
 };
 use arka_application::storage::dto::{
     DeliveryProgressDto, DeliveryRequestDto, DestinationDetailDto, DestinationDto,
@@ -238,6 +238,21 @@ pub async fn deliver_pending_copies(
         .await?
         .dispatch(DeliverPendingCopies { destination_id })
         .await?)
+}
+
+/// `CompactRepository` ("Compactar ahora", SDD §10.16): the compaction runs in the
+/// background and leaves its summary in the activity.
+#[tauri::command]
+#[specta::specta]
+pub async fn compact_repository(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<(), IpcError> {
+    backend(&state)
+        .await?
+        .dispatch(CompactRepository { destination_id })
+        .await?;
+    Ok(())
 }
 
 /// `ChangePlanTargets`: the primary destination and the copies of a task.

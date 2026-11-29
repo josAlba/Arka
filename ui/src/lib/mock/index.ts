@@ -561,6 +561,8 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     ejectDestination: (id) => delay(latency * 3, () => destinations.eject(id)),
     ejectVolume: (target) => delay(latency * 3, () => destinations.ejectVolume(target)),
     deliverPendingCopies: (id) => delay(latency, () => destinations.deliver(id, allVersions(), engine.listPlans(Date.now()))),
+    // The mock has no deduplicated repositories: nothing to compact.
+    compactRepository: () => delay(latency, () => undefined),
     onDestinationProgress: (listener) => destinations.progress.on(listener),
     previewDestinationTransfer: (r) => delay(latency * 2, () => destinations.previewTransfer(r, allVersions(), engine.listPlans(Date.now()))),
     transferDestination: (r) => delay(latency * 2, () => destinations.transfer(r, allVersions(), engine.listPlans(Date.now()))),
