@@ -40,6 +40,7 @@ pub struct PreviewImportHandler {
     groups: Arc<dyn ServerGroupRepository>,
     plans: Arc<dyn PlanRepository>,
     settings: Arc<dyn SettingsRepository>,
+    destinations: Arc<dyn crate::storage::ports::DestinationRepository>,
     codec: Arc<dyn ConfigCodec>,
     cipher: Arc<dyn ConfigCipher>,
     clock: Arc<dyn Clock>,
@@ -53,6 +54,7 @@ impl PreviewImportHandler {
             groups: ctx.server_groups.clone(),
             plans: ctx.plans.clone(),
             settings: ctx.settings.clone(),
+            destinations: ops.destinations.clone(),
             codec: ops.codec.clone(),
             cipher: ops.cipher.clone(),
             clock: ctx.clock.clone(),
@@ -69,6 +71,7 @@ impl QueryHandler<PreviewImport> for PreviewImportHandler {
             groups: &*self.groups,
             plans: &*self.plans,
             settings: &*self.settings,
+            destinations: &*self.destinations,
         };
         let analysis = analyse(document, &lookup, self.clock.now()).await?;
         let needs_password = match (&analysis.sealed_key, &q.password) {

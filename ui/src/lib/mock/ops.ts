@@ -550,7 +550,7 @@ export class MockOps {
   private apply(doc: XmlConfig, req: ImportRequestDto, now: number): ImportResultDto {
     const items = new Map(this.items(doc).map((i) => [i.key, i]));
     const decide = (key: string): ImportActionDto => req.decisions.find((d) => d.key === key)?.action ?? req.defaultAction;
-    const result: ImportResultDto = { groups: EMPTY_TALLY(), servers: EMPTY_TALLY(), tasks: EMPTY_TALLY(), settings: false, images: 0, pausedTasks: 0, missingSecrets: [] };
+    const result: ImportResultDto = { groups: EMPTY_TALLY(), servers: EMPTY_TALLY(), destinations: EMPTY_TALLY(), tasks: EMPTY_TALLY(), settings: false, images: 0, pausedTasks: 0, missingSecrets: [], missingDestinationSecrets: [] };
     const password = doc.encryption ? req.password : null;
 
     // Images first: the appearance points to them by content.

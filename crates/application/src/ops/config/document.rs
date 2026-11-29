@@ -23,6 +23,8 @@ pub struct ConfigDocument {
     pub groups: Vec<GroupNode>,
     pub servers: Vec<ServerNode>,
     pub tasks: Vec<TaskNode>,
+    /// Where the versions are kept (SDD §6.11); absent in the files written before them.
+    pub destinations: Vec<DestinationNode>,
     pub settings: Option<SettingsNode>,
     pub images: Vec<ImageNode>,
 }
@@ -43,8 +45,8 @@ pub struct GroupNode {
 }
 
 /// A secret of an access: `password`, `passphrase`, `tunnel-password`, `tunnel-passphrase`
-/// (or `url` for the webhook). `value` is the sealed secret in base64; `None` means the access
-/// has that secret but it was not exported.
+/// (`url` for the webhook, `secret-key` for an S3 destination). `value` is the sealed secret in
+/// base64; `None` means the access has that secret but it was not exported.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SecretNode {
     pub name: String,
@@ -133,6 +135,17 @@ pub struct SourceNode {
     /// A Docker volume (`access="docker"`, RF-58) and whether its containers are paused.
     pub docker_volume: Option<String>,
     pub pause_containers: Option<String>,
+    /// The removable volume of a `local` source (SDD §6.3.1).
+    pub volume: Option<SourceVolumeNode>,
+}
+
+/// A source folder (or SQLite file) on a removable volume: the UUID of the volume, the path
+/// relative to its root and the label shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceVolumeNode {
+    pub uuid: String,
+    pub root: Option<String>,
+    pub label: Option<String>,
 }
 
 /// `manual`, `cron` (`expression`) or `interval` (`every-secs`).
@@ -141,6 +154,10 @@ pub struct ScheduleNode {
     pub kind: String,
     pub expression: Option<String>,
     pub every_secs: Option<String>,
+    /// «Al conectarlo» (SDD §6.3.1): the minimum interval, in seconds. The schedule is
+    /// written as `manual` with a `<when-connected>` child, so an Arka that does not know it
+    /// imports the task as manual.
+    pub when_connected_min_secs: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -184,6 +201,118 @@ pub struct TaskNode {
     pub schedule: ScheduleNode,
     pub retention: RetentionNode,
     pub options: OptionsNode,
+    /// The destinations of the task (SDD §6.3); empty: only *Este Mac* (the default).
+    pub targets: Vec<TargetNode>,
+    /// Scripts before and after the copy (SDD §10.12).
+    pub hook_before: Option<HookNode>,
+    pub hook_after: Option<HookNode>,
+    /// Run conditions of the task (SDD §10.13); absent: the general ones.
+    pub conditions: Option<ConditionsNode>,
+}
+
+/// A destination of a task: its role and, if it has one, its own retention.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TargetNode {
+    /// Id of a `<destination>` of the file.
+    pub destination: String,
+    /// `primary` | `copy`.
+    pub role: String,
+    pub retention: Option<RetentionNode>,
+}
+
+/// A script before or after a copy: a program and its arguments, never a shell line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HookNode {
+    pub program: String,
+    pub args: Vec<String>,
+    pub timeout_s: Option<String>,
+    /// `abortRun` | `warnAndContinue`.
+    pub on_failure: Option<String>,
+}
+
+/// Run conditions (of a task or the general ones of the settings).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConditionsNode {
+    pub ac_power_only: Option<String>,
+    pub avoid_metered: Option<String>,
+    pub ssids: Vec<String>,
+    /// Settings only: wake the computer before the next scheduled copy.
+    pub wake_for_copies: Option<String>,
+}
+
+/// A destination (SDD §6.11). Exactly one of the locations applies, by `kind`: none for
+/// `thisMac` (the repository of the settings, which is a path of the machine), `volume` for
+/// the disks, pen drives and NAS, `remote` for SFTP and FTP, `s3` and `webdav`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DestinationNode {
+    pub id: String,
+    pub name: String,
+    /// `thisMac` | `externalDisk` | `usbStick` | `networkShare` | `sftp` | `ftp` |
+    /// `s3Compatible` | `webDav`.
+    pub kind: String,
+    pub enabled: Option<String>,
+    pub volume: Option<VolumeNode>,
+    pub remote: Option<RemoteNode>,
+    pub s3: Option<S3Node>,
+    pub webdav: Option<WebDavNode>,
+    pub encryption: Option<EncryptionNode>,
+    pub quota: Option<QuotaNode>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VolumeNode {
+    pub uuid: String,
+    pub root: Option<String>,
+    pub share: Option<String>,
+}
+
+/// A folder of an SFTP or FTP server: the access is written like the one of a server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteNode {
+    pub host: String,
+    pub root: String,
+    pub access: AccessNode,
+}
+
+/// A prefix of an S3 bucket. The secret access key is the secret `secret-key`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct S3Node {
+    pub provider: String,
+    pub endpoint: Option<String>,
+    pub region: String,
+    pub bucket: String,
+    pub prefix: Option<String>,
+    pub path_style: Option<String>,
+    pub access_key: String,
+    pub secret: Option<SecretNode>,
+}
+
+/// A folder of a WebDAV collection. The password is the secret `password`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebDavNode {
+    pub url: String,
+    pub root: Option<String>,
+    pub user: String,
+    pub secret: Option<SecretNode>,
+}
+
+/// The **public** data of the encryption of a destination (SDD §16.1): its age recipients
+/// and their ids. The identity lives, sealed with the password, inside the destination.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EncryptionNode {
+    pub recipient: String,
+    pub key: String,
+    /// Older keys, newest first: `(key id, recipient)`.
+    pub previous: Vec<(String, String)>,
+}
+
+/// The maximum space Arka may use in a destination (SDD §6.11.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuotaNode {
+    pub max_bytes: String,
+    /// `freeOldest` | `stopAndWarn`.
+    pub when_full: Option<String>,
+    pub warn_at_percent: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -217,6 +346,8 @@ pub struct SettingsNode {
     pub server_limits: Vec<(String, String)>,
     pub notifications: Option<NotificationsNode>,
     pub verification: Option<VerificationNode>,
+    /// The general run conditions and the wake-up (SDD §10.13).
+    pub conditions: Option<ConditionsNode>,
 }
 
 /// An image of the appearance, embedded (PNG 256 × 256).

@@ -7,16 +7,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use arka_domain::inventory::{
     Access, DockerTransport, SecretRef, Server, ServerGroup, SshAuth, TunnelHost, TunnelLogin,
 };
-use arka_domain::shared::{Appearance, IconRef, ImageId, PlanId, ServerGroupId, ServerId};
-use arka_domain::tasks::{BackupPlan, Schedule, Source, TableFilter};
+use arka_domain::shared::{
+    Appearance, DestinationId, IconRef, ImageId, PlanId, ServerGroupId, ServerId,
+};
+use arka_domain::storage::{Destination, DestinationLocation};
+use arka_domain::tasks::{
+    BackupPlan, HookCommand, RetentionPolicy, RunConditions, Schedule, Source, TableFilter,
+    VolumeRef,
+};
 use secrecy::SecretString;
 
 use super::document::{
-    AccessNode, AppearanceNode, CONFIG_FORMAT_VERSION, ConfigDocument, GfsNode, GroupNode,
-    ImageNode, NotificationsNode, OptionsNode, RetentionNode, ScheduleNode, SecretNode, ServerNode,
-    SettingsNode, SourceNode, TaskNode, TunnelNode, VerificationNode,
+    AccessNode, AppearanceNode, CONFIG_FORMAT_VERSION, ConditionsNode, ConfigDocument,
+    DestinationNode, EncryptionNode, GfsNode, GroupNode, HookNode, ImageNode, NotificationsNode,
+    OptionsNode, QuotaNode, RemoteNode, RetentionNode, S3Node, ScheduleNode, SecretNode,
+    ServerNode, SettingsNode, SourceNode, SourceVolumeNode, TargetNode, TaskNode, TunnelNode,
+    VerificationNode, VolumeNode, WebDavNode,
 };
-use super::values::{access_kind, compression, ftp_security, misfire, source_kind, tls, yes_no};
+use super::values::{
+    access_kind, compression, ftp_security, hook_failure, misfire, source_kind, tls, yes_no,
+};
+use crate::daily::ports::{DailySettings, DailyStore};
 use crate::dto::timestamp;
 use crate::error::AppError;
 use crate::ops::dto::{ConfigCountsDto, ConfigSelectionInput};
@@ -25,6 +36,7 @@ use crate::ports::{
     Clock, ImageRepository, PlanRepository, SecretError, SecretStore, ServerGroupRepository,
     ServerRepository, Settings, SettingsRepository,
 };
+use crate::storage::ports::DestinationRepository;
 use crate::support::parse_id;
 
 /// How the secrets travel.
@@ -43,17 +55,21 @@ pub(crate) struct ExportSources<'a> {
     pub plans: &'a dyn PlanRepository,
     pub images: &'a dyn ImageRepository,
     pub settings: &'a dyn SettingsRepository,
+    pub destinations: &'a dyn DestinationRepository,
+    /// The general run conditions (SDD §10.13).
+    pub daily: &'a dyn DailyStore,
     pub secrets: &'a dyn SecretStore,
     pub cipher: &'a dyn ConfigCipher,
     pub clock: &'a dyn Clock,
 }
 
-/// What is exported once the selection is closed (a task brings its server, a server its
-/// group).
+/// What is exported once the selection is closed (a task brings its server and its
+/// destinations, a server its group).
 struct Chosen {
     groups: Vec<ServerGroup>,
     servers: Vec<Server>,
     plans: Vec<BackupPlan>,
+    destinations: Vec<Destination>,
 }
 
 async fn choose(
@@ -63,11 +79,13 @@ async fn choose(
     let groups = src.groups.list().await?;
     let servers = src.servers.list().await?;
     let plans = src.plans.list().await?;
+    let destinations = src.destinations.list().await?;
     if selection.all {
         return Ok(Chosen {
             groups,
             servers,
             plans,
+            destinations,
         });
     }
     let plan_ids: BTreeSet<PlanId> = selection
@@ -99,10 +117,25 @@ async fn choose(
         .into_iter()
         .filter(|g| group_ids.contains(&g.id()))
         .collect();
+    let mut destination_ids: BTreeSet<DestinationId> = selection
+        .destination_ids
+        .iter()
+        .map(|id| parse_id(id))
+        .collect::<Result<_, _>>()?;
+    destination_ids.extend(
+        plans
+            .iter()
+            .flat_map(|p| p.targets().iter().map(|t| t.destination())),
+    );
+    let destinations = destinations
+        .into_iter()
+        .filter(|d| destination_ids.contains(&d.id()))
+        .collect();
     Ok(Chosen {
         groups,
         servers,
         plans,
+        destinations,
     })
 }
 
@@ -335,6 +368,134 @@ impl Writer<'_> {
     }
 }
 
+impl Writer<'_> {
+    /// A destination: its location (with its secrets, like an access), the public data of
+    /// its encryption and its quota. Its status is of this computer and does not travel.
+    async fn destination(&mut self, d: &Destination) -> Result<DestinationNode, AppError> {
+        let mut node = DestinationNode {
+            id: d.id().to_string(),
+            name: d.name().as_str().to_owned(),
+            kind: d.kind().as_str().to_owned(),
+            enabled: Some(yes_no(d.is_enabled()).to_owned()),
+            ..DestinationNode::default()
+        };
+        match d.location() {
+            DestinationLocation::ThisMac => {}
+            DestinationLocation::Volume {
+                volume,
+                root,
+                share,
+            } => {
+                node.volume = Some(VolumeNode {
+                    uuid: volume.as_str().to_owned(),
+                    root: Some(root.as_str().to_owned()).filter(|r| !r.is_empty()),
+                    share: share.as_ref().map(|s| s.as_str().to_owned()),
+                });
+            }
+            DestinationLocation::Remote { host, access, root } => {
+                node.remote = Some(RemoteNode {
+                    host: host.to_string(),
+                    root: root.as_str().to_owned(),
+                    access: self.access(access).await?,
+                });
+            }
+            DestinationLocation::S3 {
+                provider,
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                path_style,
+                access_key,
+                secret,
+            } => {
+                node.s3 = Some(S3Node {
+                    provider: provider.as_str().to_owned(),
+                    endpoint: endpoint.as_ref().map(ToString::to_string),
+                    region: region.as_str().to_owned(),
+                    bucket: bucket.as_str().to_owned(),
+                    prefix: Some(prefix.as_str().to_owned()).filter(|p| !p.is_empty()),
+                    path_style: Some(yes_no(*path_style).to_owned()),
+                    access_key: access_key.as_str().to_owned(),
+                    secret: Some(self.secret(S3_SECRET, secret).await?),
+                });
+            }
+            DestinationLocation::WebDav {
+                url,
+                root,
+                user,
+                secret,
+            } => {
+                node.webdav = Some(WebDavNode {
+                    url: url.to_string(),
+                    root: Some(root.as_str().to_owned()).filter(|r| !r.is_empty()),
+                    user: user.as_str().to_owned(),
+                    secret: Some(self.secret("password", secret).await?),
+                });
+            }
+        }
+        node.encryption = d.encryption().map(|e| EncryptionNode {
+            recipient: e.recipient.as_str().to_owned(),
+            key: e.key.as_str().to_owned(),
+            previous: e
+                .previous
+                .iter()
+                .map(|(k, r)| (k.as_str().to_owned(), r.as_str().to_owned()))
+                .collect(),
+        });
+        node.quota = d.quota().map(|q| QuotaNode {
+            max_bytes: q.max().bytes().to_string(),
+            when_full: Some(q.when_full().as_str().to_owned()),
+            warn_at_percent: Some(q.warn_at_percent().to_string()),
+        });
+        Ok(node)
+    }
+}
+
+/// The name of the secret access key of an S3 destination in the file.
+pub(crate) const S3_SECRET: &str = "secret-key";
+
+fn retention_node(r: &RetentionPolicy) -> RetentionNode {
+    RetentionNode {
+        keep_last: r.keep_last().map(|n| n.get().to_string()),
+        keep_within_days: r.keep_within_days().map(|n| n.get().to_string()),
+        max_total_bytes: r.max_total_size().map(|b| b.bytes().to_string()),
+        min_keep: Some(r.min_keep().get().to_string()),
+        gfs: r.gfs().map(|g| GfsNode {
+            daily: Some(g.daily().to_string()),
+            weekly: Some(g.weekly().to_string()),
+            monthly: Some(g.monthly().to_string()),
+            yearly: Some(g.yearly().to_string()),
+        }),
+    }
+}
+
+fn hook_node(hook: &HookCommand) -> HookNode {
+    HookNode {
+        program: hook.program().to_owned(),
+        args: hook.args().to_vec(),
+        timeout_s: Some(hook.timeout().as_secs().to_string()),
+        on_failure: Some(hook_failure(hook.on_failure()).to_owned()),
+    }
+}
+
+fn conditions_node(c: &RunConditions, wake: Option<bool>) -> ConditionsNode {
+    ConditionsNode {
+        ac_power_only: Some(yes_no(c.ac_power_only()).to_owned()),
+        avoid_metered: Some(yes_no(c.avoid_metered()).to_owned()),
+        ssids: c.ssids().to_vec(),
+        wake_for_copies: wake.map(|w| yes_no(w).to_owned()),
+    }
+}
+
+fn volume_node(volume: &VolumeRef) -> SourceVolumeNode {
+    SourceVolumeNode {
+        uuid: volume.uuid().as_str().to_owned(),
+        root: Some(volume.relative_root().as_str().to_owned()).filter(|r| !r.is_empty()),
+        label: Some(volume.label().to_owned()),
+    }
+}
+
 fn task(plan: &BackupPlan) -> TaskNode {
     let source = match plan.source() {
         Source::Database {
@@ -362,6 +523,7 @@ fn task(plan: &BackupPlan) -> TaskNode {
                     .source()
                     .sqlite_file()
                     .map(|f| f.path().as_str().to_owned()),
+                volume: plan.source().volume().map(volume_node),
                 ..SourceNode::default()
             }
         }
@@ -396,39 +558,34 @@ fn task(plan: &BackupPlan) -> TaskNode {
                 .docker_volume()
                 .filter(|v| v.pause_containers())
                 .map(|_| yes_no(true).to_owned()),
+            volume: plan.source().volume().map(volume_node),
             ..SourceNode::default()
         },
     };
     let schedule = match plan.schedule() {
-        // The XML (format 1) has no removable volumes yet: «Al conectarlo» travels as manual.
-        Schedule::Manual | Schedule::WhenConnected { .. } => ScheduleNode {
+        Schedule::Manual => ScheduleNode {
             kind: "manual".to_owned(),
+            ..ScheduleNode::default()
+        },
+        // «Al conectarlo» is manual plus a `<when-connected>` (an older Arka reads it as
+        // manual).
+        Schedule::WhenConnected { min_interval } => ScheduleNode {
+            kind: "manual".to_owned(),
+            when_connected_min_secs: Some(min_interval.get().as_secs().to_string()),
             ..ScheduleNode::default()
         },
         Schedule::Cron(expr) => ScheduleNode {
             kind: "cron".to_owned(),
             expression: Some(expr.as_str().to_owned()),
-            every_secs: None,
+            ..ScheduleNode::default()
         },
         Schedule::Interval(every) => ScheduleNode {
             kind: "interval".to_owned(),
-            expression: None,
             every_secs: Some(every.get().as_secs().to_string()),
+            ..ScheduleNode::default()
         },
     };
-    let r = plan.retention();
-    let retention = RetentionNode {
-        keep_last: r.keep_last().map(|n| n.get().to_string()),
-        keep_within_days: r.keep_within_days().map(|n| n.get().to_string()),
-        max_total_bytes: r.max_total_size().map(|b| b.bytes().to_string()),
-        min_keep: Some(r.min_keep().get().to_string()),
-        gfs: r.gfs().map(|g| GfsNode {
-            daily: Some(g.daily().to_string()),
-            weekly: Some(g.weekly().to_string()),
-            monthly: Some(g.monthly().to_string()),
-            yearly: Some(g.yearly().to_string()),
-        }),
-    };
+    let retention = retention_node(plan.retention());
     let o = plan.options();
     let options = OptionsNode {
         compression: Some(compression(o.compression()).to_owned()),
@@ -448,11 +605,28 @@ fn task(plan: &BackupPlan) -> TaskNode {
         schedule,
         retention,
         options,
+        // Only *Este Mac* (the default) is written as no `<targets>`.
+        targets: if plan.targets().is_default() {
+            Vec::new()
+        } else {
+            plan.targets()
+                .iter()
+                .map(|t| TargetNode {
+                    destination: t.destination().to_string(),
+                    role: t.role().as_str().to_owned(),
+                    retention: t.own_retention().map(retention_node),
+                })
+                .collect()
+        },
+        hook_before: o.hooks().before.as_ref().map(hook_node),
+        hook_after: o.hooks().after.as_ref().map(hook_node),
+        conditions: o.conditions().map(|c| conditions_node(c, None)),
     }
 }
 
 async fn settings_node(
     settings: &Settings,
+    daily: &DailySettings,
     servers: &[Server],
     writer: &mut Writer<'_>,
 ) -> Result<SettingsNode, AppError> {
@@ -489,6 +663,10 @@ async fn settings_node(
             window_start_hour: Some(v.window_start_hour.to_string()),
             window_end_hour: Some(v.window_end_hour.to_string()),
         }),
+        conditions: Some(conditions_node(
+            &daily.conditions,
+            Some(daily.wake_for_copies),
+        )),
     })
 }
 
@@ -547,10 +725,15 @@ pub(crate) async fn export_document(
             accesses,
         });
     }
+    let mut destinations = Vec::with_capacity(chosen.destinations.len());
+    for d in &chosen.destinations {
+        destinations.push(writer.destination(d).await?);
+    }
     let tasks: Vec<TaskNode> = chosen.plans.iter().map(task).collect();
     let settings = if selection.settings {
         let current = src.settings.get().await?;
-        Some(settings_node(&current, &chosen.servers, &mut writer).await?)
+        let daily = src.daily.settings().await?;
+        Some(settings_node(&current, &daily, &chosen.servers, &mut writer).await?)
     } else {
         None
     };
@@ -558,6 +741,7 @@ pub(crate) async fn export_document(
         groups: count(groups.len()),
         servers: count(servers.len()),
         tasks: count(tasks.len()),
+        destinations: count(destinations.len()),
         images: count(writer.image_nodes.len()),
         secrets: writer.sealed,
         settings: settings.is_some(),
@@ -570,6 +754,7 @@ pub(crate) async fn export_document(
         groups,
         servers,
         tasks,
+        destinations,
         settings,
         images: writer.image_nodes,
     };

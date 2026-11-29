@@ -117,12 +117,18 @@ impl CatalogSnapshotCodec for JsonCatalogSnapshot {
 /// The entries of a catalog by their clear file (empty if it cannot be read).
 #[must_use]
 pub fn entries_by_file(bytes: Option<&[u8]>) -> HashMap<String, SnapshotEntry> {
-    bytes
-        .and_then(|b| JsonCatalogSnapshot.decode(b).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| (e.file.as_str().to_owned(), e))
-        .collect()
+    bytes.and_then(decode_entries).unwrap_or_default()
+}
+
+/// The entries of a catalog by file, or `None` if it cannot be read.
+#[must_use]
+pub fn decode_entries(bytes: &[u8]) -> Option<HashMap<String, SnapshotEntry>> {
+    JsonCatalogSnapshot.decode(bytes).ok().map(|entries| {
+        entries
+            .into_iter()
+            .map(|e| (e.file.as_str().to_owned(), e))
+            .collect()
+    })
 }
 
 /// A scanned version described by its catalog entry (an encrypted copy, or a destination

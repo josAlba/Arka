@@ -7,6 +7,9 @@ mod verification;
 mod verifier;
 mod webhook;
 
+pub(crate) use scanner::{
+    SEALED_WITHOUT_CATALOG, describe, hash_file, is_version_file, parse_sha256_sidecar,
+};
 pub use scanner::{VolumeScanner, scan_root};
 pub use verification::{
     LocalTime, MemoryVerificationLog, PassSummary, VerificationDeps, VerificationLog,

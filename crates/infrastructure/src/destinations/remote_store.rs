@@ -11,6 +11,10 @@
 //!   unknown (`0` in the status, unlimited in `free_space`: nothing is blocked for it).
 //! - Credentials rejected or a changed fingerprint → [`StoreError::Denied`]; the network →
 //!   [`StoreError::Unavailable`].
+//! - `scan` (`RebuildCatalog`) reads the catalog of the destination (`.arka/catalog.json`,
+//!   SDD §16.2); without one (or with one that cannot be read) it walks
+//!   `<server>/<plan>/<version>.zip` like the volumes do, bringing the files it needs (the
+//!   `.sha256`, the sidecar index or, without one, the zip) to a private temporary folder.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -38,6 +42,9 @@ use crate::repository::fs_ops::MARKER_FILE;
 
 /// Biggest file of `.arka/` read back (keys, snapshots, the catalog).
 const META_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// Biggest `.sha256` sidecar read.
+const SIDECAR_LIMIT: u64 = 4 * 1024;
 
 /// How long a destination may take to connect.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -193,6 +200,200 @@ impl RemoteDestinationStore {
             .await
             .map(drop)
             .map_err(|e| store_error(&e))
+    }
+
+    /// The visible entries of `dir` of the kind `kind` (name, size), sorted by name.
+    async fn entries(
+        &self,
+        conn: &ResolvedAccess,
+        dir: &RemotePath,
+        kind: EntryKind,
+    ) -> Result<Vec<(String, u64)>, StoreError> {
+        let listed = match self.fs.list(conn, dir).await {
+            Ok(entries) => entries,
+            Err(e) if e.kind == ConnectorErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(store_error(&e)),
+        };
+        let mut out: Vec<(String, u64)> = listed
+            .into_iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| {
+                let name = e.relative.rsplit('/').next().unwrap_or_default().to_owned();
+                (name, e.size)
+            })
+            .filter(|(name, _)| !name.is_empty() && !name.starts_with('.'))
+            .collect();
+        out.sort();
+        Ok(out)
+    }
+
+    /// Brings `remote` to the file `to` of this computer.
+    async fn download(
+        &self,
+        conn: &ResolvedAccess,
+        remote: &RemotePath,
+        to: &Path,
+    ) -> Result<(), StoreError> {
+        let mut reader = self
+            .fs
+            .read(conn, remote, None)
+            .await
+            .map_err(|e| store_error(&e))?;
+        let file = tokio::fs::File::create(to)
+            .await
+            .map_err(|e| StoreError::Io(format!("{}: {e}", to.display())))?;
+        let mut writer = crate::connectors::compat::TokioWrite(file);
+        let copied = futures::io::copy(&mut reader, &mut writer).await;
+        let closed = futures::io::AsyncWriteExt::close(&mut writer).await;
+        copied
+            .and(closed)
+            .map(drop)
+            .map_err(|e| StoreError::Io(e.to_string()))
+    }
+
+    /// The digest of a `.sha256` sidecar of the server.
+    async fn read_sidecar(&self, conn: &ResolvedAccess, remote: &RemotePath) -> Option<String> {
+        let mut reader = self.fs.read(conn, remote, None).await.ok()?;
+        let mut out = Vec::new();
+        let mut limited = futures::io::AsyncReadExt::take(&mut reader, SIDECAR_LIMIT);
+        futures::io::AsyncReadExt::read_to_end(&mut limited, &mut out)
+            .await
+            .ok()?;
+        crate::ops::parse_sha256_sidecar(&String::from_utf8_lossy(&out))
+    }
+
+    /// `RebuildCatalog` without a catalog: every `<server>/<plan>/<version>.zip`, in a private
+    /// temporary folder removed at the end.
+    async fn walk_scan(&self) -> Result<arka_application::ops::ports::RepositoryScan, StoreError> {
+        let scratch =
+            std::env::temp_dir().join(format!("arka-scan-{}", uuid::Uuid::now_v7().simple()));
+        tokio::task::spawn_blocking({
+            let dir = scratch.clone();
+            move || crate::repository::fs_ops::create_private_dirs(&dir)
+        })
+        .await
+        .map_err(|e| StoreError::Io(e.to_string()))??;
+        let result = self.walk_scan_in(&scratch).await;
+        if let Err(e) = tokio::fs::remove_dir_all(&scratch).await {
+            tracing::debug!(dir = %scratch.display(), error = %e, "scan folder not removed");
+        }
+        result
+    }
+
+    async fn walk_scan_in(
+        &self,
+        scratch: &Path,
+    ) -> Result<arka_application::ops::ports::RepositoryScan, StoreError> {
+        use arka_application::ops::ports::{RepositoryScan, UnreadableFile};
+        let conn = self.conn().await?;
+        let mut out = RepositoryScan::default();
+        for (server, _) in self
+            .entries(&conn, &self.root, EntryKind::Directory)
+            .await?
+        {
+            let server_dir = join(&self.root, &server)?;
+            for (plan, _) in self
+                .entries(&conn, &server_dir, EntryKind::Directory)
+                .await?
+            {
+                let plan_dir = join(&server_dir, &plan)?;
+                let files = self.entries(&conn, &plan_dir, EntryKind::File).await?;
+                let has = |name: &str| files.iter().any(|(n, _)| n == name);
+                for (name, size) in files.iter().filter(|(n, _)| crate::ops::is_version_file(n)) {
+                    let relative = format!("{server}/{plan}/{name}");
+                    if name.to_ascii_lowercase().ends_with(".age") {
+                        out.unreadable.push(UnreadableFile {
+                            file: relative,
+                            reason: crate::ops::SEALED_WITHOUT_CATALOG.to_owned(),
+                        });
+                        continue;
+                    }
+                    match self
+                        .describe_remote(&conn, &plan_dir, name, *size, &relative, &has, scratch)
+                        .await
+                    {
+                        Ok(version) => out.versions.push(version),
+                        Err(reason) => out.unreadable.push(UnreadableFile {
+                            file: relative,
+                            reason,
+                        }),
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// One version of the server: its `.sha256` (or the hash of its zip), then its sidecar
+    /// index or the `manifest.json` of its zip. The files brought here are removed after it.
+    #[allow(clippy::too_many_arguments)]
+    async fn describe_remote(
+        &self,
+        conn: &ResolvedAccess,
+        dir: &RemotePath,
+        name: &str,
+        size: u64,
+        relative: &str,
+        has: &(dyn Fn(&str) -> bool + Sync),
+        scratch: &Path,
+    ) -> Result<arka_application::ops::ports::ScannedVersion, String> {
+        let stem = uuid::Uuid::now_v7().simple().to_string();
+        let zip = scratch.join(format!("{stem}.zip"));
+        let index = scratch.join(format!("{stem}.index.sqlite"));
+        let result = async {
+            let remote = join(dir, name).map_err(|e| e.to_string())?;
+            let mut downloaded = false;
+            let sidecar = format!("{name}.sha256");
+            let mut hex = if has(&sidecar) {
+                let path = join(dir, &sidecar).map_err(|e| e.to_string())?;
+                self.read_sidecar(conn, &path).await
+            } else {
+                None
+            };
+            if hex.is_none() {
+                self.download(conn, &remote, &zip)
+                    .await
+                    .map_err(|e| format!("no se pudo descargar: {e}"))?;
+                downloaded = true;
+                let path = zip.clone();
+                hex = Some(
+                    tokio::task::spawn_blocking(move || crate::ops::hash_file(&path))
+                        .await
+                        .map_err(|e| e.to_string())??,
+                );
+            }
+            let sha256 = Sha256::new(hex.unwrap_or_default()).map_err(|e| e.to_string())?;
+            let index_name = arka_application::ports::index_sidecar_name(name, false);
+            let mut sidecar_index = None;
+            if has(&index_name) {
+                let path = join(dir, &index_name).map_err(|e| e.to_string())?;
+                match self.download(conn, &path, &index).await {
+                    Ok(()) => sidecar_index = Some(index.as_path()),
+                    Err(e) => tracing::debug!(file = relative, error = %e, "index not read"),
+                }
+            }
+            if sidecar_index.is_some()
+                && let Ok(version) =
+                    crate::ops::describe(relative, size, sha256.clone(), sidecar_index, None).await
+            {
+                return Ok(version);
+            }
+            if !downloaded {
+                self.download(conn, &remote, &zip)
+                    .await
+                    .map_err(|e| format!("no se pudo descargar: {e}"))?;
+            }
+            crate::ops::describe(relative, size, sha256, None, Some(&zip)).await
+        }
+        .await;
+        for file in [&zip, &index] {
+            if let Err(e) = tokio::fs::remove_file(file).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::debug!(file = %file.display(), error = %e, "scan file not removed");
+            }
+        }
+        result
     }
 
     async fn remove_quiet(&self, conn: &ResolvedAccess, path: &RemotePath) {
@@ -503,16 +704,19 @@ impl DestinationStore for RemoteDestinationStore {
         Ok(removed)
     }
 
-    /// A server is not walked file by file: its catalog (`.arka/catalog.json`, SDD §16.2)
-    /// describes what it keeps; the entries whose file is gone are left out.
+    /// A server is walked file by file only without a catalog (`.arka/catalog.json`, SDD
+    /// §16.2): the catalog describes what it keeps; the entries whose file is gone are left
+    /// out.
     async fn scan(&self) -> Result<arka_application::ops::ports::RepositoryScan, StoreError> {
-        let Some(bytes) = self.read_meta("catalog.json").await? else {
-            return Err(StoreError::Unavailable(
-                "this server has no catalog of Arka".into(),
-            ));
+        let catalog = self
+            .read_meta("catalog.json")
+            .await?
+            .and_then(|bytes| crate::storage::catalog_json::decode_entries(&bytes));
+        let Some(catalog) = catalog else {
+            return self.walk_scan().await;
         };
         let mut out = arka_application::ops::ports::RepositoryScan::default();
-        for entry in crate::storage::catalog_json::entries_by_file(Some(&bytes)).values() {
+        for entry in catalog.values() {
             let file = if entry.key.is_some() {
                 entry.file.sealed()
             } else {

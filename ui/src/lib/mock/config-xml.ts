@@ -328,7 +328,7 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
   w.close('arka-config');
   return {
     xml: w.toString(),
-    counts: { groups: groups.length, servers: servers.length, tasks: plans.length, images: images.size, secrets: secretCount, settings: selection.settings },
+    counts: { groups: groups.length, servers: servers.length, tasks: plans.length, destinations: 0, images: images.size, secrets: secretCount, settings: selection.settings },
   };
 }
 

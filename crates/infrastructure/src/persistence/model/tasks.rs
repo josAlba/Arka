@@ -11,9 +11,10 @@ use arka_domain::shared::ByteSize;
 use arka_domain::storage::{RelativePath, VolumeUuid};
 use arka_domain::tasks::{
     BackupOptions, CompressionLevel, ContainerDbEngine, CronExpr, DbContainer, DbName,
-    FileSelectionOptions, Gfs, Glob, PlanTarget, PlanTargets, RemotePath, RetentionPolicy,
-    Schedule, ScheduleInterval, Source, SqliteFile, TableFilter, TableName, TableSelection,
-    TargetRole, VolumeRef,
+    FileSelectionOptions, Gfs, Glob, HookCommand, HookFailurePolicy, HookStage, PlanHooks,
+    PlanTarget, PlanTargets, RemotePath, RetentionPolicy, RunConditions, Schedule,
+    ScheduleInterval, Source, SqliteFile, TableFilter, TableName, TableSelection, TargetRole,
+    VolumeRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -390,7 +391,8 @@ impl RetentionJson {
     }
 }
 
-/// Durations in nanoseconds (exact round trip).
+/// Durations in nanoseconds (exact round trip). The scripts and the run conditions are
+/// absent in older rows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct OptionsJson {
     compression: String,
@@ -398,6 +400,52 @@ pub(crate) struct OptionsJson {
     connect_timeout_ns: u64,
     run_timeout_ns: Option<u64>,
     max_retries: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hook_before: Option<HookJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hook_after: Option<HookJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditions: Option<ConditionsJson>,
+}
+
+/// A script before or after the copy (SDD §10.12).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct HookJson {
+    program: String,
+    args: Vec<String>,
+    timeout_ms: u64,
+    on_failure: String,
+}
+
+impl HookJson {
+    fn from_domain(h: &HookCommand) -> Self {
+        Self {
+            program: h.program().to_owned(),
+            args: h.args().to_vec(),
+            timeout_ms: u64::try_from(h.timeout().as_millis()).unwrap_or(u64::MAX),
+            on_failure: h.on_failure().as_str().to_owned(),
+        }
+    }
+
+    fn into_domain(self, stage: HookStage) -> Result<HookCommand, RepoError> {
+        valid(HookCommand::new(
+            stage,
+            self.program,
+            self.args,
+            Duration::from_millis(self.timeout_ms),
+            HookFailurePolicy::parse(&self.on_failure)
+                .ok_or_else(|| corrupt(format!("hook policy '{}'", self.on_failure)))?,
+        ))
+    }
+}
+
+/// The run conditions of a task (SDD §10.13).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ConditionsJson {
+    ac_power_only: bool,
+    avoid_metered: bool,
+    #[serde(default)]
+    ssids: Vec<String>,
 }
 
 fn nanos(d: Duration) -> u64 {
@@ -412,19 +460,48 @@ impl From<&BackupOptions> for OptionsJson {
             connect_timeout_ns: nanos(o.connect_timeout()),
             run_timeout_ns: o.run_timeout().map(nanos),
             max_retries: o.max_retries(),
+            hook_before: o.hooks().before.as_ref().map(HookJson::from_domain),
+            hook_after: o.hooks().after.as_ref().map(HookJson::from_domain),
+            conditions: o.conditions().map(|c| ConditionsJson {
+                ac_power_only: c.ac_power_only(),
+                avoid_metered: c.avoid_metered(),
+                ssids: c.ssids().to_vec(),
+            }),
         }
     }
 }
 
 impl OptionsJson {
     pub(crate) fn into_domain(self) -> Result<BackupOptions, RepoError> {
-        valid(BackupOptions::new(
+        let hooks = PlanHooks {
+            before: self
+                .hook_before
+                .map(|h| h.into_domain(HookStage::Before))
+                .transpose()?,
+            after: self
+                .hook_after
+                .map(|h| h.into_domain(HookStage::After))
+                .transpose()?,
+        };
+        let conditions = self
+            .conditions
+            .map(|c| {
+                valid(RunConditions::new(
+                    c.ac_power_only,
+                    c.avoid_metered,
+                    c.ssids,
+                ))
+            })
+            .transpose()?;
+        Ok(valid(BackupOptions::new(
             enums::compression(&self.compression)?,
             valid(CompressionLevel::new(self.level))?,
             Duration::from_nanos(self.connect_timeout_ns),
             self.run_timeout_ns.map(Duration::from_nanos),
             self.max_retries,
-        ))
+        ))?
+        .with_hooks(hooks)
+        .with_conditions(conditions))
     }
 }
 

@@ -406,6 +406,25 @@ impl Destination {
         Ok(true)
     }
 
+    /// Turns the destination on or off (an imported configuration keeps what it said). The
+    /// default destination is always on. Emits `DestinationUpdated` when it changes.
+    pub fn set_enabled(&mut self, enabled: bool, now: DateTime<Utc>) -> Result<(), DomainError> {
+        self.ensure_alive()?;
+        if !enabled && self.is_default() {
+            return Err(DomainError::DefaultDestination);
+        }
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.push(StorageEvent::DestinationUpdated {
+                destination_id: self.id,
+                name: self.name.clone(),
+                kind: self.kind,
+                occurred_at: now,
+            });
+        }
+        Ok(())
+    }
+
     /// Removes the destination. `used_by_plans` = plans that have it as primary or copy.
     /// Emits `DestinationRemoved`.
     pub fn remove(&mut self, used_by_plans: usize, now: DateTime<Utc>) -> Result<(), DomainError> {
@@ -536,6 +555,22 @@ mod tests {
             now(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_destination_can_be_turned_off_but_not_the_default() {
+        let mut d = usb();
+        d.pull_events();
+        d.set_enabled(false, now()).unwrap();
+        assert!(!d.is_enabled());
+        assert_eq!(d.pull_events().len(), 1);
+        d.set_enabled(false, now()).unwrap();
+        assert!(d.pull_events().is_empty(), "no change, no event");
+        let mut mac = Destination::this_mac(DestinationName::new("Este Mac").unwrap(), now());
+        assert!(matches!(
+            mac.set_enabled(false, now()),
+            Err(DomainError::DefaultDestination)
+        ));
     }
 
     #[test]

@@ -256,7 +256,7 @@ ipc_struct!(
 // --- Configuration (SDD §9.5) ---------------------------------------------------------------
 
 ipc_struct!(
-    /// What to export. A task brings its server, a server its group.
+    /// What to export. A task brings its server and its destinations, a server its group.
     pub struct ConfigSelectionInput {
         pub all: bool,
         #[cfg_attr(feature = "ipc", serde(default))]
@@ -265,6 +265,9 @@ ipc_struct!(
         pub server_ids: Vec<String>,
         #[cfg_attr(feature = "ipc", serde(default))]
         pub plan_ids: Vec<String>,
+        /// Destinations no chosen task uses (SDD §6.11).
+        #[cfg_attr(feature = "ipc", serde(default))]
+        pub destination_ids: Vec<String>,
         #[cfg_attr(feature = "ipc", serde(default))]
         pub settings: bool,
     }
@@ -279,6 +282,7 @@ impl ConfigSelectionInput {
             group_ids: Vec::new(),
             server_ids: Vec::new(),
             plan_ids: Vec::new(),
+            destination_ids: Vec::new(),
             settings: true,
         }
     }
@@ -290,6 +294,7 @@ ipc_struct!(
         pub groups: u32,
         pub servers: u32,
         pub tasks: u32,
+        pub destinations: u32,
         pub images: u32,
         pub secrets: u32,
         pub settings: bool,
@@ -306,10 +311,11 @@ ipc_struct!(
 );
 
 ipc_enum!(
-    /// `'group' | 'server' | 'task' | 'settings'`.
+    /// `'group' | 'server' | 'destination' | 'task' | 'settings'`.
     ImportItemKindDto {
         Group,
         Server,
+        Destination,
         Task,
         Settings
     }
@@ -417,12 +423,15 @@ ipc_struct!(
     pub struct ImportResultDto {
         pub groups: ImportTallyDto,
         pub servers: ImportTallyDto,
+        pub destinations: ImportTallyDto,
         pub tasks: ImportTallyDto,
         pub settings: bool,
         pub images: u32,
         /// Imported tasks start paused.
         pub paused_tasks: u32,
         pub missing_secrets: Vec<MissingSecretDto>,
+        /// Imported destinations whose password or key did not travel in the file.
+        pub missing_destination_secrets: Vec<String>,
     }
 );
 

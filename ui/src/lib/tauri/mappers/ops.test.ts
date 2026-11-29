@@ -36,14 +36,29 @@ describe('operations mappers', () => {
       appVersion: '0.1.0',
       encrypted: true,
       needsPassword: true,
-      items: [{ key: 'server:s', kind: 'server', name: 'web', parent: null, status: 'conflict', existing: 'web', reason: null, secrets: 2 }],
+      items: [
+        { key: 'server:s', kind: 'server', name: 'web', parent: null, status: 'conflict', existing: 'web', reason: null, secrets: 2 },
+        { key: 'destination:d', kind: 'destination', name: 'NAS', parent: null, status: 'new', existing: null, reason: null, secrets: 1 },
+      ],
       counts: { new: 0, conflicts: 1, invalid: 0 },
     });
     expect(preview.items[0]?.status).toBe('conflict');
+    expect(preview.items[1]?.kind).toBe('destination');
     const tally = { created: 1, replaced: 0, copied: 0, skipped: 0 };
-    expect(
-      importResultFromBackend({ groups: tally, servers: tally, tasks: tally, settings: false, images: 0, pausedTasks: 1, missingSecrets: [{ server: 'web', access: 'mysql' }, { server: 'x', access: 'docker' }] }).missingSecrets,
-    ).toEqual([{ server: 'web', access: 'mysql' }]);
+    const result = importResultFromBackend({
+      groups: tally,
+      servers: tally,
+      destinations: tally,
+      tasks: tally,
+      settings: false,
+      images: 0,
+      pausedTasks: 1,
+      missingSecrets: [{ server: 'web', access: 'mysql' }, { server: 'x', access: 'docker' }],
+      missingDestinationSecrets: ['NAS'],
+    });
+    expect(result.missingSecrets).toEqual([{ server: 'web', access: 'mysql' }]);
+    expect(result.missingDestinationSecrets).toEqual(['NAS']);
+    expect(result.destinations).toEqual(tally);
   });
 
   it('never sends a password with "No incluir"', () => {

@@ -50,6 +50,8 @@ pub struct ImportConfigHandler {
     groups: Arc<dyn ServerGroupRepository>,
     plans: Arc<dyn PlanRepository>,
     settings: Arc<dyn SettingsRepository>,
+    destinations: Arc<dyn crate::storage::ports::DestinationRepository>,
+    daily: Arc<dyn crate::daily::ports::DailyStore>,
     images: Arc<dyn ImageRepository>,
     normalizer: Arc<dyn ImageNormalizer>,
     secrets: Arc<dyn SecretStore>,
@@ -68,6 +70,8 @@ impl ImportConfigHandler {
             groups: ctx.server_groups.clone(),
             plans: ctx.plans.clone(),
             settings: ctx.settings.clone(),
+            destinations: ops.destinations.clone(),
+            daily: ops.daily.clone(),
             images: ctx.images.clone(),
             normalizer: ctx.image_normalizer.clone(),
             secrets: ctx.secrets.clone(),
@@ -90,6 +94,7 @@ impl CommandHandler<ImportConfig> for ImportConfigHandler {
             groups: &*self.groups,
             plans: &*self.plans,
             settings: &*self.settings,
+            destinations: &*self.destinations,
         };
         let analysis = analyse(document, &lookup, now).await?;
         for decision in &cmd.decisions {
@@ -118,6 +123,8 @@ impl CommandHandler<ImportConfig> for ImportConfigHandler {
             groups: &*self.groups,
             plans: &*self.plans,
             settings: &*self.settings,
+            destinations: &*self.destinations,
+            daily: &*self.daily,
             images: &*self.images,
             secrets: &*self.secrets,
             activity: &*self.activity,

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A configuration file of format version 1 with the elements added to it later (SDD §9.5):
+  destinations, the destinations of each task, its scripts and run conditions, a source on a
+  removable volume «Al conectarlo» and the general run conditions. Kept as it is: every future
+  Arka must still import it (`app/tests/ops_e2e.rs`). Do not "update" it; add a new fixture
+  when the format changes.
+-->
+<arka-config xmlns="https://github.com/josAlba/Arka/config/1" version="1" exported-at="2026-11-29T03:00:00Z" app-version="0.2.0">
+  <groups/>
+  <servers>
+    <server id="01936f6e-0000-7000-8000-000000000001" name="web-01" host="10.0.0.12">
+      <access kind="sftp" port="22" user="deploy" auth="password" host-key="SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s">
+        <secret ref="password"/>
+      </access>
+    </server>
+    <server id="01936f6e-0000-7000-8000-000000000003" name="este-mac" host="localhost">
+      <access kind="local"/>
+    </server>
+  </servers>
+  <destinations>
+    <destination id="00000000-0000-7000-8000-000000000001" name="Mac mini" kind="thisMac" enabled="true">
+      <quota max-bytes="2000000000000" when-full="freeOldest" warn-at-percent="90"/>
+    </destination>
+    <destination id="01936f6e-0000-7000-8000-0000000000d1" name="NAS oficina" kind="sftp" enabled="true">
+      <remote host="nas.example.com" root="/backups/arka">
+        <access kind="sftp" port="2222" user="arka" auth="password" host-key="SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s">
+          <secret ref="password"/>
+        </access>
+      </remote>
+    </destination>
+    <destination id="01936f6e-0000-7000-8000-0000000000d2" name="Pendrive azul" kind="usbStick" enabled="true">
+      <volume uuid="1234-ABCD" root="Arka"/>
+      <encryption recipient="age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq" key="ab12cd34ef56ab78">
+        <previous key="0011223344556677" recipient="age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs4290gq"/>
+      </encryption>
+      <quota max-bytes="500000000000" when-full="stopAndWarn" warn-at-percent="80"/>
+    </destination>
+    <destination id="01936f6e-0000-7000-8000-0000000000d3" name="R2 offsite" kind="s3Compatible" enabled="false">
+      <s3 provider="cloudflareR2" endpoint="https://acc.r2.cloudflarestorage.com" region="auto" bucket="arka-backups" prefix="copias" path-style="false" access-key="AKIAEXAMPLE">
+        <secret ref="secret-key"/>
+      </s3>
+    </destination>
+    <destination id="01936f6e-0000-7000-8000-0000000000d4" name="Nextcloud" kind="webDav" enabled="true">
+      <webdav url="https://cloud.example.com/remote.php/dav/files/ana" root="Arka" user="ana">
+        <secret ref="password"/>
+      </webdav>
+    </destination>
+  </destinations>
+  <tasks>
+    <task id="01936f6e-0000-7000-8000-000000000102" server="01936f6e-0000-7000-8000-000000000001" name="www" enabled="true" misfire="runOnce" folder="web-01/files-var-www">
+      <source kind="files" access="sftp" root="/var/www" follow-symlinks="false" preserve-metadata="true"/>
+      <schedule kind="cron" expression="0 2 * * *"/>
+      <retention keep-last="7" min-keep="1"/>
+      <options compression="deflate" level="6" retries="3" connect-timeout-s="10"/>
+      <targets>
+        <target destination="01936f6e-0000-7000-8000-0000000000d1" role="primary"/>
+        <target destination="01936f6e-0000-7000-8000-0000000000d2" role="copy">
+          <retention keep-last="3" min-keep="1"/>
+        </target>
+        <target destination="00000000-0000-7000-8000-000000000001" role="copy"/>
+        <target destination="01936f6e-0000-7000-8000-0000000000d4" role="copy"/>
+      </targets>
+      <hooks>
+        <before program="/usr/local/bin/maintenance" timeout-s="90" on-failure="abortRun">
+          <arg>on</arg>
+          <arg>{plan} now</arg>
+        </before>
+        <after program="/usr/local/bin/maintenance" timeout-s="60" on-failure="warnAndContinue">
+          <arg>off</arg>
+          <arg>{outcome}</arg>
+        </after>
+      </hooks>
+      <conditions ac-power-only="true" avoid-metered="false">
+        <ssid>Oficina</ssid>
+        <ssid>Casa 5G</ssid>
+      </conditions>
+    </task>
+    <task id="01936f6e-0000-7000-8000-000000000105" server="01936f6e-0000-7000-8000-000000000003" name="fotos" enabled="true" misfire="runOnce" folder="este-mac/files-fotos">
+      <source kind="files" access="local" root="/Volumes/FOTOS/Fotos" follow-symlinks="false" preserve-metadata="true">
+        <volume uuid="5A1B-22CD" root="Fotos" label="FOTOS"/>
+      </source>
+      <schedule kind="manual">
+        <when-connected min-interval-secs="21600"/>
+      </schedule>
+      <retention keep-last="7" min-keep="1"/>
+      <options compression="deflate" level="6" retries="2" connect-timeout-s="10"/>
+      <targets>
+        <target destination="01936f6e-0000-7000-8000-0000000000d3" role="primary"/>
+      </targets>
+    </task>
+  </tasks>
+  <settings max-concurrent-runs="4" max-runs-per-server="1" default-min-keep="1" run-log-retention-days="90">
+    <notifications run-failed="true" restore-failed="true" low-space="true" host-key-changed="true" verification-failed="true" run-succeeded="false"/>
+    <verification enabled="true" every-days="7" window-start-hour="1" window-end-hour="6"/>
+    <conditions ac-power-only="false" avoid-metered="true" wake-for-copies="true"/>
+  </settings>
+</arka-config>

@@ -3,7 +3,7 @@
 
 use arka_domain::DomainError;
 use arka_domain::inventory::{AccessKind, FtpSecurity, MonitoringMode, TlsMode};
-use arka_domain::tasks::{CompressionMethod, MisfirePolicy, SourceKind};
+use arka_domain::tasks::{CompressionMethod, HookFailurePolicy, MisfirePolicy, SourceKind};
 
 pub(crate) fn invalid(field: &'static str, reason: impl Into<String>) -> DomainError {
     DomainError::InvalidValue {
@@ -147,6 +147,24 @@ pub(crate) const fn source_kind(kind: SourceKind) -> &'static str {
         SourceKind::Database => "database",
         SourceKind::Files => "files",
     }
+}
+
+pub(crate) const fn hook_failure(policy: HookFailurePolicy) -> &'static str {
+    match policy {
+        HookFailurePolicy::AbortRun => "abortRun",
+        HookFailurePolicy::WarnAndContinue => "warnAndContinue",
+    }
+}
+
+pub(crate) fn parse_hook_failure(raw: Option<&String>) -> Result<HookFailurePolicy, DomainError> {
+    Ok(match raw.map(|r| r.trim()) {
+        None => HookFailurePolicy::default(),
+        Some("abortRun") => HookFailurePolicy::AbortRun,
+        Some("warnAndContinue") => HookFailurePolicy::WarnAndContinue,
+        Some(other) => {
+            return Err(invalid("on-failure", format!("unknown policy '{other}'")));
+        }
+    })
 }
 
 /// The Spanish reason of an invalid item, for the preview.

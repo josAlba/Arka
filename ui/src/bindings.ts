@@ -923,17 +923,20 @@ export type ConfigCountsDto = {
 	groups: number,
 	servers: number,
 	tasks: number,
+	destinations: number,
 	images: number,
 	secrets: number,
 	settings: boolean,
 };
 
-/**  What to export. A task brings its server, a server its group. */
+/**  What to export. A task brings its server and its destinations, a server its group. */
 export type ConfigSelectionInput = {
 	all: boolean,
 	groupIds?: string[],
 	serverIds?: string[],
 	planIds?: string[],
+	/**  Destinations no chosen task uses (SDD §6.11). */
+	destinationIds?: string[],
 	settings?: boolean,
 };
 
@@ -2662,8 +2665,8 @@ export type ImportItemDto = {
 	secrets: number,
 };
 
-/**  `'group' | 'server' | 'task' | 'settings'`. */
-export type ImportItemKindDto = "group" | "server" | "task" | "settings";
+/**  `'group' | 'server' | 'destination' | 'task' | 'settings'`. */
+export type ImportItemKindDto = "group" | "server" | "destination" | "task" | "settings";
 
 /**  `PreviewImport`: what the file contains and what would happen. */
 export type ImportPreviewDto = {
@@ -2682,12 +2685,15 @@ export type ImportPreviewDto = {
 export type ImportResultDto = {
 	groups: ImportTallyDto,
 	servers: ImportTallyDto,
+	destinations: ImportTallyDto,
 	tasks: ImportTallyDto,
 	settings: boolean,
 	images: number,
 	/**  Imported tasks start paused. */
 	pausedTasks: number,
 	missingSecrets: MissingSecretDto[],
+	/**  Imported destinations whose password or key did not travel in the file. */
+	missingDestinationSecrets: string[],
 };
 
 export type ImportSshHosts = {

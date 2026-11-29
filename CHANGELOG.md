@@ -5,6 +5,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Añadido
+- **La configuración exportada lleva los destinos**: los discos, pendrives, NAS, servidores SFTP/FTP, buckets S3 y carpetas WebDAV, con su espacio máximo y, si cifran, sus claves públicas (las contraseñas, como las de los servidores, no viajan o viajan cifradas). Cada tarea lleva sus destinos (el principal y las copias, con su retención), sus scripts antes y después de la copia y sus condiciones de ejecución; los ajustes llevan las condiciones generales. También viajan las tareas «Al conectarlo» de un pendrive o disco externo. Al importar, un destino que ya existe en el mismo sitio se reutiliza en vez de duplicarse, y un destino cifrado sigue abriéndose con su contraseña. «Recuperar desde mis copias» recupera todo esto.
+
+### Corregido
+- **Reconstruir el registro** desde un destino SFTP o FTP ya no depende de su catálogo (`.arka/catalog.json`): si falta o no se puede leer, Arka recorre sus carpetas y describe cada copia con su índice o, si no lo tiene, con el manifiesto de la copia, como ya hacía en discos y pendrives. Las copias cifradas sin entrada en el catálogo siguen saliendo como ilegibles.
+- Los **scripts antes y después de la copia** y las **condiciones de ejecución** propias de una tarea no se guardaban en la base de datos: al reiniciar Arka la tarea volvía a no tenerlos.
+
 ## [0.2.0] - 2026-11-29
 
 ### Añadido
