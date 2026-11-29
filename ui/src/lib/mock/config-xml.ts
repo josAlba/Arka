@@ -205,7 +205,13 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
     writeAppearance(w, s.appearance, images);
     for (const a of s.accessConfigs) {
       if (a.kind === 'local') {
-        w.empty('access', { kind: 'local' });
+        w.empty('access', {
+          kind: 'local',
+          folder: a.folder?.path,
+          'volume-uuid': a.folder?.volume?.uuid,
+          'volume-root': a.folder?.volume?.relativeRoot,
+          'volume-label': a.folder?.volume?.label,
+        });
         continue;
       }
       const common = { kind: a.kind, port: a.port, user: a.user };

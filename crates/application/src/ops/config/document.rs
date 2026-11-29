@@ -96,6 +96,12 @@ pub struct AccessNode {
     pub secrets: Vec<SecretNode>,
     /// MongoDB: `--authenticationDatabase` (absent = `admin`).
     pub auth_source: Option<String>,
+    /// Local: the starting folder (absent = none) and, on a removable volume, its UUID, the
+    /// path inside it and its name.
+    pub folder: Option<String>,
+    pub volume_uuid: Option<String>,
+    pub volume_root: Option<String>,
+    pub volume_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

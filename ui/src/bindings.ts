@@ -571,6 +571,8 @@ export type AccessDetailDto = {
 	redisCopy?: string | null,
 	/**  Whether a Redis access has a password in the keychain. */
 	hasPassword?: boolean | null,
+	/**  The starting folder of the `Local` access, if it has one. */
+	folder?: LocalFolderInput | null,
 };
 
 /**
@@ -583,7 +585,12 @@ password?: string | null; tls?: TlsModeInput | null;
 /**  `None`: the database is reached directly. */
 tunnel?: SshTunnelInput | null } | { kind: "postgres"; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null } | { kind: "sftp"; port?: number | null; user: string; auth: SshAuthInput } | { kind: "ftp"; 
 /**  Default: 21, or 990 with implicit TLS. */
-port?: number | null; user: string; password?: string | null; security?: FtpSecurityInput | null } | { kind: "local" } | 
+port?: number | null; user: string; password?: string | null; security?: FtpSecurityInput | null } | 
+/**
+ *  `folder`: where the task wizard and the file explorer of the server start (none
+ *  when absent).
+ */
+{ kind: "local"; folder?: LocalFolderInput | null } | 
 /**  The Docker engine (read-only, Containers tab). */
 { kind: "docker"; transport: DockerTransportInput; 
 /**  `None`: keep the stored mode (`OnDemand` for a new access). */
@@ -2213,8 +2220,8 @@ export type FsPlaceDto = {
 	planId: string | null,
 };
 
-/**  Kind of a quick place of the sidebar. */
-export type FsPlaceKindDto = "root" | "home" | "web" | "plan" | "repository";
+/**  Kind of a quick place of the sidebar (`Folder`: the folder of the `Local` access). */
+export type FsPlaceKindDto = "root" | "home" | "web" | "plan" | "repository" | "folder";
 
 /**  `SaveTextFile`. */
 export type FsSaveOutcomeDto = { outcome: "saved"; stamp: FsStampDto } | 
@@ -2823,6 +2830,15 @@ export type LiveDetailDto = {
 	restartCount: number,
 	command?: string | null,
 	createdAt?: string | null,
+};
+
+/**
+ *  The starting folder of a `Local` access: its absolute path and, on a removable volume, the
+ *  volume (as `LocateVolume` describes it).
+ */
+export type LocalFolderInput = {
+	path: string,
+	volume?: VolumeRefInput | null,
 };
 
 /**  The "Este Mac" hub node. */

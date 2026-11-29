@@ -1,5 +1,5 @@
 /** Validation of the server form (mirrors the `Server` invariants of SDD §6.2). */
-import { tunnelOn, usesSftpLogin, type AccessForm, type FormAccessKind, type ServerForm } from './form';
+import { hostIsOptional, tunnelOn, usesSftpLogin, type AccessForm, type FormAccessKind, type ServerForm } from './form';
 
 export type NameIssue = 'required' | 'taken';
 export type HostIssue = 'required' | 'invalid';
@@ -21,6 +21,8 @@ export interface AccessIssues {
   dockerSftp?: 'missing';
   /** Docker socket: an absolute path. */
   dockerSocket?: 'invalid';
+  /** Local folder: an absolute path. */
+  folder?: 'invalid';
 }
 
 export interface ServerFormErrors {
@@ -40,7 +42,12 @@ export function validateHost(host: string): HostIssue | null {
 
 export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIssues {
   const issues: AccessIssues = {};
-  if (a.kind === 'local') return issues;
+  if (a.kind === 'local') {
+    const folder = a.folder.trim();
+    // `/Users/ana` or a Windows drive path (`C:\Users\ana`).
+    if (folder && !folder.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(folder)) issues.folder = 'invalid';
+    return issues;
+  }
   if (a.kind === 'docker') {
     const socket = a.docker.socket.trim();
     if (socket && (!socket.startsWith('/') || socket.split('/').includes('..'))) issues.dockerSocket = 'invalid';
@@ -84,7 +91,8 @@ export function validateServerForm(
   const name = form.name.trim();
   if (!name) errors.name = 'required';
   else if (existing.some((s) => s.id !== selfId && s.name.trim().toLowerCase() === name.toLowerCase())) errors.name = 'taken';
-  const host = validateHost(form.host);
+  // With only accesses of this computer an empty host is `localhost`.
+  const host = !form.host.trim() && hostIsOptional(form) ? null : validateHost(form.host);
   if (host) errors.host = host;
   if (form.accesses.length === 0) errors.accesses = 'required';
   for (const a of form.accesses) {

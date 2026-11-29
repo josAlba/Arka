@@ -9,17 +9,18 @@ use std::time::Duration;
 
 use arka_domain::DomainError;
 use arka_domain::inventory::{
-    Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, ImageFormat, KeyFilePath, Port,
-    SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SocketPath, SshAuth, SshLogin,
-    SshTunnel, Tag, TunnelHost, TunnelLogin, Username,
+    Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, ImageFormat, KeyFilePath,
+    LocalFolder, Port, SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SocketPath,
+    SshAuth, SshLogin, SshTunnel, Tag, TunnelHost, TunnelLogin, Username,
 };
 use arka_domain::shared::{
     Appearance, IconRef, IdentityColor, ImageId, PlanId, ServerGroupId, ServerId,
 };
+use arka_domain::storage::{RelativePath, VolumeUuid};
 use arka_domain::tasks::{
     BackupOptions, BackupPlan, CompressionLevel, CronExpr, DbName, Gfs, Glob, MisfirePolicy,
     NewPlan, PlanName, RemotePath, RepoSubdir, RetentionPolicy, Schedule, ScheduleInterval, Source,
-    TableFilter, TableName, TableSelection, check_source_on_server,
+    TableFilter, TableName, TableSelection, VolumeRef, check_source_on_server,
 };
 use chrono::{DateTime, Utc};
 use secrecy::SecretString;
@@ -232,6 +233,22 @@ fn ssh_auth(
     }
 }
 
+/// The starting folder of a `local` access (absent in older files: none).
+fn local_folder(node: &AccessNode) -> Result<Option<LocalFolder>, DomainError> {
+    let Some(path) = node.folder.as_deref().filter(|p| !p.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let volume = match (&node.volume_uuid, &node.volume_root) {
+        (Some(uuid), Some(root)) => Some(VolumeRef::new(
+            VolumeUuid::new(uuid)?,
+            RelativePath::new(root)?,
+            node.volume_label.as_deref().unwrap_or_default(),
+        )?),
+        _ => None,
+    };
+    Ok(Some(LocalFolder::new(RemotePath::new(path)?, volume)))
+}
+
 /// The domain access of `node` for `server`, and the secrets it needs.
 fn build_access(
     node: &AccessNode,
@@ -360,7 +377,9 @@ fn build_access(
                     .filter(|_| security != arka_domain::inventory::FtpSecurity::Plain),
             }
         }
-        AccessKind::Local => Access::Local,
+        AccessKind::Local => Access::Local {
+            folder: local_folder(node)?,
+        },
         AccessKind::Mongo => {
             let tunnel = node
                 .tunnel

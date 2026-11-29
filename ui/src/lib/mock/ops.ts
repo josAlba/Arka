@@ -485,7 +485,12 @@ export class MockOps {
     const kind = (a.attrs.kind ?? 'local') as AccessKind;
     const port = Number(a.attrs.port);
     const user = a.attrs.user ?? '';
-    if (kind === 'local') return { kind: 'local' };
+    if (kind === 'local') {
+      const path = a.attrs.folder;
+      if (!path) return { kind: 'local' };
+      const { 'volume-uuid': uuid, 'volume-root': relativeRoot, 'volume-label': label } = a.attrs;
+      return { kind: 'local', folder: { path, ...(uuid && relativeRoot ? { volume: { uuid, relativeRoot, label: label ?? '' } } : {}) } };
+    }
     if (kind === 'mysql' || kind === 'postgres') {
       const pw = secret(a.secrets, 'password');
       if (!pw) missing();
@@ -709,7 +714,7 @@ export class MockOps {
 
 /** A stored access as form input (keeps its stored secret: no password travels). */
 function configToInput(c: MockWorld['servers'][number]['accessConfigs'][number]): AccessInputDto {
-  if (c.kind === 'local') return { kind: 'local' };
+  if (c.kind === 'local') return c.folder ? { kind: 'local', folder: c.folder } : { kind: 'local' };
   if (c.kind === 'mysql' || c.kind === 'postgres') return { kind: c.kind, port: c.port, user: c.user, tls: c.tls };
   if (c.kind === 'ftp') return { kind: 'ftp', port: c.port, user: c.user, security: c.security };
   if (c.kind === 'docker') {

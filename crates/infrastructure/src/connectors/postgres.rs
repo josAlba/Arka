@@ -397,7 +397,7 @@ mod tests {
             ConnectorErrorKind::InvalidInput
         );
         assert_eq!(
-            conn_info(&resolved(Access::Local, vec![]))
+            conn_info(&resolved(Access::local(), vec![]))
                 .unwrap_err()
                 .kind,
             ConnectorErrorKind::InvalidInput

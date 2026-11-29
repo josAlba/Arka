@@ -937,7 +937,7 @@ mod tests {
             id: ServerId::new(),
             name: ServerName::new("db").unwrap(),
             host: Host::localhost(),
-            accesses: vec![Access::Local],
+            accesses: vec![Access::local()],
             tags: vec![],
             group: None,
             appearance: Appearance::default(),

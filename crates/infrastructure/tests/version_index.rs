@@ -150,7 +150,7 @@ impl Harness {
             ServerId::new(),
             ServerName::new("mac").unwrap(),
             Host::parse("127.0.0.1").unwrap(),
-            vec![Access::Local],
+            vec![Access::local()],
             vec![],
             self.env.clock.now(),
         )

@@ -119,7 +119,15 @@ export function StepResource({
           )}
         </div>
       ) : (
-        <FilesSource key={server.id} serverId={server.id} access={access} draft={draft} dispatch={dispatch} preview={preview} />
+        <FilesSource
+          key={server.id}
+          serverId={server.id}
+          access={access}
+          draft={draft}
+          dispatch={dispatch}
+          preview={preview}
+          {...(access === 'local' && localFolderOf(server) ? { startDir: localFolderOf(server)?.path } : {})}
+        />
       )}
     </div>
   );
@@ -162,4 +170,10 @@ function ReadOnlyResource({ draft, onDuplicate }: { draft: WizardDraft; onDuplic
       </div>
     </div>
   );
+}
+
+/** The folder of the `Local` access of the server, where its files sources start. */
+function localFolderOf(server: ServerDto) {
+  const local = server.accessConfigs.find((a) => a.kind === 'local');
+  return local?.kind === 'local' ? local.folder : undefined;
 }

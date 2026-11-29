@@ -138,7 +138,7 @@ fn local(server: ServerId) -> ResolvedAccess {
     ResolvedAccess::new(
         server,
         Host::parse("localhost").unwrap(),
-        Access::Local,
+        Access::local(),
         Duration::from_secs(10),
         vec![],
     )
@@ -270,7 +270,7 @@ async fn lab() -> Lab {
         ServerId::new(),
         ServerName::new("Este Mac").unwrap(),
         Host::parse("localhost").unwrap(),
-        vec![Access::Local],
+        vec![Access::local()],
         vec![],
         Utc::now(),
     )
@@ -529,7 +529,7 @@ async fn repositories_and_capabilities_persist() {
         ServerId::new(),
         ServerName::new("web-01").unwrap(),
         Host::parse("10.0.0.12").unwrap(),
-        vec![Access::Local],
+        vec![Access::local()],
         vec![],
         Utc::now(),
     )

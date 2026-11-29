@@ -3,8 +3,8 @@
 use std::fmt;
 
 use super::{
-    DockerTransport, FtpSecurity, HostKeyFingerprint, MonitoringMode, Port, SecretRef, SshAuth,
-    SshTunnel, TlsMode,
+    DockerTransport, FtpSecurity, HostKeyFingerprint, LocalFolder, MonitoringMode, Port, SecretRef,
+    SshAuth, SshTunnel, TlsMode,
 };
 use crate::shared::text::text_newtype;
 use crate::tasks::DbName;
@@ -48,8 +48,8 @@ pub enum Access {
         /// valid for a public CA). Same `SHA256:…` format as an SSH host key.
         certificate: Option<HostKeyFingerprint>,
     },
-    /// Files or databases of this same Mac.
-    Local,
+    /// Files or databases of this same Mac, optionally starting at a folder.
+    Local { folder: Option<LocalFolder> },
     /// The Docker engine of the server, read-only (ADR-010). Not a backup resource.
     Docker {
         transport: DockerTransport,
@@ -105,6 +105,35 @@ impl RedisCopy {
 }
 
 impl Access {
+    /// The `Local` access without a starting folder.
+    #[must_use]
+    pub const fn local() -> Self {
+        Self::Local { folder: None }
+    }
+
+    /// The starting folder of a `Local` access.
+    #[must_use]
+    pub const fn local_folder(&self) -> Option<&LocalFolder> {
+        match self {
+            Self::Local { folder } => folder.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Reaches only this computer: `Local` and the Docker of this Mac. A server whose accesses
+    /// are all like this does not need a host (it is `localhost`).
+    #[must_use]
+    pub const fn is_on_this_machine(&self) -> bool {
+        matches!(
+            self,
+            Self::Local { .. }
+                | Self::Docker {
+                    transport: DockerTransport::Local { .. },
+                    ..
+                }
+        )
+    }
+
     #[must_use]
     pub const fn kind(&self) -> AccessKind {
         match self {
@@ -112,7 +141,7 @@ impl Access {
             Self::Postgres { .. } => AccessKind::Postgres,
             Self::Sftp { .. } => AccessKind::Sftp,
             Self::Ftp { .. } => AccessKind::Ftp,
-            Self::Local => AccessKind::Local,
+            Self::Local { .. } => AccessKind::Local,
             Self::Docker { .. } => AccessKind::Docker,
             Self::Mongo { .. } => AccessKind::Mongo,
             Self::Redis { .. } => AccessKind::Redis,
@@ -145,7 +174,7 @@ impl Access {
                 ..
             } => None,
             Self::Docker { .. } => Some(TransitChannel::Ssh),
-            Self::Local => None,
+            Self::Local { .. } => None,
             Self::Mongo { tls, tunnel, .. } => Some(if tunnel.is_some() {
                 TransitChannel::SshTunnel
             } else {
@@ -186,7 +215,7 @@ impl Access {
                 transport: DockerTransport::Ssh { port, .. },
                 ..
             } => Some(*port),
-            Self::Local | Self::Docker { .. } => None,
+            Self::Local { .. } | Self::Docker { .. } => None,
         }
     }
 }
@@ -342,8 +371,8 @@ mod tests {
             ftp(FtpSecurity::ImplicitTls).transit(),
             Some(TransitChannel::Ftps)
         );
-        assert_eq!(Access::Local.transit(), None);
+        assert_eq!(Access::local().transit(), None);
         assert!(db(TlsMode::Disabled, true).tunnel().is_some());
-        assert!(Access::Local.tunnel().is_none());
+        assert!(Access::local().tunnel().is_none());
     }
 }

@@ -153,7 +153,7 @@ impl ResolvedAccess {
             Access::Docker {
                 transport: arka_domain::inventory::DockerTransport::Local { .. },
                 ..
-            } => Some(Access::Local),
+            } => Some(Access::local()),
             _ => None,
         }
     }
@@ -210,7 +210,7 @@ pub fn secret_refs(access: &Access) -> Vec<SecretRef> {
         } => ssh(auth, &mut out),
         // `SftpCredentials` uses the secrets of the SFTP access (resolved through
         // `Server::effective_access`); this Mac needs none.
-        Access::Docker { .. } | Access::Local => {}
+        Access::Docker { .. } | Access::Local { .. } => {}
     }
     out
 }

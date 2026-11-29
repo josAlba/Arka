@@ -31,11 +31,11 @@ export function sortAccesses<T extends { kind: AccessKind }>(items: readonly T[]
   return [...items].sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
 }
 
-/** "deploy@:22", "backup@:3306"… (`undefined` for the local access). */
+/** "deploy@:22", "backup@:3306"… (the folder of the local access, if it has one). */
 export function accessEndpoint(config: AccessConfigDto): string | undefined {
   switch (config.kind) {
     case 'local':
-      return undefined;
+      return config.folder?.path;
     case 'docker':
       return config.via === 'local' ? config.socket : config.user ? `${config.user} · :${config.port ?? 22}` : config.socket;
     default:

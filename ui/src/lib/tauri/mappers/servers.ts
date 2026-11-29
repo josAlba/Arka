@@ -14,6 +14,7 @@ import type {
   SshTunnelInput,
   TunnelDetailDto,
   IpcError,
+  LocalFolderInput,
   RegisterServer,
   ServerDetailDto,
   ServerGroupDto as BServerGroupDto,
@@ -27,6 +28,7 @@ import type {
   AccessTestResultDto,
   AppearanceDto,
   FtpSecurity,
+  LocalFolderDto,
   GroupRunResultDto,
   ServerDto,
   ServerGroupDto,
@@ -87,6 +89,14 @@ function tunnelToBackend(t: TunnelInputDto | undefined): SshTunnelInput | null {
   return { ...where, useSftpCredentials: false, port: t.port, user: t.user, auth };
 }
 
+function localFolderFromBackend(f: LocalFolderInput): LocalFolderDto {
+  return { path: f.path, ...(f.volume ? { volume: f.volume } : {}) };
+}
+
+function localFolderToBackend(f: LocalFolderDto): LocalFolderInput {
+  return { path: f.path, volume: f.volume ?? null };
+}
+
 /**
  * A stored access as the form sees it. Secrets never travel: the backend does
  * not say whether one is stored, so `hasSecret` is derived from the kind (a
@@ -95,7 +105,7 @@ function tunnelToBackend(t: TunnelInputDto | undefined): SshTunnelInput | null {
 export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | null {
   switch (a.kind) {
     case 'local':
-      return { kind: 'local' };
+      return a.folder ? { kind: 'local', folder: localFolderFromBackend(a.folder) } : { kind: 'local' };
     case 'mysql':
     case 'postgres': {
       const tunnel = tunnelFromBackend(a.tunnel);
@@ -174,7 +184,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
 export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto): AccessInput {
   switch (a.kind) {
     case 'local':
-      return { kind: 'local' };
+      return a.folder ? { kind: 'local', folder: localFolderToBackend(a.folder) } : { kind: 'local' };
     case 'mysql':
     case 'postgres':
       return {

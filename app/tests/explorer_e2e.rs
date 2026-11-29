@@ -175,7 +175,7 @@ async fn explore_a_dump_while_backups_run() {
                     tls: None,
                     tunnel: None,
                 },
-                AccessInput::Local,
+                AccessInput::Local { folder: None },
             ],
         })
         .await

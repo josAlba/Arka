@@ -448,7 +448,7 @@ impl SpaceMeasurer {
                             let conn = ResolvedAccess::new(
                                 arka_domain::shared::ServerId::from_uuid(*id.as_uuid()),
                                 arka_domain::inventory::Host::localhost(),
-                                Access::Local,
+                                Access::local(),
                                 BackupOptions::default().connect_timeout(),
                                 Vec::new(),
                             );
@@ -526,7 +526,7 @@ impl SpaceGauge for SpaceMeasurer {
                 let conn = ResolvedAccess::new(
                     arka_domain::shared::ServerId::new(),
                     arka_domain::inventory::Host::parse("localhost").ok()?,
-                    Access::Local,
+                    Access::local(),
                     BackupOptions::default().connect_timeout(),
                     Vec::new(),
                 );

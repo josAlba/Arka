@@ -83,7 +83,7 @@ impl PreviewRestoreHandler {
             None => Ok(ResolvedAccess::new(
                 ServerId::new(),
                 Host::parse("localhost")?,
-                Access::Local,
+                Access::local(),
                 RESTORE_CONNECT_TIMEOUT,
                 Vec::new(),
             )),

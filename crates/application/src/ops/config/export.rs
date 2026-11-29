@@ -288,7 +288,16 @@ impl Writer<'_> {
                 node.certificate = certificate.as_ref().map(|c| c.as_str().to_owned());
                 node.secrets.push(self.secret("password", secret).await?);
             }
-            Access::Local => {}
+            Access::Local { folder } => {
+                if let Some(folder) = folder {
+                    node.folder = Some(folder.path().as_str().to_owned());
+                    if let Some(v) = folder.volume() {
+                        node.volume_uuid = Some(v.uuid().as_str().to_owned());
+                        node.volume_root = Some(v.relative_root().as_str().to_owned());
+                        node.volume_label = Some(v.label().to_owned());
+                    }
+                }
+            }
             Access::Redis {
                 user, secret, copy, ..
             } => {

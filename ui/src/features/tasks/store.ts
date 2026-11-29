@@ -4,9 +4,12 @@
  * filter of the Tasks screen (link from a server card).
  */
 import { create } from 'zustand';
+import type { LocalFolderDto } from '@/lib/contracts';
 import type { StateFilter } from './model/list';
 
-export type TaskWizardRequest = { mode: 'create'; serverId?: string; database?: string } | { mode: 'edit'; planId: string };
+export type TaskWizardRequest =
+  | { mode: 'create'; serverId?: string; database?: string; folder?: LocalFolderDto }
+  | { mode: 'edit'; planId: string };
 
 interface TasksUiState {
   wizard: TaskWizardRequest | null;
@@ -20,6 +23,8 @@ interface TasksUiState {
   setGroupBy: (groupBy: boolean) => void;
   /** `database`: a database of that server already chosen (the Bases de datos tab). */
   openCreate: (serverId?: string, database?: string) => void;
+  /** «Crear tarea de esta carpeta»: a files task of the `Local` access of a server, at its folder. */
+  openCreateFromFolder: (serverId: string, folder: LocalFolderDto) => void;
   openEdit: (planId: string) => void;
   closeWizard: () => void;
   setServerFilter: (serverId: string | null) => void;
@@ -56,6 +61,7 @@ export const useTasksUi = create<TasksUiState>()((set) => ({
   },
   openCreate: (serverId, database) =>
     set({ wizard: serverId ? { mode: 'create', serverId, ...(database ? { database } : {}) } : { mode: 'create' } }),
+  openCreateFromFolder: (serverId, folder) => set({ wizard: { mode: 'create', serverId, folder } }),
   openEdit: (planId) => set({ wizard: { mode: 'edit', planId } }),
   closeWizard: () => set({ wizard: null }),
   setServerFilter: (serverFilter) => set({ serverFilter }),

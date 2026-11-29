@@ -216,7 +216,7 @@ async fn seed_servers(a: &Arka, group: Option<arka_domain::shared::ServerGroupId
         ServerName::new("este-mac").unwrap(),
         Host::localhost(),
         vec![
-            Access::Local,
+            Access::local(),
             Access::Docker {
                 transport: DockerTransport::Local {
                     socket: SocketPath::standard(),

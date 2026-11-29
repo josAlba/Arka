@@ -119,7 +119,7 @@ impl From<&VolumeRef> for VolumeRefJson {
 }
 
 impl VolumeRefJson {
-    fn into_domain(self) -> Result<VolumeRef, RepoError> {
+    pub(crate) fn into_domain(self) -> Result<VolumeRef, RepoError> {
         valid(VolumeRef::new(
             valid(VolumeUuid::new(self.uuid))?,
             valid(RelativePath::new(self.relative_root))?,

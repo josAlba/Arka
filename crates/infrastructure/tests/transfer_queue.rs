@@ -184,7 +184,7 @@ fn conn(server: ServerId) -> ResolvedAccess {
     ResolvedAccess::new(
         server,
         Host::localhost(),
-        Access::Local,
+        Access::local(),
         Duration::from_secs(5),
         vec![],
     )

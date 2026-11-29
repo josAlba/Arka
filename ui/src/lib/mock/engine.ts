@@ -1521,7 +1521,7 @@ export class MockEngine {
   }
 
   private toConfig(host: string, a: AccessInputDto, previous: AccessConfigDto | undefined, sftp?: AccessInputDto): AccessConfigDto {
-    if (a.kind === 'local') return { kind: 'local' };
+    if (a.kind === 'local') return a.folder ? { kind: 'local', folder: structuredClone(a.folder) } : { kind: 'local' };
     const prevSecret = previous && previous.kind !== 'local' ? previous.hasSecret : false;
     if (a.kind === 'docker') return dockerConfig(host, a, previous, this.world.knownHosts);
     // MongoDB (a database with its authentication database) and Redis.

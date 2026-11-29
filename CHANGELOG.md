@@ -5,6 +5,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Añadido
+- **Carpeta en el acceso «Este equipo»**: al dar de alta un servidor local se puede elegir allí mismo la carpeta (con «Elegir carpeta…» o escribiendo la ruta), también en un pendrive o disco externo, que se reconoce aunque se conecte con otro nombre. La tarjeta y el detalle del servidor la muestran, el asistente de tareas y el explorador de ficheros empiezan en ella, y al guardar un servidor nuevo se ofrece «Crear tarea de esta carpeta». La exportación de la configuración y «Recuperar Arka» la conservan.
+
+### Corregido
+- Un servidor con solo accesos de este equipo (carpetas locales y Docker local) ya no exige un host: si se deja vacío, es este equipo. En cuanto se añade un acceso de red, vuelve a ser obligatorio.
+
 ## [0.2.0] - 2026-11-29
 
 ### Añadido

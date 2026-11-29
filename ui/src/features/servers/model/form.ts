@@ -13,6 +13,7 @@ import type {
   TlsMode,
   TunnelConfigDto,
   TunnelInputDto,
+  VolumeRefDto,
 } from '@/lib/contracts';
 import { DEFAULT_DOCKER_SOCKET, type DockerVia, type MonitoringMode } from '@/lib/contracts-containers';
 
@@ -86,6 +87,10 @@ export interface AccessForm {
   redisCopy: RedisCopy;
   /** Redis only: remove the stored password (Redis without `requirepass`). */
   clearPassword: boolean;
+  /** Local only: the folder the server starts at ('' = none). */
+  folder: string;
+  /** Local only: the removable volume of `folder`, as `LocateVolume` found it. */
+  folderVolume: VolumeRefDto | null;
 }
 
 export interface ServerForm {
@@ -169,6 +174,8 @@ export function emptyAccess(kind: FormAccessKind): AccessForm {
     authSource: 'admin',
     redisCopy: 'ssh',
     clearPassword: false,
+    folder: '',
+    folderVolume: null,
     ...(kind === 'mongo' ? { tls: 'disabled' as const } : {}),
   };
 }
@@ -207,7 +214,7 @@ export function accessFromConfig(c: AccessConfigDto): AccessForm {
   const base = emptyAccess(c.kind);
   switch (c.kind) {
     case 'local':
-      return base;
+      return { ...base, folder: c.folder?.path ?? '', folderVolume: c.folder?.volume ?? null };
     case 'mysql':
     case 'postgres':
       return { ...base, port: c.port, user: c.user, tls: c.tls, hasSecret: c.hasSecret, tunnel: tunnelFromConfig(c.tunnel) };
@@ -280,7 +287,10 @@ export function toTunnelInput(t: TunnelForm): TunnelInputDto | undefined {
 
 /** Form → `AccessInputDto`. Empty secrets are omitted (keep the stored one). */
 export function toAccessInput(a: AccessForm): AccessInputDto {
-  if (a.kind === 'local') return { kind: 'local' };
+  if (a.kind === 'local') {
+    const path = a.folder.trim();
+    return path ? { kind: 'local', folder: { path, ...(a.folderVolume ? { volume: { ...a.folderVolume } } : {}) } } : { kind: 'local' };
+  }
   if (a.kind === 'docker') {
     const base = { kind: 'docker' as const, socket: a.docker.socket.trim() || DEFAULT_DOCKER_SOCKET, monitoring: a.docker.monitoring };
     if (a.docker.via !== 'ssh') return { ...base, via: a.docker.via };
@@ -331,10 +341,19 @@ export function toAccessInput(a: AccessForm): AccessInputDto {
   };
 }
 
+/**
+ * Only accesses of this computer (Local, the Docker of this Mac): the host is optional and an
+ * empty one is `localhost` (SDD §6.2).
+ */
+export function hostIsOptional(form: Pick<ServerForm, 'accesses'>): boolean {
+  return form.accesses.length > 0 && form.accesses.every((a) => a.kind === 'local' || (a.kind === 'docker' && a.docker.via === 'local'));
+}
+
 export function toServerInput(form: ServerForm): ServerInputDto {
+  const host = form.host.trim();
   return {
     name: form.name.trim(),
-    host: form.host.trim(),
+    host: host || (hostIsOptional(form) ? 'localhost' : ''),
     accesses: form.accesses.map(toAccessInput),
     ...(form.groupId !== undefined ? { groupId: form.groupId } : {}),
   };

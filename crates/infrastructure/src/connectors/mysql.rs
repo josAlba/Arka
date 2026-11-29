@@ -328,7 +328,7 @@ mod tests {
     fn a_missing_secret_is_invalid_input() {
         let err = conn_info(&resolved(access(TlsMode::Preferred), vec![])).unwrap_err();
         assert_eq!(err.kind, ConnectorErrorKind::InvalidInput);
-        let err = conn_info(&resolved(Access::Local, vec![])).unwrap_err();
+        let err = conn_info(&resolved(Access::local(), vec![])).unwrap_err();
         assert_eq!(err.kind, ConnectorErrorKind::InvalidInput);
     }
 

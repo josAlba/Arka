@@ -104,10 +104,10 @@ mod tests {
     #[test]
     fn duplicate_protocol_is_rejected() {
         let env = TestEnv::new();
-        let server = env.seed_server("web-01", vec![Access::Local]);
+        let server = env.seed_server("web-01", vec![Access::local()]);
         let cmd = AddAccess {
             server_id: server.id().to_string(),
-            access: AccessInput::Local,
+            access: AccessInput::Local { folder: None },
         };
         let err = block_on(env.commands().dispatch(cmd)).unwrap_err();
         assert_eq!(err.message_key(), "errors.validation.duplicateAccess");

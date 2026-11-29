@@ -104,7 +104,7 @@ async fn explore_edit_and_transfer_while_a_backup_of_the_same_server_runs() {
             host: "localhost".into(),
             tags: vec![],
             group_id: None,
-            accesses: vec![AccessInput::Local],
+            accesses: vec![AccessInput::Local { folder: None }],
         })
         .await
         .unwrap()

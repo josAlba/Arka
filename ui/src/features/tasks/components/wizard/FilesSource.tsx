@@ -28,12 +28,15 @@ export function FilesSource({
   draft,
   dispatch,
   preview,
+  startDir,
 }: {
   serverId: string;
   access: AccessKind;
   draft: WizardDraft;
   dispatch: (a: DraftAction) => void;
   preview: FileSelectionPreviewDto | undefined;
+  /** Where the explorer opens without a root (the folder of the `Local` access). */
+  startDir?: string | undefined;
 }) {
   const { t } = useTranslation();
   const [ignoreTarget, setIgnoreTarget] = useState<IgnoreEditorTarget | null>(null);
@@ -47,6 +50,7 @@ export function FilesSource({
         root={draft.root}
         onUse={(root) => dispatch({ type: 'root', root })}
         {...(fileAccess ? { onIgnore: editIgnore } : {})}
+        {...(startDir ? { startDir } : {})}
       />
       <IgnoreEditorDialog
         target={ignoreTarget}
@@ -130,17 +134,21 @@ function Explorer({
   root,
   onUse,
   onIgnore,
+  startDir,
 }: {
   serverId: string;
   access: AccessKind;
   root: string;
+  startDir?: string;
   onUse: (path: string) => void;
   /** Create or edit the `.arkaignore` of a folder (SDD §6.3.2). */
   onIgnore?: (dir: string) => void;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const [cwd, setCwd] = useState(() => (root.trim().startsWith('/') ? parentOf(root.trim()) : '/'));
+  const [cwd, setCwd] = useState(() =>
+    root.trim().startsWith('/') ? parentOf(root.trim()) : startDir?.startsWith('/') ? startDir : '/',
+  );
   const listing = useBrowseSource({ serverId, access, path: cwd });
   const entries = listing.data?.kind === 'directory' ? listing.data.entries : [];
   const crumbs = cwd === '/' ? [] : cwd.split('/').filter(Boolean);

@@ -130,7 +130,7 @@ fn every_access() -> Vec<Access> {
             security: FtpSecurity::ImplicitTls,
             certificate: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
         },
-        Access::Local,
+        Access::local(),
     ]
 }
 
@@ -350,7 +350,7 @@ async fn optimistic_concurrency_rejects_stale_copies() {
         id: s.id(),
         name: ServerName::new("dup").unwrap(),
         host: Host::localhost(),
-        accesses: vec![Access::Local],
+        accesses: vec![Access::local()],
         tags: vec![],
         group: None,
         appearance: Appearance::default(),

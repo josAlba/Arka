@@ -57,6 +57,38 @@ describe('validateServerForm', () => {
     expect(hasErrors(validateServerForm({ name: 'mac', host: 'localhost', accesses: [emptyAccess('local')] }, existing, 'create'))).toBe(false);
   });
 
+  it('with only local accesses the host is optional and saved as localhost', () => {
+    const local = { name: 'mac', host: '', accesses: [emptyAccess('local')] };
+    expect(validateServerForm(local, existing, 'create').host).toBeUndefined();
+    expect(toServerInput(local).host).toBe('localhost');
+    const dockerHere = { ...emptyAccess('docker'), docker: { ...emptyAccess('docker').docker, via: 'local' as const } };
+    expect(validateServerForm({ ...local, accesses: [emptyAccess('local'), dockerHere] }, existing, 'create').host).toBeUndefined();
+    // A network access makes it required again.
+    const sftp = { ...local, accesses: [emptyAccess('local'), { ...emptyAccess('sftp'), user: 'u' }] };
+    expect(validateServerForm(sftp, existing, 'create').host).toBe('required');
+    expect(toServerInput(sftp).host).toBe('');
+  });
+
+  it('the local folder is optional, absolute and keeps its volume', () => {
+    const volume = { uuid: 'ABCD-1234', relativeRoot: 'Fotos', label: 'FOTOS' };
+    const a = { ...emptyAccess('local'), folder: ' /Volumes/FOTOS/Fotos ', folderVolume: volume };
+    expect(toAccessInput(a)).toEqual({ kind: 'local', folder: { path: '/Volumes/FOTOS/Fotos', volume } });
+    expect(toAccessInput(emptyAccess('local'))).toEqual({ kind: 'local' });
+    expect(validateAccess({ ...a, folder: 'Fotos' }, 'create')).toEqual({ folder: 'invalid' });
+    expect(validateAccess({ ...a, folder: 'C:\\Users\\ana' }, 'create')).toEqual({});
+    const server = formFromServer({
+      id: 's',
+      name: 'mac',
+      host: 'localhost',
+      health: 'online',
+      accesses: ['local'],
+      identity: { hue: 163, source: 'accent' },
+      planIds: [],
+      accessConfigs: [{ kind: 'local', folder: { path: '/Users/ana', volume } }],
+    });
+    expect(server.accesses[0]).toMatchObject({ folder: '/Users/ana', folderVolume: volume });
+  });
+
   it('validates hosts', () => {
     expect(validateHost('10.0.0.12')).toBeNull();
     expect(validateHost('web01.example.com')).toBeNull();

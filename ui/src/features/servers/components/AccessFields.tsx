@@ -14,6 +14,7 @@ import { KeyStatus, PasswordField, PortUserFields, SshAuthFields } from './Acces
 import { AccessTestPanel } from './AccessTestPanel';
 import { DbAccessSteps } from './DbAccessSteps';
 import { DockerFields } from './DockerFields';
+import { LocalFolderField } from './LocalFolderField';
 import { ACCESS_ICON } from './accessIcons';
 
 const FTP_SECURITY: FtpSecurity[] = ['explicitTls', 'implicitTls', 'plain'];
@@ -150,7 +151,7 @@ export function AccessFields({
       icon={<PlugZap size={13} aria-hidden />}
       disabled={
         saving ||
-        !host.trim() ||
+        (!host.trim() && a.kind !== 'local' && !(a.kind === 'docker' && a.docker.via === 'local')) ||
         (a.kind !== 'local' && a.kind !== 'redis' && !(a.kind === 'docker' && a.docker.via !== 'ssh') && !a.user.trim()) ||
         (a.kind === 'redis' && a.redisCopy === 'ssh' && !hasSftp) ||
         (a.kind === 'docker' && a.docker.via === 'sftp' && !hasSftp) ||
@@ -166,8 +167,8 @@ export function AccessFields({
   const testPanel = (
     <AccessTestPanel
       {...(serverId ? { serverId } : {})}
-      host={host.trim()}
-      serverName={serverName.trim() || host.trim()}
+      host={host.trim() || 'localhost'}
+      serverName={serverName.trim() || host.trim() || 'localhost'}
       access={toAccessInput(a)}
       kindLabel={t(`access.${a.kind}`)}
       runKey={runKey}
@@ -209,7 +210,10 @@ export function AccessFields({
 
       <div className="flex flex-col gap-3 px-4 py-3.5">
         {a.kind === 'local' ? (
-          <p className="text-sm leading-relaxed text-fg-2">{t('servers.editor.localBody')}</p>
+          <>
+            <p className="text-sm leading-relaxed text-fg-2">{t('servers.editor.localBody')}</p>
+            <LocalFolderField access={a} onChange={onChange} error={err('folder', t('servers.editor.localFolder.invalid'))} />
+          </>
         ) : isDatabase(a.kind) ? (
           <DbAccessSteps
             access={a}

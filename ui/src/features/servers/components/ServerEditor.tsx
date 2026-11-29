@@ -13,7 +13,7 @@ import { ChevronDown, Plus, ServerCog, ShieldAlert } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dialog, Field, TextInput } from '@/design-system/primitives';
-import type { AccessKind, ServerDto, ServerGroupDto } from '@/lib/contracts';
+import type { AccessKind, LocalFolderDto, ServerDto, ServerGroupDto, ServerInputDto } from '@/lib/contracts';
 import { errorText } from '@/lib/errors';
 import { ACCENT_HUE, hueOf } from '@/design-system/identity';
 import { IdentityAvatar } from '@/design-system/IdentityAvatar';
@@ -24,11 +24,13 @@ import { draftToAppearance, sameDraft, serverDraft, type AppearanceDraft } from 
 import { AppearanceEditor } from './appearance/AppearanceEditor';
 import { GroupPicker } from './groups/GroupPicker';
 import { useToasts } from '@/shell/toasts';
+import { useTasksUi } from '@/features/tasks/store';
 import {
   addableKinds,
   emptyAccess,
   emptyServerForm,
   formFromServer,
+  hostIsOptional,
   isDatabase,
   sftpLoginOf,
   usesSftpLogin,
@@ -66,6 +68,7 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
   const update = useUpdateServer();
   const setAppearance = useSetServerAppearance();
   const toast = useToasts((s) => s.push);
+  const openCreateFromFolder = useTasksUi((s) => s.openCreateFromFolder);
   const [savedDraft, setSavedDraft] = useState<AppearanceDraft>(() => serverDraft(server));
   const [appearance, setAppearanceDraft] = useState<AppearanceDraft>(savedDraft);
   const [appearanceOpen, setAppearanceOpen] = useState(showAppearance);
@@ -103,7 +106,16 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
       } else {
         id = await register.mutateAsync(input);
         setSavedId(id);
-        toast({ tone: 'ok', text: t('servers.editor.created', { name: input.name }) });
+        const created = id;
+        const folder = createTaskFolder(input);
+        toast({
+          tone: 'ok',
+          text: t('servers.editor.created', { name: input.name }),
+          // «Crear tarea de esta carpeta» (SDD §14.4): the wizard at the folder of the Local access.
+          ...(folder
+            ? { action: { label: t('servers.editor.createTaskFromFolder'), run: () => openCreateFromFolder(created, folder) }, ttlMs: 10_000 }
+            : {}),
+        });
         onCreated?.(id);
       }
       if (!sameDraft(appearance, savedDraft)) {
@@ -143,6 +155,7 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
 
   const showName = submitted || touched.name;
   const showHost = submitted || touched.host;
+  const hostOptional = hostIsOptional(form);
   const addable = addableKinds(form);
 
   return (
@@ -200,7 +213,7 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
           </Field>
           <Field
             label={t('servers.editor.host')}
-            hint={t('servers.editor.hostHint')}
+            hint={hostOptional ? t('servers.editor.hostOptionalHint') : t('servers.editor.hostHint')}
             error={showHost && errors.host ? t(errors.host === 'invalid' ? 'servers.editor.errors.hostInvalid' : 'servers.editor.errors.hostRequired') : null}
           >
             {({ id, describedBy, invalid }) => (
@@ -209,7 +222,7 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
                 mono
                 spellCheck={false}
                 autoCapitalize="off"
-                placeholder={t('servers.editor.hostPlaceholder')}
+                placeholder={hostOptional ? 'localhost' : t('servers.editor.hostPlaceholder')}
                 aria-describedby={describedBy}
                 aria-invalid={invalid || undefined}
                 value={form.host}
@@ -310,6 +323,16 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
       </form>
     </Dialog>
   );
+}
+
+/**
+ * The folder a new server offers to back up: its `Local` access has one and it is the only way
+ * to its files (with SFTP or FTP the task would read the server, not this computer).
+ */
+function createTaskFolder(input: ServerInputDto): LocalFolderDto | null {
+  if (input.accesses.some((a) => a.kind === 'sftp' || a.kind === 'ftp')) return null;
+  const local = input.accesses.find((a) => a.kind === 'local');
+  return local?.kind === 'local' && local.folder ? local.folder : null;
 }
 
 /** "Apariencia": a summary row (avatar, where the colour comes from) that unfolds the editor. */

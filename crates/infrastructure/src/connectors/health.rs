@@ -360,7 +360,7 @@ mod tests {
         let secrets = secrets();
         let probe = CompositeHealthProbe::standard(&secrets);
         assert_eq!(
-            probe.probe(&server(vec![Access::Local])).await.health,
+            probe.probe(&server(vec![Access::local()])).await.health,
             ServerHealth::Online
         );
         let mysql = Access::MySql {

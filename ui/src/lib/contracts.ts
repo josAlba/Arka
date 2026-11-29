@@ -289,6 +289,9 @@ export const REDIS_SOURCE = 'redis';
 /** A folder of a removable volume: its UUID, the path relative to its root and its name. */
 export interface VolumeRefDto { uuid: string; relativeRoot: string; label: string }
 /** A SQLite database file: its path and, on this computer, its removable volume (`relativeRoot` = the file inside it). */
+/** The folder of the `Local` access of a server: its path and, on a removable volume, the volume. */
+export interface LocalFolderDto { path: string; volume?: VolumeRefDto }
+
 export interface SqliteFileDto { path: string; volume?: VolumeRefDto }
 /** The container of a database source: its name, engine and login (the password is in the keychain). */
 export interface DbContainerDto { name: string; engine: 'mysql' | 'postgres'; user: string }
@@ -411,7 +414,8 @@ export type AccessConfigDto =
       /** Trusted TLS certificate (FTPS without a public CA). */
       certificate?: string;
     }
-  | { kind: 'local' }
+  /** `folder`: where the task wizard and the file explorer of the server start. */
+  | { kind: 'local'; folder?: LocalFolderDto }
   /** Docker (Containers tab, read-only; `contracts-containers.ts`). */
   | DockerAccessConfigDto
   /** MongoDB (RF-56): like a database, plus its authentication database. */
@@ -429,7 +433,7 @@ export type AccessInputDto =
   | { kind: 'sftp'; port: number; user: string; auth: 'password'; password?: string }
   | { kind: 'sftp'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string }
   | { kind: 'ftp'; port: number; user: string; security: FtpSecurity; password?: string }
-  | { kind: 'local' }
+  | { kind: 'local'; folder?: LocalFolderDto }
   | DockerAccessInputDto
   | (Omit<DbAccessInputDto, 'kind'> & { kind: 'mongo'; authSource?: string })
   /** `password: ''` removes the stored one; absent keeps it. */

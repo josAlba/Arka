@@ -45,7 +45,10 @@ impl Command for UpdateServer {
     fn validate(&self) -> Result<(), AppError> {
         parse_id::<ServerId>(&self.server_id)?;
         ServerName::new(&self.name)?;
-        Host::parse(&self.host)?;
+        // An empty host is checked against the accesses in the handler (`Host::of_server`).
+        if !self.host.trim().is_empty() {
+            Host::parse(&self.host)?;
+        }
         parse_tags(&self.tags)?;
         self.accesses.iter().try_for_each(AccessInput::check)
     }
@@ -76,7 +79,6 @@ impl CommandHandler<UpdateServer> for UpdateServerHandler {
         let name = ServerName::new(&cmd.name)?;
         ensure_server_name_free(&*self.servers, &name, Some(id)).await?;
         let now = self.clock.now();
-        server.update_details(name, Host::parse(&cmd.host)?, parse_tags(&cmd.tags)?, now);
         let mut secrets = Vec::new();
         for input in &cmd.accesses {
             let kind = input.kind();
@@ -87,6 +89,8 @@ impl CommandHandler<UpdateServer> for UpdateServerHandler {
             server.update_access(draft.access, now)?;
             secrets.extend(draft.secrets);
         }
+        let host = Host::of_server(&cmd.host, server.accesses())?;
+        server.update_details(name, host, parse_tags(&cmd.tags)?, now);
         store_secrets(&*self.secrets, &secrets).await?;
         self.servers.save(&mut server).await?;
         Ok(())
@@ -143,7 +147,7 @@ mod tests {
     fn name_of_another_server_is_a_conflict() {
         let env = TestEnv::new();
         env.seed_server("web-01", vec![mysql_access()]);
-        let other = env.seed_server("web-02", vec![Access::Local]);
+        let other = env.seed_server("web-02", vec![Access::local()]);
         let err = block_on(env.commands().dispatch(cmd(other.id(), "web-01", vec![]))).unwrap_err();
         assert_eq!(
             err,
@@ -156,7 +160,7 @@ mod tests {
     #[test]
     fn unknown_access_or_server_fails() {
         let env = TestEnv::new();
-        let server = env.seed_server("web-01", vec![Access::Local]);
+        let server = env.seed_server("web-01", vec![Access::local()]);
         let input = AccessInput::Mysql {
             port: None,
             user: "u".into(),

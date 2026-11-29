@@ -6,8 +6,8 @@ use std::time::Duration;
 use arka_domain::DomainError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, FtpSecurity, Host, HostKeyFingerprint, KeyFilePath,
-    MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel, TlsMode, TunnelHost,
-    TunnelLogin, Username,
+    LocalFolder, MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel,
+    TlsMode, TunnelHost, TunnelLogin, Username,
 };
 use arka_domain::shared::{ByteSize, ServerId};
 use arka_domain::storage::{RelativePath, VolumeUuid};
@@ -180,7 +180,12 @@ pub enum AccessInput {
         #[cfg_attr(feature = "ipc", serde(default))]
         security: Option<FtpSecurityInput>,
     },
-    Local,
+    /// `folder`: where the task wizard and the file explorer of the server start (none
+    /// when absent).
+    Local {
+        #[cfg_attr(feature = "ipc", serde(default))]
+        folder: Option<LocalFolderInput>,
+    },
     /// The Docker engine (read-only, Containers tab).
     Docker {
         transport: DockerTransportInput,
@@ -520,7 +525,7 @@ impl AccessInput {
             Self::Postgres { .. } => AccessKind::Postgres,
             Self::Sftp { .. } => AccessKind::Sftp,
             Self::Ftp { .. } => AccessKind::Ftp,
-            Self::Local => AccessKind::Local,
+            Self::Local { .. } => AccessKind::Local,
             Self::Docker { .. } => AccessKind::Docker,
             Self::Mongo { .. } => AccessKind::Mongo,
             Self::Redis { .. } => AccessKind::Redis,
@@ -599,9 +604,26 @@ impl AccessInput {
                     Username::new(u)?;
                 }
             }
-            Self::Local => {}
+            Self::Local { folder } => {
+                if let Some(folder) = folder {
+                    folder.parse()?;
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Reaches only this computer (`Local`, the Docker of this Mac): see `Host::of_server`.
+    #[must_use]
+    pub const fn is_on_this_machine(&self) -> bool {
+        matches!(
+            self,
+            Self::Local { .. }
+                | Self::Docker {
+                    transport: DockerTransportInput::Local { .. },
+                    ..
+                }
+        )
     }
 
     /// Builds the domain access for `server`. `existing` is the stored access of the same
@@ -741,7 +763,9 @@ impl AccessInput {
                     certificate: certificate.filter(|_| security != FtpSecurity::Plain),
                 }
             }
-            Self::Local => Access::Local,
+            Self::Local { folder } => Access::Local {
+                folder: folder.as_ref().map(LocalFolderInput::parse).transpose()?,
+            },
             Self::Docker {
                 transport,
                 monitoring,
@@ -998,6 +1022,41 @@ impl From<&arka_domain::tasks::DockerVolumeSource> for DockerVolumeInput {
 #[cfg(feature = "ipc")]
 const fn default_true() -> bool {
     true
+}
+
+/// The starting folder of a `Local` access: its absolute path and, on a removable volume, the
+/// volume (as `LocateVolume` describes it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct LocalFolderInput {
+    pub path: String,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub volume: Option<VolumeRefInput>,
+}
+
+impl LocalFolderInput {
+    pub fn parse(&self) -> Result<LocalFolder, AppError> {
+        Ok(LocalFolder::new(
+            RemotePath::new(&self.path)?,
+            self.volume
+                .as_ref()
+                .map(VolumeRefInput::parse)
+                .transpose()?,
+        ))
+    }
+}
+
+impl From<&LocalFolder> for LocalFolderInput {
+    fn from(f: &LocalFolder) -> Self {
+        Self {
+            path: f.path().as_str().to_owned(),
+            volume: f.volume().map(VolumeRefInput::from),
+        }
+    }
 }
 
 /// A folder of a removable volume: its UUID, the path relative to its root and its name.

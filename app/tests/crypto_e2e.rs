@@ -217,7 +217,7 @@ async fn encrypted_pen_drive_restore_and_recovery_on_a_new_arka() {
             host: "localhost".into(),
             tags: vec![],
             group_id: None,
-            accesses: vec![AccessInput::Local],
+            accesses: vec![AccessInput::Local { folder: None }],
         })
         .await
         .unwrap()

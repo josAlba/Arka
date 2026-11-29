@@ -187,7 +187,7 @@ mod tests {
         ResolvedAccess::new(
             ServerId::new(),
             Host::parse("localhost").unwrap(),
-            Access::Local,
+            Access::local(),
             Duration::from_secs(5),
             vec![],
         )
