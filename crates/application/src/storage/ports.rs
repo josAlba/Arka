@@ -37,6 +37,18 @@ pub trait DestinationStores: Send + Sync {
     fn forget(&self, destination: DestinationId);
     /// Waits until no write to `destination` is in flight (`EjectDestination`).
     async fn wait_idle(&self, destination: DestinationId);
+    /// The objects of the deduplicated repository of `destination` (ADR-013 §3): built and
+    /// cached with its store. `Unavailable` when the destination family does not hold
+    /// deduplicated repositories.
+    async fn objects(
+        &self,
+        destination: &Destination,
+    ) -> Result<Arc<dyn super::objects::RepositoryObjects>, StoreError> {
+        Err(StoreError::Unavailable(format!(
+            "{} cannot hold a deduplicated repository",
+            destination.name()
+        )))
+    }
 }
 
 /// What the OS reports a volume is (DiskArbitration, `GetDriveType`, `/sys/block`). The user

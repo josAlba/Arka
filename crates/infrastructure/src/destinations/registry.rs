@@ -15,6 +15,9 @@ use arka_application::ports::{
     TransferContext,
 };
 use arka_application::space::ports::SpaceProbe;
+use arka_application::storage::objects::{
+    ObjectKey, ObjectPrefix, RepositoryObjects, StoredObject,
+};
 use arka_application::storage::ports::{DestinationStores, VolumeWatcher};
 use arka_domain::catalog::RepositoryPath;
 use arka_domain::inventory::AccessKind;
@@ -25,6 +28,7 @@ use async_trait::async_trait;
 use futures::io::AsyncRead;
 use tokio::sync::Notify;
 
+use super::objects::{CloudObjects, RemoteObjects, VolumeObjects};
 use super::remote_store::RemoteDestinationStore;
 use super::volume_store::MountedVolumeStore;
 use crate::connectors::{FtpConnector, SftpConnector};
@@ -184,12 +188,85 @@ impl DestinationStore for TrackedStore {
     }
 }
 
+/// The objects of a destination whose writes are counted by its [`WriteGate`] (like
+/// [`TrackedStore`]).
+pub struct TrackedObjects {
+    inner: Arc<dyn RepositoryObjects>,
+    gate: Arc<WriteGate>,
+}
+
+impl TrackedObjects {
+    #[must_use]
+    pub fn new(inner: Arc<dyn RepositoryObjects>, gate: Arc<WriteGate>) -> Self {
+        Self { inner, gate }
+    }
+}
+
+#[async_trait]
+impl RepositoryObjects for TrackedObjects {
+    async fn put(
+        &self,
+        key: &ObjectKey,
+        file: &Path,
+        ctx: &TransferContext,
+    ) -> Result<StoredObject, StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.put(key, file, ctx).await
+    }
+
+    async fn put_bytes(&self, key: &ObjectKey, bytes: Vec<u8>) -> Result<StoredObject, StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.put_bytes(key, bytes).await
+    }
+
+    async fn get(
+        &self,
+        key: &ObjectKey,
+        ctx: &TransferContext,
+    ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
+        self.inner.get(key, ctx).await
+    }
+
+    async fn get_range(
+        &self,
+        key: &ObjectKey,
+        offset: u64,
+        len: u64,
+        ctx: &TransferContext,
+    ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
+        self.inner.get_range(key, offset, len, ctx).await
+    }
+
+    async fn stat(&self, key: &ObjectKey) -> Result<Option<StoredObject>, StoreError> {
+        self.inner.stat(key).await
+    }
+
+    async fn list(&self, prefix: &ObjectPrefix) -> Result<Vec<StoredObject>, StoreError> {
+        self.inner.list(prefix).await
+    }
+
+    async fn delete(&self, key: &ObjectKey) -> Result<(), StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.delete(key).await
+    }
+
+    async fn remove_orphans(&self) -> Result<u32, StoreError> {
+        let _guard = self.gate.enter();
+        self.inner.remove_orphans().await
+    }
+
+    fn local_path(&self, key: &ObjectKey) -> Option<PathBuf> {
+        self.inner.local_path(key)
+    }
+}
+
 /// A cached store and what it was built for.
 #[derive(Clone)]
 pub(crate) struct Cached {
     pub(crate) kind: DestinationKind,
     location: DestinationLocation,
     pub(crate) store: Arc<dyn DestinationStore>,
+    objects: Arc<dyn RepositoryObjects>,
 }
 
 /// See the module docs.
@@ -275,62 +352,74 @@ impl DestinationRegistry {
         ))
     }
 
-    fn build(&self, destination: &Destination) -> Result<Arc<dyn DestinationStore>, StoreError> {
-        let inner: Arc<dyn DestinationStore> = match destination.location() {
-            DestinationLocation::ThisMac => self.this_mac.clone(),
-            DestinationLocation::Volume { volume, root, .. } => Arc::new(MountedVolumeStore::new(
-                volume.clone(),
-                root.clone(),
-                self.volumes.clone(),
-            )),
-            DestinationLocation::Remote { host, access, root } => {
-                let (fs, probe): (Arc<dyn RemoteFs>, Arc<dyn SpaceProbe>) = match access.kind() {
-                    AccessKind::Sftp => (
-                        self.sftp.clone(),
-                        Arc::new(SftpStatvfsProbe::new(self.sftp.clone())),
-                    ),
-                    AccessKind::Ftp => (
-                        self.ftp.clone(),
-                        Arc::new(FtpAvblProbe::new(self.ftp.clone())),
-                    ),
-                    other => {
-                        return Err(StoreError::Unavailable(format!(
-                            "a {other} access cannot be a destination"
-                        )));
-                    }
-                };
-                Arc::new(RemoteDestinationStore::new(
-                    destination.id(),
-                    host.clone(),
-                    access.clone(),
-                    root.clone(),
-                    fs,
-                    Some(probe),
-                    self.secrets.clone(),
-                ))
-            }
-            location @ (DestinationLocation::S3 { .. } | DestinationLocation::WebDav { .. }) => {
-                Arc::new(super::cloud_store::CloudDestinationStore::new(
-                    destination.id(),
-                    location,
-                    self.secrets.clone(),
-                    self.http.clone(),
-                )?)
-            }
-        };
-        Ok(Arc::new(TrackedStore::new(
-            inner,
-            self.gate(destination.id()),
-        )))
+    /// The store of a destination and the objects of its deduplicated repository, over the
+    /// same connections (both tracked by its write gate).
+    fn build(&self, destination: &Destination) -> Result<Cached, StoreError> {
+        let (inner, objects): (Arc<dyn DestinationStore>, Arc<dyn RepositoryObjects>) =
+            match destination.location() {
+                DestinationLocation::ThisMac => (
+                    self.this_mac.clone(),
+                    Arc::new(VolumeObjects::this_mac(self.this_mac.clone())),
+                ),
+                DestinationLocation::Volume { volume, root, .. } => {
+                    let store = Arc::new(MountedVolumeStore::new(
+                        volume.clone(),
+                        root.clone(),
+                        self.volumes.clone(),
+                    ));
+                    (store.clone(), Arc::new(VolumeObjects::volume(store)))
+                }
+                DestinationLocation::Remote { host, access, root } => {
+                    let (fs, probe): (Arc<dyn RemoteFs>, Arc<dyn SpaceProbe>) = match access.kind()
+                    {
+                        AccessKind::Sftp => (
+                            self.sftp.clone(),
+                            Arc::new(SftpStatvfsProbe::new(self.sftp.clone())),
+                        ),
+                        AccessKind::Ftp => (
+                            self.ftp.clone(),
+                            Arc::new(FtpAvblProbe::new(self.ftp.clone())),
+                        ),
+                        other => {
+                            return Err(StoreError::Unavailable(format!(
+                                "a {other} access cannot be a destination"
+                            )));
+                        }
+                    };
+                    let store = Arc::new(RemoteDestinationStore::new(
+                        destination.id(),
+                        host.clone(),
+                        access.clone(),
+                        root.clone(),
+                        fs,
+                        Some(probe),
+                        self.secrets.clone(),
+                    ));
+                    (store.clone(), Arc::new(RemoteObjects::new(store)))
+                }
+                location
+                @ (DestinationLocation::S3 { .. } | DestinationLocation::WebDav { .. }) => {
+                    let store = Arc::new(super::cloud_store::CloudDestinationStore::new(
+                        destination.id(),
+                        location,
+                        self.secrets.clone(),
+                        self.http.clone(),
+                    )?);
+                    (store.clone(), Arc::new(CloudObjects::new(store)))
+                }
+            };
+        let gate = self.gate(destination.id());
+        Ok(Cached {
+            kind: destination.kind(),
+            location: destination.location().clone(),
+            store: Arc::new(TrackedStore::new(inner, gate.clone())),
+            objects: Arc::new(TrackedObjects::new(objects, gate)),
+        })
     }
-}
 
-#[async_trait]
-impl DestinationStores for DestinationRegistry {
-    async fn store(
-        &self,
-        destination: &Destination,
-    ) -> Result<Arc<dyn DestinationStore>, StoreError> {
+    /// The cached store and objects of a destination (built on first use or when its
+    /// location changed).
+    fn resolve(&self, destination: &Destination) -> Result<Cached, StoreError> {
         if destination.is_removed() {
             return Err(StoreError::Unavailable(format!(
                 "{} was removed",
@@ -345,21 +434,31 @@ impl DestinationStores for DestinationRegistry {
             .get(&id)
             .filter(|c| c.location == *destination.location() && c.kind == destination.kind())
         {
-            return Ok(cached.store.clone());
+            return Ok(cached.clone());
         }
-        let store = self.build(destination)?;
+        let built = self.build(destination)?;
         self.cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                id,
-                Cached {
-                    kind: destination.kind(),
-                    location: destination.location().clone(),
-                    store: store.clone(),
-                },
-            );
-        Ok(store)
+            .insert(id, built.clone());
+        Ok(built)
+    }
+}
+
+#[async_trait]
+impl DestinationStores for DestinationRegistry {
+    async fn store(
+        &self,
+        destination: &Destination,
+    ) -> Result<Arc<dyn DestinationStore>, StoreError> {
+        self.resolve(destination).map(|c| c.store)
+    }
+
+    async fn objects(
+        &self,
+        destination: &Destination,
+    ) -> Result<Arc<dyn RepositoryObjects>, StoreError> {
+        self.resolve(destination).map(|c| c.objects)
     }
 
     fn forget(&self, destination: DestinationId) {

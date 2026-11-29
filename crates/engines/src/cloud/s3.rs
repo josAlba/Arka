@@ -64,6 +64,8 @@ pub struct ObjectInfo {
 pub struct ListedObject {
     pub key: String,
     pub size: u64,
+    /// `LastModified` as the service wrote it (ISO 8601), when present.
+    pub last_modified: Option<String>,
 }
 
 /// A listing: the objects and, with a delimiter, the "folders".
@@ -705,6 +707,34 @@ impl S3Client {
             .into_reader())
     }
 
+    /// Downloads `[offset, offset + len)` of an object as a stream (`len > 0`; `NotFound` if
+    /// it does not exist). The flag says whether the service honoured the range (`206`); on
+    /// `false` the stream is the whole object and the caller skips to `offset`.
+    pub async fn get_range(
+        &self,
+        key: &str,
+        offset: u64,
+        len: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(BodyReader, bool)> {
+        let last = offset.saturating_add(len.max(1)).saturating_sub(1);
+        let response = self
+            .call(
+                "get",
+                "GET",
+                Some(key),
+                &[],
+                &[("range".to_owned(), format!("bytes={offset}-{last}"))],
+                &Payload::empty(),
+                HEAD_TIMEOUT,
+                &[],
+                cancel,
+            )
+            .await?;
+        let partial = response.status == 206;
+        Ok((response.into_reader(), partial))
+    }
+
     /// A small object in memory (`None`: it does not exist).
     pub async fn get_bytes(
         &self,
@@ -792,6 +822,7 @@ impl S3Client {
                     out.objects.push(ListedObject {
                         key: key.to_owned(),
                         size: c.text_of("Size").and_then(|s| s.parse().ok()).unwrap_or(0),
+                        last_modified: c.text_of("LastModified").map(str::to_owned),
                     });
                 }
             }

@@ -2,11 +2,14 @@
 //! ([`SystemVolumeWatcher`]), the store of each family ([`MountedVolumeStore`],
 //! [`RemoteDestinationStore`] for SFTP and FTP, [`CloudDestinationStore`] for S3 and
 //! WebDAV), the [`DestinationRegistry`] that builds and
-//! caches them, and the [`CatalogReadStore`] the readers of versions use.
+//! caches them, and the [`CatalogReadStore`] the readers of versions use. The objects of
+//! the deduplicated repositories ([`VolumeObjects`], [`RemoteObjects`], [`CloudObjects`])
+//! and their lock ([`ObjectLocks`]) are built and cached with each store (ADR-013 §3).
 
 mod cloud_backends;
 mod cloud_store;
 mod finder;
+mod objects;
 mod probe;
 mod registry;
 mod remote_store;
@@ -16,8 +19,9 @@ mod volumes;
 
 pub use cloud_store::{ABORT_GRACE, CloudDestinationStore, cloud_error};
 pub use finder::FsRepositoryFinder;
+pub use objects::{CloudObjects, ObjectLocks, RemoteObjects, VolumeObjects};
 pub use probe::FileSpeedProbe;
-pub use registry::{DestinationRegistry, IDLE_WAIT_LIMIT, TrackedStore, WriteGate};
+pub use registry::{DestinationRegistry, IDLE_WAIT_LIMIT, TrackedObjects, TrackedStore, WriteGate};
 pub use remote_store::{CONNECT_TIMEOUT, RemoteDestinationStore, store_error};
 pub use routing::CatalogReadStore;
 pub use volume_store::MountedVolumeStore;

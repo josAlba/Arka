@@ -56,6 +56,18 @@ pub(crate) trait ObjectBackend: Send + Sync {
         Ok(None)
     }
     async fn read(&self, rel: &str, cancel: &CancellationToken) -> EResult<BodyReader>;
+    /// `[offset, offset + len)` of `rel` (`len > 0`); the flag says whether the service
+    /// honoured the range (otherwise the stream is the whole object).
+    async fn read_range(
+        &self,
+        rel: &str,
+        offset: u64,
+        len: u64,
+        cancel: &CancellationToken,
+    ) -> EResult<(BodyReader, bool)>;
+    /// Every file under the folder `rel`, recursively, hidden ones included (the temporaries
+    /// of interrupted writes), with the date of its last write when listed.
+    async fn files_under(&self, rel: &str) -> EResult<Vec<(ObjectEntry, Option<String>)>>;
     async fn read_small(&self, rel: &str, limit: usize) -> EResult<Option<Bytes>>;
     /// `false`: it did not exist.
     async fn delete(&self, rel: &str) -> EResult<bool>;
@@ -185,6 +197,40 @@ impl ObjectBackend for S3Backend {
         self.client.get(&self.key(rel), cancel).await
     }
 
+    async fn read_range(
+        &self,
+        rel: &str,
+        offset: u64,
+        len: u64,
+        cancel: &CancellationToken,
+    ) -> EResult<(BodyReader, bool)> {
+        self.client
+            .get_range(&self.key(rel), offset, len, cancel)
+            .await
+    }
+
+    async fn files_under(&self, rel: &str) -> EResult<Vec<(ObjectEntry, Option<String>)>> {
+        let listing = self
+            .client
+            .list(&self.folder(rel), None, &detached())
+            .await?;
+        Ok(listing
+            .objects
+            .into_iter()
+            .map(|o| {
+                (
+                    ObjectEntry {
+                        name: last_segment(&o.key),
+                        path: self.unprefixed(&o.key),
+                        is_dir: false,
+                        size: o.size,
+                    },
+                    o.last_modified,
+                )
+            })
+            .collect())
+    }
+
     async fn read_small(&self, rel: &str, limit: usize) -> EResult<Option<Bytes>> {
         self.client
             .get_bytes(&self.key(rel), limit, &detached())
@@ -273,10 +319,16 @@ impl ObjectBackend for S3Backend {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let mut aborted = 0;
+        // The whole bucket, filtered here: MinIO only honours an empty prefix or a whole
+        // key in `ListMultipartUploads` (a folder prefix lists nothing), and the list of
+        // unfinished uploads is short.
+        let folder = self.folder(rel);
         for upload in self
             .client
-            .list_uploads(&self.folder(rel), &detached())
+            .list_uploads("", &detached())
             .await?
+            .into_iter()
+            .filter(|u| u.key.starts_with(&folder))
         {
             let rel_key = self.unprefixed(&upload.key);
             let young = upload
@@ -415,6 +467,54 @@ impl ObjectBackend for WebDavBackend {
 
     async fn read(&self, rel: &str, cancel: &CancellationToken) -> EResult<BodyReader> {
         self.client.get(&self.path(rel), cancel).await
+    }
+
+    async fn read_range(
+        &self,
+        rel: &str,
+        offset: u64,
+        len: u64,
+        cancel: &CancellationToken,
+    ) -> EResult<(BodyReader, bool)> {
+        self.client
+            .get_range(&self.path(rel), offset, len, cancel)
+            .await
+    }
+
+    async fn files_under(&self, rel: &str) -> EResult<Vec<(ObjectEntry, Option<String>)>> {
+        // Folder by folder (`Depth: infinity` is often refused), hidden ones included.
+        let mut out = Vec::new();
+        let mut pending = vec![self.path(rel)];
+        let mut visited = 0;
+        while let Some(dir) = pending.pop() {
+            visited += 1;
+            if visited > 10_000 {
+                return Err(EngineError::Protocol(
+                    "webdav: folder too large to walk".into(),
+                ));
+            }
+            let entries = self
+                .client
+                .list(&dir, &detached())
+                .await?
+                .unwrap_or_default();
+            for e in entries {
+                if e.is_dir {
+                    pending.push(e.path);
+                } else {
+                    out.push((
+                        ObjectEntry {
+                            name: last_segment(&e.path),
+                            path: self.unrooted(&e.path),
+                            is_dir: false,
+                            size: e.size,
+                        },
+                        None,
+                    ));
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn read_small(&self, rel: &str, limit: usize) -> EResult<Option<Bytes>> {

@@ -76,7 +76,7 @@ impl MountedVolumeStore {
     }
 
     /// The volume and the configuration of the repository, or `Unavailable`.
-    fn config(&self) -> Result<(VolumeInfo, StoreConfig), StoreError> {
+    pub(crate) fn config(&self) -> Result<(VolumeInfo, StoreConfig), StoreError> {
         let info = self.mounted().ok_or_else(|| {
             StoreError::Unavailable(format!("volume {} is not connected", self.volume))
         })?;
