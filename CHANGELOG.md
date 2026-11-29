@@ -5,6 +5,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Añadido
+- **Destinos en la nube**: Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO y cualquier almacenamiento compatible con S3, y servidores **WebDAV** como Nextcloud. El asistente rellena el endpoint de cada proveedor, las claves se guardan en el llavero y las copias grandes se suben por partes; si una subida falla o se cancela, no queda nada a medias. Se pueden cifrar como cualquier otro destino, y en S3 se puede fijar un espacio máximo (S3 no informa del espacio libre).
+- **Pruebas de restauración**: Arka comprueba de vez en cuando que las copias se pueden recuperar de verdad. Una base de datos se convierte a una copia temporal (o se restaura en un servidor de pruebas, nunca en el original) y se comparan sus tablas y filas; de una copia de ficheros se extrae una muestra y se comprueba la huella de cada fichero. Por defecto cada 30 días por tarea, en las horas de poca actividad, o con «Probar restauración» en el Registro. Si una prueba falla, aparece una alerta.
+- **Bases de datos SQLite**: una tarea puede copiar un fichero SQLite de este equipo (también en un pendrive o disco externo) o de un servidor por SFTP, con una copia coherente aunque la aplicación esté escribiendo. Se restaura a un fichero nuevo o sobre el original, y se puede explorar con el explorador de datos.
+- **Gráficas**: en el panel de cada recurso, la evolución del tamaño, la duración y el resultado de sus copias (30 días, 90 días o un año); en el panel de Este Mac, el espacio por servidor y tarea, su crecimiento y una previsión de cuándo se llenará.
+- **MongoDB y Redis** como orígenes: MongoDB con `mongodump` (una base de datos o la instancia entera, directo o por túnel SSH) y restauración con `mongorestore`; Redis copiando su fichero RDB por SSH o por la red, con una restauración guiada que no sustituye nada sin avisar.
+- **Volúmenes Docker** como origen: se copia el contenido de un volumen de un servidor por SSH, opcionalmente con sus contenedores en pausa durante la copia (siempre se reanudan, también si la copia falla o se cancela).
+
 ## [0.1.4] - 2026-11-29
 
 Las versiones 0.1.2 y 0.1.3 no llegaron a publicarse: sus cambios van en esta.
