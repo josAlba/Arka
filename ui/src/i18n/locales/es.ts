@@ -9,6 +9,7 @@ import { tasksEs } from '@/features/tasks/i18n';
 import { restoreEs } from '@/features/restore/i18n';
 import { explorerEs } from '@/features/data-explorer/i18n';
 import { serverPanelEs } from '@/features/schematic/components/panel/server/i18n';
+import { serversMenuEs } from '@/shell/serversMenu.i18n';
 
 export const es = {
   app: {
@@ -33,6 +34,7 @@ export const es = {
     home: 'Ir al esquema',
     backTo: 'Volver a {{label}}',
   },
+  serversMenu: serversMenuEs,
   kpi: {
     label: 'Resumen',
     of: 'de',

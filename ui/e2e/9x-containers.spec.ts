@@ -158,7 +158,7 @@ test('schematic · the container badge opens the tab on its server', async ({ pa
   await page.screenshot({ path: `${OUT}/9x-schematic-container-badge.png`, clip: { x: box.x - 24, y: box.y - 24, width: Math.min(box.width + 48, 900), height: box.height + 48 } });
   await badge.click();
   await expect(page.getByTestId('containers-screen')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Contenedores' }).or(page.getByRole('button', { name: 'Contenedores' }))).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Secciones' }).getByRole('button', { name: 'Servidores' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('servers · the Docker access: root warning, SFTP credentials and monitoring mode', async ({ page }) => {
