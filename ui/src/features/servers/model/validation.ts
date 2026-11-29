@@ -1,5 +1,5 @@
 /** Validation of the server form (mirrors the `Server` invariants of SDD §6.2). */
-import { tunnelOn, usesSftpLogin, type AccessForm, type FormAccessKind, type ServerForm } from './form';
+import { hostIsOptional, isDatabase, lenderOf, tunnelOn, usesSftpLogin, type AccessForm, type FormAccessKind, type ServerForm } from './form';
 
 export type NameIssue = 'required' | 'taken';
 export type HostIssue = 'required' | 'invalid';
@@ -21,6 +21,10 @@ export interface AccessIssues {
   dockerSftp?: 'missing';
   /** Docker socket: an absolute path. */
   dockerSocket?: 'invalid';
+  /** Local folder: an absolute path. */
+  folder?: 'invalid';
+  /** It borrows the login of an access the server no longer has (or that has no password). */
+  loginFrom?: 'missing';
 }
 
 export interface ServerFormErrors {
@@ -40,7 +44,12 @@ export function validateHost(host: string): HostIssue | null {
 
 export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIssues {
   const issues: AccessIssues = {};
-  if (a.kind === 'local') return issues;
+  if (a.kind === 'local') {
+    const folder = a.folder.trim();
+    // `/Users/ana` or a Windows drive path (`C:\Users\ana`).
+    if (folder && !folder.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(folder)) issues.folder = 'invalid';
+    return issues;
+  }
   if (a.kind === 'docker') {
     const socket = a.docker.socket.trim();
     if (socket && (!socket.startsWith('/') || socket.split('/').includes('..'))) issues.dockerSocket = 'invalid';
@@ -50,6 +59,11 @@ export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIs
   if (!Number.isInteger(a.port) || a.port < 1 || a.port > 65_535) issues.port = 'range';
   // Redis: the ACL user and the password are optional (`requirepass` or none).
   if (a.kind === 'redis') return issues;
+  if (a.loginFrom) {
+    // The user and the password are the lender's (`validateServerForm` checks it is there).
+    if (isDatabase(a.kind)) return { ...issues, ...validateTunnel(a, mode) };
+    return issues;
+  }
   if (!a.user.trim()) issues.user = 'required';
   const ssh = a.kind === 'sftp' || a.kind === 'docker';
   if (ssh && a.auth === 'key' && !a.privateKeyPath.trim()) issues.keyPath = 'required';
@@ -57,6 +71,12 @@ export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIs
     a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo' || a.kind === 'ftp' || (ssh && a.auth === 'password');
   // A new access needs its secret; an existing one keeps the keychain entry.
   if (needsPassword && !a.password && !(mode === 'edit' && a.hasSecret)) issues.password = 'required';
+  return { ...issues, ...validateTunnel(a, mode) };
+}
+
+/** The SSH tunnel of a database access. */
+function validateTunnel(a: AccessForm, mode: 'create' | 'edit'): AccessIssues {
+  const issues: AccessIssues = {};
   const t = a.tunnel;
   if ((a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && tunnelOn(t)) {
     if (t.mode === 'bastion') {
@@ -84,7 +104,8 @@ export function validateServerForm(
   const name = form.name.trim();
   if (!name) errors.name = 'required';
   else if (existing.some((s) => s.id !== selfId && s.name.trim().toLowerCase() === name.toLowerCase())) errors.name = 'taken';
-  const host = validateHost(form.host);
+  // With only accesses of this computer an empty host is `localhost`.
+  const host = !form.host.trim() && hostIsOptional(form) ? null : validateHost(form.host);
   if (host) errors.host = host;
   if (form.accesses.length === 0) errors.accesses = 'required';
   for (const a of form.accesses) {
@@ -94,6 +115,11 @@ export function validateServerForm(
     if ((a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && usesSftpLogin(a.tunnel) && !hasSftp) issues.tunnelSftp = 'missing';
     // Redis through SSH borrows the login of the SFTP access.
     if (a.kind === 'redis' && a.redisCopy === 'ssh' && !hasSftp) issues.dockerSftp = 'missing';
+    // A borrowed login needs its lender, with a password (SDD §6.2).
+    if (a.loginFrom) {
+      const lender = lenderOf(form, a);
+      if (!lender || (lender.kind === 'sftp' && lender.auth !== 'password') || lender.loginFrom) issues.loginFrom = 'missing';
+    }
     if (Object.keys(issues).length > 0) errors.access[a.kind] = issues;
   }
   return errors;

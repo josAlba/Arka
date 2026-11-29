@@ -12,8 +12,20 @@ import { create } from 'zustand';
 export const ROUTES = ['schematic', 'containers', 'git', 'databases', 'tasks', 'catalog', 'servers', 'destinations', 'restore', 'settings', 'notifications'] as const;
 export type Route = (typeof ROUTES)[number];
 
-/** Sections in the top navigation (settings lives behind the gear). */
-export const NAV_ROUTES: readonly Route[] = ['schematic', 'containers', 'git', 'databases', 'tasks', 'catalog', 'servers', 'destinations', 'restore'];
+/**
+ * Sections in the top navigation (settings lives behind the gear). `servers` is the «Servidores ▾»
+ * entry: its submenu holds the views that work on the servers (`SERVER_ROUTES`, SDD §14.2).
+ */
+export const NAV_ROUTES: readonly Route[] = ['schematic', 'tasks', 'catalog', 'servers', 'destinations', 'restore'];
+
+/** The views of the «Servidores ▾» submenu, in its order. */
+export const SERVER_ROUTES: readonly Route[] = ['servers', 'git', 'databases', 'containers'];
+
+/** The top-bar entry that wears the "you are here" mark for `route` (`null`: none of them). */
+export function navEntryOf(route: Route): Route | null {
+  if (SERVER_ROUTES.includes(route)) return 'servers';
+  return NAV_ROUTES.includes(route) ? route : null;
+}
 
 /** Routes that take a parameter (their detail view). */
 const WITH_PARAM: readonly Route[] = ['tasks', 'servers', 'databases'];

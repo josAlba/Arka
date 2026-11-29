@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanDto } from '@/lib/contracts';
-import { accessFor, draftFromPlan, draftToInput, draftToUpdate, initialDraft, kindsOf, suggestName, uniqueName } from './draft';
+import { accessFor, canEditSelection, draftAccess, draftFromPlan, draftToInput, draftToUpdate, initialDraft, kindsOf, presetDraft, suggestName, uniqueName } from './draft';
 
 const server = { id: 's1', accesses: ['mysql', 'sftp'] as PlanDto['source']['access'][] };
 
@@ -88,5 +88,29 @@ describe('plan → draft → update (edit round trip)', () => {
       // Without targets a task keeps copies only on Este Mac (SDD §6.11).
       targets: [{ destinationId: '00000000-0000-7000-8000-000000000001', role: 'primary' }],
     });
+  });
+});
+
+describe('editing the selection of a files task', () => {
+  it('sends its globs and ignore files, never for a database or a Docker volume', () => {
+    const files = { ...initialDraft('s1'), kind: 'files' as const, root: '/var/www', include: ['src/**', ' '], exclude: ['cache/'], respectGitignore: true };
+    expect(canEditSelection(files)).toBe(true);
+    expect(draftToUpdate(files).fileSelection).toEqual({ include: ['src/**'], exclude: ['cache/'], respectArkaignore: true, respectGitignore: true });
+    expect(draftToUpdate(initialDraft('s1')).fileSelection).toBeUndefined();
+    const volume = { ...files, dockerVolume: { name: 'db-data', pauseContainers: false } };
+    expect(canEditSelection(volume)).toBe(false);
+    expect(draftToUpdate(volume).fileSelection).toBeUndefined();
+  });
+});
+
+describe('a database already chosen (Bases de datos)', () => {
+  it('preselects its engine, or its SQLite file', () => {
+    const accesses: PlanDto['source']['access'][] = ['mysql', 'mongo', 'sftp'];
+    const mongo = presetDraft('s1', { database: 'shop', access: 'mongo' });
+    expect(mongo.database).toBe('shop');
+    expect(draftAccess(mongo, accesses)).toBe('mongo');
+    const sqlite = presetDraft('s1', { database: 'app.db', sqlitePath: '/srv/app/app.db' });
+    expect(sqlite).toMatchObject({ sqlite: true, sqlitePath: '/srv/app/app.db', database: 'app.db' });
+    expect(draftAccess(sqlite, accesses)).toBe('sftp');
   });
 });

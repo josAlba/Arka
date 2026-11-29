@@ -180,7 +180,7 @@ pub(crate) mod tests {
     #[test]
     fn source_access_must_exist_on_server() {
         let env = TestEnv::new();
-        let server = env.seed_server("web-01", vec![Access::Local]);
+        let server = env.seed_server("web-01", vec![Access::local()]);
         let err = block_on(
             env.commands()
                 .dispatch(db_plan(server.id(), "shop", "shop")),

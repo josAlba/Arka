@@ -1,7 +1,9 @@
 //! `ListDatabases`: the Bases de datos tab (SDD §14.4). Every database access of every server
-//! (MySQL/MariaDB and PostgreSQL) and every database a backup task copies (also those inside a
-//! container, RF-33), each with the tasks that cover it. Read models only: the live list of the
-//! databases of an access, with their sizes, is `BrowseSource` (one connection per access).
+//! (MySQL/MariaDB, PostgreSQL, MongoDB and Redis) and every database a backup task copies (also
+//! those inside a container, RF-33, and the SQLite files, ADR-007), each with the tasks that cover
+//! it and the size its last copy saw. Read models only: the live list of the databases of an
+//! access, with their sizes, is `BrowseSource` (one connection per access, so a server that does
+//! not answer only fails its own rows).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -57,6 +59,13 @@ pub struct CoveredDatabaseDto {
     pub database: String,
     /// The container (RF-33), with `access: docker`.
     pub container: Option<String>,
+    /// The path of a SQLite file (`engine: sqlite`, `access: local | sftp`; `database` is its
+    /// file name).
+    pub path: Option<String>,
+    /// Size of the source at the last copy of its tasks (the newest one that knows it).
+    pub size_bytes: Option<u64>,
+    /// Tables (or collections, or Redis databases) at that copy.
+    pub item_count: Option<u64>,
     pub plans: Vec<PlanSummaryDto>,
 }
 
@@ -105,6 +114,8 @@ const fn engine_of(access: AccessKind) -> Option<DbEngine> {
     match access {
         AccessKind::MySql => Some(DbEngine::Mysql),
         AccessKind::Postgres => Some(DbEngine::Postgres),
+        AccessKind::Mongo => Some(DbEngine::Mongodb),
+        AccessKind::Redis => Some(DbEngine::Redis),
         _ => None,
     }
 }
@@ -148,22 +159,26 @@ impl QueryHandler<ListDatabases> for ListDatabasesHandler {
             }
         }
         let mut covered: Vec<CoveredDatabaseDto> = Vec::new();
+        // When the size of each entry was measured (its newest copy).
+        let mut sized_at: Vec<Option<chrono::DateTime<chrono::Utc>>> = Vec::new();
         for plan in self.plans.list().await? {
             let Source::Database {
                 access,
                 database,
                 container,
+                file,
                 ..
             } = plan.source()
             else {
                 continue;
             };
-            let engine = match container {
-                Some(c) => match c.engine() {
+            let engine = match (container, file) {
+                (Some(c), _) => match c.engine() {
                     ContainerDbEngine::MySql => DbEngine::Mysql,
                     ContainerDbEngine::Postgres => DbEngine::Postgres,
                 },
-                None => match engine_of(*access) {
+                (None, Some(_)) => DbEngine::Sqlite,
+                (None, None) => match engine_of(*access) {
                     Some(e) => e,
                     None => continue,
                 },
@@ -174,22 +189,39 @@ impl QueryHandler<ListDatabases> for ListDatabasesHandler {
             let summary = plan_summary(row, server_rows.get(&row.server_id), &*self.calendar, now);
             let server_id = plan.server_id().to_string();
             let container = container.as_ref().map(|c| c.name().as_str().to_owned());
+            let path = file.as_ref().map(|f| f.path().as_str().to_owned());
             let access: AccessKindDto = (*access).into();
-            match covered.iter_mut().find(|c| {
+            let seen = row.last_run.as_ref().map(|r| r.finished_at);
+            match covered.iter_mut().zip(sized_at.iter_mut()).find(|(c, _)| {
                 c.server_id == server_id
                     && c.access == access
                     && c.database == database.as_str()
                     && c.container == container
+                    && c.path == path
             }) {
-                Some(entry) => entry.plans.push(summary),
-                None => covered.push(CoveredDatabaseDto {
-                    server_id,
-                    access,
-                    engine,
-                    database: database.as_str().to_owned(),
-                    container,
-                    plans: vec![summary],
-                }),
+                Some((entry, at)) => {
+                    entry.plans.push(summary);
+                    // The newest copy that measured the source wins.
+                    if row.size_bytes.is_some() && (entry.size_bytes.is_none() || seen > *at) {
+                        entry.size_bytes = row.size_bytes;
+                        entry.item_count = row.item_count;
+                        *at = seen;
+                    }
+                }
+                None => {
+                    sized_at.push(seen);
+                    covered.push(CoveredDatabaseDto {
+                        server_id,
+                        access,
+                        engine,
+                        database: database.as_str().to_owned(),
+                        container,
+                        path,
+                        size_bytes: row.size_bytes,
+                        item_count: row.item_count,
+                        plans: vec![summary],
+                    });
+                }
             }
         }
         for c in &mut covered {
@@ -230,5 +262,84 @@ mod tests {
         assert_eq!(list.covered[0].database, "shop");
         assert_eq!(list.covered[0].plans[0].id, plan.id().to_string());
         assert_eq!(list.covered[0].container, None);
+    }
+
+    #[test]
+    fn lists_mongo_redis_and_the_sqlite_files_of_the_tasks() {
+        use arka_domain::inventory::{Access, Port, RedisCopy, SecretRef, TlsMode, Username};
+        use arka_domain::tasks::{DbName, RemotePath, SqliteFile, TableSelection};
+
+        let env = TestEnv::new();
+        let mongo = Access::Mongo {
+            port: Port::MONGO,
+            user: Username::new("backup").unwrap(),
+            secret: SecretRef::new("arka/web-01/mongo").unwrap(),
+            tls: TlsMode::Disabled,
+            tunnel: None,
+            auth_source: DbName::new("admin").unwrap(),
+        };
+        let redis = Access::Redis {
+            port: Port::REDIS,
+            user: None,
+            secret: None,
+            copy: RedisCopy::Network,
+        };
+        let server = env.seed_server("web-01", vec![mongo, redis, sftp_access(None)]);
+        let file = SqliteFile::new(RemotePath::new("/srv/app/app.db").unwrap(), None).unwrap();
+        let sqlite = env.seed_source_plan(
+            &server,
+            "app.db (SQLite)",
+            Source::Database {
+                access: AccessKind::Sftp,
+                database: file.db_name().unwrap(),
+                selection: TableSelection::all(),
+                container: None,
+                file: Some(file),
+            },
+        );
+        let cache = env.seed_source_plan(
+            &server,
+            "cache",
+            Source::Database {
+                access: AccessKind::Redis,
+                database: DbName::new("redis").unwrap(),
+                selection: TableSelection::all(),
+                container: None,
+                file: None,
+            },
+        );
+        let mut row = server_row("web-01", ServerHealth::Online);
+        row.id = server.id();
+        let mut a = resource_row(&row, "app.db");
+        a.plan_id = sqlite.id();
+        a.access = AccessKind::Sftp;
+        a.size_bytes = Some(4096);
+        a.item_count = Some(3);
+        let mut b = resource_row(&row, "redis");
+        b.plan_id = cache.id();
+        b.access = AccessKind::Redis;
+        env.reader.set(vec![row], vec![a, b]);
+
+        let list = block_on(env.queries().ask(ListDatabases {})).unwrap();
+        let engines: Vec<_> = list.accesses.iter().map(|a| a.engine).collect();
+        assert_eq!(engines, vec![DbEngine::Mongodb, DbEngine::Redis]);
+        let file = list
+            .covered
+            .iter()
+            .find(|c| c.engine == DbEngine::Sqlite)
+            .expect("the SQLite file of the task");
+        assert_eq!(file.access, AccessKindDto::Sftp);
+        assert_eq!(file.database, "app.db");
+        assert_eq!(file.path.as_deref(), Some("/srv/app/app.db"));
+        assert_eq!(file.size_bytes, Some(4096));
+        assert_eq!(file.item_count, Some(3));
+        assert_eq!(file.plans[0].id, sqlite.id().to_string());
+        let redis = list
+            .covered
+            .iter()
+            .find(|c| c.engine == DbEngine::Redis)
+            .expect("the Redis instance of the task");
+        assert_eq!(redis.database, "redis");
+        assert_eq!(redis.path, None);
     }
 }

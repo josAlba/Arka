@@ -29,6 +29,8 @@ function FoldedGroupNodeImpl({ data, width }: NodeProps<FoldedFlowNode>) {
   const { key, group, servers, resources, aggregate } = data;
   const toggle = useSchematicUi((s) => s.toggleGroupCollapsed);
   const target = useSchematicUi((s) => s.dropTarget === key);
+  // Radial has no column of groups to reorder: no grip there.
+  const reorderable = useSchematicUi((s) => s.layoutMode !== 'radial');
   const planIds = resources.map((r) => r.id);
   const lit = useOnRoute({ serverId: groupRouteId(key), planIds });
   const shakeKey = useAlarm(planIds);
@@ -62,7 +64,7 @@ function FoldedGroupNodeImpl({ data, width }: NodeProps<FoldedFlowNode>) {
       }}
     >
       <div className="flex h-full flex-col pl-1">
-        <GroupHeader group={group} serverCount={servers.length} taskCount={resources.length} aggregate={aggregate} folded onToggleFold={() => toggle(key, reduced)} />
+        <GroupHeader group={group} serverCount={servers.length} taskCount={resources.length} aggregate={aggregate} folded reorderable={reorderable} onToggleFold={() => toggle(key, reduced)} />
         <ul aria-label={t('groups.folded.states')} className="flex items-center gap-1.5 pr-4 pl-[38px]">
           {states.map((s) => (
             <li

@@ -1,8 +1,52 @@
 /** Field groups shared by the accesses of the server editor (SSH login, password, port and user, host key). */
-import { ShieldAlert, ShieldCheck } from 'lucide-react';
+import { KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Field, Segmented, TextInput } from '@/design-system/primitives';
+import { Field, Segmented, Switch, TextInput } from '@/design-system/primitives';
+import type { AccessForm } from '../model/form';
+
+/**
+ * «Usar el usuario y la contraseña de SFTP» (SDD §6.2): the access keeps a reference to the
+ * login of another access of the server, not a copy. Shown when there is one to borrow (or the
+ * access already borrows one).
+ */
+export function SharedLoginToggle({
+  access: a,
+  lender,
+  onChange,
+  error,
+}: {
+  access: AccessForm;
+  /** The access it can borrow from (the form's SFTP with a password, or FTP). */
+  lender: AccessForm | null;
+  onChange: (patch: Partial<AccessForm>) => void;
+  error: string | null;
+}) {
+  const { t } = useTranslation();
+  const from = a.loginFrom ?? (lender?.kind === 'sftp' || lender?.kind === 'ftp' ? lender.kind : null);
+  if (!from) return null;
+  const kind = t(`access.${from}`);
+  const label = t('servers.editor.sharedLogin.use', { kind });
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md border border-border-1 bg-bg-1 px-3 py-2.5" data-testid="shared-login">
+      <div className="flex items-center gap-2 text-sm text-fg-1">
+        <Switch checked={a.loginFrom !== null} onCheckedChange={(on) => onChange({ loginFrom: on ? from : null })} label={label} />
+        <span aria-hidden>{label}</span>
+      </div>
+      {a.loginFrom &&
+        (error ? (
+          <p role="alert" className="text-xs text-err">
+            {error}
+          </p>
+        ) : (
+          <p className="flex items-start gap-1.5 text-xs leading-relaxed text-fg-3">
+            <KeyRound size={13} aria-hidden className="mt-px shrink-0" />
+            {t('servers.editor.sharedLogin.on', { kind, user: lender?.user.trim() || '—' })}
+          </p>
+        ))}
+    </div>
+  );
+}
 
 /** A trusted / pending fingerprint line. */
 export function KeyStatus({ trusted, text }: { trusted: boolean; text: string }) {
@@ -108,6 +152,7 @@ export function PortUserFields({
   portLabel,
   userLabel,
   hostField,
+  userReadOnly = false,
 }: {
   port: number;
   user: string;
@@ -118,6 +163,8 @@ export function PortUserFields({
   portLabel?: string;
   userLabel?: string;
   hostField?: ReactNode;
+  /** The user of the access it borrows the login from: shown, not edited. */
+  userReadOnly?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -149,6 +196,8 @@ export function PortUserFields({
             aria-describedby={describedBy}
             aria-invalid={invalid || undefined}
             value={user}
+            readOnly={userReadOnly}
+            className={userReadOnly ? 'text-fg-3' : undefined}
             onChange={(e) => onUser(e.target.value)}
           />
         )}

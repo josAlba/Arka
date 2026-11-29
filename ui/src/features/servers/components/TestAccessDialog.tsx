@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dialog } from '@/design-system/primitives';
 import type { ServerDto } from '@/lib/contracts';
-import { formFromServer, toAccessInput } from '../model/form';
+import { formFromServer, lenderOf, toAccessInput } from '../model/form';
 import { AccessTestPanel } from './AccessTestPanel';
 import { ACCESS_ICON } from './accessIcons';
 
@@ -46,7 +46,7 @@ export function TestAccessDialog({ server, onClose }: { server: ServerDto | null
                   serverId={server.id}
                   host={server.host}
                   serverName={server.name}
-                  access={toAccessInput(a)}
+                  access={toAccessInput(a, lenderOf({ accesses }, a))}
                   kindLabel={t(`access.${a.kind}`)}
                   runKey={runKey}
                 />

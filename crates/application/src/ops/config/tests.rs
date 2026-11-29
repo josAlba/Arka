@@ -384,6 +384,7 @@ fn a_selection_brings_what_it_needs() {
             group_ids: vec![],
             server_ids: vec![],
             plan_ids: vec![shop.id().to_string()],
+            destination_ids: vec![],
             settings: false,
         },
         secrets: SecretsModeInput::Exclude,
@@ -392,6 +393,7 @@ fn a_selection_brings_what_it_needs() {
     assert_eq!(dto.counts.tasks, 1);
     assert_eq!(dto.counts.servers, 1, "its server");
     assert_eq!(dto.counts.groups, 1, "and its group");
+    assert_eq!(dto.counts.destinations, 1, "and its destination (Este Mac)");
     assert!(!dto.counts.settings);
     assert!(dto.file_name.starts_with("arka-config-") && dto.file_name.ends_with(".xml"));
     let err = block_on(ops.queries(&env).ask(ExportConfig {
@@ -439,4 +441,578 @@ fn a_tunnel_through_the_server_with_the_sftp_login_survives_the_roundtrip() {
         .access(arka_domain::inventory::AccessKind::MySql)
         .unwrap();
     assert_eq!(stored.tunnel(), Some(&tunnel));
+}
+
+// --- Destinations, scripts and run conditions ------------------------------------------------
+
+mod storage {
+    use std::collections::HashMap;
+    use std::num::NonZeroU32;
+    use std::time::Duration;
+
+    use arka_domain::inventory::{
+        Access, AccessKind, Host, HostKeyFingerprint, Port, SecretRef, SshAuth, Username,
+    };
+    use arka_domain::shared::{ByteSize, DestinationId};
+    use arka_domain::storage::{
+        AccessKeyId, AgeRecipient, BucketName, Destination, DestinationKind, DestinationLocation,
+        DestinationName, DestinationQuota, HttpsUrl, KeyId, QuotaPolicy, RelativePath, S3Provider,
+        S3Region, THIS_MAC_DESTINATION, VolumeUuid,
+    };
+    use arka_domain::tasks::{
+        BackupOptions, HookCommand, HookFailurePolicy, HookStage, MisfirePolicy, NewPlan,
+        PlanHooks, PlanName, PlanTarget, PlanTargets, RemotePath, RetentionPolicy, RunConditions,
+        Schedule, ScheduleInterval, Source, VolumeRef,
+    };
+    use futures::executor::block_on;
+    use pretty_assertions::assert_eq;
+
+    use super::{export, import, normalise, pw};
+    use crate::daily::ports::DailyStore;
+    use crate::ops::config::ConfigDocument;
+    use crate::ops::dto::{ImportActionDto, ImportItemKindDto, ImportStatusDto};
+    use crate::ops::queries::{PreviewImport, SecretsModeInput};
+    use crate::ops::testing::OpsFakes;
+    use crate::ports::PlanRepository;
+    use crate::storage::ports::DestinationRepository;
+    use crate::testing::{FINGERPRINT, TestEnv, sftp_access};
+
+    const RECIPIENT: &str = "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq";
+
+    /// Another Arka: its own destinations and settings, the same fake codec and cipher.
+    fn other(ops: &OpsFakes) -> OpsFakes {
+        OpsFakes {
+            codec: ops.codec.clone(),
+            cipher: ops.cipher.clone(),
+            ..OpsFakes::new()
+        }
+    }
+
+    fn encrypt() -> SecretsModeInput {
+        SecretsModeInput::Encrypt {
+            password: pw("correct horse"),
+        }
+    }
+
+    fn usb_location(uuid: &str) -> DestinationLocation {
+        DestinationLocation::Volume {
+            volume: VolumeUuid::new(uuid).unwrap(),
+            root: RelativePath::new("Arka").unwrap(),
+            share: None,
+        }
+    }
+
+    /// A pen drive that encrypts and has a quota, an SFTP server and a disabled S3 bucket,
+    /// with their secrets in the keychain.
+    fn seed_destinations(env: &TestEnv, ops: &OpsFakes) -> (DestinationId, DestinationId) {
+        let now = env.clock.now();
+        let usb_id = DestinationId::new();
+        let mut usb = Destination::add(
+            usb_id,
+            DestinationName::new("Pendrive azul").unwrap(),
+            DestinationKind::UsbStick,
+            usb_location("1234-ABCD"),
+            now,
+        )
+        .unwrap();
+        usb.enable_encryption(
+            AgeRecipient::new(RECIPIENT).unwrap(),
+            KeyId::new("ab12cd34ef56ab78").unwrap(),
+            vec![(
+                KeyId::new("0011223344556677").unwrap(),
+                AgeRecipient::new(RECIPIENT.replace("qyqs3", "qyqs4")).unwrap(),
+            )],
+            now,
+        )
+        .unwrap();
+        usb.set_quota(
+            Some(
+                DestinationQuota::new(ByteSize::new(500_000_000_000), QuotaPolicy::StopAndWarn, 80)
+                    .unwrap(),
+            ),
+            now,
+        )
+        .unwrap();
+        ops.destinations.insert(usb);
+
+        let nas_id = DestinationId::new();
+        let nas_ref = format!("arka/{nas_id}/sftp/password");
+        let nas = Destination::add(
+            nas_id,
+            DestinationName::new("NAS oficina").unwrap(),
+            DestinationKind::Sftp,
+            DestinationLocation::Remote {
+                host: Host::parse("nas.example.com").unwrap(),
+                access: Access::Sftp {
+                    port: Port::new(2222).unwrap(),
+                    user: Username::new("arka").unwrap(),
+                    auth: SshAuth::Password(SecretRef::new(&nas_ref).unwrap()),
+                    host_key: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
+                },
+                root: RemotePath::new("/backups/arka").unwrap(),
+            },
+            now,
+        )
+        .unwrap();
+        env.secrets.insert(&nas_ref, "nas-pw");
+        ops.destinations.insert(nas);
+
+        let s3_id = DestinationId::new();
+        let s3_ref = format!("arka/{s3_id}/s3/secret");
+        let mut s3 = Destination::add(
+            s3_id,
+            DestinationName::new("R2 offsite").unwrap(),
+            DestinationKind::S3Compatible,
+            DestinationLocation::S3 {
+                provider: S3Provider::CloudflareR2,
+                endpoint: Some(HttpsUrl::new("https://acc.r2.cloudflarestorage.com").unwrap()),
+                region: S3Region::new("auto").unwrap(),
+                bucket: BucketName::new("arka-backups").unwrap(),
+                prefix: RelativePath::new("copias").unwrap(),
+                path_style: false,
+                access_key: AccessKeyId::new("AKIAEXAMPLE").unwrap(),
+                secret: SecretRef::new(&s3_ref).unwrap(),
+            },
+            now,
+        )
+        .unwrap();
+        s3.set_enabled(false, now).unwrap();
+        env.secrets.insert(&s3_ref, "s3-secret");
+        ops.destinations.insert(s3);
+        (usb_id, nas_id)
+    }
+
+    /// A files task with destinations, scripts and its own conditions; a task «Al
+    /// conectarlo» of a pen drive; and the general conditions.
+    fn seed(env: &TestEnv, ops: &OpsFakes) {
+        let (usb, nas) = seed_destinations(env, ops);
+        let now = env.clock.now();
+        let web = env.seed_server("web-01", vec![sftp_access(Some(FINGERPRINT))]);
+        let mut www = env.seed_files_plan(&web, "/var/www");
+        let hooks = PlanHooks {
+            before: Some(
+                HookCommand::new(
+                    HookStage::Before,
+                    "/usr/local/bin/maintenance",
+                    vec!["on".into(), "{plan} now".into()],
+                    Duration::from_secs(90),
+                    HookFailurePolicy::AbortRun,
+                )
+                .unwrap(),
+            ),
+            after: Some(
+                HookCommand::new(
+                    HookStage::After,
+                    "/usr/local/bin/maintenance",
+                    vec!["off".into(), "{outcome}".into()],
+                    Duration::from_secs(60),
+                    HookFailurePolicy::WarnAndContinue,
+                )
+                .unwrap(),
+            ),
+        };
+        let conditions =
+            RunConditions::new(true, false, vec!["Oficina".into(), "Casa 5G".into()]).unwrap();
+        www.change_options(
+            BackupOptions::default()
+                .with_hooks(hooks)
+                .with_conditions(Some(conditions)),
+            now,
+        )
+        .unwrap();
+        www.change_targets(
+            PlanTargets::new(vec![
+                PlanTarget::primary(nas),
+                PlanTarget::copy(usb).with_retention(Some(RetentionPolicy::keep_last_n(
+                    NonZeroU32::new(3).unwrap(),
+                ))),
+                PlanTarget::copy(THIS_MAC_DESTINATION),
+            ])
+            .unwrap(),
+            now,
+        )
+        .unwrap();
+        www.pull_events();
+        block_on(env.plans.save(&mut www)).unwrap();
+
+        let mac = env.seed_server("este-mac", vec![Access::local()]);
+        let taken = block_on(env.plans.taken_subdirs()).unwrap();
+        let mut photos = arka_domain::tasks::BackupPlan::create(
+            NewPlan {
+                id: arka_domain::shared::PlanId::new(),
+                name: PlanName::new("fotos").unwrap(),
+                source: Source::Files {
+                    access: AccessKind::Local,
+                    root: RemotePath::new("/Volumes/FOTOS/Fotos").unwrap(),
+                    include: vec![],
+                    exclude: vec![],
+                    follow_symlinks: false,
+                    preserve_metadata: true,
+                    volume: Some(
+                        VolumeRef::new(
+                            VolumeUuid::new("5A1B-22CD").unwrap(),
+                            RelativePath::new("Fotos").unwrap(),
+                            "FOTOS",
+                        )
+                        .unwrap(),
+                    ),
+                    selection: arka_domain::tasks::FileSelectionOptions::default(),
+                    docker_volume: None,
+                },
+                schedule: Schedule::WhenConnected {
+                    min_interval: ScheduleInterval::new(Duration::from_secs(6 * 3600)).unwrap(),
+                },
+                misfire: MisfirePolicy::RunOnce,
+                retention: RetentionPolicy::basic(),
+                options: BackupOptions::default(),
+            },
+            &mac,
+            &taken,
+            now,
+        )
+        .unwrap();
+        photos.pull_events();
+        block_on(env.plans.save(&mut photos)).unwrap();
+
+        let mut daily = block_on(ops.daily.settings()).unwrap();
+        daily.conditions = RunConditions::new(false, true, vec![]).unwrap();
+        daily.wake_for_copies = true;
+        block_on(ops.daily.save_settings(&daily)).unwrap();
+    }
+
+    /// The document with the ids of the destinations replaced by their names, and the sealed
+    /// secrets by what they seal (the fake cipher keeps the value after the last `:`).
+    fn meaning(doc: ConfigDocument) -> ConfigDocument {
+        let names: HashMap<String, String> = doc
+            .destinations
+            .iter()
+            .map(|d| (d.id.clone(), d.name.clone()))
+            .collect();
+        let mut doc = normalise(doc);
+        let open = |v: &mut Option<String>| {
+            *v = v.as_ref().map(|v| v.rsplit(':').next().unwrap().to_owned());
+        };
+        for d in &mut doc.destinations {
+            d.id = d.name.clone();
+            if let Some(r) = &mut d.remote {
+                for s in &mut r.access.secrets {
+                    open(&mut s.value);
+                }
+            }
+            if let Some(s) = d.s3.as_mut().and_then(|s| s.secret.as_mut()) {
+                open(&mut s.value);
+            }
+        }
+        for s in &mut doc.servers {
+            for a in &mut s.accesses {
+                for secret in &mut a.secrets {
+                    open(&mut secret.value);
+                }
+            }
+        }
+        for t in &mut doc.tasks {
+            for target in &mut t.targets {
+                target.destination = names[&target.destination].clone();
+            }
+        }
+        doc.destinations.sort_by(|a, b| a.name.cmp(&b.name));
+        doc.tasks.sort_by(|a, b| a.id.cmp(&b.id));
+        doc
+    }
+
+    #[test]
+    fn destinations_scripts_and_conditions_roundtrip_into_an_empty_arka() {
+        let (a, b) = (TestEnv::new(), TestEnv::new());
+        let ops_a = OpsFakes::new();
+        let ops_b = other(&ops_a);
+        seed(&a, &ops_a);
+        let xml = export(&a, &ops_a, encrypt());
+        let original = ops_a.codec.last().unwrap();
+        assert_eq!(
+            original.destinations.len(),
+            4,
+            "Este Mac and the other three"
+        );
+        let www = original
+            .tasks
+            .iter()
+            .find(|t| t.name == "/var/www")
+            .unwrap();
+        assert_eq!(www.targets.len(), 3);
+        assert!(www.hook_before.is_some() && www.hook_after.is_some());
+        assert!(www.conditions.is_some());
+        let photos = original.tasks.iter().find(|t| t.name == "fotos").unwrap();
+        assert_eq!(
+            photos.schedule.kind, "manual",
+            "older readers see a manual task"
+        );
+        assert_eq!(
+            photos.schedule.when_connected_min_secs.as_deref(),
+            Some("21600")
+        );
+        assert!(photos.source.volume.is_some());
+
+        let preview = block_on(ops_b.queries(&b).ask(PreviewImport {
+            xml: xml.clone(),
+            password: None,
+        }))
+        .unwrap();
+        assert_eq!(preview.counts.invalid, 0, "{:?}", preview.items);
+        let destinations: Vec<_> = preview
+            .items
+            .iter()
+            .filter(|i| i.kind == ImportItemKindDto::Destination)
+            .collect();
+        assert_eq!(destinations.len(), 3, "Este Mac is not an item");
+        assert!(
+            destinations
+                .iter()
+                .all(|i| i.status == ImportStatusDto::New)
+        );
+        let nas = destinations
+            .iter()
+            .find(|i| i.name == "NAS oficina")
+            .unwrap();
+        assert_eq!(nas.secrets, 1, "its password travels sealed");
+
+        let result = import(
+            &b,
+            &ops_b,
+            &xml,
+            Some("correct horse"),
+            ImportActionDto::Replace,
+        )
+        .unwrap();
+        assert_eq!(result.destinations.created, 3);
+        assert_eq!(result.tasks.created, 2);
+        assert!(result.missing_destination_secrets.is_empty());
+
+        // The destinations of B: the public data of the encryption, the quota, the state.
+        let here = block_on(ops_b.destinations.list()).unwrap();
+        assert_eq!(here.len(), 4);
+        let usb = here
+            .iter()
+            .find(|d| d.name().as_str() == "Pendrive azul")
+            .unwrap();
+        let encryption = usb.encryption().unwrap();
+        assert_eq!(encryption.recipient.as_str(), RECIPIENT);
+        assert_eq!(encryption.previous.len(), 1);
+        assert_eq!(usb.quota().unwrap().when_full(), QuotaPolicy::StopAndWarn);
+        let r2 = here
+            .iter()
+            .find(|d| d.name().as_str() == "R2 offsite")
+            .unwrap();
+        assert!(!r2.is_enabled());
+        let nas = here
+            .iter()
+            .find(|d| d.name().as_str() == "NAS oficina")
+            .unwrap();
+        // Its secret is in the keychain of B, under its new id.
+        assert_eq!(
+            b.secrets
+                .get_sync(&format!("arka/{}/sftp/password", nas.id()))
+                .as_deref(),
+            Some("nas-pw")
+        );
+        assert_eq!(
+            b.secrets
+                .get_sync(&format!("arka/{}/s3/secret", r2.id()))
+                .as_deref(),
+            Some("s3-secret")
+        );
+        // The task points at the destinations of B.
+        let plans = super::plans(&b);
+        let www = plans
+            .iter()
+            .find(|p| p.name().as_str() == "/var/www")
+            .unwrap();
+        assert_eq!(www.targets().primary().destination(), nas.id());
+        assert!(www.targets().contains(usb.id()));
+        assert!(www.targets().contains(THIS_MAC_DESTINATION));
+        assert_eq!(
+            www.options().hooks().before.as_ref().unwrap().args()[1],
+            "{plan} now"
+        );
+        assert_eq!(
+            www.options().conditions().unwrap().ssids(),
+            ["Oficina", "Casa 5G"]
+        );
+        let photos = plans.iter().find(|p| p.name().as_str() == "fotos").unwrap();
+        assert!(photos.schedule().is_when_connected());
+        assert_eq!(
+            photos.source().volume().unwrap().uuid().as_str(),
+            "5A1B-22CD"
+        );
+        let daily = block_on(ops_b.daily.settings()).unwrap();
+        assert!(daily.conditions.avoid_metered() && daily.wake_for_copies);
+
+        // Export again from B: the same configuration.
+        let _ = export(&b, &ops_b, encrypt());
+        let again = ops_b.codec.last().unwrap();
+        assert_eq!(meaning(again), meaning(original));
+    }
+
+    #[test]
+    fn without_secrets_the_destinations_lack_their_password() {
+        let (a, b) = (TestEnv::new(), TestEnv::new());
+        let ops_a = OpsFakes::new();
+        let ops_b = other(&ops_a);
+        seed(&a, &ops_a);
+        let xml = export(&a, &ops_a, SecretsModeInput::Exclude);
+        let doc = ops_a.codec.last().unwrap();
+        assert!(
+            doc.destinations
+                .iter()
+                .filter_map(|d| d.remote.as_ref())
+                .flat_map(|r| &r.access.secrets)
+                .all(|s| s.value.is_none()),
+            "no secret travels"
+        );
+        let result = import(&b, &ops_b, &xml, None, ImportActionDto::Replace).unwrap();
+        assert_eq!(
+            result.missing_destination_secrets,
+            vec!["NAS oficina", "R2 offsite"]
+        );
+        assert_eq!(result.destinations.created, 3);
+    }
+
+    #[test]
+    fn the_same_place_is_the_same_destination() {
+        let (a, b) = (TestEnv::new(), TestEnv::new());
+        let ops_a = OpsFakes::new();
+        let ops_b = other(&ops_a);
+        seed(&a, &ops_a);
+        let xml = export(&a, &ops_a, SecretsModeInput::Exclude);
+        // B already opened the pen drive ("Recuperar desde mis copias"): another id and name.
+        let recovered = DestinationId::new();
+        ops_b.destinations.insert(
+            Destination::add(
+                recovered,
+                DestinationName::new("KINGSTON").unwrap(),
+                DestinationKind::UsbStick,
+                usb_location("1234-abcd"),
+                b.clock.now(),
+            )
+            .unwrap(),
+        );
+        let preview = block_on(ops_b.queries(&b).ask(PreviewImport {
+            xml: xml.clone(),
+            password: None,
+        }))
+        .unwrap();
+        let usb = preview
+            .items
+            .iter()
+            .find(|i| i.name == "Pendrive azul")
+            .unwrap();
+        assert_eq!(usb.status, ImportStatusDto::Conflict);
+        assert_eq!(usb.existing.as_deref(), Some("KINGSTON"));
+        // The recovery imports "as a copy": the same place is never copied.
+        let result = import(&b, &ops_b, &xml, None, ImportActionDto::Copy).unwrap();
+        assert_eq!(result.destinations.skipped, 1);
+        assert_eq!(result.destinations.created, 2);
+        assert_eq!(block_on(ops_b.destinations.list()).unwrap().len(), 4);
+        let plans = super::plans(&b);
+        let www = plans
+            .iter()
+            .find(|p| p.name().as_str() == "/var/www")
+            .unwrap();
+        assert!(
+            www.targets().contains(recovered),
+            "the task uses the one here"
+        );
+
+        // Into the Arka that exported it: replace keeps every id, copy creates nothing.
+        let before = block_on(ops_a.destinations.list()).unwrap().len();
+        let result = import(&a, &ops_a, &xml, None, ImportActionDto::Copy).unwrap();
+        assert_eq!(result.destinations.skipped, 3);
+        let result = import(&a, &ops_a, &xml, None, ImportActionDto::Replace).unwrap();
+        assert_eq!(result.destinations.replaced, 3);
+        assert_eq!(block_on(ops_a.destinations.list()).unwrap().len(), before);
+        // Replacing without the secrets keeps the ones in the keychain.
+        assert!(result.missing_destination_secrets.is_empty());
+    }
+
+    #[test]
+    fn a_task_whose_destination_is_not_valid_is_invalid() {
+        let (a, b) = (TestEnv::new(), TestEnv::new());
+        let ops_a = OpsFakes::new();
+        let ops_b = other(&ops_a);
+        seed(&a, &ops_a);
+        let _ = export(&a, &ops_a, SecretsModeInput::Exclude);
+        let mut doc = ops_a.codec.last().unwrap();
+        let nas = doc
+            .destinations
+            .iter_mut()
+            .find(|d| d.name == "NAS oficina")
+            .unwrap();
+        nas.remote.as_mut().unwrap().root = "relative/path".into();
+        // A script on a server that cannot run commands.
+        let xml = ops_a.codec.put(doc);
+        let preview = block_on(ops_b.queries(&b).ask(PreviewImport {
+            xml: xml.clone(),
+            password: None,
+        }))
+        .unwrap();
+        let invalid: Vec<_> = preview
+            .items
+            .iter()
+            .filter(|i| i.status == ImportStatusDto::Invalid)
+            .map(|i| i.name.clone())
+            .collect();
+        assert_eq!(invalid, vec!["NAS oficina", "/var/www"]);
+        let result = import(&b, &ops_b, &xml, None, ImportActionDto::Replace).unwrap();
+        assert_eq!(result.destinations.skipped, 1);
+        assert_eq!(result.tasks.skipped, 1);
+        assert_eq!(result.tasks.created, 1, "fotos");
+    }
+}
+
+#[test]
+fn a_shared_login_is_exported_as_a_reference_and_imported_as_one() {
+    let (a, b) = (TestEnv::new(), TestEnv::new());
+    let ops = OpsFakes::new();
+    let sftp = Access::Sftp {
+        port: Port::SSH,
+        user: Username::new("deploy").unwrap(),
+        auth: SshAuth::Password(SecretRef::new("k/sftp").unwrap()),
+        host_key: None,
+    };
+    let mysql = mysql_access().sharing_login_of(&sftp).unwrap();
+    a.seed_server("web-01", vec![sftp, mysql]);
+    a.secrets.insert("k/sftp", "sftp-pw");
+    let xml = export(
+        &a,
+        &ops,
+        SecretsModeInput::Encrypt {
+            password: pw("una contraseña"),
+        },
+    );
+    let doc = ops.codec.last().unwrap();
+    let node = doc.servers[0]
+        .accesses
+        .iter()
+        .find(|n| n.kind == "mysql")
+        .unwrap();
+    assert_eq!(node.credentials.as_deref(), Some("sftp"));
+    assert!(node.secrets.is_empty(), "no password of its own");
+    let result = import(
+        &b,
+        &ops,
+        &xml,
+        Some("una contraseña"),
+        ImportActionDto::Replace,
+    )
+    .unwrap();
+    assert!(result.missing_secrets.is_empty());
+    let server = &b.servers.all()[0];
+    assert_eq!(
+        server.login_source(arka_domain::inventory::AccessKind::MySql),
+        Some(arka_domain::inventory::AccessKind::Sftp)
+    );
+    let (user, _) = server
+        .access(arka_domain::inventory::AccessKind::MySql)
+        .and_then(Access::password_login)
+        .unwrap();
+    assert_eq!(user.as_str(), "deploy");
 }

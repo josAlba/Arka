@@ -395,6 +395,9 @@ pub struct OpsFakes {
     pub activity: Arc<RecordingActivity>,
     /// The notification centre (`alerts` and `rm_alerts` at once).
     pub alerts: Arc<MemoryAlertRepository>,
+    /// The destinations (with *Este Mac*) and the daily settings, for the configuration XML.
+    pub destinations: Arc<crate::storage::testing::MemoryDestinations>,
+    pub daily: Arc<crate::daily::ports::MemoryDailyStore>,
 }
 
 impl Default for OpsFakes {
@@ -416,6 +419,10 @@ impl OpsFakes {
             cipher: Arc::default(),
             activity: Arc::default(),
             alerts: Arc::default(),
+            destinations: Arc::new(crate::storage::testing::MemoryDestinations::new(
+                Arc::default(),
+            )),
+            daily: Arc::default(),
         }
     }
 
@@ -433,6 +440,8 @@ impl OpsFakes {
             scope: Arc::new(NoTransaction),
             alerts: self.alerts.clone(),
             alert_reader: self.alerts.clone(),
+            destinations: self.destinations.clone(),
+            daily: self.daily.clone(),
         }
     }
 

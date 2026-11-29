@@ -180,7 +180,7 @@ mod tests {
         ResolvedAccess::new(
             ServerId::new(),
             Host::parse("localhost").unwrap(),
-            arka_domain::inventory::Access::Local,
+            arka_domain::inventory::Access::local(),
             Duration::from_secs(10),
             vec![],
         )

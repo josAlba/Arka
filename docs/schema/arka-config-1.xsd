@@ -4,7 +4,13 @@
 
   Exported by Ajustes → Configuración → "Exportar…" and read by "Importar…". It never carries
   backup data, only configuration: server groups, servers with their accesses, appearance
-  (images embedded in base64), tasks and, optionally, the settings of the app.
+  (images embedded in base64), the destinations where the versions are kept, tasks (with
+  their destinations, scripts and run conditions) and, optionally, the settings of the app.
+
+  Format 1 grows only with optional elements and attributes, so every file written before
+  still validates: `<destinations>`, and in a task `<targets>`, `<hooks>`, `<conditions>`,
+  the `<volume>` of its source and the `<when-connected>` of its schedule, came later (an
+  Arka from before them ignores them and reads «Al conectarlo» as a manual schedule).
 
   - Values are validated again by Arka with the constructors of its domain: a file that is
     valid against this schema may still contain items Arka reports as invalid (a cron
@@ -98,6 +104,8 @@
       <xs:enumeration value="password"/><xs:enumeration value="passphrase"/>
       <xs:enumeration value="tunnel-password"/><xs:enumeration value="tunnel-passphrase"/>
       <xs:enumeration value="url"/>
+      <!-- The secret access key of an S3 destination. -->
+      <xs:enumeration value="secret-key"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -107,6 +115,23 @@
 
   <xs:simpleType name="Concurrency">
     <xs:restriction base="xs:unsignedByte"><xs:minInclusive value="1"/><xs:maxInclusive value="16"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="DestinationKind">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="thisMac"/><xs:enumeration value="externalDisk"/>
+      <xs:enumeration value="usbStick"/><xs:enumeration value="networkShare"/>
+      <xs:enumeration value="sftp"/><xs:enumeration value="ftp"/>
+      <xs:enumeration value="s3Compatible"/><xs:enumeration value="webDav"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="S3Provider">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="aws"/><xs:enumeration value="cloudflareR2"/>
+      <xs:enumeration value="backblazeB2"/><xs:enumeration value="wasabi"/>
+      <xs:enumeration value="minio"/><xs:enumeration value="other"/>
+    </xs:restriction>
   </xs:simpleType>
 
   <!-- Shared elements ===================================================================== -->
@@ -168,7 +193,10 @@
       mysql/postgres (port, user, tls, tunnel), sftp (port, user, auth, key-path, host-key),
       ftp (port, user, security, certificate), docker (transport, socket, monitoring and, over
       ssh, port, user, auth, key-path, host-key), mongo (port, user, tls, tunnel, auth-source),
-      redis (port, optional user and password, transport sftp|network), local (none).</xs:documentation></xs:annotation>
+      redis (port, optional user and password, transport sftp|network), local (optional folder
+      and, on a removable volume, volume-uuid, volume-root and volume-label). mysql, postgres,
+      mongo, redis and ftp may say credentials="sftp" (or "ftp"): they use the user and password
+      of that access of the same server (a reference: no secret of their own).</xs:documentation></xs:annotation>
     <xs:sequence>
       <xs:element name="secret" type="Secret" minOccurs="0" maxOccurs="2"/>
       <xs:element name="tunnel" type="Tunnel" minOccurs="0"/>
@@ -186,6 +214,11 @@
     <xs:attribute name="socket" type="xs:string"/>
     <xs:attribute name="monitoring" type="Monitoring"/>
     <xs:attribute name="auth-source" type="xs:string"/>
+    <xs:attribute name="folder" type="xs:string"/>
+    <xs:attribute name="credentials" type="AccessKind"/>
+    <xs:attribute name="volume-uuid" type="xs:string"/>
+    <xs:attribute name="volume-root" type="xs:string"/>
+    <xs:attribute name="volume-label" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="Server">
@@ -236,6 +269,7 @@
       <xs:element name="exclude-data" type="TableList" minOccurs="0"/>
       <xs:element name="include" type="Globs" minOccurs="0"/>
       <xs:element name="exclude" type="Globs" minOccurs="0"/>
+      <xs:element name="volume" type="SourceVolume" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="kind" use="required">
       <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="database"/><xs:enumeration value="files"/></xs:restriction></xs:simpleType>
@@ -254,7 +288,28 @@
     <xs:attribute name="pause-containers" type="xs:boolean"/>
   </xs:complexType>
 
+  <xs:complexType name="SourceVolume">
+    <xs:annotation><xs:documentation>A local source on a removable volume (SDD §6.3.1): the UUID of the volume,
+      the path relative to its root and its label. Each run finds where it is mounted; the `root` of the
+      source is where it was when the task was created.</xs:documentation></xs:annotation>
+    <xs:attribute name="uuid" use="required">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="64"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="root" type="xs:string"/>
+    <xs:attribute name="label" type="xs:string"/>
+  </xs:complexType>
+
   <xs:complexType name="Schedule">
+    <xs:annotation><xs:documentation>«Al conectarlo» (SDD §6.3.1) is `kind="manual"` with a `when-connected`
+      child: the task also copies when the volume of its source is mounted, if `min-interval-secs` (≥ 300)
+      passed since its last good copy.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="when-connected" minOccurs="0">
+        <xs:complexType>
+          <xs:attribute name="min-interval-secs" type="xs:positiveInteger" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
     <xs:attribute name="kind" use="required">
       <xs:simpleType><xs:restriction base="xs:string">
         <xs:enumeration value="manual"/><xs:enumeration value="cron"/><xs:enumeration value="interval"/>
@@ -291,12 +346,68 @@
     <xs:attribute name="run-timeout-s" type="xs:positiveInteger"/>
   </xs:complexType>
 
+  <xs:complexType name="Hook">
+    <xs:annotation><xs:documentation>A script before or after the copy (SDD §10.12): a program and its
+      arguments, never a line for a shell. The arguments may use {plan}, {server}, {run_id} and, after the
+      copy, {outcome}; they never carry secrets (Arka refuses them).</xs:documentation></xs:annotation>
+    <xs:sequence><xs:element name="arg" type="xs:string" minOccurs="0" maxOccurs="32"/></xs:sequence>
+    <xs:attribute name="program" use="required">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="255"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="timeout-s">
+      <xs:simpleType><xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="600"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="on-failure">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="abortRun"/><xs:enumeration value="warnAndContinue"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Conditions">
+    <xs:annotation><xs:documentation>Run conditions (SDD §10.13): only on mains power, not on a metered
+      network, only on these Wi-Fi networks. In a task they replace the general ones of the settings;
+      `wake-for-copies` only applies to the settings.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="ssid" minOccurs="0" maxOccurs="16">
+        <xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="32"/></xs:restriction></xs:simpleType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="ac-power-only" type="xs:boolean"/>
+    <xs:attribute name="avoid-metered" type="xs:boolean"/>
+    <xs:attribute name="wake-for-copies" type="xs:boolean"/>
+  </xs:complexType>
+
   <xs:complexType name="Task">
+    <xs:annotation><xs:documentation>`targets`: the destinations of the task, exactly one primary and the
+      copies, each with its own retention or the one of the task; absent: only Este Mac.</xs:documentation></xs:annotation>
     <xs:sequence>
       <xs:element name="source" type="Source"/>
       <xs:element name="schedule" type="Schedule"/>
       <xs:element name="retention" type="Retention"/>
       <xs:element name="options" type="Options"/>
+      <xs:element name="targets" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="target" maxOccurs="8">
+              <xs:complexType>
+                <xs:sequence><xs:element name="retention" type="Retention" minOccurs="0"/></xs:sequence>
+                <xs:attribute name="destination" type="Id" use="required"/>
+                <xs:attribute name="role" use="required">
+                  <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="primary"/><xs:enumeration value="copy"/></xs:restriction></xs:simpleType>
+                </xs:attribute>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="hooks" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="before" type="Hook" minOccurs="0"/>
+            <xs:element name="after" type="Hook" minOccurs="0"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="conditions" type="Conditions" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="id" type="Id" use="required"/>
     <xs:attribute name="server" type="Id" use="required"/>
@@ -309,6 +420,85 @@
       <xs:annotation><xs:documentation>Repository folder of the task (server/resource): kept on import when free,
         so a recovered Arka finds the versions where they are.</xs:documentation></xs:annotation>
     </xs:attribute>
+  </xs:complexType>
+
+  <!-- Destinations ======================================================================== -->
+
+  <xs:complexType name="Destination">
+    <xs:annotation><xs:documentation>Where versions are kept (SDD §6.11). The location that applies depends on
+      the kind: none for thisMac (the folder of each computer), `volume` for the disks, pen drives and NAS
+      (the UUID of the volume and the folder relative to its root), `remote` for sftp and ftp (the access is
+      written like the one of a server), `s3` and `webdav`. Secrets follow the rules of the accesses.
+      `encryption` only holds public data: the age recipients of the copies and their ids; the identity
+      lives, sealed with the password, inside the destination (SDD §16.1). Its connection status is of each
+      computer and does not travel.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="volume" minOccurs="0">
+        <xs:complexType>
+          <xs:attribute name="uuid" type="xs:string" use="required"/>
+          <xs:attribute name="root" type="xs:string"/>
+          <xs:attribute name="share" type="xs:string"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="remote" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence><xs:element name="access" type="Access"/></xs:sequence>
+          <xs:attribute name="host" type="xs:string" use="required"/>
+          <xs:attribute name="root" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="s3" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence><xs:element name="secret" type="Secret" minOccurs="0"/></xs:sequence>
+          <xs:attribute name="provider" type="S3Provider" use="required"/>
+          <xs:attribute name="endpoint" type="xs:anyURI"/>
+          <xs:attribute name="region" type="xs:string" use="required"/>
+          <xs:attribute name="bucket" type="xs:string" use="required"/>
+          <xs:attribute name="prefix" type="xs:string"/>
+          <xs:attribute name="path-style" type="xs:boolean"/>
+          <xs:attribute name="access-key" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="webdav" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence><xs:element name="secret" type="Secret" minOccurs="0"/></xs:sequence>
+          <xs:attribute name="url" type="xs:anyURI" use="required"/>
+          <xs:attribute name="root" type="xs:string"/>
+          <xs:attribute name="user" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="encryption" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="previous" minOccurs="0" maxOccurs="unbounded">
+              <xs:complexType>
+                <xs:attribute name="key" type="xs:string" use="required"/>
+                <xs:attribute name="recipient" type="xs:string" use="required"/>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+          <xs:attribute name="recipient" type="xs:string" use="required"/>
+          <xs:attribute name="key" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="quota" minOccurs="0">
+        <xs:complexType>
+          <xs:attribute name="max-bytes" type="xs:unsignedLong" use="required"/>
+          <xs:attribute name="when-full">
+            <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="freeOldest"/><xs:enumeration value="stopAndWarn"/></xs:restriction></xs:simpleType>
+          </xs:attribute>
+          <xs:attribute name="warn-at-percent">
+            <xs:simpleType><xs:restriction base="xs:unsignedByte"><xs:minInclusive value="1"/><xs:maxInclusive value="100"/></xs:restriction></xs:simpleType>
+          </xs:attribute>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="Id" use="required"/>
+    <xs:attribute name="name" use="required">
+      <xs:simpleType><xs:restriction base="xs:string"><xs:minLength value="1"/><xs:maxLength value="48"/></xs:restriction></xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="kind" type="DestinationKind" use="required"/>
+    <xs:attribute name="enabled" type="xs:boolean"/>
   </xs:complexType>
 
   <!-- Settings ============================================================================ -->
@@ -347,6 +537,7 @@
           <xs:attribute name="window-end-hour" type="Hour"/>
         </xs:complexType>
       </xs:element>
+      <xs:element name="conditions" type="Conditions" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="max-concurrent-runs" type="Concurrency"/>
     <xs:attribute name="max-runs-per-server" type="Concurrency"/>
@@ -374,6 +565,9 @@
         </xs:element>
         <xs:element name="servers">
           <xs:complexType><xs:sequence><xs:element name="server" type="Server" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+        </xs:element>
+        <xs:element name="destinations" minOccurs="0">
+          <xs:complexType><xs:sequence><xs:element name="destination" type="Destination" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
         </xs:element>
         <xs:element name="tasks">
           <xs:complexType><xs:sequence><xs:element name="task" type="Task" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType>

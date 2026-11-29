@@ -171,6 +171,8 @@ pub struct OpsInputs {
     pub scope: Arc<dyn TransactionScope>,
     /// E-mail as one more channel of the alerts (SDD §10.14).
     pub email: Option<Arc<dyn arka_application::daily::email::EmailChannel>>,
+    /// The general run conditions, exported with the settings (SDD §9.5).
+    pub daily: Arc<dyn arka_application::daily::ports::DailyStore>,
 }
 
 /// Builds the ports of the operations context (before the buses).
@@ -233,6 +235,8 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
         scope: inputs.scope,
         alerts: alerts.clone(),
         alert_reader: Arc::new(SqliteAlertReader::new(p.db.clone())),
+        destinations: p.destinations.clone(),
+        daily: inputs.daily,
     };
     let alert_sink = Arc::new(LateAlertSink::default());
     let engine = Arc::new(AlertEngine::new(AlertEngineDeps {

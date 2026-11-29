@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use arka_application::ops::config::{
-    AccessNode, AppearanceNode, CONFIG_NAMESPACE, ConfigDocument, SEAL_SCHEME, SecretNode,
-    SettingsNode, TaskNode,
+    AccessNode, AppearanceNode, CONFIG_NAMESPACE, ConditionsNode, ConfigDocument, DestinationNode,
+    HookNode, RetentionNode, SEAL_SCHEME, SecretNode, SettingsNode, TaskNode,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -109,6 +109,158 @@ impl Out {
         }
     }
 
+    fn retention(&mut self, r: &RetentionNode) {
+        let attrs = [
+            ("keep-last", r.keep_last.as_deref()),
+            ("keep-within-days", r.keep_within_days.as_deref()),
+            ("max-total-bytes", r.max_total_bytes.as_deref()),
+            ("min-keep", r.min_keep.as_deref()),
+        ];
+        match &r.gfs {
+            Some(g) => {
+                self.open("retention", &attrs);
+                self.empty(
+                    "gfs",
+                    &[
+                        ("daily", g.daily.as_deref()),
+                        ("weekly", g.weekly.as_deref()),
+                        ("monthly", g.monthly.as_deref()),
+                        ("yearly", g.yearly.as_deref()),
+                    ],
+                );
+                self.close("retention");
+            }
+            None => self.empty("retention", &attrs),
+        }
+    }
+
+    fn hook(&mut self, name: &str, h: &HookNode) {
+        let attrs = [
+            ("program", Some(h.program.as_str())),
+            ("timeout-s", h.timeout_s.as_deref()),
+            ("on-failure", h.on_failure.as_deref()),
+        ];
+        if h.args.is_empty() {
+            self.empty(name, &attrs);
+        } else {
+            self.open(name, &attrs);
+            for arg in &h.args {
+                self.text("arg", &[], arg);
+            }
+            self.close(name);
+        }
+    }
+
+    fn conditions(&mut self, c: &ConditionsNode) {
+        let attrs = [
+            ("ac-power-only", c.ac_power_only.as_deref()),
+            ("avoid-metered", c.avoid_metered.as_deref()),
+            ("wake-for-copies", c.wake_for_copies.as_deref()),
+        ];
+        if c.ssids.is_empty() {
+            self.empty("conditions", &attrs);
+        } else {
+            self.open("conditions", &attrs);
+            for ssid in &c.ssids {
+                self.text("ssid", &[], ssid);
+            }
+            self.close("conditions");
+        }
+    }
+
+    fn destination(&mut self, d: &DestinationNode) {
+        self.open(
+            "destination",
+            &[
+                ("id", Some(&d.id)),
+                ("name", Some(&d.name)),
+                ("kind", Some(&d.kind)),
+                ("enabled", d.enabled.as_deref()),
+            ],
+        );
+        if let Some(v) = &d.volume {
+            self.empty(
+                "volume",
+                &[
+                    ("uuid", Some(&v.uuid)),
+                    ("root", v.root.as_deref()),
+                    ("share", v.share.as_deref()),
+                ],
+            );
+        }
+        if let Some(r) = &d.remote {
+            self.open(
+                "remote",
+                &[("host", Some(&r.host)), ("root", Some(&r.root))],
+            );
+            self.access(&r.access);
+            self.close("remote");
+        }
+        if let Some(s) = &d.s3 {
+            let attrs = [
+                ("provider", Some(s.provider.as_str())),
+                ("endpoint", s.endpoint.as_deref()),
+                ("region", Some(s.region.as_str())),
+                ("bucket", Some(s.bucket.as_str())),
+                ("prefix", s.prefix.as_deref()),
+                ("path-style", s.path_style.as_deref()),
+                ("access-key", Some(s.access_key.as_str())),
+            ];
+            match &s.secret {
+                Some(secret) => {
+                    self.open("s3", &attrs);
+                    self.secret(secret);
+                    self.close("s3");
+                }
+                None => self.empty("s3", &attrs),
+            }
+        }
+        if let Some(w) = &d.webdav {
+            let attrs = [
+                ("url", Some(w.url.as_str())),
+                ("root", w.root.as_deref()),
+                ("user", Some(w.user.as_str())),
+            ];
+            match &w.secret {
+                Some(secret) => {
+                    self.open("webdav", &attrs);
+                    self.secret(secret);
+                    self.close("webdav");
+                }
+                None => self.empty("webdav", &attrs),
+            }
+        }
+        if let Some(e) = &d.encryption {
+            let attrs = [
+                ("recipient", Some(e.recipient.as_str())),
+                ("key", Some(e.key.as_str())),
+            ];
+            if e.previous.is_empty() {
+                self.empty("encryption", &attrs);
+            } else {
+                self.open("encryption", &attrs);
+                for (key, recipient) in &e.previous {
+                    self.empty(
+                        "previous",
+                        &[("key", Some(key)), ("recipient", Some(recipient))],
+                    );
+                }
+                self.close("encryption");
+            }
+        }
+        if let Some(q) = &d.quota {
+            self.empty(
+                "quota",
+                &[
+                    ("max-bytes", Some(&q.max_bytes)),
+                    ("when-full", q.when_full.as_deref()),
+                    ("warn-at-percent", q.warn_at_percent.as_deref()),
+                ],
+            );
+        }
+        self.close("destination");
+    }
+
     fn access(&mut self, a: &AccessNode) {
         let attrs: Vec<(&str, Option<&str>)> = vec![
             ("kind", Some(a.kind.as_str())),
@@ -124,6 +276,11 @@ impl Out {
             ("socket", a.socket.as_deref()),
             ("monitoring", a.monitoring.as_deref()),
             ("auth-source", a.auth_source.as_deref()),
+            ("folder", a.folder.as_deref()),
+            ("credentials", a.credentials.as_deref()),
+            ("volume-uuid", a.volume_uuid.as_deref()),
+            ("volume-root", a.volume_root.as_deref()),
+            ("volume-label", a.volume_label.as_deref()),
         ];
         let (tunnel_secrets, own): (Vec<&SecretNode>, Vec<&SecretNode>) = a
             .secrets
@@ -191,7 +348,8 @@ impl Out {
         let has_children = s.tables_mode.is_some()
             || !s.exclude_data.is_empty()
             || !s.include.is_empty()
-            || !s.exclude.is_empty();
+            || !s.exclude.is_empty()
+            || s.volume.is_some();
         if has_children {
             self.open("source", &attrs);
             if let Some(mode) = &s.tables_mode {
@@ -208,42 +366,35 @@ impl Out {
             self.list("exclude-data", "table", &s.exclude_data);
             self.list("include", "glob", &s.include);
             self.list("exclude", "glob", &s.exclude);
+            if let Some(v) = &s.volume {
+                self.empty(
+                    "volume",
+                    &[
+                        ("uuid", Some(&v.uuid)),
+                        ("root", v.root.as_deref()),
+                        ("label", v.label.as_deref()),
+                    ],
+                );
+            }
             self.close("source");
         } else {
             self.empty("source", &attrs);
         }
         let sc = &t.schedule;
-        self.empty(
-            "schedule",
-            &[
-                ("kind", Some(sc.kind.as_str())),
-                ("expression", sc.expression.as_deref()),
-                ("every-secs", sc.every_secs.as_deref()),
-            ],
-        );
-        let r = &t.retention;
         let attrs = [
-            ("keep-last", r.keep_last.as_deref()),
-            ("keep-within-days", r.keep_within_days.as_deref()),
-            ("max-total-bytes", r.max_total_bytes.as_deref()),
-            ("min-keep", r.min_keep.as_deref()),
+            ("kind", Some(sc.kind.as_str())),
+            ("expression", sc.expression.as_deref()),
+            ("every-secs", sc.every_secs.as_deref()),
         ];
-        match &r.gfs {
-            Some(g) => {
-                self.open("retention", &attrs);
-                self.empty(
-                    "gfs",
-                    &[
-                        ("daily", g.daily.as_deref()),
-                        ("weekly", g.weekly.as_deref()),
-                        ("monthly", g.monthly.as_deref()),
-                        ("yearly", g.yearly.as_deref()),
-                    ],
-                );
-                self.close("retention");
+        match &sc.when_connected_min_secs {
+            Some(secs) => {
+                self.open("schedule", &attrs);
+                self.empty("when-connected", &[("min-interval-secs", Some(secs))]);
+                self.close("schedule");
             }
-            None => self.empty("retention", &attrs),
+            None => self.empty("schedule", &attrs),
         }
+        self.retention(&t.retention);
         let o = &t.options;
         self.empty(
             "options",
@@ -255,6 +406,37 @@ impl Out {
                 ("run-timeout-s", o.run_timeout_s.as_deref()),
             ],
         );
+        if !t.targets.is_empty() {
+            self.open("targets", &[]);
+            for target in &t.targets {
+                let attrs = [
+                    ("destination", Some(target.destination.as_str())),
+                    ("role", Some(target.role.as_str())),
+                ];
+                match &target.retention {
+                    Some(r) => {
+                        self.open("target", &attrs);
+                        self.retention(r);
+                        self.close("target");
+                    }
+                    None => self.empty("target", &attrs),
+                }
+            }
+            self.close("targets");
+        }
+        if t.hook_before.is_some() || t.hook_after.is_some() {
+            self.open("hooks", &[]);
+            if let Some(h) = &t.hook_before {
+                self.hook("before", h);
+            }
+            if let Some(h) = &t.hook_after {
+                self.hook("after", h);
+            }
+            self.close("hooks");
+        }
+        if let Some(c) = &t.conditions {
+            self.conditions(c);
+        }
         self.close("task");
     }
 
@@ -307,6 +489,9 @@ impl Out {
                     ("window-end-hour", v.window_end_hour.as_deref()),
                 ],
             );
+        }
+        if let Some(c) = &s.conditions {
+            self.conditions(c);
         }
         self.close("settings");
     }
@@ -370,6 +555,13 @@ pub(crate) fn write(doc: &ConfigDocument) -> String {
         out.close("server");
     }
     out.close("servers");
+    if !doc.destinations.is_empty() {
+        out.open("destinations", &[]);
+        for destination in &doc.destinations {
+            out.destination(destination);
+        }
+        out.close("destinations");
+    }
     out.open("tasks", &[]);
     for task in &doc.tasks {
         out.task(task);

@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use arka_application::ops::config::{
-    AccessNode, AppearanceNode, CONFIG_NAMESPACE, ConfigDocument, GfsNode, GroupNode, ImageNode,
-    MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, RetentionNode, ScheduleNode, SecretNode,
-    ServerNode, SettingsNode, SourceNode, TaskNode, TunnelNode, VerificationNode,
+    AccessNode, AppearanceNode, CONFIG_NAMESPACE, ConditionsNode, ConfigDocument, DestinationNode,
+    EncryptionNode, GfsNode, GroupNode, HookNode, ImageNode, MAX_CONFIG_BYTES, NotificationsNode,
+    OptionsNode, QuotaNode, RemoteNode, RetentionNode, S3Node, ScheduleNode, SecretNode,
+    ServerNode, SettingsNode, SourceNode, SourceVolumeNode, TargetNode, TaskNode, TunnelNode,
+    VerificationNode, VolumeNode, WebDavNode,
 };
 use arka_application::ops::ports::{CipherError, ConfigCipher, ConfigCodec, ConfigFormatError};
 use pretty_assertions::assert_eq;
@@ -109,7 +111,7 @@ fn document() -> ConfigDocument {
                 schedule: ScheduleNode {
                     kind: "cron".into(),
                     expression: s("15 3 * * *"),
-                    every_secs: None,
+                    ..ScheduleNode::default()
                 },
                 retention: RetentionNode {
                     keep_last: s("7"),
@@ -130,6 +132,42 @@ fn document() -> ConfigDocument {
                     connect_timeout_s: s("10"),
                     run_timeout_s: s("7200"),
                 },
+                targets: vec![
+                    TargetNode {
+                        destination: "d1".into(),
+                        role: "primary".into(),
+                        retention: None,
+                    },
+                    TargetNode {
+                        destination: "d2".into(),
+                        role: "copy".into(),
+                        retention: Some(RetentionNode {
+                            keep_last: s("3"),
+                            min_keep: s("1"),
+                            gfs: Some(GfsNode {
+                                daily: s("1"),
+                                ..GfsNode::default()
+                            }),
+                            ..RetentionNode::default()
+                        }),
+                    },
+                ],
+                hook_before: Some(HookNode {
+                    program: "/usr/local/bin/maintenance".into(),
+                    args: vec!["on".into(), " {plan} & <now> ".into()],
+                    timeout_s: s("90"),
+                    on_failure: s("abortRun"),
+                }),
+                hook_after: Some(HookNode {
+                    program: "true".into(),
+                    ..HookNode::default()
+                }),
+                conditions: Some(ConditionsNode {
+                    ac_power_only: s("true"),
+                    avoid_metered: s("false"),
+                    ssids: vec!["Oficina".into(), "Casa \"5G\"".into()],
+                    wake_for_copies: None,
+                }),
             },
             TaskNode {
                 id: "t2".into(),
@@ -146,18 +184,111 @@ fn document() -> ConfigDocument {
                     exclude: vec!["cache/**".into()],
                     follow_symlinks: s("false"),
                     preserve_metadata: s("true"),
+                    volume: Some(SourceVolumeNode {
+                        uuid: "5A1B-22CD".into(),
+                        root: s("Fotos"),
+                        label: s("FOTOS"),
+                    }),
                     ..SourceNode::default()
                 },
                 schedule: ScheduleNode {
-                    kind: "interval".into(),
-                    expression: None,
-                    every_secs: s("3600"),
+                    kind: "manual".into(),
+                    when_connected_min_secs: s("43200"),
+                    ..ScheduleNode::default()
                 },
                 retention: RetentionNode {
                     min_keep: s("2"),
                     ..RetentionNode::default()
                 },
                 options: OptionsNode::default(),
+                ..TaskNode::default()
+            },
+        ],
+        destinations: vec![
+            DestinationNode {
+                id: "d0".into(),
+                name: "Este Mac".into(),
+                kind: "thisMac".into(),
+                enabled: s("true"),
+                ..DestinationNode::default()
+            },
+            DestinationNode {
+                id: "d1".into(),
+                name: "NAS".into(),
+                kind: "sftp".into(),
+                enabled: s("true"),
+                remote: Some(RemoteNode {
+                    host: "nas.example.com".into(),
+                    root: "/backups".into(),
+                    access: AccessNode {
+                        kind: "sftp".into(),
+                        port: s("2222"),
+                        user: s("arka"),
+                        auth: s("password"),
+                        secrets: vec![SecretNode {
+                            name: "password".into(),
+                            value: s("bmFz"),
+                        }],
+                        ..AccessNode::default()
+                    },
+                }),
+                ..DestinationNode::default()
+            },
+            DestinationNode {
+                id: "d2".into(),
+                name: "Pendrive".into(),
+                kind: "usbStick".into(),
+                enabled: s("false"),
+                volume: Some(VolumeNode {
+                    uuid: "1234-ABCD".into(),
+                    root: s("Arka"),
+                    share: None,
+                }),
+                encryption: Some(EncryptionNode {
+                    recipient: "age1abc".into(),
+                    key: "k1".into(),
+                    previous: vec![("k0".into(), "age1old".into())],
+                }),
+                quota: Some(QuotaNode {
+                    max_bytes: "500000000000".into(),
+                    when_full: s("stopAndWarn"),
+                    warn_at_percent: s("80"),
+                }),
+                ..DestinationNode::default()
+            },
+            DestinationNode {
+                id: "d3".into(),
+                name: "R2".into(),
+                kind: "s3Compatible".into(),
+                s3: Some(S3Node {
+                    provider: "cloudflareR2".into(),
+                    endpoint: s("https://acc.r2.cloudflarestorage.com"),
+                    region: "auto".into(),
+                    bucket: "arka".into(),
+                    prefix: s("copias"),
+                    path_style: s("false"),
+                    access_key: "AKIA".into(),
+                    secret: Some(SecretNode {
+                        name: "secret-key".into(),
+                        value: None,
+                    }),
+                }),
+                ..DestinationNode::default()
+            },
+            DestinationNode {
+                id: "d4".into(),
+                name: "Nextcloud".into(),
+                kind: "webDav".into(),
+                webdav: Some(WebDavNode {
+                    url: "https://cloud.example.com/dav".into(),
+                    root: None,
+                    user: "ana".into(),
+                    secret: Some(SecretNode {
+                        name: "password".into(),
+                        value: s("ZGF2"),
+                    }),
+                }),
+                ..DestinationNode::default()
             },
         ],
         settings: Some(SettingsNode {
@@ -183,6 +314,11 @@ fn document() -> ConfigDocument {
                 every_days: s("7"),
                 window_start_hour: s("1"),
                 window_end_hour: s("6"),
+            }),
+            conditions: Some(ConditionsNode {
+                avoid_metered: s("true"),
+                wake_for_copies: s("true"),
+                ..ConditionsNode::default()
             }),
         }),
         images: vec![ImageNode {

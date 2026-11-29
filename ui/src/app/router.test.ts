@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { canGoBack, goBack, hashOf, navigate, parseHash, useRoute } from './router';
+import { NAV_ROUTES, canGoBack, goBack, hashOf, navEntryOf, navigate, parseHash, useRoute } from './router';
 
 afterEach(() => {
   window.history.replaceState(null, '', '/#/schematic');
@@ -39,5 +39,13 @@ describe('router', () => {
     goBack('schematic');
     expect(useRoute.getState().route).toBe('schematic');
     expect(window.location.hash).toBe('#/schematic');
+  });
+
+  it('marks «Servidores» for every view of its submenu (SDD §14.2)', () => {
+    expect(NAV_ROUTES).toEqual(['schematic', 'tasks', 'catalog', 'servers', 'destinations', 'restore']);
+    for (const r of ['servers', 'git', 'databases', 'containers'] as const) expect(navEntryOf(r)).toBe('servers');
+    expect(navEntryOf('tasks')).toBe('tasks');
+    expect(navEntryOf('settings')).toBeNull();
+    expect(navEntryOf('notifications')).toBeNull();
   });
 });

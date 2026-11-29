@@ -347,7 +347,7 @@ async fn cloud_copies_pending_restore_primary_encryption_and_transfer() {
             host: "localhost".into(),
             tags: vec![],
             group_id: None,
-            accesses: vec![AccessInput::Local],
+            accesses: vec![AccessInput::Local { folder: None }],
         })
         .await
         .unwrap()

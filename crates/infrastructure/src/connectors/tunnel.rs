@@ -255,7 +255,7 @@ mod tests {
         let c = ResolvedAccess::new(
             ServerId::new(),
             Host::parse("db.example.com").unwrap(),
-            Access::Local,
+            Access::local(),
             Duration::from_secs(5),
             vec![],
         );

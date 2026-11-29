@@ -19,7 +19,7 @@ import { dbAccessSteps, type DbStepId } from '../model/dbSteps';
 import { shortFingerprint } from '../model/fingerprint';
 import { toAccessInput, tunnelOn, usesSftpLogin, withTrustedKey, withTunnelMode, type AccessForm, type TunnelForm, type TunnelMode } from '../model/form';
 import type { AccessIssues } from '../model/validation';
-import { KeyStatus, PasswordField, PortUserFields, SshAuthFields } from './AccessParts';
+import { KeyStatus, PasswordField, PortUserFields, SharedLoginToggle, SshAuthFields } from './AccessParts';
 import { AccessTestPanel } from './AccessTestPanel';
 
 const TLS: TlsMode[] = ['disabled', 'preferred', 'required'];
@@ -47,6 +47,10 @@ export interface DbAccessStepsProps {
   testPanel: ReactNode;
   /** The last full test succeeded. */
   tested: boolean;
+  /** The access whose user and password it can use, the one it uses, and why it cannot (SDD §6.2). */
+  lender: AccessForm | null;
+  borrowed: AccessForm | null;
+  sharedError: string | null;
 }
 
 export function DbAccessSteps(props: DbAccessStepsProps) {
@@ -116,20 +120,24 @@ export function DbAccessSteps(props: DbAccessStepsProps) {
     ssh: <SshStep {...props} err={err} setTunnel={setTunnel} />,
     database: (
       <div className="flex flex-col gap-3">
+        <SharedLoginToggle access={a} lender={props.lender} onChange={onChange} error={props.sharedError} />
         <PortUserFields
           port={a.port}
-          user={a.user}
+          user={props.borrowed ? props.borrowed.user : a.user}
+          userReadOnly={a.loginFrom !== null}
           onPort={(port) => onChange({ port })}
           onUser={(user) => onChange({ user })}
           portError={err('port', t('servers.editor.errors.portRange'))}
           userError={err('user', t('servers.editor.errors.userRequired'))}
         />
-        <PasswordField
-          value={a.password}
-          kept={mode === 'edit' && a.hasSecret}
-          error={err('password', t('servers.editor.errors.passwordRequired'))}
-          onChange={(password) => onChange({ password })}
-        />
+        {a.loginFrom === null && (
+          <PasswordField
+            value={a.password}
+            kept={mode === 'edit' && a.hasSecret}
+            error={err('password', t('servers.editor.errors.passwordRequired'))}
+            onChange={(password) => onChange({ password })}
+          />
+        )}
         {a.kind === 'mongo' && (
           <Field label={ts('mongo.authSource')} hint={ts('mongo.authSourceHint')}>
             {({ id, describedBy }) => (
@@ -236,6 +244,7 @@ function SshStep({
   serverName,
   onTrusted,
   saveBeforeTest,
+  borrowed,
   err,
   setTunnel,
 }: DbAccessStepsProps & { err: (key: keyof AccessIssues, text: string) => string | null; setTunnel: (patch: Partial<TunnelForm>) => void }) {
@@ -314,7 +323,7 @@ function SshStep({
         {...(serverId ? { serverId } : {})}
         host={host.trim()}
         serverName={serverName.trim() || host.trim()}
-        access={toAccessInput(a)}
+        access={toAccessInput(a, borrowed)}
         kindLabel={t('servers.editor.tunnel.title')}
         runKey={runKey}
         tunnelOnly

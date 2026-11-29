@@ -379,7 +379,7 @@ async fn local_scripts_run_time_out_and_are_capped() {
     use arka_domain::tasks::{HookCommand, HookFailurePolicy, HookStage, HookVariables};
 
     let env = TestEnv::new();
-    let server = env.seed_server("este-mac", vec![Access::Local]);
+    let server = env.seed_server("este-mac", vec![Access::local()]);
     let runner = HookRunner::new(
         RemoteCommands::new(vec![Arc::new(crate::source_control::LocalRemoteCommand)]),
         env.servers.clone(),

@@ -28,7 +28,7 @@ export interface FileEntryDto {
 }
 
 /** A quick place of the sidebar. */
-export type FilePlaceKind = 'root' | 'home' | 'web' | 'plan' | 'repository';
+export type FilePlaceKind = 'root' | 'home' | 'web' | 'plan' | 'repository' | 'folder';
 export interface FilePlaceDto {
   kind: FilePlaceKind;
   label: string;

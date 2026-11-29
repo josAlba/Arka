@@ -16,7 +16,9 @@ async function open(page: Page) {
     localStorage.setItem('arka.theme', 'dark');
   });
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('button', { name: 'Bases de datos' }).click();
+  // «Servidores ▾» in the top bar holds the server views (SDD §14.2).
+  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('button', { name: 'Servidores' }).click();
+  await page.getByRole('menuitem', { name: 'Bases de datos' }).click();
   await expect(page).toHaveURL(/#\/databases$/);
   await expect(page.getByTestId('databases-table')).toBeVisible();
 }
@@ -62,4 +64,31 @@ test('the table joins the live databases with their copies; a row opens the deta
   await page.goBack();
   await page.getByRole('button', { name: 'Volver a Bases de datos' }).click();
   await expect(page).toHaveURL(/#\/databases$/);
+});
+
+test('MongoDB and Redis show with their engine; «Crear tarea» opens the wizard on that engine', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.addInitScript(() => {
+    localStorage.clear();
+    localStorage.setItem('arka.theme', 'dark');
+  });
+  await page.goto('/?newSources=1#/databases');
+  await expect(page.getByTestId('databases-table')).toBeVisible();
+  const rows = page.getByTestId('database-row');
+  await page.getByRole('button', { name: 'MongoDB' }).click();
+  await expect(rows.filter({ hasText: 'Todas las bases de datos' })).toHaveCount(1);
+  const analytics = rows.filter({ hasText: 'analytics' });
+  await expect(analytics).toContainText('Sin copia');
+  await expect(rows.filter({ hasText: /shop/ }).first()).not.toContainText('Sin copia');
+  await page.getByRole('button', { name: 'MongoDB' }).click();
+  await page.getByRole('button', { name: 'Redis' }).click();
+  await expect(rows.filter({ hasText: 'Instancia Redis' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Redis' }).click();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${OUT}/29x-databases-engines.png` });
+
+  await analytics.getByRole('button', { name: 'Crear tarea' }).click();
+  const wizard = page.getByRole('dialog', { name: 'Nueva tarea' });
+  await expect(wizard).toBeVisible();
+  await expect(wizard.getByRole('radio', { name: 'MongoDB' })).toHaveAttribute('aria-checked', 'true');
 });

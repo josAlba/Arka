@@ -65,8 +65,15 @@ impl CommandHandler<RemoveAccess> for RemoveAccessHandler {
             .iter()
             .filter(|p| p.source().access() == kind)
             .count();
-        let refs = server.access(kind).map(secret_refs).unwrap_or_default();
+        let mut refs = server.access(kind).map(secret_refs).unwrap_or_default();
         server.remove_access(kind, using, self.clock.now())?;
+        // A shared password stays while the access it belongs to is there.
+        refs.retain(|r| {
+            !server
+                .accesses()
+                .iter()
+                .any(|a| a.password_login().is_some_and(|(_, s)| s == r))
+        });
         self.servers.save(&mut server).await?;
         forget_secrets(&*self.secrets, &refs).await;
         Ok(())
@@ -84,7 +91,7 @@ mod tests {
     #[test]
     fn removes_unused_access_and_its_secret() {
         let env = TestEnv::new();
-        let server = env.seed_server("web-01", vec![mysql_access(), Access::Local]);
+        let server = env.seed_server("web-01", vec![mysql_access(), Access::local()]);
         env.secrets.insert("arka/web-01/mysql", "pw");
         let cmd = RemoveAccess {
             server_id: server.id().to_string(),
@@ -98,7 +105,7 @@ mod tests {
     #[test]
     fn access_used_by_a_plan_cannot_be_removed() {
         let env = TestEnv::new();
-        let server = env.seed_server("web-01", vec![mysql_access(), Access::Local]);
+        let server = env.seed_server("web-01", vec![mysql_access(), Access::local()]);
         env.seed_db_plan(&server, "shop");
         let cmd = RemoveAccess {
             server_id: server.id().to_string(),
@@ -111,7 +118,7 @@ mod tests {
     #[test]
     fn missing_access_is_reported() {
         let env = TestEnv::new();
-        let server = env.seed_server("web-01", vec![mysql_access(), Access::Local]);
+        let server = env.seed_server("web-01", vec![mysql_access(), Access::local()]);
         let cmd = RemoveAccess {
             server_id: server.id().to_string(),
             kind: AccessKindDto::Sftp,

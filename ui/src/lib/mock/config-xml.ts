@@ -205,13 +205,20 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
     writeAppearance(w, s.appearance, images);
     for (const a of s.accessConfigs) {
       if (a.kind === 'local') {
-        w.empty('access', { kind: 'local' });
+        w.empty('access', {
+          kind: 'local',
+          folder: a.folder?.path,
+          'volume-uuid': a.folder?.volume?.uuid,
+          'volume-root': a.folder?.volume?.relativeRoot,
+          'volume-label': a.folder?.volume?.label,
+        });
         continue;
       }
       const common = { kind: a.kind, port: a.port, user: a.user };
       if (a.kind === 'mysql' || a.kind === 'postgres') {
-        w.open('access', { ...common, tls: a.tls });
-        secretsOf(secretRefs(a));
+        // A borrowed login is a reference (SDD §6.2): no password of its own.
+        w.open('access', { ...common, tls: a.tls, credentials: a.loginFrom });
+        if (!a.loginFrom) secretsOf(secretRefs(a));
         if (a.tunnel) {
           const t = a.tunnel;
           const where = { via: t.via, ...(t.via === 'bastion' ? { host: t.host } : {}), 'db-host': t.via === 'server' && t.dbHost === '127.0.0.1' ? undefined : t.dbHost };
@@ -229,8 +236,8 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
         secretsOf(secretRefs(a));
         w.close('access');
       } else if (a.kind === 'ftp') {
-        w.open('access', { ...common, security: a.security, certificate: a.certificate });
-        secretsOf(secretRefs(a));
+        w.open('access', { ...common, security: a.security, certificate: a.certificate, credentials: a.loginFrom });
+        if (!a.loginFrom) secretsOf(secretRefs(a));
         w.close('access');
       }
     }
@@ -328,7 +335,7 @@ export function buildConfigXml(world: MockWorld, selection: ConfigSelectionDto, 
   w.close('arka-config');
   return {
     xml: w.toString(),
-    counts: { groups: groups.length, servers: servers.length, tasks: plans.length, images: images.size, secrets: secretCount, settings: selection.settings },
+    counts: { groups: groups.length, servers: servers.length, tasks: plans.length, destinations: 0, images: images.size, secrets: secretCount, settings: selection.settings },
   };
 }
 

@@ -289,6 +289,9 @@ export const REDIS_SOURCE = 'redis';
 /** A folder of a removable volume: its UUID, the path relative to its root and its name. */
 export interface VolumeRefDto { uuid: string; relativeRoot: string; label: string }
 /** A SQLite database file: its path and, on this computer, its removable volume (`relativeRoot` = the file inside it). */
+/** The folder of the `Local` access of a server: its path and, on a removable volume, the volume. */
+export interface LocalFolderDto { path: string; volume?: VolumeRefDto }
+
 export interface SqliteFileDto { path: string; volume?: VolumeRefDto }
 /** The container of a database source: its name, engine and login (the password is in the keychain). */
 export interface DbContainerDto { name: string; engine: 'mysql' | 'postgres'; user: string }
@@ -340,8 +343,14 @@ export interface PlanInputDto {
   /** `ChangePlanTargets` after saving (absent: unchanged / only Este Mac). */
   targets?: PlanTargetDto[];
 }
-/** `UpdatePlan`: the server and the source of a task can not change (domain rule). */
-export type PlanUpdateDto = Omit<PlanInputDto, 'serverId' | 'source'>;
+/**
+ * What can change in the files selection of an existing task (SDD §6.3.2): its globs and which
+ * ignore files it respects. The folder (the resource) never changes.
+ */
+export interface FileSelectionEditDto { include: string[]; exclude: string[]; respectArkaignore: boolean; respectGitignore: boolean }
+
+/** `UpdatePlan`: the server and the resource of a task can not change (domain rule); a files task may change its selection. */
+export type PlanUpdateDto = Omit<PlanInputDto, 'serverId' | 'source'> & { fileSelection?: FileSelectionEditDto };
 
 // --- Servers (`ListServers`, `RegisterServer`, `TestAccess`, `TrustHostKey`, …) ---
 
@@ -385,15 +394,23 @@ export type TunnelInputDto =
   | (TunnelInputBase & { credentials: 'own'; port: number; user: string; auth: 'password'; password?: string })
   | (TunnelInputBase & { credentials: 'own'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string });
 
+/**
+ * The access whose user and password another one uses (SDD §6.2): «Usar el usuario y la
+ * contraseña de SFTP». A reference to its keychain item, not a copy.
+ */
+export type LoginLender = 'sftp' | 'ftp';
+
 /** A database access as stored (MySQL or PostgreSQL). */
 export interface DbAccessConfigDto<K extends 'mysql' | 'postgres' = 'mysql' | 'postgres'> {
   kind: K; port: number; user: string; tls: TlsMode; hasSecret: boolean;
   /** Reached through this SSH bastion. */
   tunnel?: TunnelConfigDto;
+  loginFrom?: LoginLender;
 }
 /** A database access as sent by the form. */
 export interface DbAccessInputDto<K extends 'mysql' | 'postgres' = 'mysql' | 'postgres'> {
   kind: K; port: number; user: string; tls: TlsMode; password?: string; tunnel?: TunnelInputDto;
+  loginFrom?: LoginLender;
 }
 
 /** An access as stored: secrets live in the keychain, only `hasSecret` travels. */
@@ -410,14 +427,16 @@ export type AccessConfigDto =
       kind: 'ftp'; port: number; user: string; security: FtpSecurity; hasSecret: boolean;
       /** Trusted TLS certificate (FTPS without a public CA). */
       certificate?: string;
+      loginFrom?: LoginLender;
     }
-  | { kind: 'local' }
+  /** `folder`: where the task wizard and the file explorer of the server start. */
+  | { kind: 'local'; folder?: LocalFolderDto }
   /** Docker (Containers tab, read-only; `contracts-containers.ts`). */
   | DockerAccessConfigDto
   /** MongoDB (RF-56): like a database, plus its authentication database. */
   | (Omit<DbAccessConfigDto, 'kind'> & { kind: 'mongo'; authSource: string })
   /** Redis (RF-57): optional ACL user and password; the RDB by SSH or over the network. */
-  | { kind: 'redis'; port: number; user?: string; hasSecret: boolean; copy: RedisCopy };
+  | { kind: 'redis'; port: number; user?: string; hasSecret: boolean; copy: RedisCopy; loginFrom?: LoginLender };
 
 /** How the RDB of Redis reaches this Mac: SSH (the SFTP login of the server) or `redis-cli --rdb`. */
 export type RedisCopy = 'ssh' | 'network';
@@ -428,12 +447,12 @@ export type AccessInputDto =
   | DbAccessInputDto<'postgres'>
   | { kind: 'sftp'; port: number; user: string; auth: 'password'; password?: string }
   | { kind: 'sftp'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string }
-  | { kind: 'ftp'; port: number; user: string; security: FtpSecurity; password?: string }
-  | { kind: 'local' }
+  | { kind: 'ftp'; port: number; user: string; security: FtpSecurity; password?: string; loginFrom?: LoginLender }
+  | { kind: 'local'; folder?: LocalFolderDto }
   | DockerAccessInputDto
   | (Omit<DbAccessInputDto, 'kind'> & { kind: 'mongo'; authSource?: string })
   /** `password: ''` removes the stored one; absent keeps it. */
-  | { kind: 'redis'; port: number; user?: string; password?: string; copy: RedisCopy };
+  | { kind: 'redis'; port: number; user?: string; password?: string; copy: RedisCopy; loginFrom?: LoginLender };
 
 export interface ServerDto extends ServerNodeDto {
   accessConfigs: AccessConfigDto[];

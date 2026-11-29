@@ -76,7 +76,7 @@ async fn local_server(backend: &Backend) -> String {
             host: "localhost".into(),
             tags: vec![],
             group_id: None,
-            accesses: vec![AccessInput::Local],
+            accesses: vec![AccessInput::Local { folder: None }],
         })
         .await
         .unwrap()

@@ -10,7 +10,7 @@ use crate::bus::{Command, CommandHandler};
 use crate::context::AppContext;
 use crate::error::AppError;
 use crate::ports::{Clock, SecretStore, ServerRepository};
-use crate::support::{load_server, parse_id, store_secrets};
+use crate::support::{load_server, parse_id, share_login, store_secrets};
 
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -61,7 +61,8 @@ impl CommandHandler<AddAccess> for AddAccessHandler {
         let id: ServerId = parse_id(&cmd.server_id)?;
         let mut server = load_server(&*self.servers, id).await?;
         let draft = cmd.access.build(id, None)?;
-        server.add_access(draft.access, self.clock.now())?;
+        let access = share_login(draft.access, cmd.access.login_from(), server.accesses())?;
+        server.add_access(access, self.clock.now())?;
         store_secrets(&*self.secrets, &draft.secrets).await?;
         self.servers.save(&mut server).await?;
         Ok(())
@@ -104,12 +105,59 @@ mod tests {
     #[test]
     fn duplicate_protocol_is_rejected() {
         let env = TestEnv::new();
-        let server = env.seed_server("web-01", vec![Access::Local]);
+        let server = env.seed_server("web-01", vec![Access::local()]);
         let cmd = AddAccess {
             server_id: server.id().to_string(),
-            access: AccessInput::Local,
+            access: AccessInput::Local { folder: None },
         };
         let err = block_on(env.commands().dispatch(cmd)).unwrap_err();
         assert_eq!(err.message_key(), "errors.validation.duplicateAccess");
+    }
+
+    #[test]
+    fn a_new_access_can_use_the_user_and_password_of_sftp() {
+        let env = TestEnv::new();
+        let server = env.seed_server("web-01", vec![crate::testing::sftp_access(None)]);
+        let cmd = AddAccess {
+            server_id: server.id().to_string(),
+            access: AccessInput::Ftp {
+                login_from: Some(crate::dto::AccessKindDto::Sftp),
+                port: None,
+                user: "ignored".into(),
+                password: None,
+                security: None,
+            },
+        };
+        block_on(env.commands().dispatch(cmd)).unwrap();
+        let stored = env.server(server.id());
+        assert_eq!(stored.login_source(AccessKind::Ftp), Some(AccessKind::Sftp));
+        let (user, secret) = stored
+            .access(AccessKind::Ftp)
+            .and_then(Access::password_login)
+            .unwrap();
+        assert_eq!(
+            (user.as_str(), secret.as_str()),
+            ("deploy", "arka/web-01/sftp")
+        );
+        assert_eq!(env.secrets.len(), 0, "no keychain item of its own");
+
+        // SFTP cannot be removed while FTP uses it; removing FTP keeps the SFTP password.
+        env.secrets.insert("arka/web-01/sftp", "pw");
+        let remove = |kind| crate::commands::RemoveAccess {
+            server_id: server.id().to_string(),
+            kind,
+        };
+        let err = block_on(
+            env.commands()
+                .dispatch(remove(crate::dto::AccessKindDto::Sftp)),
+        )
+        .unwrap_err();
+        assert_eq!(err.message_key(), "errors.validation.accessRequiredBy");
+        block_on(
+            env.commands()
+                .dispatch(remove(crate::dto::AccessKindDto::Ftp)),
+        )
+        .unwrap();
+        assert_eq!(env.secrets.len(), 1);
     }
 }

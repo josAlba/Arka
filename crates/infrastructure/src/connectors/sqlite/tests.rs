@@ -13,7 +13,7 @@ fn local(path: &std::path::Path) -> ResolvedAccess {
     ResolvedAccess::new(
         ServerId::new(),
         Host::parse("localhost").unwrap(),
-        Access::Local,
+        Access::local(),
         Duration::from_secs(5),
         Vec::new(),
     )

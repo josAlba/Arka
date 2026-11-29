@@ -216,7 +216,7 @@ async fn seed_servers(a: &Arka, group: Option<arka_domain::shared::ServerGroupId
         ServerName::new("este-mac").unwrap(),
         Host::localhost(),
         vec![
-            Access::Local,
+            Access::local(),
             Access::Docker {
                 transport: DockerTransport::Local {
                     socket: SocketPath::standard(),
@@ -458,6 +458,33 @@ async fn seed_everything(a: &Arka) {
         .unwrap();
     let servers = seed_servers(a, Some(group)).await;
     seed_plans(a, &servers).await;
+    // A destination on an SFTP server, with its password in the keychain.
+    let nas = arka_domain::shared::DestinationId::new();
+    a.secrets
+        .insert(&format!("arka/{nas}/sftp/password"), "nas-pw");
+    let mut destination = arka_domain::storage::Destination::add(
+        nas,
+        arka_domain::storage::DestinationName::new("NAS oficina").unwrap(),
+        arka_domain::storage::DestinationKind::Sftp,
+        arka_domain::storage::DestinationLocation::Remote {
+            host: Host::parse("nas.example.com").unwrap(),
+            access: Access::Sftp {
+                port: Port::new(2222).unwrap(),
+                user: user("arka"),
+                auth: SshAuth::Password(r(&format!("arka/{nas}/sftp/password"))),
+                host_key: fp(),
+            },
+            root: RemotePath::new("/backups/arka").unwrap(),
+        },
+        Utc::now(),
+    )
+    .unwrap();
+    arka_application::storage::ports::DestinationRepository::save(
+        &*a.backend.persistence().destinations,
+        &mut destination,
+    )
+    .await
+    .unwrap();
     a.backend
         .update_settings(input::<UpdateSettings>(json!({
             "maxConcurrentRuns": 6,
@@ -545,8 +572,31 @@ async fn meaning(xml: &str) -> ConfigDocument {
         .iter()
         .map(|s| (s.id.clone(), s.name.clone()))
         .collect();
+    let destinations: HashMap<String, String> = doc
+        .destinations
+        .iter()
+        .map(|d| (d.id.clone(), d.name.clone()))
+        .collect();
     doc.exported_at = None;
+    doc.app_version = None;
     doc.sealed_key = doc.sealed_key.map(|_| "sealed".to_owned());
+    for d in &mut doc.destinations {
+        d.id = d.name.clone();
+        if let Some(r) = &mut d.remote {
+            for secret in &mut r.access.secrets {
+                open(&mut secret.value);
+            }
+        }
+        for secret in [
+            d.s3.as_mut().and_then(|s| s.secret.as_mut()),
+            d.webdav.as_mut().and_then(|w| w.secret.as_mut()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            open(&mut secret.value);
+        }
+    }
     for g in &mut doc.groups {
         g.id = g.name.clone();
     }
@@ -563,6 +613,9 @@ async fn meaning(xml: &str) -> ConfigDocument {
         t.server = servers[&t.server].clone();
         t.id = format!("{}/{}", t.server, t.name);
         t.enabled = None;
+        for target in &mut t.targets {
+            target.destination = destinations[&target.destination].clone();
+        }
     }
     if let Some(settings) = &mut doc.settings {
         for (server, _) in &mut settings.server_limits {
@@ -575,6 +628,7 @@ async fn meaning(xml: &str) -> ConfigDocument {
         }
     }
     doc.servers.sort_by(|a, b| a.name.cmp(&b.name));
+    doc.destinations.sort_by(|a, b| a.name.cmp(&b.name));
     doc.tasks.sort_by(|a, b| a.id.cmp(&b.id));
     doc
 }
@@ -638,7 +692,7 @@ async fn a_full_configuration_roundtrips_into_an_empty_arka() {
         .unwrap();
     assert!(preview.encrypted && preview.needs_password);
     assert_eq!(preview.counts.invalid, 0, "{:?}", preview.items);
-    assert_eq!(preview.counts.new, 1 + 4 + 5);
+    assert_eq!(preview.counts.new, 1 + 4 + 1 + 5);
     let err = import(&b, &xml, Some("wrong password")).await.unwrap_err();
     assert_eq!(err.code(), "wrong_password");
     let err = b
@@ -665,6 +719,7 @@ async fn a_full_configuration_roundtrips_into_an_empty_arka() {
     assert_eq!(result.groups.created, 1);
     assert_eq!(result.servers.created, 4);
     assert_eq!(result.tasks.created, 5);
+    assert_eq!(result.destinations.created, 1);
     assert_eq!(result.paused_tasks, 5);
     assert_eq!(result.images, 1);
     assert!(result.settings);
@@ -703,6 +758,22 @@ async fn a_full_configuration_roundtrips_into_an_empty_arka() {
         b.secrets.get(&tunnel).await.unwrap().expose_secret(),
         "bastion-phrase"
     );
+    let nas = arka_application::storage::ports::DestinationRepository::find_by_name(
+        &*b.backend.persistence().destinations,
+        &arka_domain::storage::DestinationName::new("NAS oficina").unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        b.secrets
+            .get(&r(&format!("arka/{}/sftp/password", nas.id())))
+            .await
+            .unwrap()
+            .expose_secret(),
+        "nas-pw",
+        "the password of a destination travels sealed too"
+    );
 
     // An Arka that already has it all: conflicts everywhere, and replace keeps the ids.
     let preview = b
@@ -722,6 +793,7 @@ async fn a_full_configuration_roundtrips_into_an_empty_arka() {
     );
     let replaced = import(&b, &xml, Some(PASSWORD)).await.unwrap();
     assert_eq!(replaced.servers.replaced, 4);
+    assert_eq!(replaced.destinations.replaced, 1);
     assert_eq!(b.backend.persistence().plans.list().await.unwrap().len(), 5);
     b.backend.shutdown().await;
     a.backend.shutdown().await;
@@ -761,6 +833,7 @@ async fn without_secrets_the_import_reports_what_is_missing() {
             "docker-01:Docker"
         ]
     );
+    assert_eq!(result.missing_destination_secrets, vec!["NAS oficina"]);
     assert!(b.secrets.is_empty(), "nothing in the keychain");
     // Without secrets the meaning is the same but for the secrets themselves.
     let mut left = meaning(&export(&b, SecretsModeInput::Exclude).await).await;
@@ -910,6 +983,79 @@ async fn the_v1_fixture_still_imports() {
         "the trusted host key is kept (TOFU checks it again)"
     );
     assert_eq!(web.tags().len(), 2);
+    b.backend.shutdown().await;
+}
+
+/// The file with destinations, scripts, conditions and a pen drive «Al conectarlo»: it
+/// imports, and what this Arka exports from it imports again into another Arka as the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_v1_storage_fixture_imports_and_roundtrips() {
+    use arka_application::daily::ports::DailyStore;
+    use arka_application::storage::ports::DestinationRepository;
+    let xml = include_str!("fixtures/arka-config-1-storage.xml");
+    validate_with_xsd(xml, "the v1 storage fixture");
+    let b = arka().await;
+    let preview = b
+        .backend
+        .ask(PreviewImport {
+            xml: xml.to_owned(),
+            password: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(preview.counts.invalid, 0, "{:?}", preview.items);
+    assert_eq!(preview.counts.new, 2 + 4 + 2, "Este Mac is not an item");
+    let result = import(&b, xml, None).await.unwrap();
+    assert_eq!(result.servers.created, 2);
+    assert_eq!(result.destinations.created, 4);
+    assert_eq!(result.tasks.created, 2);
+    assert!(result.settings);
+    assert_eq!(
+        result.missing_destination_secrets,
+        vec!["NAS oficina", "R2 offsite", "Nextcloud"]
+    );
+    let p = b.backend.persistence();
+    let destinations = p.destinations.list().await.unwrap();
+    assert_eq!(destinations.len(), 5);
+    let mac = destinations.iter().find(|d| d.is_default()).unwrap();
+    assert_eq!(mac.name().as_str(), "Mac mini", "its name and quota travel");
+    assert!(mac.quota().is_some());
+    let usb = destinations
+        .iter()
+        .find(|d| d.name().as_str() == "Pendrive azul")
+        .unwrap();
+    assert_eq!(usb.encryption().unwrap().key.as_str(), "ab12cd34ef56ab78");
+    assert!(
+        !destinations
+            .iter()
+            .find(|d| d.name().as_str() == "R2 offsite")
+            .unwrap()
+            .is_enabled()
+    );
+    let plans = p.plans.list().await.unwrap();
+    let www = plans.iter().find(|t| t.name().as_str() == "www").unwrap();
+    assert_eq!(www.targets().len(), 4);
+    assert!(www.targets().contains(usb.id()));
+    assert!(!www.options().hooks().is_empty());
+    assert!(www.options().conditions().unwrap().ac_power_only());
+    let photos = plans.iter().find(|t| t.name().as_str() == "fotos").unwrap();
+    assert!(photos.schedule().is_when_connected());
+    assert!(photos.source().volume().is_some());
+    let daily = arka_infrastructure::daily::SqliteDailyStore::new(p.db.clone())
+        .settings()
+        .await
+        .unwrap();
+    assert!(daily.conditions.avoid_metered() && daily.wake_for_copies);
+
+    // What B exports validates and is the same configuration once imported into C.
+    let again = export(&b, SecretsModeInput::Exclude).await;
+    validate_with_xsd(&again, "the export with destinations");
+    let c = arka().await;
+    let result = import(&c, &again, None).await.unwrap();
+    assert_eq!(result.destinations.created, 4);
+    let third = export(&c, SecretsModeInput::Exclude).await;
+    assert_eq!(meaning(&third).await, meaning(&again).await);
+    c.backend.shutdown().await;
     b.backend.shutdown().await;
 }
 

@@ -67,6 +67,8 @@ impl ConfigSnapshots {
             plans: &*self.app.plans,
             images: &*self.app.images,
             settings: &*self.app.settings,
+            destinations: &*self.storage.destinations,
+            daily: &*self.ops.daily,
             secrets: &*self.app.secrets,
             cipher: &*self.ops.cipher,
             clock: &*self.app.clock,

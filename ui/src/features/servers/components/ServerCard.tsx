@@ -3,7 +3,7 @@
  * latency, host, accesses with their details, tasks (link to Tareas filtered) and last check.
  * The 3 px left edge and the pulse carry its identity colour, as in the schematic's nodes.
  */
-import { FileUp, FolderInput, MoreHorizontal, Palette, PencilLine, PlugZap, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { FileUp, FolderInput, MoreHorizontal, Palette, PencilLine, PlugZap, ShieldAlert, ShieldCheck, Trash2, Usb } from 'lucide-react';
 import { useOpsDialogs } from '@/features/settings/store/opsDialogs';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -207,7 +207,14 @@ function AccessRow({ access: a }: { access: AccessConfigDto }) {
       <Icon size={12} className="shrink-0 text-fg-3" aria-hidden />
       <span className="font-medium text-fg-1">{t(`access.${a.kind}`)}</span>
       {a.kind === 'local' ? (
-        <span className="truncate text-fg-3">{t('servers.card.local')}</span>
+        a.folder ? (
+          <span className="num flex min-w-0 items-center gap-1 truncate text-fg-3" title={a.folder.path} data-testid="server-card-folder">
+            {a.folder.volume && <Usb size={11} className="shrink-0" aria-label={a.folder.volume.label} />}
+            <span className="truncate">{a.folder.path}</span>
+          </span>
+        ) : (
+          <span className="truncate text-fg-3">{t('servers.card.local')}</span>
+        )
       ) : a.kind === 'docker' ? (
         <DockerDetail access={a} />
       ) : (

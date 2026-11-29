@@ -12,7 +12,7 @@ use crate::context::AppContext;
 use crate::error::AppError;
 use crate::ports::{Clock, SecretStore, ServerGroupRepository, ServerRepository};
 use crate::support::{
-    ensure_server_name_free, forget_secrets, load_group, parse_id, store_secrets,
+    ensure_server_name_free, forget_secrets, load_group, parse_id, share_login, store_secrets,
 };
 
 #[derive(Debug, Clone)]
@@ -49,7 +49,12 @@ impl Command for RegisterServer {
 
     fn validate(&self) -> Result<(), AppError> {
         ServerName::new(&self.name)?;
-        Host::parse(&self.host)?;
+        // An empty host is this computer when every access is local (`Host::of_server`).
+        let only_local =
+            !self.accesses.is_empty() && self.accesses.iter().all(AccessInput::is_on_this_machine);
+        if !(only_local && self.host.trim().is_empty()) {
+            Host::parse(&self.host)?;
+        }
         parse_tags(&self.tags)?;
         if let Some(group) = &self.group_id {
             parse_id::<ServerGroupId>(group)?;
@@ -94,10 +99,19 @@ impl CommandHandler<RegisterServer> for RegisterServerHandler {
             accesses.push(draft.access);
             secrets.extend(draft.secrets);
         }
+        // «Usar el usuario y la contraseña de SFTP»: a reference to the lender's keychain item.
+        for input in &cmd.accesses {
+            if input.login_from().is_some()
+                && let Some(i) = accesses.iter().position(|a| a.kind() == input.kind())
+            {
+                let shared = share_login(accesses[i].clone(), input.login_from(), &accesses)?;
+                accesses[i] = shared;
+            }
+        }
         let mut server = Server::register(
             id,
             name,
-            Host::parse(&cmd.host)?,
+            Host::of_server(&cmd.host, &accesses)?,
             accesses,
             parse_tags(&cmd.tags)?,
             self.clock.now(),
@@ -125,6 +139,7 @@ mod tests {
 
     pub(crate) fn mysql() -> AccessInput {
         AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: Some("s3cret".into()),
@@ -182,7 +197,7 @@ mod tests {
         block_on(env.commands().dispatch(cmd("web-01", vec![mysql()]))).unwrap();
         let err = block_on(
             env.commands()
-                .dispatch(cmd("web-01", vec![AccessInput::Local])),
+                .dispatch(cmd("web-01", vec![AccessInput::Local { folder: None }])),
         )
         .unwrap_err();
         assert_eq!(
@@ -205,9 +220,39 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_host_is_this_computer_only_with_local_accesses() {
+        let env = TestEnv::new();
+        let folder = crate::commands::inputs::LocalFolderInput {
+            path: "/Users/ana/Fotos".into(),
+            volume: None,
+        };
+        let mut here = cmd(
+            "mac",
+            vec![AccessInput::Local {
+                folder: Some(folder),
+            }],
+        );
+        here.host = "  ".into();
+        let id = block_on(env.commands().dispatch(here)).unwrap();
+        let server = env.server(id);
+        assert!(server.host().is_local());
+        let folder = server
+            .access(arka_domain::inventory::AccessKind::Local)
+            .and_then(arka_domain::inventory::Access::local_folder)
+            .unwrap();
+        assert_eq!(folder.path().as_str(), "/Users/ana/Fotos");
+        // A network access needs its host.
+        let mut remote = cmd("web-01", vec![AccessInput::Local { folder: None }, mysql()]);
+        remote.host = String::new();
+        let err = block_on(env.commands().dispatch(remote)).unwrap_err();
+        assert_eq!(err.code(), "validation");
+    }
+
+    #[test]
     fn missing_password_is_rejected() {
         let env = TestEnv::new();
         let access = AccessInput::Mysql {
+            login_from: None,
             port: None,
             user: "backup".into(),
             password: None,

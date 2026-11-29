@@ -5,10 +5,11 @@
 //! [`ConfigDocument`] of raw values (the application validates them).
 
 use arka_application::ops::config::{
-    AccessNode, AppearanceNode, CONFIG_FORMAT_VERSION, CONFIG_NAMESPACE, ConfigDocument, GfsNode,
-    GroupNode, ImageNode, MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, RetentionNode,
-    ScheduleNode, SecretNode, ServerNode, SettingsNode, SourceNode, TaskNode, TunnelNode,
-    VerificationNode,
+    AccessNode, AppearanceNode, CONFIG_FORMAT_VERSION, CONFIG_NAMESPACE, ConditionsNode,
+    ConfigDocument, DestinationNode, EncryptionNode, GfsNode, GroupNode, HookNode, ImageNode,
+    MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, QuotaNode, RemoteNode, RetentionNode, S3Node,
+    ScheduleNode, SecretNode, ServerNode, SettingsNode, SourceNode, SourceVolumeNode, TargetNode,
+    TaskNode, TunnelNode, VerificationNode, VolumeNode, WebDavNode,
 };
 use arka_application::ops::ports::ConfigFormatError;
 use base64::Engine as _;
@@ -214,6 +215,11 @@ fn access(el: &El) -> Result<AccessNode, ConfigFormatError> {
         tunnel,
         secrets,
         auth_source: el.attr("auth-source"),
+        folder: el.attr("folder"),
+        credentials: el.attr("credentials"),
+        volume_uuid: el.attr("volume-uuid"),
+        volume_root: el.attr("volume-root"),
+        volume_label: el.attr("volume-label"),
     })
 }
 
@@ -229,13 +235,132 @@ fn server(el: &El) -> Result<ServerNode, ConfigFormatError> {
     })
 }
 
+fn retention(r: Option<&El>) -> RetentionNode {
+    RetentionNode {
+        keep_last: r.and_then(|r| r.attr("keep-last")),
+        keep_within_days: r.and_then(|r| r.attr("keep-within-days")),
+        max_total_bytes: r.and_then(|r| r.attr("max-total-bytes")),
+        min_keep: r.and_then(|r| r.attr("min-keep")),
+        gfs: r.and_then(|r| r.child("gfs")).map(|g| GfsNode {
+            daily: g.attr("daily"),
+            weekly: g.attr("weekly"),
+            monthly: g.attr("monthly"),
+            yearly: g.attr("yearly"),
+        }),
+    }
+}
+
+fn hook(el: &El) -> Result<HookNode, ConfigFormatError> {
+    Ok(HookNode {
+        program: el.req("program")?,
+        // Arguments keep their spaces: they are passed as they are.
+        args: el.all("arg").map(|a| a.text.clone()).collect(),
+        timeout_s: el.attr("timeout-s"),
+        on_failure: el.attr("on-failure"),
+    })
+}
+
+fn conditions(el: &El) -> ConditionsNode {
+    ConditionsNode {
+        ac_power_only: el.attr("ac-power-only"),
+        avoid_metered: el.attr("avoid-metered"),
+        ssids: el.all("ssid").map(|s| s.text.clone()).collect(),
+        wake_for_copies: el.attr("wake-for-copies"),
+    }
+}
+
+fn secret_child(el: &El, name: &str) -> Option<SecretNode> {
+    secrets(el).into_iter().find(|s| s.name == name)
+}
+
+fn destination(el: &El) -> Result<DestinationNode, ConfigFormatError> {
+    Ok(DestinationNode {
+        id: el.req("id")?,
+        name: el.req("name")?,
+        kind: el.req("kind")?,
+        enabled: el.attr("enabled"),
+        volume: el
+            .child("volume")
+            .map(|v| -> Result<VolumeNode, ConfigFormatError> {
+                Ok(VolumeNode {
+                    uuid: v.req("uuid")?,
+                    root: v.attr("root"),
+                    share: v.attr("share"),
+                })
+            })
+            .transpose()?,
+        remote: el
+            .child("remote")
+            .map(|r| -> Result<RemoteNode, ConfigFormatError> {
+                Ok(RemoteNode {
+                    host: r.req("host")?,
+                    root: r.req("root")?,
+                    access: access(
+                        r.child("access")
+                            .ok_or_else(|| malformed("<remote> without <access>"))?,
+                    )?,
+                })
+            })
+            .transpose()?,
+        s3: el
+            .child("s3")
+            .map(|s| -> Result<S3Node, ConfigFormatError> {
+                Ok(S3Node {
+                    provider: s.req("provider")?,
+                    endpoint: s.attr("endpoint"),
+                    region: s.req("region")?,
+                    bucket: s.req("bucket")?,
+                    prefix: s.attr("prefix"),
+                    path_style: s.attr("path-style"),
+                    access_key: s.req("access-key")?,
+                    secret: secret_child(s, "secret-key"),
+                })
+            })
+            .transpose()?,
+        webdav: el
+            .child("webdav")
+            .map(|w| -> Result<WebDavNode, ConfigFormatError> {
+                Ok(WebDavNode {
+                    url: w.req("url")?,
+                    root: w.attr("root"),
+                    user: w.req("user")?,
+                    secret: secret_child(w, "password"),
+                })
+            })
+            .transpose()?,
+        encryption: el
+            .child("encryption")
+            .map(|e| -> Result<EncryptionNode, ConfigFormatError> {
+                Ok(EncryptionNode {
+                    recipient: e.req("recipient")?,
+                    key: e.req("key")?,
+                    previous: e
+                        .all("previous")
+                        .map(|p| Ok((p.req("key")?, p.req("recipient")?)))
+                        .collect::<Result<_, ConfigFormatError>>()?,
+                })
+            })
+            .transpose()?,
+        quota: el
+            .child("quota")
+            .map(|q| -> Result<QuotaNode, ConfigFormatError> {
+                Ok(QuotaNode {
+                    max_bytes: q.req("max-bytes")?,
+                    when_full: q.attr("when-full"),
+                    warn_at_percent: q.attr("warn-at-percent"),
+                })
+            })
+            .transpose()?,
+    })
+}
+
 fn task(el: &El) -> Result<TaskNode, ConfigFormatError> {
     let source = el
         .child("source")
         .ok_or_else(|| malformed("<task> without <source>"))?;
     let tables = source.child("tables");
     let schedule = el.child("schedule");
-    let retention = el.child("retention");
+    let retention_el = el.child("retention");
     let options = el.child("options");
     Ok(TaskNode {
         id: el.req("id")?,
@@ -263,6 +388,16 @@ fn task(el: &El) -> Result<TaskNode, ConfigFormatError> {
             file: source.attr("file"),
             docker_volume: source.attr("docker-volume"),
             pause_containers: source.attr("pause-containers"),
+            volume: source
+                .child("volume")
+                .map(|v| -> Result<SourceVolumeNode, ConfigFormatError> {
+                    Ok(SourceVolumeNode {
+                        uuid: v.req("uuid")?,
+                        root: v.attr("root"),
+                        label: v.attr("label"),
+                    })
+                })
+                .transpose()?,
         },
         schedule: ScheduleNode {
             kind: schedule
@@ -270,19 +405,12 @@ fn task(el: &El) -> Result<TaskNode, ConfigFormatError> {
                 .unwrap_or_else(|| "manual".to_owned()),
             expression: schedule.and_then(|s| s.attr("expression")),
             every_secs: schedule.and_then(|s| s.attr("every-secs")),
+            when_connected_min_secs: schedule
+                .and_then(|s| s.child("when-connected"))
+                .map(|w| w.req("min-interval-secs"))
+                .transpose()?,
         },
-        retention: RetentionNode {
-            keep_last: retention.and_then(|r| r.attr("keep-last")),
-            keep_within_days: retention.and_then(|r| r.attr("keep-within-days")),
-            max_total_bytes: retention.and_then(|r| r.attr("max-total-bytes")),
-            min_keep: retention.and_then(|r| r.attr("min-keep")),
-            gfs: retention.and_then(|r| r.child("gfs")).map(|g| GfsNode {
-                daily: g.attr("daily"),
-                weekly: g.attr("weekly"),
-                monthly: g.attr("monthly"),
-                yearly: g.attr("yearly"),
-            }),
-        },
+        retention: retention(retention_el),
         options: OptionsNode {
             compression: options.and_then(|o| o.attr("compression")),
             level: options.and_then(|o| o.attr("level")),
@@ -290,6 +418,32 @@ fn task(el: &El) -> Result<TaskNode, ConfigFormatError> {
             connect_timeout_s: options.and_then(|o| o.attr("connect-timeout-s")),
             run_timeout_s: options.and_then(|o| o.attr("run-timeout-s")),
         },
+        targets: el
+            .child("targets")
+            .map(|t| {
+                t.all("target")
+                    .map(|target| {
+                        Ok(TargetNode {
+                            destination: target.req("destination")?,
+                            role: target.req("role")?,
+                            retention: target.child("retention").map(|r| retention(Some(r))),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, ConfigFormatError>>()
+            })
+            .transpose()?
+            .unwrap_or_default(),
+        hook_before: el
+            .child("hooks")
+            .and_then(|h| h.child("before"))
+            .map(hook)
+            .transpose()?,
+        hook_after: el
+            .child("hooks")
+            .and_then(|h| h.child("after"))
+            .map(hook)
+            .transpose()?,
+        conditions: el.child("conditions").map(conditions),
     })
 }
 
@@ -320,6 +474,7 @@ fn settings(el: &El) -> SettingsNode {
             window_start_hour: v.attr("window-start-hour"),
             window_end_hour: v.attr("window-end-hour"),
         }),
+        conditions: el.child("conditions").map(conditions),
     }
 }
 
@@ -388,6 +543,15 @@ pub(crate) fn read(xml: &str) -> Result<ConfigDocument, ConfigFormatError> {
         servers: root
             .child("servers")
             .map(|s| s.all("server").map(server).collect::<Result<Vec<_>, _>>())
+            .transpose()?
+            .unwrap_or_default(),
+        destinations: root
+            .child("destinations")
+            .map(|d| {
+                d.all("destination")
+                    .map(destination)
+                    .collect::<Result<Vec<_>, _>>()
+            })
             .transpose()?
             .unwrap_or_default(),
         tasks: root

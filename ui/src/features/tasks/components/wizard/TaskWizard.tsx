@@ -28,7 +28,7 @@ import { useDestinations, useLocateVolume } from '@/lib/ipc-destinations';
 import { draftToSchedule } from '@/lib/schedule';
 import { useToasts } from '@/shell/toasts';
 import { useWizardDraft } from '../../hooks/useWizardDraft';
-import { accessFor, draftAccess, draftToInput, draftToUpdate, STEPS, suggestName, uniqueName, type StepId, type WizardDraft } from '../../model/draft';
+import { accessFor, canEditSelection, draftAccess, draftToInput, draftToUpdate, STEPS, suggestName, uniqueName, type StepId, type WizardDraft } from '../../model/draft';
 import { estimateStoredBytes } from '../../model/estimate';
 import { firstInvalidStep, stepIssues, type ValidationContext } from '../../model/validation';
 import { selectedTables } from '../../model/selection';
@@ -131,8 +131,8 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
       : null,
   );
   const sourceBytes = useMemo(() => {
+    if (draft.kind === 'files' && filePreview.data) return filePreview.data.bytes;
     if (editing) return plan.sizeBytes;
-    if (draft.kind === 'files') return filePreview.data?.bytes;
     if (tables.data?.kind !== 'tables' || !draft.database) return undefined;
     const names = tables.data.tables.map((x) => x.name);
     const chosen = selectedTables(draft, draft.database, names);
@@ -166,7 +166,8 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   for (const [i, s] of STEPS.entries()) {
     if (editing || i <= index || STEPS.slice(0, i).every((p) => p === 'summary' || valid.has(p))) reachable.add(s);
   }
-  const locked = new Set<StepId>(editing ? ['server', 'resource'] : []);
+  // Editing, a files task can still change its selection (SDD §6.3.2).
+  const locked = new Set<StepId>(editing ? (canEditSelection(draft) ? ['server'] : ['server', 'resource']) : []);
 
   const next = () => {
     if (issues.length > 0) {
@@ -348,7 +349,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                           editing={editing}
                           sourceBytes={sourceBytes}
                           destinations={destinations.data ?? []}
-                          fileCount={editing ? plan.itemCount : filePreview.data?.files}
+                          fileCount={filePreview.data?.files ?? (editing ? plan.itemCount : undefined)}
                           onEdit={goto}
                         />
                       )}

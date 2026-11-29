@@ -3,35 +3,45 @@
 //! applied with the decisions of the user — all or nothing, with new ids, the references
 //! (group, server, image) re-mapped and the imported tasks paused.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use arka_domain::DomainError;
 use arka_domain::inventory::{
-    Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, ImageFormat, KeyFilePath, Port,
-    SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SocketPath, SshAuth, SshLogin,
-    SshTunnel, Tag, TunnelHost, TunnelLogin, Username,
+    Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, ImageFormat, KeyFilePath,
+    LocalFolder, Port, SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SocketPath,
+    SshAuth, SshLogin, SshTunnel, Tag, TunnelHost, TunnelLogin, Username,
 };
 use arka_domain::shared::{
-    Appearance, IconRef, IdentityColor, ImageId, PlanId, ServerGroupId, ServerId,
+    Appearance, DestinationId, IconRef, IdentityColor, ImageId, PlanId, ServerGroupId, ServerId,
+};
+use arka_domain::storage::{
+    Destination, DestinationKind, DestinationName, RelativePath, THIS_MAC_DESTINATION, VolumeUuid,
 };
 use arka_domain::tasks::{
-    BackupOptions, BackupPlan, CompressionLevel, CronExpr, DbName, Gfs, Glob, MisfirePolicy,
-    NewPlan, PlanName, RemotePath, RepoSubdir, RetentionPolicy, Schedule, ScheduleInterval, Source,
-    TableFilter, TableName, TableSelection, check_source_on_server,
+    BackupOptions, BackupPlan, CompressionLevel, CronExpr, DbName, Gfs, Glob, HookCommand,
+    HookStage, MisfirePolicy, NewPlan, PlanHooks, PlanName, PlanTarget, PlanTargets, RemotePath,
+    RepoSubdir, RetentionPolicy, RunConditions, Schedule, ScheduleInterval, Source, TableFilter,
+    TableName, TableSelection, TargetRole, VolumeRef, check_source_on_server, check_targets,
+    hook_access,
 };
 use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 
+use super::destinations::{
+    DestinationDraft, Place, build_location, destination_draft,
+    secret_count as destination_secrets, secret_value,
+};
 use super::document::{
-    AccessNode, AppearanceNode, ConfigDocument, GroupNode, ImageNode, SecretNode, ServerNode,
-    SettingsNode, TaskNode,
+    AccessNode, AppearanceNode, ConditionsNode, ConfigDocument, GroupNode, HookNode, ImageNode,
+    RetentionNode, SecretNode, ServerNode, SettingsNode, SourceVolumeNode, TaskNode,
 };
 use super::values::{
     boolean, invalid, number, parse_access_kind, parse_compression, parse_ftp_security,
-    parse_misfire, parse_monitoring, parse_tls, reason, required,
+    parse_hook_failure, parse_misfire, parse_monitoring, parse_tls, reason, required,
 };
+use crate::daily::ports::DailyStore;
 use crate::dto::{AccessKindDto, ActivityCategory, ActivityLevel};
 use crate::error::{AppError, ConfigProblem};
 use crate::ops::dto::{
@@ -44,6 +54,7 @@ use crate::ports::{
     ImageNormalizer, ImageRepository, NormalizedImage, PlanRepository, SecretStore,
     ServerGroupRepository, ServerRepository, Settings, SettingsRepository,
 };
+use crate::storage::ports::DestinationRepository;
 
 /// Key of the settings item.
 pub const SETTINGS_KEY: &str = "settings";
@@ -80,6 +91,15 @@ struct ServerDraft {
     kinds: Vec<AccessKind>,
 }
 
+/// A destination of a task: the id of a `<destination>` of the file, its role and its own
+/// retention.
+#[derive(Debug, Clone)]
+struct TargetDraft {
+    destination: String,
+    role: TargetRole,
+    retention: Option<RetentionPolicy>,
+}
+
 #[derive(Debug, Clone)]
 struct TaskDraft {
     server: String,
@@ -88,8 +108,11 @@ struct TaskDraft {
     schedule: Schedule,
     misfire: MisfirePolicy,
     retention: RetentionPolicy,
+    /// With its scripts and run conditions.
     options: BackupOptions,
     folder: Option<RepoSubdir>,
+    /// Empty: only *Este Mac*.
+    targets: Vec<TargetDraft>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +125,8 @@ struct SettingsDraft {
     notifications: Option<NotificationPrefs>,
     webhook: Option<SecretNode>,
     verification: Option<VerificationSchedule>,
+    conditions: Option<RunConditions>,
+    wake_for_copies: Option<bool>,
 }
 
 /// What this Arka already has with the same id or name.
@@ -136,9 +161,23 @@ pub(crate) struct Analysis {
     pub sealed_key: Option<String>,
     groups: Vec<Item<GroupDraft, ServerGroupId>>,
     servers: Vec<Item<ServerDraft, ServerId>>,
+    destinations: Vec<Item<DestinationDraft, Match>>,
+    /// *Este Mac* of the file: not an item (every Arka has its own); its name and quota go
+    /// with the settings.
+    this_mac: Option<DestinationDraft>,
+    /// Ids of the file that are *Este Mac*.
+    this_mac_ids: HashSet<String>,
     tasks: Vec<Item<TaskDraft, PlanId>>,
     settings: Option<Item<SettingsDraft, ()>>,
     images: Vec<ImageNode>,
+}
+
+/// The destination of this Arka a destination of the file collides with, and whether it is
+/// the same place (then it is the same destination: it is never copied).
+#[derive(Debug, Clone, Copy)]
+struct Match {
+    id: DestinationId,
+    same_place: bool,
 }
 
 /// The ports the analysis reads.
@@ -147,6 +186,7 @@ pub(crate) struct Lookup<'a> {
     pub groups: &'a dyn ServerGroupRepository,
     pub plans: &'a dyn PlanRepository,
     pub settings: &'a dyn SettingsRepository,
+    pub destinations: &'a dyn DestinationRepository,
 }
 
 fn appearance(node: Option<&AppearanceNode>) -> Result<AppearanceDraft, DomainError> {
@@ -191,9 +231,9 @@ fn secret_ref(server: ServerId, kind: AccessKind, purpose: &str) -> Result<Secre
 
 /// A secret the access needs: where it goes in the keychain and its name in the file.
 #[derive(Debug, Clone)]
-struct NeededSecret {
-    reference: SecretRef,
-    name: String,
+pub(super) struct NeededSecret {
+    pub reference: SecretRef,
+    pub name: String,
 }
 
 fn ssh_auth(
@@ -232,8 +272,24 @@ fn ssh_auth(
     }
 }
 
+/// The starting folder of a `local` access (absent in older files: none).
+fn local_folder(node: &AccessNode) -> Result<Option<LocalFolder>, DomainError> {
+    let Some(path) = node.folder.as_deref().filter(|p| !p.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let volume = match (&node.volume_uuid, &node.volume_root) {
+        (Some(uuid), Some(root)) => Some(VolumeRef::new(
+            VolumeUuid::new(uuid)?,
+            RelativePath::new(root)?,
+            node.volume_label.as_deref().unwrap_or_default(),
+        )?),
+        _ => None,
+    };
+    Ok(Some(LocalFolder::new(RemotePath::new(path)?, volume)))
+}
+
 /// The domain access of `node` for `server`, and the secrets it needs.
-fn build_access(
+pub(super) fn build_access(
     node: &AccessNode,
     server: ServerId,
 ) -> Result<(Access, Vec<NeededSecret>), DomainError> {
@@ -360,7 +416,9 @@ fn build_access(
                     .filter(|_| security != arka_domain::inventory::FtpSecurity::Plain),
             }
         }
-        AccessKind::Local => Access::Local,
+        AccessKind::Local => Access::Local {
+            folder: local_folder(node)?,
+        },
         AccessKind::Mongo => {
             let tunnel = node
                 .tunnel
@@ -457,7 +515,31 @@ fn build_access(
             }
         }
     };
+    if node.credentials.is_some() {
+        // The password is the one of the access it borrows from (`share_logins`).
+        needed.retain(|n| n.name != "password");
+    }
     Ok((access, needed))
+}
+
+/// The accesses that use the user and password of another access of the server
+/// (`credentials="sftp"`, SDD §6.2): a reference to the lender's keychain item.
+fn share_logins(nodes: &[AccessNode], accesses: &mut [Access]) -> Result<(), DomainError> {
+    for node in nodes {
+        let Some(from) = node.credentials.as_deref() else {
+            continue;
+        };
+        let (kind, from) = (parse_access_kind(&node.kind)?, parse_access_kind(from)?);
+        let lender = accesses
+            .iter()
+            .find(|a| a.kind() == from)
+            .cloned()
+            .ok_or(DomainError::AccessNotFound(from.as_str()))?;
+        if let Some(access) = accesses.iter_mut().find(|a| a.kind() == kind) {
+            *access = access.sharing_login_of(&lender)?;
+        }
+    }
+    Ok(())
 }
 
 fn server_draft(node: &ServerNode, now: DateTime<Utc>) -> Result<ServerDraft, DomainError> {
@@ -469,11 +551,12 @@ fn server_draft(node: &ServerNode, now: DateTime<Utc>) -> Result<ServerDraft, Do
         .map(Tag::new)
         .collect::<Result<Vec<_>, _>>()?;
     let probe = ServerId::new();
-    let accesses = node
+    let mut accesses = node
         .accesses
         .iter()
         .map(|a| build_access(a, probe).map(|(access, _)| access))
         .collect::<Result<Vec<_>, _>>()?;
+    share_logins(&node.accesses, &mut accesses)?;
     let kinds = accesses.iter().map(Access::kind).collect();
     // The invariants of the aggregate (at least one access, one per protocol…).
     Server::register(
@@ -501,8 +584,17 @@ fn names(field: &'static str, raw: &[String]) -> Result<Vec<TableName>, DomainEr
         .collect()
 }
 
+fn volume(node: &SourceVolumeNode) -> Result<VolumeRef, DomainError> {
+    VolumeRef::new(
+        VolumeUuid::new(&node.uuid)?,
+        RelativePath::new(node.root.as_deref().unwrap_or_default())?,
+        node.label.as_deref().unwrap_or_default(),
+    )
+}
+
 fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
     let access = parse_access_kind(&node.access)?;
+    let removable = node.volume.as_ref().map(volume).transpose()?;
     let source = match node.kind.trim() {
         "database" => Source::Database {
             access,
@@ -521,7 +613,9 @@ fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
             file: node
                 .file
                 .as_deref()
-                .map(|path| arka_domain::tasks::SqliteFile::new(RemotePath::new(path)?, None))
+                .map(|path| {
+                    arka_domain::tasks::SqliteFile::new(RemotePath::new(path)?, removable.clone())
+                })
                 .transpose()?,
         },
         "files" => Source::Files {
@@ -552,7 +646,7 @@ fn source(node: &super::document::SourceNode) -> Result<Source, DomainError> {
                 .unwrap_or(false),
             preserve_metadata: boolean("preserve-metadata", node.preserve_metadata.as_ref())?
                 .unwrap_or(true),
-            volume: None,
+            volume: removable,
             selection: arka_domain::tasks::FileSelectionOptions::new(
                 boolean("respect-arkaignore", node.respect_arkaignore.as_ref())?.unwrap_or(true),
                 boolean("respect-gitignore", node.respect_gitignore.as_ref())?.unwrap_or(false),
@@ -570,21 +664,10 @@ fn non_zero(field: &'static str, raw: Option<&String>) -> Result<Option<NonZeroU
         .transpose()
 }
 
-fn task_draft(node: &TaskNode, default_min_keep: NonZeroU32) -> Result<TaskDraft, DomainError> {
-    let schedule = match node.schedule.kind.trim() {
-        "manual" | "" => Schedule::Manual,
-        "cron" => Schedule::Cron(CronExpr::new(required(
-            "expression",
-            node.schedule.expression.as_ref(),
-        )?)?),
-        "interval" => {
-            let secs = number::<u64>("every-secs", node.schedule.every_secs.as_ref())?
-                .ok_or_else(|| invalid("every-secs", "is required"))?;
-            Schedule::Interval(ScheduleInterval::new(Duration::from_secs(secs))?)
-        }
-        other => return Err(invalid("schedule", format!("unknown kind '{other}'"))),
-    };
-    let r = &node.retention;
+fn retention_policy(
+    r: &RetentionNode,
+    default_min_keep: NonZeroU32,
+) -> Result<RetentionPolicy, DomainError> {
     let gfs = r
         .gfs
         .as_ref()
@@ -600,14 +683,61 @@ fn task_draft(node: &TaskNode, default_min_keep: NonZeroU32) -> Result<TaskDraft
             )
         })
         .transpose()?;
-    let retention = RetentionPolicy::new(
+    RetentionPolicy::new(
         non_zero("keep-last", r.keep_last.as_ref())?,
         non_zero("keep-within-days", r.keep_within_days.as_ref())?,
         gfs,
         number::<u64>("max-total-bytes", r.max_total_bytes.as_ref())?
             .map(arka_domain::shared::ByteSize::new),
         non_zero("min-keep", r.min_keep.as_ref())?.unwrap_or(default_min_keep),
-    )?;
+    )
+}
+
+fn hook(stage: HookStage, node: &HookNode) -> Result<HookCommand, DomainError> {
+    HookCommand::new(
+        stage,
+        node.program.clone(),
+        node.args.clone(),
+        number::<u64>("timeout-s", node.timeout_s.as_ref())?
+            .map_or(HookCommand::DEFAULT_TIMEOUT, Duration::from_secs),
+        parse_hook_failure(node.on_failure.as_ref())?,
+    )
+}
+
+fn conditions(node: &ConditionsNode) -> Result<RunConditions, DomainError> {
+    RunConditions::new(
+        boolean("ac-power-only", node.ac_power_only.as_ref())?.unwrap_or(false),
+        boolean("avoid-metered", node.avoid_metered.as_ref())?.unwrap_or(false),
+        node.ssids.clone(),
+    )
+}
+
+fn task_draft(node: &TaskNode, default_min_keep: NonZeroU32) -> Result<TaskDraft, DomainError> {
+    let schedule = match node.schedule.kind.trim() {
+        // «Al conectarlo» (SDD §6.3.1) is written as manual for the older readers.
+        _ if node.schedule.when_connected_min_secs.is_some() => {
+            let secs = number::<u64>(
+                "min-interval-secs",
+                node.schedule.when_connected_min_secs.as_ref(),
+            )?
+            .ok_or_else(|| invalid("min-interval-secs", "is required"))?;
+            Schedule::WhenConnected {
+                min_interval: ScheduleInterval::new(Duration::from_secs(secs))?,
+            }
+        }
+        "manual" | "" => Schedule::Manual,
+        "cron" => Schedule::Cron(CronExpr::new(required(
+            "expression",
+            node.schedule.expression.as_ref(),
+        )?)?),
+        "interval" => {
+            let secs = number::<u64>("every-secs", node.schedule.every_secs.as_ref())?
+                .ok_or_else(|| invalid("every-secs", "is required"))?;
+            Schedule::Interval(ScheduleInterval::new(Duration::from_secs(secs))?)
+        }
+        other => return Err(invalid("schedule", format!("unknown kind '{other}'"))),
+    };
+    let retention = retention_policy(&node.retention, default_min_keep)?;
     let o = &node.options;
     let defaults = BackupOptions::default();
     let options = BackupOptions::new(
@@ -622,7 +752,35 @@ fn task_draft(node: &TaskNode, default_min_keep: NonZeroU32) -> Result<TaskDraft
             .map(Duration::from_secs)
             .or(defaults.run_timeout()),
         number::<u8>("retries", o.retries.as_ref())?.unwrap_or(defaults.max_retries()),
-    )?;
+    )?
+    .with_hooks(PlanHooks {
+        before: node
+            .hook_before
+            .as_ref()
+            .map(|h| hook(HookStage::Before, h))
+            .transpose()?,
+        after: node
+            .hook_after
+            .as_ref()
+            .map(|h| hook(HookStage::After, h))
+            .transpose()?,
+    })
+    .with_conditions(node.conditions.as_ref().map(conditions).transpose()?);
+    let targets = node
+        .targets
+        .iter()
+        .map(|t| -> Result<TargetDraft, DomainError> {
+            Ok(TargetDraft {
+                destination: t.destination.clone(),
+                role: TargetRole::parse(t.role.trim())?,
+                retention: t
+                    .retention
+                    .as_ref()
+                    .map(|r| retention_policy(r, default_min_keep))
+                    .transpose()?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(TaskDraft {
         server: node.server.clone(),
         name: PlanName::new(&node.name)?,
@@ -638,6 +796,7 @@ fn task_draft(node: &TaskNode, default_min_keep: NonZeroU32) -> Result<TaskDraft
             .transpose()
             .ok()
             .flatten(),
+        targets,
     })
 }
 
@@ -740,6 +899,13 @@ fn settings_draft(node: &SettingsNode) -> Result<SettingsDraft, DomainError> {
         notifications,
         webhook: node.notifications.as_ref().and_then(|n| n.webhook.clone()),
         verification,
+        conditions: node.conditions.as_ref().map(conditions).transpose()?,
+        wake_for_copies: node
+            .conditions
+            .as_ref()
+            .map(|c| boolean("wake-for-copies", c.wake_for_copies.as_ref()))
+            .transpose()?
+            .flatten(),
     })
 }
 
@@ -833,6 +999,17 @@ pub(crate) async fn analyse(
             state: state(parsed, existing),
         });
     }
+    let (destinations, this_mac) = analyse_destinations(&doc, lookup, now).await?;
+    let this_mac_ids: HashSet<String> = doc
+        .destinations
+        .iter()
+        .filter(|d| d.kind.trim() == DestinationKind::ThisMac.as_str())
+        .map(|d| d.id.clone())
+        .collect();
+    let destination_index: HashMap<&str, &Item<DestinationDraft, Match>> = destinations
+        .iter()
+        .map(|d| (d.xml_id.as_str(), d))
+        .collect();
     let server_index: HashMap<&str, &Item<ServerDraft, ServerId>> =
         servers.iter().map(|s| (s.xml_id.as_str(), s)).collect();
     let mut tasks = Vec::with_capacity(doc.tasks.len());
@@ -852,8 +1029,25 @@ pub(crate) async fn analyse(
                 {
                     parsed = Err(DomainError::AccessNotFound(draft.source.access().as_str()));
                 }
+                Some(State::New(s) | State::Conflict(s, _))
+                    if !draft.options.hooks().is_empty()
+                        && !s
+                            .kinds
+                            .iter()
+                            .any(|k| matches!(k, AccessKind::Sftp | AccessKind::Local)) =>
+                {
+                    parsed = Err(invalid(
+                        "hook_access",
+                        "the scripts need an SSH (SFTP) or local access on the server",
+                    ));
+                }
                 _ => {}
             }
+        }
+        if let Ok(draft) = &parsed
+            && let Err(e) = check_task_targets(draft, &destination_index, &this_mac_ids)
+        {
+            parsed = Err(e);
         }
         let mut existing = None;
         if let Ok(id) = node.id.parse::<PlanId>()
@@ -911,10 +1105,105 @@ pub(crate) async fn analyse(
         sealed_key: doc.sealed_key,
         groups,
         servers,
+        destinations,
+        this_mac,
+        this_mac_ids,
         tasks,
         settings,
         images: doc.images,
     })
+}
+
+/// The destinations of the file, compared with those of this Arka: they collide by id, then
+/// by place (the same disk, server or bucket) and then by name. *Este Mac* is always the one
+/// here: it is returned apart.
+async fn analyse_destinations(
+    doc: &ConfigDocument,
+    lookup: &Lookup<'_>,
+    now: DateTime<Utc>,
+) -> Result<(Vec<Item<DestinationDraft, Match>>, Option<DestinationDraft>), AppError> {
+    let here = lookup.destinations.list().await?;
+    let mut out = Vec::with_capacity(doc.destinations.len());
+    let mut this_mac = None;
+    for node in &doc.destinations {
+        if node.kind.trim() == DestinationKind::ThisMac.as_str() {
+            match destination_draft(node, now) {
+                Ok(draft) => this_mac = Some(draft),
+                Err(e) => tracing::info!(reason = %reason(&e), "Este Mac of the file ignored"),
+            }
+            continue;
+        }
+        let parsed = destination_draft(node, now);
+        let mut existing = None;
+        if let Ok(draft) = &parsed {
+            let found = {
+                let by_id = node
+                    .id
+                    .parse::<DestinationId>()
+                    .ok()
+                    .and_then(|id| here.iter().find(|d| d.id() == id && !d.is_default()));
+                let by_place = here
+                    .iter()
+                    .find(|d| !d.is_default() && Some(Place::of(d.location())) == draft.place);
+                let by_name = here.iter().find(|d| d.name().key() == draft.name.key());
+                by_id
+                    .or(by_place)
+                    .or(by_name)
+                    .map(|d| (d, Some(Place::of(d.location())) == draft.place))
+            };
+            existing = found.map(|(d, same_place)| Existing {
+                id: Match {
+                    id: d.id(),
+                    same_place,
+                },
+                name: d.name().as_str().to_owned(),
+            });
+        }
+        out.push(Item {
+            key: format!("destination:{}", node.id),
+            xml_id: node.id.clone(),
+            name: node.name.clone(),
+            parent: None,
+            secrets: destination_secrets(node),
+            state: state(parsed, existing),
+        });
+    }
+    Ok((out, this_mac))
+}
+
+/// The destinations of a task point at valid destinations of the file, make one primary
+/// and some copies, and none of them is the removable volume of its source.
+fn check_task_targets(
+    draft: &TaskDraft,
+    destinations: &HashMap<&str, &Item<DestinationDraft, Match>>,
+    this_mac: &HashSet<String>,
+) -> Result<(), DomainError> {
+    if draft.targets.is_empty() {
+        return Ok(());
+    }
+    let mut probes: HashMap<&str, DestinationId> = HashMap::new();
+    let mut targets = Vec::with_capacity(draft.targets.len());
+    for t in &draft.targets {
+        if this_mac.contains(&t.destination) {
+            targets.push(PlanTarget::new(THIS_MAC_DESTINATION, t.role, t.retention));
+            continue;
+        }
+        let destination = match destinations.get(t.destination.as_str()).map(|d| &d.state) {
+            None => return Err(invalid("targets", "a destination is not in the file")),
+            Some(State::Invalid(_)) => {
+                return Err(invalid("targets", "a destination is not valid"));
+            }
+            Some(State::New(d) | State::Conflict(d, _)) => d,
+        };
+        if let (Some(source), Some(volume)) = (draft.source.volume(), &destination.volume)
+            && source.uuid() == volume
+        {
+            return Err(DomainError::SourceVolumeIsDestination);
+        }
+        let probe = *probes.entry(t.destination.as_str()).or_default();
+        targets.push(PlanTarget::new(probe, t.role, t.retention));
+    }
+    PlanTargets::new(targets).map(drop)
 }
 
 fn item_dto<T, Id>(kind: ImportItemKindDto, item: &Item<T, Id>) -> ImportItemDto {
@@ -947,6 +1236,11 @@ impl Analysis {
             self.servers
                 .iter()
                 .map(|s| item_dto(ImportItemKindDto::Server, s)),
+        );
+        items.extend(
+            self.destinations
+                .iter()
+                .map(|d| item_dto(ImportItemKindDto::Destination, d)),
         );
         items.extend(
             self.tasks
@@ -994,6 +1288,8 @@ pub(crate) struct Writers<'a> {
     pub groups: &'a dyn ServerGroupRepository,
     pub plans: &'a dyn PlanRepository,
     pub settings: &'a dyn SettingsRepository,
+    pub destinations: &'a dyn DestinationRepository,
+    pub daily: &'a dyn DailyStore,
     pub images: &'a dyn ImageRepository,
     pub secrets: &'a dyn SecretStore,
     pub activity: &'a dyn ActivityRecorder,
@@ -1059,8 +1355,11 @@ struct Apply<'a> {
     groups: HashMap<String, ServerGroupId>,
     /// File id → (id here, how it was imported).
     servers: HashMap<String, (ServerId, Fate)>,
+    /// File id → the id here.
+    destinations: HashMap<String, DestinationId>,
     secrets: Vec<(SecretRef, SecretString)>,
     missing: Vec<MissingSecretDto>,
+    missing_destinations: Vec<String>,
     result: ImportResultDto,
 }
 
@@ -1232,6 +1531,7 @@ impl Apply<'_> {
             }
             accesses.push(access);
         }
+        share_logins(&draft.accesses, &mut accesses)?;
         Ok(accesses)
     }
 
@@ -1326,6 +1626,160 @@ impl Apply<'_> {
         Ok(())
     }
 
+    async fn unique_destination_name(
+        &self,
+        base: &DestinationName,
+    ) -> Result<DestinationName, AppError> {
+        for n in 2..1000 {
+            let name = DestinationName::new(copy_name(base.as_str(), n, 48))?;
+            if self.w.destinations.find_by_name(&name).await?.is_none() {
+                return Ok(name);
+            }
+        }
+        Err(AppError::Internal("no free destination name".into()))
+    }
+
+    /// The location of `draft` for the destination `id`, queueing its secrets.
+    fn location(
+        &mut self,
+        draft: &DestinationDraft,
+        id: DestinationId,
+        name: &str,
+        keep_existing: bool,
+    ) -> Result<arka_domain::storage::DestinationLocation, AppError> {
+        let (location, needed) = build_location(&draft.node, draft.kind, id)?;
+        for secret in needed {
+            match secret_value(&draft.node, &secret.name) {
+                Some(sealed) => {
+                    let plain = self.open(sealed)?;
+                    self.secrets.push((secret.reference, plain));
+                }
+                // A replaced destination keeps the secret it already has.
+                None if keep_existing => {}
+                None => {
+                    if !self.missing_destinations.iter().any(|m| m == name) {
+                        self.missing_destinations.push(name.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(location)
+    }
+
+    /// The quota, the state and (if it did not encrypt yet) the encryption of the file.
+    /// An encryption that is already there is never changed by an import: its keys live in
+    /// the destination itself.
+    fn configure(
+        &self,
+        destination: &mut Destination,
+        draft: &DestinationDraft,
+    ) -> Result<(), AppError> {
+        destination.set_quota(draft.quota, self.now)?;
+        destination.set_enabled(draft.enabled, self.now)?;
+        if destination.encryption().is_none()
+            && let Some(e) = &draft.encryption
+        {
+            destination.enable_encryption(
+                e.recipient.clone(),
+                e.key.clone(),
+                e.previous.clone(),
+                self.now,
+            )?;
+        }
+        Ok(())
+    }
+
+    async fn destination(
+        &mut self,
+        item: &Item<DestinationDraft, Match>,
+        decisions: &Decisions,
+    ) -> Result<(), AppError> {
+        let (draft, existing) = match &item.state {
+            State::Invalid(_) => {
+                self.result.destinations.skipped += 1;
+                return Ok(());
+            }
+            State::New(d) => (d, None),
+            State::Conflict(d, e) => (d, Some(e)),
+        };
+        let mut action = existing.map(|_| decisions.get(&item.key));
+        // The same place is the same destination: a copy would be a second destination
+        // writing in the same folder.
+        if action == Some(ImportActionDto::Copy) && existing.is_some_and(|e| e.id.same_place) {
+            action = Some(ImportActionDto::Skip);
+        }
+        match (existing, action) {
+            (Some(e), Some(ImportActionDto::Skip)) => {
+                self.destinations.insert(item.xml_id.clone(), e.id.id);
+                self.result.destinations.skipped += 1;
+            }
+            (Some(e), Some(ImportActionDto::Replace)) => {
+                let mut destination = self
+                    .w
+                    .destinations
+                    .get(e.id.id)
+                    .await?
+                    .ok_or_else(|| AppError::not_found("destination", e.id.id))?;
+                let name = if destination.name().key() == draft.name.key()
+                    || self
+                        .w
+                        .destinations
+                        .find_by_name(&draft.name)
+                        .await?
+                        .is_none()
+                {
+                    draft.name.clone()
+                } else {
+                    destination.name().clone()
+                };
+                let location = self.location(draft, destination.id(), name.as_str(), true)?;
+                destination.update(name, draft.kind, location, self.now)?;
+                self.configure(&mut destination, draft)?;
+                self.w.destinations.save(&mut destination).await?;
+                self.destinations.insert(item.xml_id.clone(), e.id.id);
+                self.result.destinations.replaced += 1;
+            }
+            (existing, _) => {
+                let name = if existing.is_some() {
+                    self.result.destinations.copied += 1;
+                    self.unique_destination_name(&draft.name).await?
+                } else {
+                    self.result.destinations.created += 1;
+                    draft.name.clone()
+                };
+                let id = DestinationId::new();
+                let location = self.location(draft, id, name.as_str(), false)?;
+                let mut destination = Destination::add(id, name, draft.kind, location, self.now)?;
+                self.configure(&mut destination, draft)?;
+                self.w.destinations.save(&mut destination).await?;
+                self.destinations.insert(item.xml_id.clone(), id);
+            }
+        }
+        Ok(())
+    }
+
+    /// The destinations of a task with the ids they took here. `None`: one of them was not
+    /// imported, or the result does not fit what exists (the task is skipped).
+    async fn targets(&self, draft: &TaskDraft) -> Result<Option<PlanTargets>, AppError> {
+        if draft.targets.is_empty() {
+            return Ok(Some(PlanTargets::this_mac()));
+        }
+        let mut targets = Vec::with_capacity(draft.targets.len());
+        for t in &draft.targets {
+            let Some(id) = self.destinations.get(&t.destination) else {
+                return Ok(None);
+            };
+            targets.push(PlanTarget::new(*id, t.role, t.retention));
+        }
+        let Ok(targets) = PlanTargets::new(targets) else {
+            return Ok(None);
+        };
+        let here = self.w.destinations.list().await?;
+        Ok(check_targets(&targets, &draft.source, &here)
+            .is_ok()
+            .then_some(targets))
+    }
+
     async fn task(
         &mut self,
         item: &Item<TaskDraft, PlanId>,
@@ -1350,11 +1804,19 @@ impl Apply<'_> {
             .get(server_id)
             .await?
             .ok_or_else(|| AppError::not_found("server", server_id))?;
-        if fate == Fate::Skipped && check_source_on_server(&draft.source, &server).is_err() {
+        if fate == Fate::Skipped
+            && (check_source_on_server(&draft.source, &server).is_err()
+                || (!draft.options.hooks().is_empty() && hook_access(&server).is_none()))
+        {
             // The existing server, kept as it is, cannot run it.
             self.result.tasks.skipped += 1;
             return Ok(());
         }
+        let Some(targets) = self.targets(draft).await? else {
+            // One of its destinations was not imported.
+            self.result.tasks.skipped += 1;
+            return Ok(());
+        };
         // A task of a new server (or of a copy) is new: nothing of it exists there.
         let existing = existing.filter(|_| fate != Fate::New);
         let action = existing.map(|_| decisions.get(&item.key));
@@ -1375,6 +1837,7 @@ impl Apply<'_> {
                 plan.reschedule(draft.schedule.clone(), draft.misfire, self.now)?;
                 plan.change_options(draft.options.clone(), self.now)?;
                 plan.change_retention(draft.retention, self.now)?;
+                plan.change_targets(targets, self.now)?;
                 self.w.plans.save(&mut plan).await?;
                 self.result.tasks.replaced += 1;
             }
@@ -1401,6 +1864,7 @@ impl Apply<'_> {
                     &taken,
                     self.now,
                 )?;
+                plan.change_targets(targets, self.now)?;
                 self.w.plans.save(&mut plan).await?;
                 self.result.paused_tasks += 1;
             }
@@ -1408,9 +1872,34 @@ impl Apply<'_> {
         Ok(())
     }
 
+    /// The name and the quota of *Este Mac* in the file (its folder is of each computer).
+    async fn this_mac(&self, draft: &DestinationDraft) -> Result<(), AppError> {
+        let Some(mut mac) = self.w.destinations.get(THIS_MAC_DESTINATION).await? else {
+            return Ok(());
+        };
+        let name = if mac.name().key() == draft.name.key()
+            || self
+                .w
+                .destinations
+                .find_by_name(&draft.name)
+                .await?
+                .is_none()
+        {
+            draft.name.clone()
+        } else {
+            mac.name().clone()
+        };
+        let location = mac.location().clone();
+        mac.update(name, DestinationKind::ThisMac, location, self.now)?;
+        mac.set_quota(draft.quota, self.now)?;
+        self.w.destinations.save(&mut mac).await?;
+        Ok(())
+    }
+
     async fn settings(
         &mut self,
         item: &Item<SettingsDraft, ()>,
+        this_mac: Option<&DestinationDraft>,
         decisions: &Decisions,
     ) -> Result<(), AppError> {
         let State::Conflict(draft, _) = &item.state else {
@@ -1456,6 +1945,19 @@ impl Apply<'_> {
             s.webhook_display = Some(url.display().to_owned());
         }
         self.w.settings.save(&s).await?;
+        if let Some(mac) = this_mac {
+            self.this_mac(mac).await?;
+        }
+        if draft.conditions.is_some() || draft.wake_for_copies.is_some() {
+            let mut daily = self.w.daily.settings().await?;
+            if let Some(conditions) = &draft.conditions {
+                daily.conditions = conditions.clone();
+            }
+            if let Some(wake) = draft.wake_for_copies {
+                daily.wake_for_copies = wake;
+            }
+            self.w.daily.save_settings(&daily).await?;
+        }
         self.result.settings = true;
         Ok(())
     }
@@ -1479,16 +1981,24 @@ pub(crate) async fn apply(
         image_ids: HashMap::new(),
         groups: HashMap::new(),
         servers: HashMap::new(),
+        destinations: analysis
+            .this_mac_ids
+            .iter()
+            .map(|id| (id.clone(), THIS_MAC_DESTINATION))
+            .collect(),
         secrets: Vec::new(),
         missing: Vec::new(),
+        missing_destinations: Vec::new(),
         result: ImportResultDto {
             groups: ImportTallyDto::zero(),
             servers: ImportTallyDto::zero(),
+            destinations: ImportTallyDto::zero(),
             tasks: ImportTallyDto::zero(),
             settings: false,
             images: 0,
             paused_tasks: 0,
             missing_secrets: Vec::new(),
+            missing_destination_secrets: Vec::new(),
         },
     };
     for group in &analysis.groups {
@@ -1497,11 +2007,15 @@ pub(crate) async fn apply(
     for server in &analysis.servers {
         run.server(server, decisions).await?;
     }
+    for destination in &analysis.destinations {
+        run.destination(destination, decisions).await?;
+    }
     for task in &analysis.tasks {
         run.task(task, decisions).await?;
     }
     if let Some(settings) = &analysis.settings {
-        run.settings(settings, decisions).await?;
+        run.settings(settings, analysis.this_mac.as_ref(), decisions)
+            .await?;
     }
     // Secrets last: if one cannot be written, the transaction is rolled back and the ones
     // already written are removed.
@@ -1526,9 +2040,10 @@ pub(crate) async fn apply(
             ActivityLevel::Info,
             "config.imported",
             format!(
-                "Configuración importada: {} grupos, {} servidores y {} tareas ({} en pausa){}",
+                "Configuración importada: {} grupos, {} servidores, {} destinos y {} tareas ({} en pausa){}",
                 imported(&r.groups),
                 imported(&r.servers),
+                imported(&r.destinations),
                 imported(&r.tasks),
                 r.paused_tasks,
                 if r.settings { " y los ajustes" } else { "" }
@@ -1536,6 +2051,7 @@ pub(crate) async fn apply(
         )
         .await?;
     run.result.missing_secrets = run.missing;
+    run.result.missing_destination_secrets = run.missing_destinations;
     Ok(run.result)
 }
 
@@ -1544,6 +2060,7 @@ pub(crate) async fn apply(
 pub(crate) fn knows(analysis: &Analysis, key: &str) -> bool {
     analysis.groups.iter().any(|i| i.key == key)
         || analysis.servers.iter().any(|i| i.key == key)
+        || analysis.destinations.iter().any(|i| i.key == key)
         || analysis.tasks.iter().any(|i| i.key == key)
         || analysis.settings.as_ref().is_some_and(|i| i.key == key)
 }

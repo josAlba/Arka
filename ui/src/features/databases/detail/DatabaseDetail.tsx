@@ -4,7 +4,7 @@
  * and the treemap of the resource panel), the tasks that copy it, the versions of the first one,
  * and the actions Copiar ahora, Crear tarea, Explorar el último volcado, Restaurar and Abrir tarea.
  */
-import { Container, Database, ListPlus, Play, RotateCcw, SquareArrowOutUpRight, Telescope } from 'lucide-react';
+import { ListPlus, Play, RotateCcw, SquareArrowOutUpRight, Telescope } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { navigate } from '@/app/router';
 import { Badge, Button, Skeleton, Tooltip } from '@/design-system/primitives';
@@ -15,13 +15,15 @@ import { Breakdown } from '@/features/schematic/components/panel/Breakdown';
 import { VersionTimeline } from '@/features/schematic/components/panel/VersionTimeline';
 import { useTaskActions } from '@/features/tasks/hooks/useTaskActions';
 import { useTasksUi } from '@/features/tasks/store';
-import type { AccessKind } from '@/lib/contracts';
 import { formatBytes, formatNextRun, formatNumber, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import { useBrowseSource, usePlanDetail, usePlans } from '@/lib/ipc';
 import { DetailRow, DetailSection, DetailView, Fact } from '@/shell/DetailView';
 import { ServerName } from '@/shell/IdentityMark';
-import { parseDatabaseParam, useDatabaseRows } from '../hooks';
+import { EngineIcon } from '../components/engine';
+import { useDatabaseLabel } from '../model/engine';
+import { createPreset, parseDatabaseParam, useDatabaseRows } from '../hooks';
+import { rowName } from '../model/table';
 
 export default function DatabaseDetail({ param }: { param: string }) {
   const { t } = useTranslation('databases');
@@ -30,14 +32,18 @@ export default function DatabaseDetail({ param }: { param: string }) {
   const now = useNow(60_000);
   const where = parseDatabaseParam(param);
   const { list, rows } = useDatabaseRows();
-  const row = where ? rows.find((r) => r.server.id === where.serverId && r.access === where.access && r.database === where.database && r.container === where.container) : undefined;
+  const row = where ? rows.find((r) => r.server.id === where.serverId && r.access === where.access && rowName(r) === where.database && r.container === where.container) : undefined;
+  const label = useDatabaseLabel();
   const plans = usePlans();
   const actions = useTaskActions();
   const openCreate = useTasksUi((s) => s.openCreate);
   const first = row?.plans[0];
   const firstPlan = plans.data?.find((p) => p.id === first?.id);
   const detail = usePlanDetail(first?.id ?? null);
-  const live = useBrowseSource(row && row.access !== 'docker' ? { serverId: row.server.id, access: row.access as AccessKind, path: row.database } : null);
+  // Live: the tables of the database (a SQLite file: of the file); a container has no live access.
+  const live = useBrowseSource(
+    !row || row.access === 'docker' ? null : row.path ? { serverId: row.server.id, access: row.access, sqliteFile: row.path } : { serverId: row.server.id, access: row.access, path: row.database },
+  );
   const newest = detail.data?.versions.find((v) => v.status === 'available');
 
   if (!row || !where) {
@@ -57,10 +63,10 @@ export default function DatabaseDetail({ param }: { param: string }) {
       testId="database-detail"
       leading={
         <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-hover text-fg-2">
-          {row.container ? <Container size={22} aria-hidden /> : <Database size={22} aria-hidden />}
+          <EngineIcon engine={row.engine} container={row.container !== undefined} size={22} />
         </span>
       }
-      title={<span className="num">{row.database}</span>}
+      title={<span className="num">{label(row.engine, row.database)}</span>}
       status={row.plans.length === 0 ? <Badge tone="warn">{t('noCopy')}</Badge> : <Badge tone="ok">{t('tasks', { count: row.plans.length })}</Badge>}
       subtitle={
         <>
@@ -72,7 +78,7 @@ export default function DatabaseDetail({ param }: { param: string }) {
             <ServerName name={row.server.name} identity={row.server.identity} size={16} className="inline-flex items-center gap-1.5 text-fg-1" />
           </button>
           <span className="text-fg-3">
-            {tc(`access.${row.engine}`)} {row.engineVersion ?? ''}
+            {t(`engines.${row.engine}`)} {row.engineVersion ?? ''}
           </span>
           {row.container && <span className="text-fg-3">{t('inContainer', { name: row.container })}</span>}
         </>
@@ -82,7 +88,7 @@ export default function DatabaseDetail({ param }: { param: string }) {
           <Button variant="primary" icon={<Play size={14} aria-hidden />} disabled={!firstPlan || !firstPlan.enabled} onClick={() => firstPlan && actions.runNow(firstPlan)}>
             {t('detail.copyNow')}
           </Button>
-          <Button icon={<ListPlus size={14} aria-hidden />} onClick={() => openCreate(row.server.id, row.database)}>
+          <Button icon={<ListPlus size={14} aria-hidden />} onClick={() => openCreate(row.server.id, createPreset(row))}>
             {t('createTask')}
           </Button>
           {newest ? (
@@ -110,9 +116,14 @@ export default function DatabaseDetail({ param }: { param: string }) {
       <DetailSection title={t('detail.facts')} index={0} testId="database-facts">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
           <Fact label={t('detail.engine')}>
-            {tc(`access.${row.engine}`)} <span className="num text-fg-3">{row.engineVersion ?? ''}</span>
+            {t(`engines.${row.engine}`)} <span className="num text-fg-3">{row.engineVersion ?? ''}</span>
           </Fact>
           <Fact label={t('detail.access')}>{tc(`access.${row.access}`)}</Fact>
+          {row.path && (
+            <Fact label={t('detail.path')}>
+              <span className="num break-all">{row.path}</span>
+            </Fact>
+          )}
           <Fact label={t('detail.size')}>
             <span className="num">{row.live.kind === 'ok' && row.live.sizeBytes !== undefined ? formatBytes(row.live.sizeBytes, locale) : t('none')}</span>
           </Fact>
@@ -126,7 +137,7 @@ export default function DatabaseDetail({ param }: { param: string }) {
         {row.plans.length === 0 ? (
           <div className="flex flex-col items-start gap-3">
             <p className="text-sm text-fg-3">{t('detail.noCoverage')}</p>
-            <Button size="sm" icon={<ListPlus size={13} aria-hidden />} onClick={() => openCreate(row.server.id, row.database)}>
+            <Button size="sm" icon={<ListPlus size={13} aria-hidden />} onClick={() => openCreate(row.server.id, createPreset(row))}>
               {t('createTask')}
             </Button>
           </div>

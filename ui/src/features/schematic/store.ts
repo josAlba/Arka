@@ -10,15 +10,18 @@ import { createCoalescer, type Coalescer } from './model/coalesce';
 import type { HoverTarget } from './model/highlight';
 import type { XY } from './model/layout';
 import {
+  LAYOUT_MODE_KEY,
   emptyLayoutPrefs,
   layoutPrefsKey,
   pruneLayoutPrefs,
   resetGroup,
   resetPositions,
   resetViewport,
+  serializeLayoutMode,
   serializeLayoutPrefs,
   withGroupPosition,
   withPosition,
+  withTaggedPosition,
   type LayoutMode,
   type LayoutPrefs,
   type SavedViewport,
@@ -52,8 +55,10 @@ interface SchematicUiState {
   closing: Record<string, boolean>;
   hover: HoverTarget;
   selection: Selection;
-  /** Layout mode of the schematic (Convergente; Radial keeps its own layout when it comes). */
+  /** Layout mode of the schematic (Convergente | Radial), each with its own personal layout. */
   layoutMode: LayoutMode;
+  /** The documents of the modes not on screen (read ahead, or left when switching). */
+  stash: Partial<Record<LayoutMode, LayoutPrefs>>;
   /** The mode whose personal layout was read from the backend (`null`: not yet). */
   layoutLoaded: LayoutMode | null;
   /** Dragged positions, group positions and the framing of the current mode. */
@@ -95,6 +100,12 @@ interface SchematicUiState {
 
   /** The personal layout read from the backend (once per mode). */
   hydrateLayout: (mode: LayoutMode, prefs: LayoutPrefs) => void;
+  /** The document of a mode not on screen, read ahead (switching is then instant). */
+  stashLayout: (mode: LayoutMode, prefs: LayoutPrefs) => void;
+  /** The mode switch (SDD §14.3): remembered, and each mode brings back its own layout. */
+  setLayoutMode: (mode: LayoutMode) => void;
+  /** Radial: a node dropped, absolute, tagged with its group. */
+  saveTaggedPosition: (nodeId: string, at: XY, group?: string) => void;
   /** A node was dropped: absolute, or relative to the container of its group. */
   savePosition: (nodeId: string, at: XY, container?: { key: string; origin: XY }) => void;
   /** A group container (or folded group) was dropped. */
@@ -174,6 +185,7 @@ export const useSchematicUi = create<SchematicUiState>()((set, get) => {
     hover: null,
     selection: null,
     layoutMode: 'convergent',
+    stash: {},
     layoutLoaded: null,
     layout: { positions: {}, groups: {} },
     layoutEpoch: 0,
@@ -275,6 +287,47 @@ export const useSchematicUi = create<SchematicUiState>()((set, get) => {
         collapsedGroups: prefs.collapsedGroups,
         hiddenGroups: prefs.hiddenGroups,
       });
+    },
+
+    stashLayout: (mode, prefs) => {
+      if (get().layoutMode === mode) return;
+      set({ stash: { ...get().stash, [mode]: prefs } });
+    },
+
+    setLayoutMode: (mode) => {
+      const state = get();
+      if (state.layoutMode === mode) return;
+      writeUiPreferences(LAYOUT_MODE_KEY, serializeLayoutMode(mode)).catch(() => {
+        // Not saved: the mode stays on screen until the next start.
+      });
+      const stash: Partial<Record<LayoutMode, LayoutPrefs>> = { ...state.stash };
+      if (state.layoutLoaded === state.layoutMode) stash[state.layoutMode] = layoutDocument(state);
+      const next = stash[mode];
+      delete stash[mode];
+      if (!next) {
+        set({ stash, layoutMode: mode, layoutLoaded: null });
+        return;
+      }
+      set((s) => ({
+        stash,
+        layoutMode: mode,
+        layoutLoaded: mode,
+        layout: personal(next),
+        collapsed: next.collapsed,
+        collapsedGroups: next.collapsedGroups,
+        hiddenGroups: next.hiddenGroups,
+        closing: {},
+        closingGroups: {},
+        hover: null,
+        // Every node glides to its place in the other mode, staggered.
+        layoutEpoch: s.layoutEpoch + 1,
+      }));
+    },
+
+    saveTaggedPosition: (nodeId, at, group) => {
+      const doc = withTaggedPosition(layoutDocument(get()), nodeId, at, group);
+      set({ layout: { ...get().layout, positions: doc.positions } });
+      persist();
     },
 
     savePosition: (nodeId, at, container) => {

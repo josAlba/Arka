@@ -2,6 +2,10 @@
 //! `<server>/<plan>/<version>.zip` and describes every version from its sidecar index
 //! (`<version>.index.sqlite`, SDD §12.3) or, without one, from the `manifest.json` inside the
 //! zip and its `.sha256`. A version without `.sha256` gets its SHA-256 computed.
+//!
+//! The description of one version ([`describe`]) is shared with the destinations that are
+//! walked from afar (SFTP and FTP without a catalog): they bring its files to a private
+//! temporary folder first.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +36,70 @@ struct Found {
     size: u64,
 }
 
+/// Why an encrypted copy without an entry in the catalog cannot be described.
+pub(crate) const SEALED_WITHOUT_CATALOG: &str =
+    "copia cifrada sin descripción en .arka/catalog.json";
+
+/// `.zip`, and `.zip.age` (an encrypted copy, SDD §16.1); never a hidden file.
+pub(crate) fn is_version_file(name: &str) -> bool {
+    !name.starts_with('.')
+        && (Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+            || name.to_ascii_lowercase().ends_with(".zip.age"))
+}
+
+/// The digest of a `.sha256` sidecar (`<hex>  <name>`, as `shasum -a 256` writes it).
+pub(crate) fn parse_sha256_sidecar(text: &str) -> Option<String> {
+    let hex = text.split_whitespace().next()?.to_ascii_lowercase();
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// Describes the version `relative` (`size` bytes, `sha256`) from its sidecar index or, if
+/// it has none (or it cannot be read), from the `manifest.json` of its zip. Both are files of
+/// this computer; `zip` may be absent when the index is enough.
+pub(crate) async fn describe(
+    relative: &str,
+    size: u64,
+    sha256: Sha256,
+    sidecar: Option<&Path>,
+    zip: Option<&Path>,
+) -> Result<ScannedVersion, String> {
+    let found = Found {
+        relative: relative.to_owned(),
+        path: zip.map(Path::to_path_buf).unwrap_or_default(),
+        size,
+    };
+    if let Some(sidecar) = sidecar
+        && let Some(version) = from_index(&found, sidecar, sha256.clone()).await
+    {
+        return Ok(version);
+    }
+    if zip.is_none() {
+        return Err("sin índice legible y sin el zip".to_owned());
+    }
+    tokio::task::spawn_blocking(move || from_manifest(&found, sha256))
+        .await
+        .map_err(|e| format!("scan failed: {e}"))?
+}
+
+/// The SHA-256 of a file of this computer, in hexadecimal.
+pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut reader, &mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        sha2::Digest::update(&mut hasher, buf.get(..n).unwrap_or_default());
+    }
+    let digest = sha2::Digest::finalize(hasher);
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn visible_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -59,14 +127,7 @@ fn walk(root: &Path) -> Vec<Found> {
                 .filter_map(|e| {
                     let name = e.file_name().into_string().ok()?;
                     let meta = e.metadata().ok()?;
-                    // `.zip`, and `.zip.age` (an encrypted copy, SDD §16.1).
-                    (meta.is_file()
-                        && !name.starts_with('.')
-                        && (Path::new(&name)
-                            .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-                            || name.to_ascii_lowercase().ends_with(".zip.age")))
-                    .then(|| (name, e.path(), meta.len()))
+                    (meta.is_file() && is_version_file(&name)).then(|| (name, e.path(), meta.len()))
                 })
                 .collect();
             zips.sort();
@@ -86,19 +147,7 @@ fn sha256_of(path: &Path) -> Result<String, String> {
     if let Some(hex) = arka_engines::archive::read_sha256_sidecar(path) {
         return Ok(hex);
     }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
-    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = std::io::Read::read(&mut reader, &mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        sha2::Digest::update(&mut hasher, buf.get(..n).unwrap_or_default());
-    }
-    let digest = sha2::Digest::finalize(hasher);
-    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    hash_file(path)
 }
 
 fn kind_of(raw: &str) -> Option<SourceKind> {
@@ -257,7 +306,7 @@ pub async fn scan_root(root: PathBuf) -> Result<RepositoryScan, StoreError> {
                     }
                     _ => scan.unreadable.push(UnreadableFile {
                         file: f.relative,
-                        reason: "copia cifrada sin descripción en .arka/catalog.json".to_owned(),
+                        reason: SEALED_WITHOUT_CATALOG.to_owned(),
                     }),
                 }
                 continue;
@@ -283,24 +332,21 @@ pub async fn scan_root(root: PathBuf) -> Result<RepositoryScan, StoreError> {
                     .unwrap_or_default(),
                 false,
             ));
-            if sidecar.is_file()
-                && let Some(version) = from_index(&f, &sidecar, sha256.clone()).await
+            let sidecar = sidecar.is_file().then_some(sidecar);
+            match describe(
+                &f.relative,
+                f.size,
+                sha256,
+                sidecar.as_deref(),
+                Some(&f.path),
+            )
+            .await
             {
-                scan.versions.push(version);
-                continue;
-            }
-            let found = Found {
-                relative: f.relative.clone(),
-                path: f.path.clone(),
-                size: f.size,
-            };
-            match tokio::task::spawn_blocking(move || from_manifest(&found, sha256)).await {
-                Ok(Ok(version)) => scan.versions.push(version),
-                Ok(Err(reason)) => scan.unreadable.push(UnreadableFile {
+                Ok(version) => scan.versions.push(version),
+                Err(reason) => scan.unreadable.push(UnreadableFile {
                     file: f.relative,
                     reason,
                 }),
-                Err(e) => return Err(StoreError::Io(format!("scan failed: {e}"))),
             }
         }
         Ok(scan)

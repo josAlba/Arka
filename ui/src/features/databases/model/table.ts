@@ -1,11 +1,12 @@
 /**
  * The table of the Bases de datos tab (SDD §14.4): the databases of every server. A row is one
  * database: the live list of each access (`BrowseSource`, with its size and tables) joined with
- * what the tasks cover (`ListDatabases`), plus the databases inside containers that a task copies.
+ * what the tasks cover (`ListDatabases`), plus the databases inside containers and the SQLite files
+ * that a task copies (with the size their last copy measured: they have no live list).
  * Presentation only: coverage, states and dates come from the backend; the UI joins and orders.
  */
 import type { DatabaseEntryDto, IdentityDto } from '@/lib/contracts';
-import type { CoveredDatabaseDto, CoveringPlanDto, DatabaseListDto, DbEngineKind } from '@/lib/contracts-databases';
+import type { CoveredDatabaseDto, CoveredDbAccess, CoveringPlanDto, DatabaseListDto, DbEngineKind } from '@/lib/contracts-databases';
 
 /** The live list of one access: loading, its databases, or why it could not be read. */
 export type AccessLive = { kind: 'loading' } | { kind: 'ok'; databases: DatabaseEntryDto[]; engineVersion?: string } | { kind: 'error'; message: string };
@@ -28,12 +29,14 @@ export interface DbRowServer {
 export interface DbRow {
   key: string;
   server: DbRowServer;
-  access: 'mysql' | 'postgres' | 'docker';
+  access: CoveredDbAccess;
   engine: DbEngineKind;
   engineVersion?: string;
   /** Empty while the access is still listing its databases (a placeholder row). */
   database: string;
   container?: string;
+  /** The path of a SQLite file (`database` is its file name). */
+  path?: string;
   live: RowLive;
   plans: CoveringPlanDto[];
 }
@@ -42,18 +45,29 @@ export const accessKey = (serverId: string, access: string) => `${serverId}/${ac
 export const rowKey = (serverId: string, access: string, database: string, container?: string) =>
   `${serverId}/${access}/${database}${container ? `@${container}` : ''}`;
 
+/** What names a row in its key and route: the path of a SQLite file (two files may share a name), else the database. */
+export const rowName = (r: Pick<DbRow, 'database' | 'path'>) => r.path ?? r.database;
+
+/** What a task measured of a source with no live list (a container, a SQLite file). */
+function measured(c: CoveredDatabaseDto): RowLive {
+  return c.sizeBytes === undefined && c.itemCount === undefined
+    ? { kind: 'none' }
+    : { kind: 'ok', ...(c.sizeBytes !== undefined ? { sizeBytes: c.sizeBytes } : {}), ...(c.itemCount !== undefined ? { tableCount: c.itemCount } : {}) };
+}
+
 export function buildRows(list: DatabaseListDto, live: ReadonlyMap<string, AccessLive>, servers: ReadonlyMap<string, DbRowServer>): DbRow[] {
   const rows: DbRow[] = [];
   const server = (id: string): DbRowServer => servers.get(id) ?? { id, name: id, identity: undefined };
-  const coveredOf = (serverId: string, access: string) => list.covered.filter((c) => c.serverId === serverId && c.access === access && !c.container);
+  const coveredOf = (serverId: string, access: string) => list.covered.filter((c) => c.serverId === serverId && c.access === access && !c.container && !c.path);
   const fromCovered = (c: CoveredDatabaseDto, rowLive: RowLive, engineVersion?: string): DbRow => ({
-    key: rowKey(c.serverId, c.access, c.database, c.container),
+    key: rowKey(c.serverId, c.access, c.path ?? c.database, c.container),
     server: server(c.serverId),
     access: c.access,
     engine: c.engine,
     ...(engineVersion ? { engineVersion } : {}),
     database: c.database,
     ...(c.container ? { container: c.container } : {}),
+    ...(c.path ? { path: c.path } : {}),
     live: rowLive,
     plans: c.plans,
   });
@@ -85,7 +99,8 @@ export function buildRows(list: DatabaseListDto, live: ReadonlyMap<string, Acces
       rows.push({ key: accessKey(a.serverId, a.access), server: server(a.serverId), access: a.access, engine: a.engine, ...(version ? { engineVersion: version } : {}), database: '', live: rowLive, plans: [] });
     }
   }
-  for (const c of list.covered) if (c.container) rows.push(fromCovered(c, { kind: 'none' }));
+  // No live list: a database in a container and a SQLite file show what their last copy measured.
+  for (const c of list.covered) if (c.container || c.path) rows.push(fromCovered(c, measured(c)));
   return rows;
 }
 
@@ -109,7 +124,7 @@ export function filterDbRows(rows: readonly DbRow[], f: DbFilters, ungrouped = '
     if (f.serverIds.length > 0 && !f.serverIds.includes(r.server.id)) return false;
     if (f.groupIds.length > 0 && !f.groupIds.includes(r.server.groupId ?? ungrouped)) return false;
     if (f.uncovered && (r.plans.length > 0 || !r.database)) return false;
-    return !q || norm(`${r.database} ${r.server.name} ${r.container ?? ''}`).includes(q);
+    return !q || norm(`${r.database} ${r.path ?? ''} ${r.server.name} ${r.container ?? ''}`).includes(q);
   });
 }
 

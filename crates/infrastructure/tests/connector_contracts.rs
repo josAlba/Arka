@@ -44,7 +44,7 @@ async fn local_follows_the_file_contracts() {
     std::fs::create_dir_all(root.join("src/app")).unwrap();
     std::fs::write(root.join("index.php"), "<?php echo 1;").unwrap();
     std::fs::write(root.join("src/app/a.php"), "a").unwrap();
-    let conn = resolved("localhost", Access::Local, vec![]);
+    let conn = resolved("localhost", Access::local(), vec![]);
     let local = LocalConnector::new();
     let root = root.to_str().unwrap().replace('\\', "/");
     contract::file_source(&local, &conn, &root).await;

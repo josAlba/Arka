@@ -8,6 +8,7 @@ import { tasksEn } from '@/features/tasks/i18n';
 import { restoreEn } from '@/features/restore/i18n';
 import { explorerEn } from '@/features/data-explorer/i18n';
 import { serverPanelEn } from '@/features/schematic/components/panel/server/i18n';
+import { serversMenuEn } from '@/shell/serversMenu.i18n';
 import type { DeepString } from '../types';
 import type { es } from './es';
 
@@ -37,6 +38,7 @@ export const en: Translation = {
     home: 'Go to the schematic',
     backTo: 'Back to {{label}}',
   },
+  serversMenu: serversMenuEn,
   kpi: {
     label: 'Summary',
     of: 'of',
@@ -202,6 +204,13 @@ export const en: Translation = {
       zoomOut: 'Zoom out',
       fit: 'Fit view',
     },
+    mode: {
+      label: 'Schematic layout',
+      convergent: 'Convergent',
+      radial: 'Radial',
+      convergentHint: 'Servers on the left and every line converging on this Mac',
+      radialHint: 'This Mac in the centre and the servers in a circle around it',
+    },
     layout: {
       resetButton: 'Reset',
       resetAria: 'Reset the layout of the schematic',
@@ -365,6 +374,8 @@ export const en: Translation = {
       name_taken: 'another one already has that name',
       access_missing: 'the server has no such access',
       access_in_use: 'a task uses that access',
+      access_required_by: 'another access of the server depends on this one (it uses its user and password, or its SFTP credentials)',
+      login_not_shareable: 'that access has no user and password that can be shared',
       invalid_schedule: 'the schedule is not valid',
       invalid_retention: 'the retention is not valid',
       invalid_input: 'some data is not valid',

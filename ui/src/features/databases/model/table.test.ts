@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CoveringPlanDto, DatabaseListDto } from '@/lib/contracts-databases';
-import { NO_DB_FILTERS, accessKey, buildRows, filterDbRows, lastCopy, nextCopy, sortDbRows, type AccessLive, type DbRowServer } from './table';
+import { NO_DB_FILTERS, accessKey, buildRows, rowName, filterDbRows, lastCopy, nextCopy, sortDbRows, type AccessLive, type DbRowServer } from './table';
 
 const plan = (id: string, over: Partial<CoveringPlanDto> = {}): CoveringPlanDto => ({ id, name: id, lineState: 'healthy', enabled: true, ...over });
 
@@ -50,5 +50,34 @@ describe('databases table', () => {
     expect(sortDbRows(rows, { key: 'size', desc: true }).map((r) => r.database).slice(0, 2)).toEqual(['wordpress', 'shop']);
     expect(lastCopy(rows[0] ?? { plans: [] })).toBe('2026-11-27T03:15:00Z');
     expect(nextCopy(rows[0] ?? { plans: [] })).toBe('2026-11-29T03:15:00Z');
+  });
+
+  it('lists MongoDB and Redis live and the SQLite files of the tasks with their last size', () => {
+    const more: DatabaseListDto = {
+      accesses: [
+        { serverId: 'web', access: 'mongo', engine: 'mongodb', tunnel: false },
+        { serverId: 'web', access: 'redis', engine: 'redis', tunnel: false },
+      ],
+      covered: [
+        { serverId: 'web', access: 'sftp', engine: 'sqlite', database: 'app.db', path: '/srv/a/app.db', sizeBytes: 4096, itemCount: 3, plans: [plan('s1')] },
+        { serverId: 'web', access: 'sftp', engine: 'sqlite', database: 'app.db', path: '/srv/b/app.db', plans: [plan('s2')] },
+        { serverId: 'web', access: 'redis', engine: 'redis', database: 'redis', plans: [plan('r1')] },
+      ],
+    };
+    const live = new Map<string, AccessLive>([
+      [accessKey('web', 'mongo'), { kind: 'ok', databases: [{ name: '*', sizeBytes: 30 }, { name: 'shop', sizeBytes: 30 }] }],
+      [accessKey('web', 'redis'), { kind: 'error', message: 'NOAUTH' }],
+    ]);
+    const rows = buildRows(more, live, servers);
+    expect(rows.map((r) => [r.key, r.engine, r.live.kind, r.plans.length])).toEqual([
+      ['web/mongo/*', 'mongodb', 'ok', 0],
+      ['web/mongo/shop', 'mongodb', 'ok', 0],
+      ['web/redis/redis', 'redis', 'error', 1],
+      ['web/sftp//srv/a/app.db', 'sqlite', 'ok', 1],
+      ['web/sftp//srv/b/app.db', 'sqlite', 'none', 1],
+    ]);
+    expect(rows[3]?.live).toEqual({ kind: 'ok', sizeBytes: 4096, tableCount: 3 });
+    expect(rowName(rows[3] ?? { database: '' })).toBe('/srv/a/app.db');
+    expect(filterDbRows(rows, { ...NO_DB_FILTERS, engines: ['sqlite'] })).toHaveLength(2);
   });
 });

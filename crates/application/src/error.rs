@@ -225,6 +225,7 @@ const fn domain_message_key(error: &DomainError) -> &'static str {
         DomainError::AccessNotFound(_) => "errors.validation.accessNotFound",
         DomainError::AccessInUse { .. } => "errors.validation.accessInUse",
         DomainError::AccessRequiredBy { .. } => "errors.validation.accessRequiredBy",
+        DomainError::LoginNotShareable { .. } => "errors.validation.loginNotShareable",
         DomainError::ServerHasPlans(_) => "errors.validation.serverHasPlans",
         DomainError::IncompatibleAccess { .. } => "errors.validation.incompatibleAccess",
         DomainError::ServerMismatch => "errors.validation.serverMismatch",

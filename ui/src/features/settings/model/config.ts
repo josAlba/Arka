@@ -179,8 +179,8 @@ export function importChangesSomething(preview: ImportPreviewDto, decisions: Rea
   return preview.items.some((i) => effectiveAction(i, decisions, fallback) !== 'skip');
 }
 
-/** Group, server, task, settings: the order of the preview list. */
+/** Group, server, destination, task, settings: the order of the preview list. */
 export function sortItems(items: readonly ImportItemDto[]): ImportItemDto[] {
-  const rank = { group: 0, server: 1, task: 2, settings: 3 } as const;
+  const rank = { group: 0, server: 1, destination: 2, task: 3, settings: 4 } as const;
   return [...items].sort((a, b) => rank[a.kind] - rank[b.kind]);
 }

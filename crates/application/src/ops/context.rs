@@ -9,6 +9,8 @@ use super::ports::{
     ActivityRecorder, ConfigCipher, ConfigCodec, RepositoryScanner, VerificationRunner,
     VersionCatalog, VersionVerifier, WebhookClient,
 };
+use crate::daily::ports::DailyStore;
+use crate::storage::ports::DestinationRepository;
 
 /// What the operations commands and queries need besides the [`crate::AppContext`].
 #[derive(Clone)]
@@ -35,4 +37,8 @@ pub struct OpsContext {
     pub alerts: Arc<dyn AlertRepository>,
     /// `rm_alerts`.
     pub alert_reader: Arc<dyn AlertReader>,
+    /// The destinations, exported and imported with the configuration (SDD §9.5).
+    pub destinations: Arc<dyn DestinationRepository>,
+    /// The general run conditions (SDD §10.13), exported with the settings.
+    pub daily: Arc<dyn DailyStore>,
 }

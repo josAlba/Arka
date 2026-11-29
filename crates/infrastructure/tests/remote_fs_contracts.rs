@@ -41,7 +41,7 @@ async fn local_follows_the_remote_fs_contract() {
         "{}/explorer",
         dir.path().to_str().unwrap().replace('\\', "/")
     );
-    let conn = resolved(Access::Local, vec![]);
+    let conn = resolved(Access::local(), vec![]);
     remote_fs::remote_fs(&LocalConnector::new(), &conn, &root, cfg!(unix)).await;
 }
 

@@ -13,6 +13,7 @@ import {
   Copy,
   Download,
   Eye,
+  FolderOpen,
   FolderPlus,
   FolderTree,
   GitBranch,
@@ -57,7 +58,7 @@ import { FileList, type ViewMode } from './FileList';
 import { TransfersPanel } from './TransfersPanel';
 import { VersionsDialog } from './VersionsDialog';
 
-const PLACE_ICON = { root: Server, home: House, web: FolderTree, plan: History, repository: GitBranch } as const;
+const PLACE_ICON = { root: Server, home: House, web: FolderTree, plan: History, repository: GitBranch, folder: FolderOpen } as const;
 
 export function FileExplorerWindow() {
   const { reduced } = useMotionPreference();

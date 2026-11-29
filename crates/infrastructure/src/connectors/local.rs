@@ -260,7 +260,7 @@ mod tests {
         ResolvedAccess::new(
             ServerId::new(),
             Host::localhost(),
-            Access::Local,
+            Access::local(),
             Duration::from_secs(1),
             vec![],
         )

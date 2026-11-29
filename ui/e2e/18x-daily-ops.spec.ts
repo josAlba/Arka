@@ -115,6 +115,47 @@ test('calendar · week, day and dragging a block', async ({ page }) => {
   }
 });
 
+for (const theme of ['dark', 'light'] as const) {
+  test(`calendar · short copies keep their icon whole and never cover each other (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript((t) => {
+      localStorage.clear();
+      localStorage.setItem('arka.theme', t);
+    }, theme);
+    await page.goto('/#/tasks');
+    await page.getByRole('radio', { name: 'Calendario' }).click();
+    const calendar = page.getByTestId('calendar');
+    for (const view of ['Semana', 'Día'] as const) {
+      await calendar.getByRole('radio', { name: view }).click();
+      await expect(calendar).not.toHaveAttribute('aria-busy', 'true');
+      await expect(calendar.getByTestId('calendar-block').first()).toBeVisible();
+      await page.waitForTimeout(900);
+      // Measured in the page: every block is wide enough for its icon, the icon is inside it,
+      // and no two blocks of the calendar overlap.
+      const problems = await calendar.evaluate((root) => {
+        const out: string[] = [];
+        const blocks = [...root.querySelectorAll<HTMLElement>('[data-testid="calendar-block"]')];
+        const boxes = blocks.map((b) => ({ b, r: b.getBoundingClientRect() }));
+        for (const { b, r } of boxes) {
+          const icon = b.querySelector('svg')?.getBoundingClientRect();
+          if (r.width < 19.5) out.push(`narrow ${b.getAttribute('aria-label')}: ${r.width}`);
+          if (!icon || icon.left < r.left - 0.5 || icon.right > r.right + 0.5) out.push(`icon clipped ${b.getAttribute('aria-label')}`);
+          if (!b.querySelector('[data-testid="calendar-block-name"]') && !b.getAttribute('aria-label')?.length) out.push('no name');
+        }
+        for (let i = 0; i < boxes.length; i++)
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i]?.r;
+            const c = boxes[j]?.r;
+            if (a && c && a.left < c.right - 0.5 && c.left < a.right - 0.5 && a.top < c.bottom - 0.5 && c.top < a.bottom - 0.5) out.push(`overlap ${i} ${j}`);
+          }
+        return out;
+      });
+      expect(problems).toEqual([]);
+      await page.screenshot({ path: `${OUT}/18x-calendar-${view === 'Día' ? 'day' : 'week'}-${theme}.png` });
+    }
+  });
+}
+
 test('report · Registro → Informe and export', async ({ page }) => {
   await open(page, '/#/catalog');
   await page.getByRole('tab', { name: 'Informe' }).click();

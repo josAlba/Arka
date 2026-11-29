@@ -465,7 +465,7 @@ impl RestorePipeline {
             return Ok(ResolvedAccess::new(
                 ServerId::new(),
                 host,
-                Access::Local,
+                Access::local(),
                 RESTORE_CONNECT_TIMEOUT,
                 Vec::new(),
             ));

@@ -9,6 +9,7 @@ import { tasksEs } from '@/features/tasks/i18n';
 import { restoreEs } from '@/features/restore/i18n';
 import { explorerEs } from '@/features/data-explorer/i18n';
 import { serverPanelEs } from '@/features/schematic/components/panel/server/i18n';
+import { serversMenuEs } from '@/shell/serversMenu.i18n';
 
 export const es = {
   app: {
@@ -33,6 +34,7 @@ export const es = {
     home: 'Ir al esquema',
     backTo: 'Volver a {{label}}',
   },
+  serversMenu: serversMenuEs,
   kpi: {
     label: 'Resumen',
     of: 'de',
@@ -199,6 +201,13 @@ export const es = {
       zoomOut: 'Alejar',
       fit: 'Ver todo',
     },
+    mode: {
+      label: 'Disposición del esquema',
+      convergent: 'Convergente',
+      radial: 'Radial',
+      convergentHint: 'Servidores a la izquierda y todas las líneas convergiendo en este Mac',
+      radialHint: 'Este Mac en el centro y los servidores en círculo a su alrededor',
+    },
     layout: {
       resetButton: 'Restablecer',
       resetAria: 'Restablecer la disposición del esquema',
@@ -362,6 +371,8 @@ export const es = {
       name_taken: 'ya existe otro con ese nombre',
       access_missing: 'el servidor no tiene ese acceso',
       access_in_use: 'una tarea usa ese acceso',
+      access_required_by: 'otro acceso del servidor depende de este (usa su usuario y contraseña, o sus credenciales SFTP)',
+      login_not_shareable: 'ese acceso no tiene un usuario y una contraseña que se puedan compartir',
       invalid_schedule: 'la programación no es válida',
       invalid_retention: 'la retención no es válida',
       invalid_input: 'hay datos que no son válidos',

@@ -130,7 +130,7 @@ fn every_access() -> Vec<Access> {
             security: FtpSecurity::ImplicitTls,
             certificate: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
         },
-        Access::Local,
+        Access::local(),
     ]
 }
 
@@ -350,7 +350,7 @@ async fn optimistic_concurrency_rejects_stale_copies() {
         id: s.id(),
         name: ServerName::new("dup").unwrap(),
         host: Host::localhost(),
-        accesses: vec![Access::Local],
+        accesses: vec![Access::local()],
         tags: vec![],
         group: None,
         appearance: Appearance::default(),
@@ -396,6 +396,41 @@ async fn plan_round_trip_soft_delete_and_subdirs() {
     r.plans.save(&mut db).await.unwrap();
     r.plans.save(&mut files).await.unwrap();
     assert_eq!(r.plans.get(db.id()).await.unwrap().unwrap(), db);
+    assert_eq!(r.plans.get(files.id()).await.unwrap().unwrap(), files);
+    // The scripts and the run conditions are kept too (SDD §10.12, §10.13).
+    use arka_domain::tasks::{HookCommand, HookFailurePolicy, HookStage, PlanHooks, RunConditions};
+    files
+        .change_options(
+            options()
+                .with_hooks(PlanHooks {
+                    before: Some(
+                        HookCommand::new(
+                            HookStage::Before,
+                            "/usr/local/bin/maintenance",
+                            vec!["on".into(), "{plan}".into()],
+                            Duration::from_secs(90),
+                            HookFailurePolicy::AbortRun,
+                        )
+                        .unwrap(),
+                    ),
+                    after: Some(
+                        HookCommand::new(
+                            HookStage::After,
+                            "true",
+                            vec!["{outcome}".into()],
+                            Duration::from_secs(5),
+                            HookFailurePolicy::WarnAndContinue,
+                        )
+                        .unwrap(),
+                    ),
+                })
+                .with_conditions(Some(
+                    RunConditions::new(true, true, vec!["Oficina".into()]).unwrap(),
+                )),
+            now(),
+        )
+        .unwrap();
+    r.plans.save(&mut files).await.unwrap();
     assert_eq!(r.plans.get(files.id()).await.unwrap().unwrap(), files);
     assert_eq!(r.plans.list().await.unwrap().len(), 2);
     assert_eq!(r.plans.list_by_server(s.id()).await.unwrap().len(), 2);

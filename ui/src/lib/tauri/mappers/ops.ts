@@ -143,7 +143,7 @@ interface BImportItem {
 }
 
 function importItem(i: BImportItem): ImportItemDto {
-  const kind = i.kind === 'group' || i.kind === 'server' || i.kind === 'task' ? i.kind : 'settings';
+  const kind = i.kind === 'group' || i.kind === 'server' || i.kind === 'destination' || i.kind === 'task' ? i.kind : 'settings';
   const status = i.status === 'conflict' || i.status === 'invalid' ? i.status : 'new';
   return { key: i.key, kind, name: i.name, parent: i.parent ?? null, status, existing: i.existing ?? null, reason: i.reason ?? null, secrets: i.secrets };
 }
@@ -176,6 +176,7 @@ export function importResultFromBackend(r: Omit<ImportResultDto, 'missingSecrets
   return {
     groups: { ...r.groups },
     servers: { ...r.servers },
+    destinations: { ...r.destinations },
     tasks: { ...r.tasks },
     settings: r.settings,
     images: r.images,
@@ -184,5 +185,6 @@ export function importResultFromBackend(r: Omit<ImportResultDto, 'missingSecrets
       const access = ACCESSES.find((a) => a === m.access);
       return access ? [{ server: m.server, access }] : [];
     }),
+    missingDestinationSecrets: [...r.missingDestinationSecrets],
   };
 }
