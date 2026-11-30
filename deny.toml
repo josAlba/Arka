@@ -6,6 +6,20 @@ all-features = true
 
 [advisories]
 yanked = "deny"
+# Avisos revisados uno a uno. Cada excepción dice por qué no afecta a Arka (o por qué
+# todavía no hay arreglo) y se revisa en cada versión.
+ignore = [
+    # chrono sin mantenimiento: no hay versión segura a la que subir. Arka solo usa sus
+    # tipos de fecha y la zona local; la sustitución (jiff o time) va en su propia issue.
+    { id = "RUSTSEC-2026-0543", reason = "chrono sin mantenimiento; sin alternativa directa todavía, sustitución planificada" },
+    # curve25519-dalek 4.1.3 (lo usa age): el fallo solo existe con el backend AVX-512, que
+    # en la 4.x exige compilar con nightly. Arka se compila con stable (rust-toolchain.toml).
+    { id = "RUSTSEC-2026-0620", reason = "solo afecta al backend AVX-512, que en la 4.x requiere nightly; Arka usa stable" },
+    # SQLite empaquetado < 3.54 (libsqlite3-sys 0.30, fijado por sqlx 0.8 y rusqlite 0.32):
+    # solo expone memoria sin inicializar al abrir una BD con un -wal de otro tamaño de
+    # página escrito por un tercero. Se sube en cuanto sqlx/rusqlite lo permitan.
+    { id = "RUSTSEC-2026-0459", reason = "sqlx 0.8 fija libsqlite3-sys 0.30; actualización pendiente de sqlx/rusqlite" },
+]
 
 [licenses]
 confidence-threshold = 0.9
