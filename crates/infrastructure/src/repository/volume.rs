@@ -14,17 +14,23 @@ use arka_domain::tasks::RepoSubdir;
 use async_trait::async_trait;
 
 use super::{LocalStorage, StoreConfig, blocking, fs_ops, move_file, native_join};
+use crate::destinations::WritesInFlight;
 
 /// The repository folder of [`LocalStorage`].
 #[derive(Debug, Clone)]
 pub struct VolumeDestination {
     storage: Arc<LocalStorage>,
+    /// The deliveries going on: `remove_orphans` leaves their files alone (SDD §10.6).
+    in_flight: Arc<WritesInFlight>,
 }
 
 impl VolumeDestination {
     #[must_use]
-    pub const fn new(storage: Arc<LocalStorage>) -> Self {
-        Self { storage }
+    pub fn new(storage: Arc<LocalStorage>) -> Self {
+        Self {
+            storage,
+            in_flight: Arc::default(),
+        }
     }
 
     /// The current configuration (root of the repository).
@@ -133,8 +139,13 @@ impl DestinationStore for VolumeDestination {
         let config = self.config();
         let (file, target_owned, hex) =
             (file.to_owned(), target.clone(), sha256.as_str().to_owned());
-        let stored =
-            blocking(move || deliver(&config, &file, &target_owned, &hex, delivery)).await?;
+        // Moved into the thread: it ends with the write, not with this future.
+        let busy = self.in_flight.writing(target);
+        let stored = blocking(move || {
+            let _busy = busy;
+            deliver(&config, &file, &target_owned, &hex, delivery)
+        })
+        .await?;
         ctx.report(Transfer {
             bytes: stored.size.bytes(),
             items: 1,
@@ -199,7 +210,9 @@ impl DestinationStore for VolumeDestination {
         let target = index_path(&native_join(&config.root, version.as_str()))
             .ok_or_else(|| StoreError::Io(format!("{version}: no file name")))?;
         let file = file.to_owned();
+        let busy = self.in_flight.indexing(version);
         blocking(move || {
+            let _busy = busy;
             // The marker of the root is written by the delivery of the version itself.
             fs_ops::require_volume(&config)?;
             if let Some(dir) = target.parent() {
@@ -232,9 +245,10 @@ impl DestinationStore for VolumeDestination {
     async fn remove_orphans(&self, subdir: &RepoSubdir) -> Result<u32, StoreError> {
         let config = self.config();
         let dir = native_join(&config.root, subdir.as_str());
+        let (in_flight, folder) = (self.in_flight.clone(), subdir.as_str().to_owned());
         blocking(move || {
             fs_ops::require_volume(&config)?;
-            fs_ops::remove_orphans(&dir)
+            fs_ops::remove_orphans(&dir, &|name| in_flight.protects(&folder, name))
         })
         .await
     }

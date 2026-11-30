@@ -575,6 +575,7 @@ async fn a_volume_destination_follows_the_contract() {
     contract(&*store, &back, true).await;
     contract_extras(&*store).await;
     scans_encrypted_without_a_catalog(store.clone(), &back).await;
+    cleanup_during_a_delivery(store.clone(), &back).await;
     assert!(
         mount
             .path()
@@ -846,6 +847,7 @@ async fn sftp_follows_the_contract() {
     contract(&*store, &back, true).await;
     scans_without_a_catalog(&*store, &back).await;
     scans_encrypted_without_a_catalog(store.clone(), &back).await;
+    cleanup_during_a_delivery(store.clone(), &back).await;
     assert!(back.has(".arka-repository.json").await);
     let entries = store.browse("/upload").await.unwrap();
     assert!(entries.iter().any(|e| e.name == "arka" && e.is_repository));
@@ -861,6 +863,48 @@ async fn sftp_follows_the_contract() {
     );
     assert!(wrong.status().await.is_err());
     drop(container);
+}
+
+/// The cleanup of leftovers running over and over while a delivery goes on (the synchronizer
+/// and the end of another run, issue #43) takes nothing of it: not the index delivered
+/// before the version, not its temporary file, not the sidecar written first.
+async fn cleanup_during_a_delivery(store: Arc<dyn DestinationStore>, back: &dyn Backdoor) {
+    let staging = tempfile::tempdir().unwrap();
+    let subdir = RepoSubdir::parse("web-02/files-www").unwrap();
+    let target = RepositoryPath::new("web-02/files-www/2026-11-29_031500.zip").unwrap();
+    let index = staged(staging.path(), "index.sqlite", b"SQLite");
+    store
+        .store_index(&index, &target, Delivery::Copy)
+        .await
+        .unwrap();
+    assert_eq!(store.remove_orphans(&subdir).await.unwrap(), 0);
+    let file = staged(staging.path(), "v.zip", &vec![5u8; 8 * 1024 * 1024]);
+    let cleaner = {
+        let (store, subdir) = (store.clone(), subdir.clone());
+        tokio::spawn(async move {
+            let mut removed = 0;
+            for _ in 0..40 {
+                removed += store.remove_orphans(&subdir).await.unwrap();
+            }
+            removed
+        })
+    };
+    let sha = Sha256::new(SHA).unwrap();
+    let stored = store
+        .store(&file, &target, &sha, Delivery::Copy, &ctx())
+        .await;
+    assert_eq!(cleaner.await.unwrap(), 0, "nothing of the delivery removed");
+    stored.unwrap();
+    assert!(back.has(target.as_str()).await);
+    assert!(back.has(&format!("{target}.sha256")).await);
+    assert!(
+        back.has("web-02/files-www/2026-11-29_031500.index.sqlite")
+            .await
+    );
+    // A real leftover still goes.
+    back.put("web-02/files-www/.crash.zip.arka-9.partial", b"x")
+        .await;
+    assert_eq!(store.remove_orphans(&subdir).await.unwrap(), 1);
 }
 
 async fn start_ftp(pasv: u16) -> ContainerAsync<GenericImage> {
@@ -913,6 +957,7 @@ async fn ftp_follows_the_contract() {
     contract(&*store, &back, true).await;
     scans_without_a_catalog(&*store, &back).await;
     scans_encrypted_without_a_catalog(store.clone(), &back).await;
+    cleanup_during_a_delivery(store.clone(), &back).await;
     drop(container);
 }
 

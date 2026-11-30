@@ -37,6 +37,7 @@ use async_trait::async_trait;
 use futures::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
 
+use super::WritesInFlight;
 use crate::connectors::compat::TokioRead;
 use crate::repository::fs_ops::MARKER_FILE;
 
@@ -58,6 +59,8 @@ pub struct RemoteDestinationStore {
     fs: Arc<dyn RemoteFs>,
     probe: Option<Arc<dyn SpaceProbe>>,
     secrets: Arc<dyn SecretStore>,
+    /// The deliveries going on: `remove_orphans` leaves their files alone (SDD §10.6).
+    in_flight: Arc<WritesInFlight>,
 }
 
 impl std::fmt::Debug for RemoteDestinationStore {
@@ -128,6 +131,7 @@ impl RemoteDestinationStore {
             fs,
             probe,
             secrets,
+            in_flight: Arc::default(),
         }
     }
 
@@ -412,6 +416,26 @@ impl RemoteDestinationStore {
         }
     }
 
+    /// Whether the version of the sidecar `name` (in `dir`) exists now.
+    async fn version_appeared(&self, conn: &ResolvedAccess, dir: &RemotePath, name: &str) -> bool {
+        let versions = match (
+            name.strip_suffix(".sha256"),
+            name.strip_suffix(".index.sqlite"),
+        ) {
+            (Some(zip), _) => vec![zip.to_owned()],
+            (None, Some(stem)) => vec![format!("{stem}.zip"), format!("{stem}.zip.age")],
+            (None, None) => return false,
+        };
+        for version in versions {
+            if let Ok(path) = join(dir, &version)
+                && matches!(self.fs.stat(conn, &path).await, Ok(Some(_)))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The repository marker (`.arka-repository.json`), written once.
     pub(crate) async fn ensure_marker(&self, conn: &ResolvedAccess) -> Result<(), StoreError> {
         let marker = join(&self.root, MARKER_FILE)?;
@@ -498,6 +522,7 @@ impl DestinationStore for RemoteDestinationStore {
         if ctx.is_cancelled() {
             return Err(StoreError::Io("delivery cancelled".into()));
         }
+        let _busy = self.in_flight.writing(target);
         let conn = self.conn().await?;
         let path = self.path(target)?;
         if let Some(dir) = parent(&path) {
@@ -587,6 +612,7 @@ impl DestinationStore for RemoteDestinationStore {
         version: &RepositoryPath,
         _delivery: Delivery,
     ) -> Result<(), StoreError> {
+        let _busy = self.in_flight.indexing(version);
         let conn = self.conn().await?;
         let remote = self.path(version)?;
         let dir = parent(&remote).ok_or_else(|| StoreError::Io(format!("{version}: no folder")))?;
@@ -701,7 +727,15 @@ impl DestinationStore for RemoteDestinationStore {
                 || name.strip_suffix(".index.sqlite").is_some_and(|stem| {
                     !has(&format!("{stem}.zip")) && !has(&format!("{stem}.zip.age"))
                 });
-            if orphan {
+            // A delivery going on: its temporary file and the sidecars it wrote first.
+            if !orphan || self.in_flight.protects(subdir.as_str(), name) {
+                continue;
+            }
+            // One that ended since the listing has placed its version.
+            if !name.ends_with(".partial") && self.version_appeared(&conn, &dir, name).await {
+                continue;
+            }
+            {
                 let path = join(&dir, name)?;
                 self.remove_quiet(&conn, &path).await;
                 tracing::info!(path = %path.as_str(), "orphan file removed");
