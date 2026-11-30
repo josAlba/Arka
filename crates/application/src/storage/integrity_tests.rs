@@ -315,3 +315,68 @@ fn a_damaged_primary_is_not_sealed_for_an_encrypted_copy() {
         "no sealed copy of damaged data"
     );
 }
+
+/// The registry of Arka cannot read one destination (a SQLite error).
+struct BrokenFor {
+    inner: Arc<dyn super::ports::DestinationRepository>,
+    broken: DestinationId,
+}
+
+#[async_trait]
+impl super::ports::DestinationRepository for BrokenFor {
+    async fn get(
+        &self,
+        id: DestinationId,
+    ) -> Result<Option<arka_domain::storage::Destination>, RepoError> {
+        if id == self.broken {
+            return Err(RepoError::Backend("database is locked".into()));
+        }
+        self.inner.get(id).await
+    }
+    async fn list(&self) -> Result<Vec<arka_domain::storage::Destination>, RepoError> {
+        self.inner.list().await
+    }
+    async fn find_by_name(
+        &self,
+        name: &arka_domain::storage::DestinationName,
+    ) -> Result<Option<arka_domain::storage::Destination>, RepoError> {
+        self.inner.find_by_name(name).await
+    }
+    async fn save(
+        &self,
+        destination: &mut arka_domain::storage::Destination,
+    ) -> Result<(), RepoError> {
+        self.inner.save(destination).await
+    }
+}
+
+#[test]
+fn a_registry_error_on_a_copy_leaves_it_pending_and_the_run_succeeds() {
+    let (env, fakes, plan) = env_with_plan();
+    let (usb, usb_store) = fakes.seed_usb(&env, "Pendrive", "AAAA-1111");
+    let plan = retarget(
+        &env,
+        &plan,
+        vec![
+            PlanTarget::primary(fakes.this_mac()),
+            PlanTarget::copy(usb.id()),
+        ],
+    );
+    let mut ctx = fakes.ctx.clone();
+    ctx.destinations = Arc::new(BrokenFor {
+        inner: fakes.ctx.destinations.clone(),
+        broken: usb.id(),
+    });
+    env.clock.advance(chrono::TimeDelta::hours(1));
+    let run_id = env.queue_run(&plan);
+    let pipeline = env.pipeline().with_storage(ctx);
+    let outcome = block_on(pipeline.execute(run_id, CancellationToken::new())).unwrap();
+    let RunOutcome::Succeeded { version, .. } = outcome else {
+        panic!("expected success, got {outcome:?}");
+    };
+    let v = env.version(version);
+    assert!(v.copy(fakes.this_mac()).unwrap().state().is_available());
+    assert!(v.copy(usb.id()).unwrap().state().is_pending());
+    assert!(env.store.has_file(v.file().as_str()), "the primary is kept");
+    assert!(usb_store.zips().is_empty());
+}

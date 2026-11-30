@@ -1604,7 +1604,7 @@ Una tarea en modo **incremental deduplicada** (§6.3.3) recorre las mismas fases
   - `Transient`: red, timeout o *lock* de BD. Se reintenta con backoff `base·2ⁿ` y *jitter*.
   - `Permanent`: credenciales, permisos, recurso inexistente o disco lleno. No se reintenta.
 - Los mensajes son accionables y en español: "Sin espacio en *Backup SSD*: faltan ~3,1 GB → Revisar retención".
-- **Un fallo en una copia** (no en el principal) no hace fallar la ejecución: la copia queda `Pending` si el error es transitorio o `Failed` si es permanente, la ejecución termina `Succeeded` con aviso y el sincronizador se encarga del resto (§10.6).
+- **Un fallo en una copia** (no en el principal) no hace fallar la ejecución: la copia queda `Pending` si el error es transitorio o `Failed` si es permanente, la ejecución termina `Succeeded` con aviso y el sincronizador se encarga del resto (§10.6). Tampoco un error de la base de datos de Arka al preparar una copia (leer su destino o su espacio máximo): la copia queda `Pending` con un aviso en el log.
 - **Fichero que cambia, desaparece o no se puede leer** (sin permiso, o bloqueado por otro proceso en Windows) **y carpeta que el listado no puede leer** (ficheros): se registra un *warning*, se continúa y la versión se marca "con avisos" (ámbar en el registro). Solo un error que no sea de una ruta concreta (red, protocolo, disco lleno) hace fallar el intento.
 
 ### 10.4 Progreso en tiempo real
