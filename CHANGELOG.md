@@ -5,8 +5,23 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Añadido
+- **Copias incrementales deduplicadas** para las tareas de ficheros: en el asistente, en *Opciones*, se elige entre «Copia completa (zip)» (como hasta ahora, y la opción por defecto) e «Incremental deduplicada». En modo incremental, cada copia solo lee los ficheros que han cambiado y solo guarda los trozos nuevos, así que una carpeta grande que apenas cambia se copia en segundos y ocupa una fracción del espacio. Cada versión se sigue viendo y restaurando entera, y de vez en cuando (cada 30 días por defecto) se leen todos los ficheros para no fiarse solo de las fechas. Arka la recomienda en carpetas grandes, pero nunca la activa sola.
+  - Funciona en todos los destinos (este Mac, discos, pendrives, NAS, SFTP, FTP, S3 y WebDAV), también **cifrados**: las copias programadas no necesitan la contraseña, y restaurar descarga solo lo que hace falta.
+  - Las copias a otros destinos de la tarea envían solo lo que les falta; un pendrive que vuelve a conectarse recibe solo lo nuevo.
+  - La retención borra versiones como siempre, y la **compactación** recupera después el espacio que ya no usa ninguna versión, en un orden que no pierde nada aunque se corte. Arka la lanza sola cuando merece la pena, o con «Compactar ahora» en el panel del destino.
+  - La verificación periódica revisa los trozos guardados poco a poco; si encuentra uno dañado, marca solo las versiones afectadas, la siguiente copia lo repara, y «Reparar» lo trae de otro destino que lo tenga sano.
+  - «Exportar como zip…» en el Registro convierte una versión incremental en un zip normal de Arka.
+  - El Registro, el esquema y la lista de tareas marcan las versiones y tareas incrementales, con lo que se guardó de nuevo en cada copia; el panel del destino muestra lo que ocupa de verdad frente a lo que guardan sus versiones, el ahorro y lo pendiente de compactar.
 - **`arka-restore`, para recuperar las copias sin Arka**: una herramienta de línea de órdenes que se publica en cada release para macOS, Windows y Linux (con su huella SHA-256) y que Arka deja también en `.arka/dedup/tools/` de cada disco o pendrive de destino. Lista las tareas y versiones de una carpeta de copias, muestra los ficheros de una versión incremental y la restaura entera o solo lo que elijas, comprobando cada fragmento y el SHA-256 de cada fichero. Si el destino está cifrado pide la contraseña (sin mostrarla) o las 24 palabras de la clave de recuperación. Las versiones zip las copia, descifradas si hace falta. `RECOVERY.md` y la hoja de recuperación explican cómo usarla.
+- **Límite de ancho de banda**: en Ajustes → *Red*, en el panel de cada destino de red y en el editor de cada servidor, con franjas horarias (por ejemplo, 1 MB/s de 8:00 a 20:00 y sin límite el resto). Si se juntan varios, manda el más estricto, y un cambio afecta también a las copias en curso. Este equipo y los discos locales nunca se limitan; las bases de datos de un servidor, solo si se marca. La velocidad medida de los destinos no cuenta las copias limitadas, y el tiempo restante tiene en cuenta el límite.
+- Al **exportar la configuración** se pueden elegir también destinos que no usa ninguna tarea (por ejemplo, un pendrive aún sin asignar); «Recuperar desde mis copias» dice cuántos destinos trae.
+
+### Corregido
+- **Reconstruir el registro** con copias cifradas que el catálogo del destino no describe: si el destino está desbloqueado, Arka las descifra en una carpeta temporal y las describe; si está bloqueado, siguen como ilegibles pero el diálogo dice cuántas son y que hay que desbloquear el destino y volver a reconstruir.
+- Con **MinIO** y otros S3, Arka no encontraba las subidas por partes que deja a medias una copia interrumpida, así que no las limpiaba.
 
 ## [0.2.1] - 2026-11-29
 
