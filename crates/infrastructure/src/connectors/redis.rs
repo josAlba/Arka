@@ -404,6 +404,7 @@ impl AccessTester for RedisConnector {
             latency_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
             server_version: Some(format!("Redis {} · {how}", info.version)),
             host_key,
+            authenticated: true,
         })
     }
 }

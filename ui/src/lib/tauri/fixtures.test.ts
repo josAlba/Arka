@@ -92,7 +92,7 @@ describe('real responses → UI contracts', () => {
     expect(server).toMatchObject({ name: 'mac-local', host: 'localhost', accesses: ['local'], accessConfigs: [{ kind: 'local' }] });
     expect(server.planIds).toHaveLength(1);
     const test = accessTestFromBackend(r.testAccess);
-    expect(test).toEqual({ ok: true, latencyMs: 0 });
+    expect(test).toEqual({ ok: true, authenticated: true, latencyMs: 0 });
   });
 
   it('explorer and file selection', () => {

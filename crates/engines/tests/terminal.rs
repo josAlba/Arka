@@ -204,12 +204,16 @@ impl Lab {
         // The fingerprint the user confirmed when testing the access (TOFU).
         let mut fingerprint = None;
         for _ in 0..30 {
+            let Ok(key) = arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", port).await else {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            };
             match sftp::probe(&SftpConnInfo {
                 host: "127.0.0.1".into(),
                 port,
                 user: SSH_USER.into(),
                 auth: SftpAuth::Password(SecretString::from(SSH_PASSWORD)),
-                expected_host_key: None,
+                expected_host_key: Some(key),
             })
             .await
             {

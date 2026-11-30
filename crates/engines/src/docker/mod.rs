@@ -84,7 +84,9 @@ const NO_DAEMON: &str = "docker: the engine does not answer on";
 pub fn failure_of(error: &EngineError) -> DockerFailure {
     match error {
         EngineError::Auth(_) => DockerFailure::Auth,
-        EngineError::HostKeyMismatch { .. } => DockerFailure::HostKey,
+        EngineError::HostKeyMismatch { .. } | EngineError::HostKeyUnconfirmed { .. } => {
+            DockerFailure::HostKey
+        }
         EngineError::Network(_) | EngineError::Timeout(_) => DockerFailure::Network,
         EngineError::PermissionDenied(m) if m.starts_with(FORWARDING) => {
             DockerFailure::ForwardingForbidden

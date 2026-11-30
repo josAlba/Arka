@@ -209,6 +209,7 @@ pub async fn tester(tester: &dyn AccessTester, conn: &ResolvedAccess) {
     assert!(tester.supports(conn.kind()));
     let report = tester.test(conn).await.unwrap();
     assert!(report.latency_ms < 30_000);
+    assert!(report.authenticated, "a trusted access logs in");
 }
 
 /// `DatabaseDumper`: lists `db`, inspects its tables, estimates, dumps with statistics,

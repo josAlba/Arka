@@ -3,8 +3,10 @@
 //! Seguridad (SDD §16): al conectar se calcula la huella SHA-256 de la host
 //! key. Si se conoce la huella esperada y no coincide, se corta la conexión
 //! **antes** de autenticarse y se devuelve [`EngineError::HostKeyMismatch`].
-//! Si no se conoce (primer uso), se conecta y se devuelve la huella para
-//! guardarla (TOFU).
+//! Si no se conoce (primer uso), también se corta tras el intercambio de claves,
+//! sin autenticarse, y se devuelve [`EngineError::HostKeyUnconfirmed`] con la
+//! huella para que el usuario la confirme (TOFU, como OpenSSH): nunca se envía
+//! una contraseña a un servidor cuya clave nadie ha confirmado.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
@@ -306,6 +308,14 @@ impl SftpClient {
         };
         let fingerprint = fingerprint
             .ok_or_else(|| EngineError::Protocol("server host key not received".to_owned()))?;
+        if info.expected_host_key.is_none() {
+            // First use: stop before authenticating (no password reaches an unknown key).
+            let _ = handle
+                .disconnect(russh::Disconnect::ByApplication, "", "en")
+                .await;
+            tracing::debug!(host = %info.host, %fingerprint, "ssh host key not confirmed yet");
+            return Err(EngineError::HostKeyUnconfirmed { fingerprint });
+        }
         let banner = captured
             .lock()
             .ok()

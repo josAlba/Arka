@@ -91,6 +91,7 @@ fn mongo_access(port: u16, secret: &str) -> Access {
         tls: TlsMode::Disabled,
         tunnel: None,
         auth_source: DbName::new("admin").unwrap(),
+        certificate: None,
     }
 }
 
@@ -512,16 +513,9 @@ async fn redis_rdb_through_ssh_and_guided_restore() {
     h.env.secrets.insert("arka/test/redis", REDIS_PW);
     h.env.secrets.insert("arka/test/sftp", SSH_PW);
     // Learn the host key (TOFU), then trust it.
-    let key = arka_engines::sftp::probe(&arka_engines::sftp::SftpConnInfo {
-        host: "127.0.0.1".into(),
-        port: ssh_port,
-        user: SSH_USER.into(),
-        auth: arka_engines::sftp::SftpAuth::Password(secrecy::SecretString::from(SSH_PW)),
-        expected_host_key: None,
-    })
-    .await
-    .unwrap()
-    .host_key_fingerprint;
+    let key = arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", ssh_port)
+        .await
+        .unwrap();
     let sftp = Access::Sftp {
         port: Port::new(ssh_port).unwrap(),
         user: Username::new(SSH_USER).unwrap(),
@@ -596,18 +590,9 @@ async fn docker_volume_through_ssh_with_its_container_paused() {
     h.env
         .secrets
         .insert("arka/test/docker", docker_lab::SSH_PASSWORD);
-    let key = arka_engines::sftp::probe(&arka_engines::sftp::SftpConnInfo {
-        host: "127.0.0.1".into(),
-        port: lab.ssh_port,
-        user: docker_lab::SSH_USER.into(),
-        auth: arka_engines::sftp::SftpAuth::Password(secrecy::SecretString::from(
-            docker_lab::SSH_PASSWORD,
-        )),
-        expected_host_key: None,
-    })
-    .await
-    .unwrap()
-    .host_key_fingerprint;
+    let key = arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", lab.ssh_port)
+        .await
+        .unwrap();
     let docker = Access::Docker {
         transport: DockerTransport::Ssh {
             port: Port::new(lab.ssh_port).unwrap(),

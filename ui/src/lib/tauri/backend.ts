@@ -298,10 +298,11 @@ export function createTauriBackend(): Backend {
           : storedFingerprint((await call(commands.getServer(serverId))).accesses.find((a) => a.kind === access.kind));
       try {
         // "Probar SSH": only the tunnel of a database access (`TestTunnel`).
-        const tested = tunnelOnly && (access.kind === 'mysql' || access.kind === 'postgres')
+        const database = access.kind === 'mysql' || access.kind === 'postgres' || access.kind === 'mongo';
+        const tested = tunnelOnly && database
           ? await commands.testTunnel(serverId, access.kind)
           : await commands.testAccess(serverId, access.kind);
-        return accessTestFromBackend(tested, stored);
+        return accessTestFromBackend(tested, stored, database && (tunnelOnly === true || ('tunnel' in access && access.tunnel !== undefined)));
       } catch (error) {
         if (isIpcError(error) && error.code === 'connector') return accessTestFailure(error as IpcError);
         throw toBackendError(error);

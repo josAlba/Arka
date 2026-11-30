@@ -642,6 +642,7 @@ export function DestinationWizard() {
       hostKey={presented}
       pending={test.isPending}
       onTrust={trustKey}
+      notSent
     />
     </>
   );

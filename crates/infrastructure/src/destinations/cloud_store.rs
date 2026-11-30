@@ -61,7 +61,8 @@ pub fn cloud_error(e: &EngineError) -> StoreError {
         | EngineError::PermissionDenied(_)
         | EngineError::Tls(_)
         | EngineError::HostKeyMismatch { .. }
-        | EngineError::UntrustedCertificate { .. } => StoreError::Denied(message),
+        | EngineError::UntrustedCertificate { .. }
+        | EngineError::HostKeyUnconfirmed { .. } => StoreError::Denied(message),
         EngineError::NotFound(m) if m.contains("NoSuchBucket") || m.contains("bucket") => {
             StoreError::Denied(message)
         }

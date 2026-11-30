@@ -308,6 +308,7 @@ impl AccessTester for SftpConnector {
             latency_ms: u32::try_from(probe.latency.as_millis()).unwrap_or(u32::MAX),
             server_version: Some(probe.banner).filter(|b| !b.is_empty()),
             host_key: HostKeyFingerprint::new(&probe.host_key_fingerprint).ok(),
+            authenticated: true,
         })
     }
 }

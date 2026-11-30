@@ -242,6 +242,7 @@ impl AccessTester for LocalConnector {
             latency_ms: 0,
             server_version: None,
             host_key: None,
+            authenticated: true,
         })
     }
 }
