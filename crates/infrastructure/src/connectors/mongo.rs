@@ -7,9 +7,9 @@
 
 use arka_application::dto::{DbEngine, TableKind};
 use arka_application::ports::{
-    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, DatabaseDumper,
-    DatabaseInfo, DatabaseRestorer, DbCatalog, DbObjectStats, DbRestoreStats, DumpStats,
-    ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo, TransferContext,
+    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, DatabaseCreation,
+    DatabaseDumper, DatabaseInfo, DatabaseRestorer, DbCatalog, DbObjectStats, DbRestoreStats,
+    DumpStats, ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo, TransferContext,
 };
 use arka_domain::inventory::{Access, AccessKind, HostKeyFingerprint, TlsMode};
 use arka_domain::restore::DbRestoreMode;
@@ -395,7 +395,7 @@ impl DatabaseRestorer for MongoConnector {
         result
     }
 
-    async fn restore(
+    async fn restore_tracked(
         &self,
         conn: &ResolvedAccess,
         db: &DbName,
@@ -403,6 +403,7 @@ impl DatabaseRestorer for MongoConnector {
         tables: &TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         if db.as_str() == ALL_DATABASES && !mode.replaces() {
             return Err(ConnectorError::new(
@@ -424,9 +425,33 @@ impl DatabaseRestorer for MongoConnector {
             },
         };
         let mut reader = FuturesRead(sql);
-        let stats = mongo::restore(&info, &opts, &mut reader, &TransferSink(ctx), &ctx.cancel)
+        let stats = async {
+            if !mode.replaces() {
+                // MongoDB has no `CREATE DATABASE`: a name someone took since `Preparing` is
+                // refused here, so a failed restore never drops their data.
+                let mut c = client(&info).await?;
+                if mongo::database_exists(&mut c, db.as_str())
+                    .await
+                    .map_err(map_engine_error)?
+                {
+                    return Err(ConnectorError::new(
+                        ConnectorErrorKind::Conflict,
+                        format!("the database {db} already exists"),
+                    ));
+                }
+            }
+            mongo::restore(
+                &info,
+                &opts,
+                &mut reader,
+                &TransferSink(ctx),
+                &ctx.cancel,
+                created.flag(),
+            )
             .await
-            .map_err(map_engine_error);
+            .map_err(map_engine_error)
+        }
+        .await;
         tunnel.close().await;
         let stats = stats?;
         // Validation counts the collections of the version that were restored.

@@ -34,6 +34,7 @@ import type {
   VersionContentsDto,
   VersionDto,
 } from '../contracts';
+import { BackendError } from '../errors';
 import { formatDuration, formatNumber } from '../format';
 import { resolveAt } from '../restore-resolver';
 import { Emitter } from './emitter';
@@ -215,8 +216,20 @@ export class MockRestores {
     return { ...item, freeBytes: Math.round(where.free), spacePath: where.path, insufficientSpace: item.bytes > where.free };
   }
 
+  /** Whether a job still in progress writes where `input` would (StartRestore refuses it). */
+  private busy(input: RestoreItemInputDto): boolean {
+    const place = placeOf(input.target);
+    return this.jobs.some(
+      (j) => (j.state === 'queued' || j.state === 'running') && j.items.some((i) => (i.dto.state === 'pending' || i.dto.state === 'running') && samePlace(placeOf(i.dto.target), place)),
+    );
+  }
+
   preview(req: RestorePreviewRequestDto): RestorePreviewDto {
-    const items = req.items.map((input, index) => this.withSpace(input, this.previewItem(input, index)));
+    const items = req.items.map((input, index) => {
+      const item = this.previewItem(input, index);
+      if (!item.problemKey && this.busy(input)) return { ...item, problemKey: 'errors.conflict.restoreTargetBusy' };
+      return this.withSpace(input, item);
+    });
     const ok = req.items.filter((_, i) => !items[i]?.problemKey);
     const overlap = overlapping(ok);
     const anyDestructiveWithTask = items.some((i) => !i.problemKey && i.destructive && i.safetyPlanId);
@@ -279,6 +292,7 @@ export class MockRestores {
     if (req.items.length === 0) throw new Error('invalid_input');
     const preview = this.preview({ items: req.items, safetyBackup: req.safetyBackup });
     const bad = preview.items.find((i) => i.problemKey);
+    if (bad?.problemKey === 'errors.conflict.restoreTargetBusy') throw new BackendError('restore_target_busy', 'errors.conflict.restoreTargetBusy');
     if (bad || preview.problemKey) throw new Error(bad?.problemKey === 'errors.validation.restoreNotConfirmed' ? 'invalid_input' : bad?.problemKey === 'errors.connector' ? 'connector' : 'invalid_input');
     const serial = this.started++;
     const id = `rst-${hex(this.random, 10)}`;
@@ -1048,18 +1062,24 @@ function overlaps(a: string, b: string): boolean {
 }
 
 /** Two items to the same place: the same database, or paths that overlap on one machine. */
+/** Where a target writes: a database of a server, or a folder of a machine. */
+function placeOf(t: RestoreItemInputDto['target'] | RestoreTargetDto): { machine: string; path: string } {
+  if (t.kind === 'database') return { machine: `db:${t.serverId}`, path: `/${t.database}` };
+  if (t.kind === 'localFolder') return { machine: 'local', path: t.path };
+  return { machine: t.serverId, path: t.root };
+}
+
+function samePlace(a: { machine: string; path: string }, b: { machine: string; path: string }): boolean {
+  return a.machine === b.machine && overlaps(a.path, b.path);
+}
+
 function overlapping(items: readonly RestoreItemInputDto[]): boolean {
-  const places = items.map((i) => {
-    const t = i.target;
-    if (t.kind === 'database') return { machine: `db:${t.serverId}`, path: `/${t.database}` };
-    if (t.kind === 'localFolder') return { machine: 'local', path: t.path };
-    return { machine: t.serverId, path: t.root };
-  });
+  const places = items.map((i) => placeOf(i.target));
   for (let i = 0; i < places.length; i++) {
     for (let j = i + 1; j < places.length; j++) {
       const a = places[i];
       const b = places[j];
-      if (a && b && a.machine === b.machine && overlaps(a.path, b.path)) return true;
+      if (a && b && samePlace(a, b)) return true;
     }
   }
   return false;

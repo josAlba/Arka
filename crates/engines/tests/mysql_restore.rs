@@ -6,6 +6,7 @@
 //! Requires Docker: `cargo test -p arka-engines -- --include-ignored`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use arka_engines::mysql_dump::{self, DumpOptions, MySqlConnInfo, TlsMode};
@@ -172,6 +173,7 @@ async fn restore(
         sql,
         &progress,
         &CancellationToken::new(),
+        &AtomicBool::new(false),
     )
     .await
 }
@@ -382,6 +384,7 @@ async fn roundtrip(flavor: Flavor) {
     assert!(matches!(err, EngineError::Protocol(_)), "{err:?}");
 
     // Cancellation between statements.
+    let created = AtomicBool::new(false);
     let cancel = CancellationToken::new();
     let token = cancel.clone();
     let cancel_soon = move |p: Progress| {
@@ -399,10 +402,12 @@ async fn roundtrip(flavor: Flavor) {
         &sql[..],
         &cancel_soon,
         &cancel,
+        &created,
     )
     .await;
     assert!(err.unwrap_err().is_cancelled());
-    // The database it created is left for the caller (the pipeline drops it).
+    // The database it created is left for the caller (the pipeline drops it), and reported.
+    assert!(created.load(Ordering::SeqCst));
     assert!(
         mysql_restore::database_exists(&info, "cancelled")
             .await

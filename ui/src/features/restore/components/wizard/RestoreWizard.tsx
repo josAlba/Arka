@@ -235,6 +235,7 @@ export function RestoreWizard({ request, onStarted }: { request: WizardRequest; 
               {step === 'safety' && lanes && (
                 <StepSafety
                   items={items}
+                  serverId={draft.serverId}
                   servers={servers.data ?? []}
                   safetyBackup={draft.safetyBackup}
                   confirm={draft.confirm}

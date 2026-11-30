@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use arka_application::dto::{DbEngine, TableKind};
 use arka_application::ports::{
-    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, DatabaseDumper,
-    DatabaseInfo, DatabaseRestorer, DbCatalog, DbRestoreStats, DumpStats, ResolvedAccess,
-    TableDumpDetail, TableDumpStats, TableInfo, TransferContext,
+    AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, DatabaseCreation,
+    DatabaseDumper, DatabaseInfo, DatabaseRestorer, DbCatalog, DbRestoreStats, DumpStats,
+    ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo, TransferContext,
 };
 use arka_domain::inventory::{Access, AccessKind, HostKeyFingerprint, TlsMode};
 use arka_domain::restore::DbRestoreMode;
@@ -282,7 +282,7 @@ impl DatabaseRestorer for PostgresConnector {
         .await
     }
 
-    async fn restore(
+    async fn restore_tracked(
         &self,
         conn: &ResolvedAccess,
         db: &DbName,
@@ -290,6 +290,7 @@ impl DatabaseRestorer for PostgresConnector {
         tables: &TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         let (info, tunnel) = session(conn, trusted()).await?;
         let opts = PgRestoreOptions {
@@ -307,6 +308,7 @@ impl DatabaseRestorer for PostgresConnector {
             FuturesRead(sql),
             &TransferSink(ctx),
             &ctx.cancel,
+            created.flag(),
         )
         .await
         .map_err(map_engine_error);

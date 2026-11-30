@@ -96,11 +96,13 @@ export function defaultTarget(
   if (lane.kind === 'database' && lane.access === 'redis') {
     return { kind: 'database', mode: 'createNew', serverId, newName: lane.title, nameTouched: true, allTables: true, tables: [] };
   }
+  // Safe by default (nothing existing is replaced): a new database next to the current one,
+  // and files that never overwrite what is already there. Replacing is an explicit choice.
   if (lane.kind === 'database') {
     const createdAt = version?.createdAt ?? new Date().toISOString();
     return {
       kind: 'database',
-      mode: 'replaceExisting',
+      mode: 'createNew',
       serverId,
       newName: lane.access && isSqliteLane({ kind: lane.kind, access: lane.access }) ? proposedSqlitePath(lane.title, createdAt) : proposedDbName(lane.title, createdAt),
       nameTouched: false,
@@ -108,7 +110,12 @@ export function defaultTarget(
       tables: [],
     };
   }
-  return { kind: 'files', where: 'original', otherPath: '', localPath: '', conflict: 'overwrite', selection: [ROOT] };
+  return { kind: 'files', where: 'original', otherPath: '', localPath: '', conflict: 'skip', selection: [ROOT] };
+}
+
+/** "Deshacer": the safety backup goes back over what the restore changed. */
+function undoTarget(target: TargetDraft): TargetDraft {
+  return target.kind === 'database' ? { ...target, mode: 'replaceExisting' } : { ...target, where: 'original', conflict: 'overwrite' };
 }
 
 /** The draft a preset opens with, once the lanes of its server are known. */
@@ -129,6 +136,9 @@ export function draftFromPreset(preset: RestorePreset, lanes: readonly RestoreLa
   for (const planId of preset.planIds ?? []) if (lanes.some((l) => l.planId === planId) && !draft.planIds.includes(planId)) draft.planIds.push(planId);
   draft.planIds = orderPlans(draft.planIds, lanes);
   const ready = withTargets(draft, lanes);
+  if (preset.undo) {
+    for (const [planId, target] of Object.entries(ready.targets)) ready.targets[planId] = undoTarget(target);
+  }
   if (preset.selection && preset.selection.length > 0) {
     for (const [planId, target] of Object.entries(ready.targets)) {
       if (target.kind === 'files') ready.targets[planId] = { ...target, selection: [...preset.selection] };
@@ -288,6 +298,21 @@ export function draftToItems(
 /** Where the files of a lane were read: its root, or the folder of a Docker volume (RF-58). */
 export function originalRoot(lane: Pick<RestoreLaneDto, 'access' | 'title'>): string {
   return lane.access === 'docker' ? `/var/lib/docker/volumes/${lane.title}/_data` : lane.title;
+}
+
+/** The folder of the server that a files target writes into (`undefined` for this computer). */
+export function serverRoot(lane: Pick<RestoreLaneDto, 'access' | 'title'>, t: FilesTargetDraft): string | undefined {
+  if (t.where === 'local') return undefined;
+  return t.where === 'original' ? originalRoot(lane) : t.otherPath.trim();
+}
+
+/**
+ * The folder the user types to overwrite files on the server (like the name of a replaced
+ * database); `undefined` when the target overwrites nothing there.
+ */
+export function overwriteConfirmOf(lane: Pick<RestoreLaneDto, 'access' | 'title'>, t: TargetDraft): string | undefined {
+  if (t.kind !== 'files' || t.conflict !== 'overwrite') return undefined;
+  return serverRoot(lane, t);
 }
 
 /** Whether something is replaced or overwritten ("Restaurar" in red, copia previa by default). */

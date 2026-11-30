@@ -50,6 +50,17 @@ describe('mock restores', () => {
     expect(backend.restores.preview({ items: [files, files], safetyBackup: false }).problemKey).toBe('errors.validation.overlappingRestoreTargets');
   });
 
+  it('a target that a job in progress writes is refused until the job ends', () => {
+    const { backend, tick, now } = setup();
+    const [shop] = backend.restores.plan('srv-web-01', undefined, now()).lanes;
+    const item = { versionId: shop?.selectedVersionId ?? '', target: { kind: 'database' as const, serverId: 'srv-web-01', access: 'mysql' as const, database: 'shop_copia', mode: 'createNew' as const } };
+    backend.restores.start({ items: [item], safetyBackup: false }, now());
+    expect(backend.restores.preview({ items: [item], safetyBackup: false }).items[0]?.problemKey).toBe('errors.conflict.restoreTargetBusy');
+    expect(() => backend.restores.start({ items: [item], safetyBackup: false }, now())).toThrow('restore_target_busy');
+    tick(120_000);
+    expect(backend.restores.preview({ items: [item], safetyBackup: false }).items[0]?.problemKey).not.toBe('errors.conflict.restoreTargetBusy');
+  });
+
   it('a job walks its items through the phases, with the safety backup, and can be undone', () => {
     const { backend, tick, now } = setup();
     const events: RestoreStateEvent[] = [];

@@ -7,9 +7,9 @@
 use arka_application::dto::DbEngine;
 use arka_application::dto::TableKind;
 use arka_application::ports::{
-    ConnectorError, ConnectorErrorKind, DatabaseDumper, DatabaseInfo, DatabaseRestorer, DbCatalog,
-    DbRestoreStats, DumpStats, ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo,
-    Transfer, TransferContext,
+    ConnectorError, ConnectorErrorKind, DatabaseCreation, DatabaseDumper, DatabaseInfo,
+    DatabaseRestorer, DbCatalog, DbRestoreStats, DumpStats, ResolvedAccess, TableDumpDetail,
+    TableDumpStats, TableInfo, Transfer, TransferContext,
 };
 use arka_domain::inventory::AccessKind;
 use arka_domain::restore::DbRestoreMode;
@@ -217,7 +217,7 @@ impl DatabaseRestorer for DockerExecConnector {
             .map_err(map_engine_error)
     }
 
-    async fn restore(
+    async fn restore_tracked(
         &self,
         conn: &ResolvedAccess,
         db: &DbName,
@@ -225,6 +225,7 @@ impl DatabaseRestorer for DockerExecConnector {
         tables: &TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         ctx.check()?;
         if !matches!(tables, TableFilter::All) {
@@ -249,6 +250,7 @@ impl DatabaseRestorer for DockerExecConnector {
             &mut reader,
             &progress,
             &ctx.cancel,
+            created.flag(),
         )
         .await
         .map_err(map_engine_error)?;

@@ -152,17 +152,31 @@ describe('draft → request', () => {
     return withTargets({ ...emptyDraft(), serverId: 'srv', planIds: ['plan-shop', 'plan-www'] }, LANES);
   }
 
-  it('defaults: replace the database, overwrite the files at their path, everything', () => {
+  it('defaults replace nothing: a new database, and the files at their path without overwriting', () => {
     const d = draft();
-    expect(d.targets['plan-shop']).toMatchObject({ kind: 'database', mode: 'replaceExisting', serverId: 'srv', allTables: true });
-    expect(d.targets['plan-www']).toMatchObject({ kind: 'files', where: 'original', conflict: 'overwrite', selection: [ROOT] });
+    const newName = proposedDbName('shop', DB.versions[3]?.createdAt ?? '');
+    expect(d.targets['plan-shop']).toMatchObject({ kind: 'database', mode: 'createNew', newName, serverId: 'srv', allTables: true });
+    expect(d.targets['plan-www']).toMatchObject({ kind: 'files', where: 'original', conflict: 'skip', selection: [ROOT] });
     const items = draftToItems(d, LANES, 'typed', now);
     expect(items).toEqual([
-      { versionId: 'd4', target: { kind: 'database', serverId: 'srv', access: 'mysql', database: 'shop', mode: 'replaceExisting', confirmedName: '' } },
-      { versionId: 'f3', target: { kind: 'serverFiles', serverId: 'srv', access: 'sftp', root: '/var/www', conflict: 'overwrite', subset: [] } },
+      { versionId: 'd4', target: { kind: 'database', serverId: 'srv', access: 'mysql', database: newName, mode: 'createNew' } },
+      { versionId: 'f3', target: { kind: 'serverFiles', serverId: 'srv', access: 'sftp', root: '/var/www', conflict: 'skip', subset: [] } },
     ]);
-    // Previews before the confirmation assume it.
-    expect(draftToItems(d, LANES, 'assume', now)[0]?.target).toMatchObject({ confirmedName: 'shop' });
+  });
+
+  it('replacing the database sends what was typed (previews assume it)', () => {
+    const d = draft();
+    const shop = d.targets['plan-shop'];
+    if (shop?.kind !== 'database') throw new Error('target');
+    const replaced = reduce(d, { type: 'target', planId: 'plan-shop', target: { ...shop, mode: 'replaceExisting' } });
+    expect(draftToItems(replaced, LANES, 'typed', now)[0]?.target).toMatchObject({ database: 'shop', mode: 'replaceExisting', confirmedName: '' });
+    expect(draftToItems(replaced, LANES, 'assume', now)[0]?.target).toMatchObject({ confirmedName: 'shop' });
+  });
+
+  it('"Deshacer" goes back over the originals: replace the database, overwrite the files', () => {
+    const d = draftFromPreset({ serverId: 'srv', versionIds: ['d4', 'f3'], undo: true }, LANES);
+    expect(d.targets['plan-shop']).toMatchObject({ kind: 'database', mode: 'replaceExisting' });
+    expect(d.targets['plan-www']).toMatchObject({ kind: 'files', where: 'original', conflict: 'overwrite' });
   });
 
   it('a new database with some tables, and the files to a folder of this Mac', () => {
@@ -215,14 +229,35 @@ describe('validation of the steps', () => {
     expect(stepIssues('where', d, ctx())).toEqual(['dbName', 'noTables', 'path', 'nothingSelected']);
     expect(isAbsolutePath('/srv/../etc')).toBe(false);
     expect(isAbsolutePath('/srv/www-restaurado')).toBe(true);
-    const preview = { items: [{ index: 0, databaseExists: false, conflicts: 0, conflictSamples: [], writes: 1, bytes: 1, destructive: true }], safetyBackup: true, totalBytes: 1 };
-    expect(stepIssues('where', base, ctx({ preview, previewFresh: true }))).toEqual(['dbMissing']);
+    const item = { index: 0, databaseExists: true, conflicts: 0, conflictSamples: [], writes: 1, bytes: 1, destructive: false };
+    const preview = { items: [item], safetyBackup: false, totalBytes: 1 };
+    expect(stepIssues('where', base, ctx({ preview, previewFresh: true }))).toEqual(['dbExists']);
+    const missing = { ...preview, items: [{ ...item, databaseExists: false, destructive: true }] };
+    const replaced = { ...base, targets: { ...base.targets, 'plan-shop': { ...shop, mode: 'replaceExisting' as const } } };
+    expect(stepIssues('where', replaced, ctx({ preview: missing, previewFresh: true }))).toEqual(['dbMissing']);
   });
 
-  it('safety: the replaced database must be typed', () => {
-    expect(stepIssues('safety', base, ctx())).toEqual(['confirm']);
-    expect(stepIssues('safety', reduce(base, { type: 'confirm', planId: 'plan-shop', text: 'shop ' }), ctx())).toEqual([]);
-    expect(firstInvalidStep(base, ctx())).toBe('safety');
+  it('safety: nothing to type by default; a replaced database and overwritten server files are typed', () => {
+    expect(stepIssues('safety', base, ctx())).toEqual([]);
+    const shop = base.targets['plan-shop'];
+    const www = base.targets['plan-www'];
+    if (shop?.kind !== 'database' || www?.kind !== 'files') throw new Error('targets');
+    const replaced = reduce(base, { type: 'target', planId: 'plan-shop', target: { ...shop, mode: 'replaceExisting' } });
+    expect(stepIssues('safety', replaced, ctx())).toEqual(['confirm']);
+    expect(stepIssues('safety', reduce(replaced, { type: 'confirm', planId: 'plan-shop', text: 'shop ' }), ctx())).toEqual([]);
+    expect(firstInvalidStep(replaced, ctx())).toBe('safety');
+    // Overwriting on the server: its folder (the other path when there is one).
+    const overwrite = reduce(base, { type: 'target', planId: 'plan-www', target: { ...www, conflict: 'overwrite' } });
+    expect(stepIssues('safety', overwrite, ctx())).toEqual(['confirm']);
+    expect(stepIssues('safety', reduce(overwrite, { type: 'confirm', planId: 'plan-www', text: '/var/www' }), ctx())).toEqual([]);
+    const other = reduce(base, { type: 'target', planId: 'plan-www', target: { ...www, where: 'otherPath', otherPath: '/srv/web', conflict: 'overwrite' } });
+    expect(stepIssues('safety', reduce(other, { type: 'confirm', planId: 'plan-www', text: '/var/www' }), ctx())).toEqual(['confirm']);
+    expect(stepIssues('safety', reduce(other, { type: 'confirm', planId: 'plan-www', text: '/srv/web' }), ctx())).toEqual([]);
+    // A folder of this Mac, or keeping both: nothing on the server is overwritten.
+    const local = reduce(base, { type: 'target', planId: 'plan-www', target: { ...www, where: 'local', localPath: '/Users/ana/R', conflict: 'overwrite' } });
+    expect(stepIssues('safety', local, ctx())).toEqual([]);
+    const keepBoth = reduce(base, { type: 'target', planId: 'plan-www', target: { ...www, conflict: 'keepBoth' } });
+    expect(stepIssues('safety', keepBoth, ctx())).toEqual([]);
   });
 
   it('summary: waits for a fresh preview without problems', () => {

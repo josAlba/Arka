@@ -5,6 +5,9 @@
 //! - The plan of each target resource is looked up: it gives the safety backup (on by
 //!   default, only for items that replace a database or overwrite files of a resource with
 //!   a plan) and the "Restaurando" line of the schematic.
+//! - No target may be one that another active job still writes (the same database or an
+//!   overlapping folder): `restore_target_busy`. The check and the save are serialized, so
+//!   two requests at once cannot both pass it.
 //! - If the executor refuses the job, it is cancelled (nothing ran).
 
 use std::sync::Arc;
@@ -13,7 +16,7 @@ use arka_domain::restore::{NewRestoreItem, RestoreJob};
 use arka_domain::shared::{RestoreId, RestoreItemId};
 use async_trait::async_trait;
 
-use super::restore_inputs::{RestoreItemInput, plan_items};
+use super::restore_inputs::{RestoreItemInput, ensure_targets_free, plan_items};
 use crate::bus::{Command, CommandHandler};
 use crate::context::AppContext;
 use crate::error::AppError;
@@ -66,6 +69,8 @@ pub struct StartRestoreHandler {
     clock: Arc<dyn Clock>,
     /// With destinations: an encrypted copy needs its destination unlocked (SDD §16.1).
     storage: Option<crate::storage::StorageContext>,
+    /// Serializes "is the target free?" and the save of the job.
+    admission: futures::lock::Mutex<()>,
 }
 
 impl StartRestoreHandler {
@@ -79,6 +84,7 @@ impl StartRestoreHandler {
             executor: restore.executor.clone(),
             clock: ctx.clock.clone(),
             storage: None,
+            admission: futures::lock::Mutex::new(()),
         }
     }
 
@@ -109,6 +115,8 @@ impl CommandHandler<StartRestore> for StartRestoreHandler {
                 resource_plan: p.resource_plan.as_ref().map(|plan| plan.id()),
             })
             .collect();
+        let _admission = self.admission.lock().await;
+        ensure_targets_free(&*self.restores, planned.iter().map(|p| &p.target)).await?;
         let id = RestoreId::new();
         let mut job = RestoreJob::queue(
             id,
@@ -274,6 +282,63 @@ mod tests {
         assert_eq!(err.code(), "not_found");
         assert!(env.restores.all().is_empty());
         assert!(env.restore.executor.submitted().is_empty());
+    }
+
+    #[test]
+    fn a_target_that_another_active_job_writes_is_refused() {
+        let env = TestEnv::new();
+        let server = env.seed_server("web-01", vec![mysql_access(), sftp_access(None)]);
+        let db_plan = env.seed_db_plan(&server, "shop");
+        let files_plan = env.seed_files_plan(&server, "/var/www");
+        let db_v = env.seed_version(&db_plan, env.clock.now(), 10);
+        let files_v = env.seed_version(&files_plan, env.clock.now(), 10);
+        let sid = server.id().to_string();
+        let new_db = |name: &str| RestoreItemInput {
+            version_id: db_v.id().to_string(),
+            target: RestoreTargetInput::Database {
+                server_id: sid.clone(),
+                access: None,
+                database: name.into(),
+                mode: DbRestoreModeDto::CreateNew,
+                confirmed_name: None,
+                tables: None,
+                file: None,
+            },
+        };
+        let files_at = |root: &str| RestoreItemInput {
+            version_id: files_v.id().to_string(),
+            target: RestoreTargetInput::ServerFiles {
+                server_id: sid.clone(),
+                access: AccessKindDto::Sftp,
+                root: root.into(),
+                conflict: ConflictPolicyDto::Skip,
+                subset: vec![],
+            },
+        };
+        let start = |items| {
+            block_on(env.restore_commands().dispatch(StartRestore {
+                items,
+                point_in_time: None,
+                safety_backup: false,
+            }))
+        };
+        // The first job is queued (still active).
+        let first = start(vec![new_db("shop_copy"), files_at("/var/www")]).unwrap();
+        // The same new database, or a folder inside the one being restored: refused.
+        let err = start(vec![new_db("shop_copy")]).unwrap_err();
+        assert_eq!(err.code(), "restore_target_busy");
+        assert_eq!(err.message_key(), "errors.conflict.restoreTargetBusy");
+        let err = start(vec![files_at("/var/www/html")]).unwrap_err();
+        assert_eq!(err.code(), "restore_target_busy");
+        assert_eq!(env.restores.all().len(), 1);
+        assert_eq!(env.restore.executor.submitted(), vec![first]);
+        // Other places are free.
+        start(vec![new_db("shop_other"), files_at("/srv/app")]).unwrap();
+        // Once the first job ends, its targets are free again.
+        let mut job = env.restore_job(first);
+        job.cancel(env.clock.now()).unwrap();
+        block_on(env.restores.save(&mut job)).unwrap();
+        start(vec![new_db("shop_copy")]).unwrap();
     }
 
     #[test]

@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 
 use arka_application::dto::{DbEngine, TableKind};
 use arka_application::ports::{
-    ConnectorError, ConnectorErrorKind, DatabaseDumper, DatabaseInfo, DatabaseRestorer, DbCatalog,
-    DbObjectStats, DbRestoreStats, DumpStats, DumpWarning, ResolvedAccess, TableDumpDetail,
-    TableDumpStats, TableInfo, Transfer, TransferContext,
+    ConnectorError, ConnectorErrorKind, DatabaseCreation, DatabaseDumper, DatabaseInfo,
+    DatabaseRestorer, DbCatalog, DbObjectStats, DbRestoreStats, DumpStats, DumpWarning,
+    ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo, Transfer, TransferContext,
 };
 use arka_domain::inventory::AccessKind;
 use arka_domain::restore::DbRestoreMode;
@@ -91,6 +91,14 @@ impl Drop for WorkDir {
 
 fn invalid(message: impl Into<String>) -> ConnectorError {
     ConnectorError::new(ConnectorErrorKind::InvalidInput, message)
+}
+
+/// A new database whose file someone created meanwhile: nothing is written over it.
+fn already_exists(path: &str) -> ConnectorError {
+    ConnectorError::new(
+        ConnectorErrorKind::Conflict,
+        format!("the database {path} already exists"),
+    )
 }
 
 fn io_err(e: &std::io::Error, context: &Path) -> ConnectorError {
@@ -378,6 +386,16 @@ impl SqliteConnector {
                 let temp = local_write::write_temp(&target, meta, reader, &report, &ctx.cancel)
                     .await
                     .map_err(map_engine_error)?;
+                if !replaces
+                    && local_write::stat(&target)
+                        .await
+                        .map_err(map_engine_error)?
+                        .is_some()
+                {
+                    // A new database never replaces a file someone created meanwhile.
+                    local_write::discard_temp(temp).await;
+                    return Err(already_exists(path.as_str()));
+                }
                 if replaces {
                     for journal in engine::journal_paths(path.as_str()) {
                         let native = native_path(&journal);
@@ -413,6 +431,13 @@ impl SqliteConnector {
                     let temp = client
                         .write_temp(path.as_str(), meta, reader, &report, &ctx.cancel)
                         .await?;
+                    if !replaces && client.stat(path.as_str()).await?.is_some() {
+                        client.discard_temp(temp).await;
+                        return Err(arka_engines::EngineError::AlreadyExists(format!(
+                            "the database {} already exists",
+                            path.as_str()
+                        )));
+                    }
                     if replaces {
                         for journal in engine::journal_paths(path.as_str()) {
                             if client.stat(&journal).await?.is_some()
@@ -695,7 +720,7 @@ impl DatabaseRestorer for SqliteConnector {
         }
     }
 
-    async fn restore(
+    async fn restore_tracked(
         &self,
         conn: &ResolvedAccess,
         _db: &DbName,
@@ -703,9 +728,12 @@ impl DatabaseRestorer for SqliteConnector {
         tables: &TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         let work = self.work_dir().await?;
-        let result = self.restore_in(conn, &work, mode, tables, sql, ctx).await;
+        let result = self
+            .restore_in(conn, &work, mode, tables, sql, ctx, created)
+            .await;
         work.finish().await;
         result
     }
@@ -770,7 +798,8 @@ impl DatabaseRestorer for SqliteConnector {
 }
 
 impl SqliteConnector {
-    /// [`DatabaseRestorer::restore`] inside its work folder.
+    /// [`DatabaseRestorer::restore_tracked`] inside its work folder.
+    #[allow(clippy::too_many_arguments)]
     async fn restore_in(
         &self,
         conn: &ResolvedAccess,
@@ -779,6 +808,7 @@ impl SqliteConnector {
         tables: &TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         let version = work.path().join("version.sqlite");
         let bytes = Self::receive(sql, &version, ctx).await?;
@@ -824,6 +854,10 @@ impl SqliteConnector {
         };
         ctx.check()?;
         Self::write_back(conn, &file, mode.replaces(), ctx).await?;
+        if !mode.replaces() {
+            // The new file is in place (the rename refused nothing above).
+            created.mark_created();
+        }
         let mut warnings = Vec::new();
         if mode.replaces() {
             warnings.push(

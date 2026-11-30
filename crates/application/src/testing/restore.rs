@@ -26,11 +26,11 @@ use crate::error::{AppError, ConflictKind};
 use crate::execution::{RestoreContext, RestoreDeps, RestorePipeline, RestoreProgress};
 use crate::ports::{
     ArchiveEntries, ArchiveEntryInfo, ArchiveEntryKind, ArchiveError, ArchiveReader,
-    BackupLauncher, ConnectorError, ConnectorErrorKind, DatabaseRestorer, DbRestoreStats,
-    EntryMeta, FileWriter, PageRequest, PlanRepository, RemoteStat, RepoError, ResolvedAccess,
-    RestoreExecutor, RestoreReader, RestoreRegistry, RestoreRepository, RunRepository,
-    ServerRepository, ServerSlot, ServerSlots, Transfer, TransferContext, VersionManifest,
-    VersionRepository,
+    BackupLauncher, ConnectorError, ConnectorErrorKind, DatabaseCreation, DatabaseRestorer,
+    DbRestoreStats, EntryMeta, FileWriter, PageRequest, PlanRepository, RemoteStat, RepoError,
+    ResolvedAccess, RestoreExecutor, RestoreReader, RestoreRegistry, RestoreRepository,
+    RunRepository, ServerRepository, ServerSlot, ServerSlots, Transfer, TransferContext,
+    VersionManifest, VersionRepository,
 };
 
 // --- Repository --------------------------------------------------------------------------------
@@ -534,10 +534,13 @@ struct RestorerState {
     rows: HashMap<String, u64>,
     fail_restore: Option<ConnectorError>,
     cancel_during_restore: Option<tokio_util::sync::CancellationToken>,
+    /// Created by "someone else" right after the next existence check.
+    appear_after_check: Vec<String>,
 }
 
 /// A database server in memory: `restore` records the SQL; `CreateNew` creates the database
-/// (even when the restore then fails, like a real one).
+/// (even when the restore then fails, like a real one) and refuses an existing name without
+/// creating anything.
 #[derive(Default)]
 pub struct FakeDatabaseRestorer {
     state: Mutex<RestorerState>,
@@ -573,6 +576,12 @@ impl FakeDatabaseRestorer {
         lock(&self.state).fail_restore = Some(error);
     }
 
+    /// `db` is created by someone else right after the next existence check (between
+    /// `Preparing` and `Restoring`).
+    pub fn create_after_check(&self, db: &str) {
+        lock(&self.state).appear_after_check.push(db.to_owned());
+    }
+
     /// The next restore cancels `token` half way.
     pub fn cancel_during_restore(&self, token: tokio_util::sync::CancellationToken) {
         lock(&self.state).cancel_during_restore = Some(token);
@@ -590,10 +599,14 @@ impl DatabaseRestorer for FakeDatabaseRestorer {
         _conn: &ResolvedAccess,
         db: &DbName,
     ) -> Result<bool, ConnectorError> {
-        Ok(self.exists(db.as_str()))
+        let mut state = lock(&self.state);
+        let exists = state.existing.contains(db.as_str());
+        let appearing = std::mem::take(&mut state.appear_after_check);
+        state.existing.extend(appearing);
+        Ok(exists)
     }
 
-    async fn restore(
+    async fn restore_tracked(
         &self,
         _conn: &ResolvedAccess,
         db: &DbName,
@@ -601,9 +614,16 @@ impl DatabaseRestorer for FakeDatabaseRestorer {
         tables: &TableFilter,
         mut sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         if !mode.replaces() {
-            lock(&self.state).existing.insert(db.to_string());
+            if !lock(&self.state).existing.insert(db.to_string()) {
+                return Err(ConnectorError::new(
+                    ConnectorErrorKind::InvalidInput,
+                    format!("the database {db} already exists"),
+                ));
+            }
+            created.mark_created();
         }
         let mut text = String::new();
         sql.read_to_string(&mut text)

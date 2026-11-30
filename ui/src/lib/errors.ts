@@ -67,6 +67,8 @@ const KNOWN = [
   'destination_locked',
   'encryption_keys_missing',
   'decrypt_not_confirmed',
+  // Restores (SDD §6.12).
+  'restore_target_busy',
 ] as const;
 
 type Known = (typeof KNOWN)[number];

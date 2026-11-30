@@ -18,6 +18,7 @@ pub mod sections;
 pub mod split;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts};
@@ -123,6 +124,8 @@ pub async fn count_rows(
 
 /// Restores the dump read from `sql` into `db` (see the module docs). On error the database
 /// may be half restored: the caller decides (a `CreateNew` is dropped by the pipeline).
+/// `created` is set once the `CREATE DATABASE` of a `CreateNew` succeeded (and only then:
+/// the statement fails on a name someone took meanwhile), also when the restore then fails.
 pub async fn restore<R>(
     conn: &MySqlConnInfo,
     db: &str,
@@ -130,6 +133,7 @@ pub async fn restore<R>(
     sql: R,
     progress: &dyn ProgressSink,
     cancel: &CancellationToken,
+    created: &AtomicBool,
 ) -> Result<RestoreStats>
 where
     R: AsyncRead + Unpin + Send,
@@ -154,6 +158,7 @@ where
         ))
         .await
         .map_err(map_err)?;
+        created.store(true, Ordering::SeqCst);
     }
     let mut run = Restorer {
         conn: &mut c,

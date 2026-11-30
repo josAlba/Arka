@@ -1,6 +1,7 @@
 /**
  * Restore (SDD §14.9) against the mock backend: the main flows (database + files to a moment
- * with a safety backup, replacing a database with its name typed, cancelling and undoing) and
+ * with a safety backup, replacing a database with its name typed, overwriting files on the
+ * server with their path typed, cancelling and undoing) and
  * the reference captures in docs/ui/screenshots/ (prefix 5x-).
  */
 import { expect, test, type Page } from '@playwright/test';
@@ -63,12 +64,23 @@ test('restore database + files to a moment, with a safety backup', async ({ page
   await expect(wizard(page).locator('[data-pick]')).toHaveCount(2);
   await expect(wizard(page).locator('[data-used]')).toHaveCount(2);
   await next(page);
-  // Where: replace shop and overwrite /var/www (defaults); the preview counts the conflicts.
+  // Where: the defaults replace nothing (a new database, files that are skipped); here shop is
+  // replaced and /var/www overwritten, and the preview counts the conflicts.
+  await expect(wizard(page).getByRole('radio', { name: /Crear una BD nueva/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(wizard(page).getByRole('radio', { name: 'Saltar' })).toHaveAttribute('aria-checked', 'true');
+  await wizard(page).getByRole('radio', { name: /Reemplazar shop/ }).click();
+  await wizard(page).getByRole('radio', { name: 'Sobrescribir' }).click();
   await expect(wizard(page).getByText(/ficheros ya existen en el destino/)).toBeVisible({ timeout: 10_000 });
   await next(page);
-  // Safety: the safety backup is on by default; replacing shop needs its name.
+  // Safety: the safety backup is on by default; replacing shop needs its name, overwriting
+  // /var/www its path (with the number of files that exist there).
   await expect(wizard(page).getByRole('switch', { name: 'Hacer una copia del estado actual antes de restaurar' })).toBeChecked();
   await wizard(page).getByLabel('Escribe shop').fill('shop');
+  await expect(wizard(page).getByText(/Se sobrescribirán [\d.]+ ficheros que ya existen en \/var\/www de web-01/)).toBeVisible();
+  await next(page);
+  await expect(wizard(page).getByRole('alert')).toHaveText('Escribe el nombre de la BD o la ruta para confirmar lo que se reemplaza.');
+  await wizard(page).getByLabel('Escribe /var/www').fill('/var/www');
+  await expect(wizard(page).getByText('Ruta correcta')).toBeVisible();
   await next(page);
   await summaryReady(page);
   await expect(restoreButton(page)).toHaveAttribute('data-destructive', 'true');
@@ -88,11 +100,12 @@ test('replacing a database requires typing its name', async ({ page }) => {
   await openRestore(page);
   await pickWebAndMoment(page, /La base de datos/);
   await next(page);
-  await expect(wizard(page).getByRole('radio', { name: /Reemplazar shop/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(wizard(page).getByRole('radio', { name: /Crear una BD nueva/ })).toHaveAttribute('aria-checked', 'true');
+  await wizard(page).getByRole('radio', { name: /Reemplazar shop/ }).click();
   await next(page);
   const field = wizard(page).getByLabel('Escribe shop');
   await next(page);
-  await expect(wizard(page).getByRole('alert')).toHaveText('Escribe el nombre de la BD para confirmar que la reemplazas.');
+  await expect(wizard(page).getByRole('alert')).toHaveText('Escribe el nombre de la BD o la ruta para confirmar lo que se reemplaza.');
   await field.fill('shap');
   await expect(wizard(page).getByText('No coincide con shop')).toBeVisible();
   await field.fill('shop');
@@ -129,6 +142,7 @@ test('undo opens the wizard with the safety backup', async ({ page }) => {
   await openRestore(page);
   await pickWebAndMoment(page, /La base de datos/, 1);
   await next(page);
+  await wizard(page).getByRole('radio', { name: /Reemplazar shop/ }).click();
   await next(page);
   await wizard(page).getByLabel('Escribe shop').fill('shop');
   await next(page);
@@ -139,6 +153,8 @@ test('undo opens the wizard with the safety backup', async ({ page }) => {
   // Steps 1 and 2 come done: the wizard opens on "Dónde" with the safety version pinned.
   await expect(wizard(page)).toBeVisible();
   await expect(wizard(page).getByRole('heading', { name: '¿Dónde se restaura?' })).toBeVisible();
+  // Undoing goes back over the original database.
+  await expect(wizard(page).getByRole('radio', { name: /Reemplazar shop/ })).toHaveAttribute('aria-checked', 'true');
   await wizard(page).getByRole('button', { name: /Cuándo/ }).click();
   await expect(wizard(page).getByText('Fijada')).toBeVisible();
   // The history lists the restore, with its safety backup.
@@ -209,11 +225,13 @@ test('captures · wizard steps', async ({ page }) => {
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}/5x-restore-3b-where-files.png` });
 
+  // Overwriting on the server: the path has to be typed in the next step.
+  await files.getByRole('radio', { name: 'Sobrescribir' }).click();
   await next(page);
-  await wizard(page).getByLabel('Escribe shop').fill('sho');
+  await wizard(page).getByLabel('Escribe /var/www').fill('/var/ww');
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}/5x-restore-4-safety.png` });
-  await wizard(page).getByLabel('Escribe shop').fill('shop');
+  await wizard(page).getByLabel('Escribe /var/www').fill('/var/www');
 
   await next(page);
   await summaryReady(page);
@@ -236,9 +254,11 @@ test('captures · schematic restoring, history and detail', async ({ page }) => 
   await openRestore(page);
   await pickWebAndMoment(page, /Los ficheros/);
   await next(page);
+  await wizard(page).getByRole('radio', { name: 'Sobrescribir' }).click();
   await next(page);
   // Overwriting with the safety backup off: the line goes straight to "Restaurando".
   await wizard(page).getByRole('switch', { name: 'Hacer una copia del estado actual antes de restaurar' }).click();
+  await wizard(page).getByLabel('Escribe /var/www').fill('/var/www');
   await next(page);
   await summaryReady(page);
   await restoreButton(page).click();

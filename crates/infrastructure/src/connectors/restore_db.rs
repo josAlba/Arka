@@ -1,7 +1,8 @@
 //! `DatabaseRestorer` for MySQL / MariaDB over `arka_engines::mysql_restore` (SDD §11.5).
 
 use arka_application::ports::{
-    ConnectorError, DatabaseRestorer, DbRestoreStats, ResolvedAccess, TransferContext,
+    ConnectorError, DatabaseCreation, DatabaseRestorer, DbRestoreStats, ResolvedAccess,
+    TransferContext,
 };
 use arka_domain::inventory::AccessKind;
 use arka_domain::restore::DbRestoreMode;
@@ -36,7 +37,7 @@ impl DatabaseRestorer for MySqlConnector {
         .await
     }
 
-    async fn restore(
+    async fn restore_tracked(
         &self,
         conn: &ResolvedAccess,
         db: &DbName,
@@ -44,6 +45,7 @@ impl DatabaseRestorer for MySqlConnector {
         tables: &TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         let (info, _tunnel) = session(conn, HostKeyPolicy::RequireTrusted).await?;
         let opts = RestoreOptions {
@@ -64,6 +66,7 @@ impl DatabaseRestorer for MySqlConnector {
             FuturesRead(sql),
             &TransferSink(ctx),
             &ctx.cancel,
+            created.flag(),
         )
         .await
         .map_err(map_engine_error)?;

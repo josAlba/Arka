@@ -430,6 +430,7 @@ export const en: Translation = {
       destination_locked: 'the copy is encrypted: unlock its destination with the password',
       encryption_keys_missing: 'the destination has no Arka encryption keys',
       decrypt_not_confirmed: 'confirm that the copies will be stored without encryption in the new destination',
+      restore_target_busy: 'another restore in progress writes to that same target',
     },
   },
   errors: {

@@ -238,23 +238,15 @@ pub fn dump_script(
     })
 }
 
-/// The script that runs the dump read from the rest of the standard input into `db`
-/// (`create`: the database is created first).
-pub fn restore_script(engine: DbExecEngine, user: &str, db: &str, create: bool) -> Result<String> {
+/// The script that runs the dump read from the rest of the standard input into `db` (which
+/// must exist: a new one is created first with [`create_database`]).
+pub fn restore_script(engine: DbExecEngine, user: &str, db: &str) -> Result<String> {
     check_value("database", db)?;
     Ok(match engine {
         DbExecEngine::MySql => {
             let login = format!("$C --user={} --default-character-set=utf8mb4", quote(user));
-            let create = if create {
-                format!(
-                    "{login} -e {} && ",
-                    quote(&format!("CREATE DATABASE {}", backticked(db)))
-                )
-            } else {
-                String::new()
-            };
             format!(
-                "{}{MYSQL_TOOLS}{create}exec {login} {}",
+                "{}{MYSQL_TOOLS}exec {login} {}",
                 read_password("MYSQL_PWD"),
                 quote(db)
             )
@@ -264,21 +256,29 @@ pub fn restore_script(engine: DbExecEngine, user: &str, db: &str, create: bool) 
                 "psql --username={} --no-password -v ON_ERROR_STOP=1 -q",
                 quote(user)
             );
-            let create = if create {
-                format!(
-                    "{login} --dbname=postgres -c {} >/dev/null && ",
-                    quote(&format!("CREATE DATABASE {}", double_quoted(db)))
-                )
-            } else {
-                String::new()
-            };
             format!(
-                "{}{create}exec {login} --single-transaction --dbname={} >/dev/null",
+                "{}exec {login} --single-transaction --dbname={} >/dev/null",
                 read_password("PGPASSWORD"),
                 quote(db)
             )
         }
     })
+}
+
+/// `CREATE DATABASE` of `db` (it fails if the name is taken).
+pub fn create_sql(engine: DbExecEngine, db: &str) -> Result<String> {
+    check_value("database", db)?;
+    Ok(match engine {
+        DbExecEngine::MySql => format!("CREATE DATABASE {}", backticked(db)),
+        DbExecEngine::Postgres => format!("CREATE DATABASE {}", double_quoted(db)),
+    })
+}
+
+/// Creates `db` in the container (it must not exist).
+pub async fn create_database(target: &DbExecTarget, db: &str) -> Result<()> {
+    query(target, None, &create_sql(target.engine, db)?)
+        .await
+        .map(drop)
 }
 
 /// The script of a query; its rows come one per line, columns separated by tabs (MySQL) or
@@ -785,8 +785,9 @@ pub async fn dump(
     })
 }
 
-/// Runs the dump read from `sql` in the container (`create`: creates `db` first). `progress`
-/// gets the bytes read. Returns them.
+/// Runs the dump read from `sql` in the container (`create`: creates `db` first, and sets
+/// `created` once it exists because of this call; the statement fails on a taken name).
+/// `progress` gets the bytes read. Returns them.
 pub async fn restore(
     target: &DbExecTarget,
     db: &str,
@@ -794,8 +795,14 @@ pub async fn restore(
     sql: &mut (dyn AsyncRead + Unpin + Send),
     progress: &(dyn Fn(u64) + Send + Sync),
     cancel: &CancellationToken,
+    created: &std::sync::atomic::AtomicBool,
 ) -> Result<u64> {
-    let script = restore_script(target.engine, &target.user, db, create)?;
+    let script = restore_script(target.engine, &target.user, db)?;
+    if create {
+        crate::common::check_cancelled(cancel)?;
+        create_database(target, db).await?;
+        created.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     let read = std::sync::atomic::AtomicU64::new(0);
     let on_input = |n: u64| {
         read.store(n, std::sync::atomic::Ordering::Relaxed);
@@ -1040,9 +1047,18 @@ mod tests {
 
     #[test]
     fn values_are_quoted_and_validated() {
-        let script = restore_script(DbExecEngine::MySql, "o'neil", "shop`x", true).unwrap();
+        let script = restore_script(DbExecEngine::MySql, "o'neil", "shop`x").unwrap();
         assert!(script.contains("--user='o'\\''neil'"));
-        assert!(script.contains("CREATE DATABASE `shop``x`"));
+        assert!(!script.contains("CREATE DATABASE"));
+        assert_eq!(
+            create_sql(DbExecEngine::MySql, "shop`x").unwrap(),
+            "CREATE DATABASE `shop``x`"
+        );
+        assert_eq!(
+            create_sql(DbExecEngine::Postgres, "crm").unwrap(),
+            "CREATE DATABASE \"crm\""
+        );
+        assert!(create_sql(DbExecEngine::MySql, "a\nb").is_err());
         assert!(
             dump_script(
                 DbExecEngine::MySql,

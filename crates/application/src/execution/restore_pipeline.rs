@@ -58,9 +58,10 @@ use crate::commands::RunPlanNow;
 use crate::error::{AppError, ConflictKind};
 use crate::ports::{
     ArchiveEntries, ArchiveEntryKind, ArchiveError, ArchiveReader, Archiver, BackupLauncher, Clock,
-    ConnectorErrorKind, DbRestoreStats, DestinationStore, EntryMeta, PowerGuard, ResolvedAccess,
-    RestoreRegistry, RestoreRepository, RunExecutor, RunRepository, SecretStore, ServerRepository,
-    ServerSlot, ServerSlots, Sleeper, StagingArea, Transfer, TransferContext, VersionRepository,
+    ConnectorErrorKind, DatabaseCreation, DbRestoreStats, DestinationStore, EntryMeta, PowerGuard,
+    ResolvedAccess, RestoreRegistry, RestoreRepository, RunExecutor, RunRepository, SecretStore,
+    ServerRepository, ServerSlot, ServerSlots, Sleeper, StagingArea, Transfer, TransferContext,
+    VersionRepository,
 };
 use crate::support::resolve_access;
 
@@ -125,7 +126,7 @@ struct Work {
     conn: Option<ResolvedAccess>,
     /// `Preparing` saw no database with the target name (a `CreateNew`).
     db_absent_before: bool,
-    /// `Restoring` started on a `CreateNew`: Arka may have created the database.
+    /// The restorer reported that it created the database of a `CreateNew`.
     db_created: bool,
     /// The version file read (in place or copied to the staging area).
     file: Option<PathBuf>,
@@ -961,10 +962,15 @@ impl RestorePipeline {
             Some(total),
             None,
         );
-        work.db_created = !mode.replaces();
-        let stats = restorer
-            .restore(&conn, &database, &mode, &tables, sql, &ctx)
-            .await?;
+        // Only a database this restore created may be dropped if it fails: another job or
+        // someone else may have created that name since `Preparing` (the restorer then
+        // refuses and creates nothing).
+        let creation = DatabaseCreation::default();
+        let restored = restorer
+            .restore_tracked(&conn, &database, &mode, &tables, sql, &ctx, &creation)
+            .await;
+        work.db_created = !mode.replaces() && creation.created();
+        let stats = restored?;
         for w in &stats.warnings {
             tracing::warn!(item = %work.id, "{w}");
         }
