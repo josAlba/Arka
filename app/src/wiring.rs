@@ -531,6 +531,7 @@ impl Backend {
                 email: Some(daily_early.channel.clone()),
                 daily: daily_early.store.clone(),
                 dedup: dedup.clone(),
+                keys: storage_parts.ctx.keys.clone(),
             },
         );
         // The data explorer of a dump (SDD §14.13): sandbox, workspace and conversions.

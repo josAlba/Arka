@@ -179,6 +179,7 @@ impl RebuildPlan {
                 .map(|u| UnreadableFileDto {
                     file: u.file.clone(),
                     reason: u.reason.clone(),
+                    locked: u.locked,
                 })
                 .collect(),
         }

@@ -370,6 +370,178 @@ async fn scans_without_a_catalog(store: &dyn DestinationStore, back: &dyn Backdo
     );
 }
 
+/// Issue #27: `RebuildCatalog` over a destination that encrypts and has no catalog entry for
+/// its copies. Locked, they are unreadable and marked `locked`; unlocked, they are decrypted
+/// and described from their encrypted sidecar index or from the manifest of the zip.
+async fn scans_encrypted_without_a_catalog(store: Arc<dyn DestinationStore>, back: &dyn Backdoor) {
+    use arka_application::ops::ports::{RepositoryScan, RepositoryScanner, ScanOrigin};
+    use arka_application::storage::crypto::{DestinationKeys, Encryptor};
+    use arka_application::storage::testing::MemoryDestinations;
+
+    struct OneStore(DestinationId, Arc<dyn DestinationStore>);
+    #[async_trait::async_trait]
+    impl DestinationStores for OneStore {
+        async fn store(&self, d: &Destination) -> Result<Arc<dyn DestinationStore>, StoreError> {
+            if d.id() == self.0 {
+                Ok(self.1.clone())
+            } else {
+                Err(StoreError::Unavailable(d.name().to_string()))
+            }
+        }
+        fn forget(&self, _destination: DestinationId) {}
+        async fn wait_idle(&self, _destination: DestinationId) {}
+    }
+    struct Nothing;
+    #[async_trait::async_trait]
+    impl RepositoryScanner for Nothing {
+        async fn scan(&self) -> Result<RepositoryScan, StoreError> {
+            Ok(RepositoryScan::default())
+        }
+    }
+
+    assert!(!back.has(".arka/catalog.json").await);
+    let encryptor: Arc<dyn Encryptor> =
+        Arc::new(arka_infrastructure::encryption::AgeEncryptor::new());
+    let key = encryptor.new_key().await.unwrap();
+    let mut d = destination(
+        DestinationKind::ExternalDisk,
+        DestinationLocation::Volume {
+            volume: VolumeUuid::new("ENC-0001").unwrap(),
+            root: RelativePath::new("Arka").unwrap(),
+            share: None,
+        },
+    );
+    d.enable_encryption(
+        key.recipient.clone(),
+        key.key.clone(),
+        Vec::new(),
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    let destinations = Arc::new(MemoryDestinations::new(Arc::new(MemoryOutbox::default())));
+    destinations.insert(d.clone());
+
+    // Two encrypted copies: one with its encrypted sidecar index, one with only its zip.
+    let plan = arka_domain::shared::PlanId::new().to_string();
+    let version = arka_domain::shared::VersionId::new();
+    let work = tempfile::tempdir().unwrap();
+    let seal = |name: &str, bytes: Vec<u8>| {
+        let encryptor = encryptor.clone();
+        let recipient = key.recipient.clone();
+        let clear = work.path().join(name);
+        let sealed = work.path().join(format!("{name}.age"));
+        async move {
+            std::fs::write(&clear, bytes).unwrap();
+            encryptor
+                .encrypt_file(&recipient, &clear, &sealed)
+                .await
+                .unwrap();
+            std::fs::read(&sealed).unwrap()
+        }
+    };
+    let indexed = version_zip(&plan);
+    let indexed_sealed = seal("a.zip", indexed.clone()).await;
+    let index_sealed = seal("a.index.sqlite", sidecar_index(version, &plan).await).await;
+    let bare = version_zip(&plan);
+    let bare_sealed = seal("b.zip", bare.clone()).await;
+    back.put("web-01/db-shop/2026-12-10_031500.zip.age", &indexed_sealed)
+        .await;
+    back.put(
+        "web-01/db-shop/2026-12-10_031500.index.sqlite.age",
+        &index_sealed,
+    )
+    .await;
+    back.put("web-01/db-shop/2026-12-11_031500.zip.age", &bare_sealed)
+        .await;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let keys = Arc::new(DestinationKeys::new(
+        encryptor.clone(),
+        secrets(&[]),
+        Arc::new(arka_application::testing::FixedClock::at(chrono::Utc::now())),
+    ));
+    let scanner = arka_infrastructure::storage::DestinationsScanner::new(
+        Arc::new(Nothing),
+        destinations,
+        Arc::new(OneStore(d.id(), store)),
+    )
+    .with_keys(keys.clone(), scratch.path().to_path_buf());
+    // In a folder the battery already created (a server does not create it on `put`).
+    let ours = |file: &str| file.contains("/db-shop/2026-12-1");
+
+    // Locked: unreadable, saying to unlock and rebuild again.
+    let scan = scanner.scan().await.unwrap();
+    assert!(!scan.versions.iter().any(|v| ours(v.file.as_str())));
+    let locked: Vec<_> = scan.unreadable.iter().filter(|u| ours(&u.file)).collect();
+    assert_eq!(locked.len(), 2, "{:?}", scan.unreadable);
+    assert!(
+        locked
+            .iter()
+            .all(|u| u.locked && u.reason.contains("desbloquea"))
+    );
+
+    // Unlocked: described, with the SHA-256 of the clear zip and the sealed copy apart.
+    keys.put(d.id(), key.identity.clone());
+    let scan = scanner.scan().await.unwrap();
+    assert!(
+        !scan.unreadable.iter().any(|u| ours(&u.file)),
+        "{:?}",
+        scan.unreadable
+    );
+    let a = scan
+        .versions
+        .iter()
+        .find(|v| v.file.as_str() == "web-01/db-shop/2026-12-10_031500.zip")
+        .expect("described from its encrypted index");
+    assert_eq!(a.origin, ScanOrigin::Index);
+    assert_eq!(a.version_id, Some(version));
+    assert_eq!(a.sha256.as_str(), hex(&indexed));
+    assert_eq!(a.stored_size.bytes(), indexed.len() as u64);
+    assert_eq!(a.destination, Some(d.id()));
+    let sealed = a.sealed.as_ref().expect("an encrypted copy");
+    assert_eq!(sealed.key, key.key);
+    assert_eq!(sealed.sha256.as_str(), hex(&indexed_sealed));
+    assert_eq!(sealed.size.bytes(), indexed_sealed.len() as u64);
+    let b = scan
+        .versions
+        .iter()
+        .find(|v| v.file.as_str() == "web-01/db-shop/2026-12-11_031500.zip")
+        .expect("described from its manifest");
+    assert_eq!(b.origin, ScanOrigin::Manifest);
+    assert_eq!(b.plan_name.as_deref(), Some("shop (MySQL)"));
+    assert_eq!(b.sha256.as_str(), hex(&bare));
+    assert!(matches!(
+        b.contents,
+        arka_domain::catalog::ContentsSummary::Database {
+            tables: 1,
+            rows: 1,
+            ..
+        }
+    ));
+    assert_eq!(
+        b.sealed.as_ref().map(|s| s.key.clone()),
+        Some(key.key.clone())
+    );
+    // Nothing decrypted is left behind.
+    let left: Vec<_> = walkdir_files(scratch.path());
+    assert!(left.is_empty(), "{left:?}");
+}
+
+fn walkdir_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for e in read.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walkdir_files(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 fn usb(watcher: &StaticVolumeWatcher, uuid: &str, mount: &Path, fs: FileSystemKind) {
     let mut volume =
         StaticVolumeWatcher::volume(uuid, "USB", mount, VolumeKind::Removable).unwrap();
@@ -394,13 +566,15 @@ async fn a_volume_destination_follows_the_contract() {
     let mount = tempfile::tempdir().unwrap();
     let watcher = Arc::new(StaticVolumeWatcher::new());
     usb(&watcher, "1234-ABCD", mount.path(), FileSystemKind::ExFat);
-    let store = MountedVolumeStore::new(
+    let store = Arc::new(MountedVolumeStore::new(
         VolumeUuid::new("1234-ABCD").unwrap(),
         RelativePath::new("Copias/Arka").unwrap(),
         watcher,
-    );
-    contract(&store, &Folder(mount.path().join("Copias/Arka")), true).await;
-    contract_extras(&store).await;
+    ));
+    let back = Folder(mount.path().join("Copias/Arka"));
+    contract(&*store, &back, true).await;
+    contract_extras(&*store).await;
+    scans_encrypted_without_a_catalog(store.clone(), &back).await;
     assert!(
         mount
             .path()
@@ -668,8 +842,10 @@ async fn sftp_follows_the_contract() {
         conn: resolved(id, access(key), &pairs),
         root: "/upload/arka".into(),
     };
-    contract(&store, &back, true).await;
-    scans_without_a_catalog(&store, &back).await;
+    let store = Arc::new(store);
+    contract(&*store, &back, true).await;
+    scans_without_a_catalog(&*store, &back).await;
+    scans_encrypted_without_a_catalog(store.clone(), &back).await;
     assert!(back.has(".arka-repository.json").await);
     let entries = store.browse("/upload").await.unwrap();
     assert!(entries.iter().any(|e| e.name == "arka" && e.is_repository));
@@ -733,8 +909,10 @@ async fn ftp_follows_the_contract() {
         conn: resolved(id, access, &pairs),
         root: "/home/arka/backups".into(),
     };
-    contract(&store, &back, true).await;
-    scans_without_a_catalog(&store, &back).await;
+    let store = Arc::new(store);
+    contract(&*store, &back, true).await;
+    scans_without_a_catalog(&*store, &back).await;
+    scans_encrypted_without_a_catalog(store.clone(), &back).await;
     drop(container);
 }
 

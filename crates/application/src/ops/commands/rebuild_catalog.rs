@@ -287,4 +287,28 @@ mod tests {
         assert_eq!(v.copies()[0].destination(), usb);
         assert!(v.copies()[0].state().is_available());
     }
+
+    /// Issue #27: an encrypted copy of a locked destination reaches the preview marked
+    /// `locked` (the UI says to unlock it and rebuild again) and is never added.
+    #[test]
+    fn a_locked_encrypted_copy_is_unreadable_and_marked_locked() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        let sealed = format!("{}/2026-11-04_031500.zip.age", plan.repo_subdir().as_str());
+        ops.scanner
+            .locked(&sealed, "copia cifrada: desbloquea el destino");
+        ops.scanner
+            .unreadable("web-01/db-shop/broken.zip", "manifest.json missing");
+        let preview = block_on(ops.queries(&env).ask(PreviewRebuildCatalog)).unwrap();
+        assert!(preview.to_add.is_empty());
+        let locked: Vec<_> = preview.unreadable.iter().filter(|u| u.locked).collect();
+        assert_eq!(locked.len(), 1);
+        assert_eq!(locked[0].file, sealed);
+        assert!(preview.unreadable.iter().any(|u| !u.locked));
+        let done = block_on(ops.commands(&env).dispatch(RebuildCatalog {})).unwrap();
+        assert_eq!(done.added, 0);
+        assert!(env.versions.all().is_empty());
+    }
 }

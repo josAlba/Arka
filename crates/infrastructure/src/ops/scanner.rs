@@ -306,10 +306,10 @@ pub async fn scan_root(root: PathBuf) -> Result<RepositoryScan, StoreError> {
                         }
                         scan.versions.push(version);
                     }
-                    _ => scan.unreadable.push(UnreadableFile {
-                        file: f.relative,
-                        reason: SEALED_WITHOUT_CATALOG.to_owned(),
-                    }),
+                    _ => scan.unreadable.push(UnreadableFile::new(
+                        f.relative,
+                        SEALED_WITHOUT_CATALOG.to_owned(),
+                    )),
                 }
                 continue;
             }
@@ -320,10 +320,8 @@ pub async fn scan_root(root: PathBuf) -> Result<RepositoryScan, StoreError> {
             let sha256 = match hashed.and_then(|hex| Sha256::new(&hex).map_err(|e| e.to_string())) {
                 Ok(sha) => sha,
                 Err(reason) => {
-                    scan.unreadable.push(UnreadableFile {
-                        file: f.relative,
-                        reason,
-                    });
+                    scan.unreadable
+                        .push(UnreadableFile::new(f.relative, reason));
                     continue;
                 }
             };
@@ -345,10 +343,9 @@ pub async fn scan_root(root: PathBuf) -> Result<RepositoryScan, StoreError> {
             .await
             {
                 Ok(version) => scan.versions.push(version),
-                Err(reason) => scan.unreadable.push(UnreadableFile {
-                    file: f.relative,
-                    reason,
-                }),
+                Err(reason) => scan
+                    .unreadable
+                    .push(UnreadableFile::new(f.relative, reason)),
             }
         }
         Ok(scan)

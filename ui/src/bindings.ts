@@ -5073,6 +5073,8 @@ export type UnreachableKindDto = "credentials" | "hostKey" | "socketPermission" 
 export type UnreadableFileDto = {
 	file: string,
 	reason: string,
+	/**  An encrypted copy of a locked destination: unlock it and rebuild again. */
+	locked: boolean,
 };
 
 export type UpdateDailySettings = {

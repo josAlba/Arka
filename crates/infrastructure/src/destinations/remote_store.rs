@@ -312,10 +312,10 @@ impl RemoteDestinationStore {
                 for (name, size) in files.iter().filter(|(n, _)| crate::ops::is_version_file(n)) {
                     let relative = format!("{server}/{plan}/{name}");
                     if name.to_ascii_lowercase().ends_with(".age") {
-                        out.unreadable.push(UnreadableFile {
-                            file: relative,
-                            reason: crate::ops::SEALED_WITHOUT_CATALOG.to_owned(),
-                        });
+                        out.unreadable.push(UnreadableFile::new(
+                            relative,
+                            crate::ops::SEALED_WITHOUT_CATALOG.to_owned(),
+                        ));
                         continue;
                     }
                     match self
@@ -323,10 +323,7 @@ impl RemoteDestinationStore {
                         .await
                     {
                         Ok(version) => out.versions.push(version),
-                        Err(reason) => out.unreadable.push(UnreadableFile {
-                            file: relative,
-                            reason,
-                        }),
+                        Err(reason) => out.unreadable.push(UnreadableFile::new(relative, reason)),
                     }
                 }
             }

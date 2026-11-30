@@ -222,6 +222,8 @@ ipc_struct!(
     pub struct UnreadableFileDto {
         pub file: String,
         pub reason: String,
+        /// An encrypted copy of a locked destination: unlock it and rebuild again.
+        pub locked: bool,
     }
 );
 

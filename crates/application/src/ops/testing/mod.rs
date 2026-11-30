@@ -208,9 +208,16 @@ impl FakeScanner {
     }
 
     pub fn unreadable(&self, file: &str, reason: &str) {
+        lock(&self.scan)
+            .unreadable
+            .push(UnreadableFile::new(file, reason));
+    }
+
+    /// An encrypted copy of a locked destination (issue #27).
+    pub fn locked(&self, file: &str, reason: &str) {
         lock(&self.scan).unreadable.push(UnreadableFile {
-            file: file.to_owned(),
-            reason: reason.to_owned(),
+            locked: true,
+            ..UnreadableFile::new(file, reason)
         });
     }
 }
