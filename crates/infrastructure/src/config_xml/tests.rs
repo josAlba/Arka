@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use arka_application::ops::config::{
-    AccessNode, AppearanceNode, CONFIG_NAMESPACE, ConditionsNode, ConfigDocument, DestinationNode,
-    EncryptionNode, GfsNode, GroupNode, HookNode, ImageNode, MAX_CONFIG_BYTES, NotificationsNode,
-    OptionsNode, QuotaNode, RemoteNode, RetentionNode, S3Node, ScheduleNode, SecretNode,
-    ServerNode, SettingsNode, SourceNode, SourceVolumeNode, TargetNode, TaskNode, TunnelNode,
-    VerificationNode, VolumeNode, WebDavNode,
+    AccessNode, AppearanceNode, BandwidthNode, BandwidthWindowNode, CONFIG_NAMESPACE,
+    ConditionsNode, ConfigDocument, DestinationNode, EncryptionNode, GfsNode, GroupNode, HookNode,
+    ImageNode, MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, QuotaNode, RemoteNode,
+    RetentionNode, S3Node, ScheduleNode, SecretNode, ServerNode, SettingsNode, SourceNode,
+    SourceVolumeNode, TargetNode, TaskNode, TunnelNode, VerificationNode, VolumeNode, WebDavNode,
 };
 use arka_application::ops::ports::{CipherError, ConfigCipher, ConfigCodec, ConfigFormatError};
 use pretty_assertions::assert_eq;
@@ -90,6 +90,18 @@ fn document() -> ConfigDocument {
                     ..AccessNode::default()
                 },
             ],
+            bandwidth: Some(BandwidthNode {
+                upload: None,
+                download: s("2000000"),
+                apply_to_databases: s("true"),
+                windows: vec![BandwidthWindowNode {
+                    days: "mon,tue,wed,thu,fri".into(),
+                    from: "08:00".into(),
+                    to: "20:00".into(),
+                    upload: s("1000000"),
+                    download: None,
+                }],
+            }),
         }],
         tasks: vec![
             TaskNode {
@@ -231,6 +243,10 @@ fn document() -> ConfigDocument {
                         }],
                         ..AccessNode::default()
                     },
+                }),
+                bandwidth: Some(BandwidthNode {
+                    upload: s("500000"),
+                    ..BandwidthNode::default()
                 }),
                 ..DestinationNode::default()
             },

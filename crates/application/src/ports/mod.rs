@@ -1,6 +1,7 @@
 //! Ports (SDD §11.1): traits the infrastructure implements. Handlers receive them as
 //! `Arc<dyn Port>`.
 
+mod bandwidth;
 mod connectors;
 mod errors;
 mod explorer;
@@ -12,6 +13,9 @@ mod storage;
 mod system;
 mod version_index;
 
+pub use bandwidth::{
+    BandwidthDirection, BandwidthGovernor, BandwidthScope, BandwidthTrace, Throttle, eta_seconds,
+};
 pub use connectors::{
     AccessTestReport, AccessTester, ConnectorRegistry, DatabaseDumper, DatabaseInfo, DbCatalog,
     DbObjectStats, DumpStats, DumpWarning, EntryStream, FileFilter, FileListing, FileSource,

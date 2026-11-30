@@ -10,7 +10,7 @@ use arka_application::files::ports::TransferQueue;
 use arka_application::ports::{
     ArchiveReader, Clock, DestinationStore, PowerGuard, SecretStore, VersionIndexReader,
 };
-use arka_infrastructure::connectors::default_remote_fs;
+use arka_infrastructure::connectors::limited_remote_fs;
 use arka_infrastructure::files::{
     LocalTreeInspector, QueueConfig, Sha256Hasher, TokioTransferQueue,
 };
@@ -46,11 +46,13 @@ pub struct FilesInputs {
     pub destination: Arc<dyn DestinationStore>,
     pub archives: Arc<dyn ArchiveReader>,
     pub index: Arc<dyn VersionIndexReader>,
+    /// The bandwidth limits of the servers (SDD §10.17).
+    pub governor: Arc<dyn arka_application::ports::BandwidthGovernor>,
 }
 
 #[must_use]
 pub fn prepare(p: &Persistence, inputs: FilesInputs) -> FilesParts {
-    let fs = Arc::new(default_remote_fs());
+    let fs = Arc::new(limited_remote_fs(Some(inputs.governor.clone())));
     let queue = TokioTransferQueue::new(
         fs.clone(),
         p.activity_log.clone(),

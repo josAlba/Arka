@@ -558,7 +558,7 @@ impl DedupService {
         base: u64,
     ) -> Result<SegmentPack, ReplicateError> {
         let outer = ctx.clone();
-        let inner = TransferContext::new(ctx.cancel.clone(), move |t: Transfer| {
+        let inner = ctx.with_progress(move |t: Transfer| {
             outer.report(Transfer {
                 bytes: base + t.bytes,
                 items: t.items,

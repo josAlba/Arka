@@ -30,6 +30,7 @@ pub(crate) struct ObjectEntry {
 
 /// What a cloud destination can do (see the module docs).
 #[async_trait]
+#[allow(clippy::too_many_arguments)]
 pub(crate) trait ObjectBackend: Send + Sync {
     /// `s3://bucket/prefix`, `https://host/dav/root`.
     fn describe(&self) -> String;
@@ -44,6 +45,7 @@ pub(crate) trait ObjectBackend: Send + Sync {
         size: u64,
         replace: bool,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
+        pace: Option<arka_engines::pace::Pace>,
         cancel: &CancellationToken,
     ) -> EResult<()>;
     /// Writes (replaces atomically) a small file.
@@ -148,6 +150,7 @@ impl S3Backend {
 }
 
 #[async_trait]
+#[allow(clippy::too_many_arguments)]
 impl ObjectBackend for S3Backend {
     fn describe(&self) -> String {
         format!("s3://{}", join(self.client.bucket(), &self.prefix))
@@ -164,10 +167,11 @@ impl ObjectBackend for S3Backend {
         size: u64,
         _replace: bool,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
+        pace: Option<arka_engines::pace::Pace>,
         cancel: &CancellationToken,
     ) -> EResult<()> {
         self.client
-            .upload_file(&self.key(rel), path, size, &*progress, cancel)
+            .upload_file(&self.key(rel), path, size, &*progress, pace, cancel)
             .await
     }
 
@@ -386,6 +390,7 @@ impl WebDavBackend {
 }
 
 #[async_trait]
+#[allow(clippy::too_many_arguments)]
 impl ObjectBackend for WebDavBackend {
     fn describe(&self) -> String {
         if self.root.is_empty() {
@@ -415,6 +420,7 @@ impl ObjectBackend for WebDavBackend {
         size: u64,
         replace: bool,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
+        pace: Option<arka_engines::pace::Pace>,
         cancel: &CancellationToken,
     ) -> EResult<()> {
         let target = self.path(rel);
@@ -424,7 +430,7 @@ impl ObjectBackend for WebDavBackend {
         let temp = Self::temporary(&target);
         let result = async {
             self.client
-                .put_file(&temp, path, size, progress, cancel)
+                .put_file(&temp, path, size, progress, pace, cancel)
                 .await?;
             // `Overwrite: F`: the final name is never replaced unless asked.
             self.client.move_to(&temp, &target, replace, cancel).await

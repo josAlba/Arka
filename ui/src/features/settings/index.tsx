@@ -24,13 +24,14 @@ import { ExecutionSection } from './components/ExecutionSection';
 import { RepositorySection } from './components/RepositorySection';
 import { SystemSection } from './components/SystemSection';
 import { BackgroundSection } from './components/BackgroundSection';
+import { NetworkSection } from './components/NetworkSection';
 import { VerificationSectionIfSupported } from './components/VerificationSection';
 import { SpaceSettingsSection } from '@/features/alerts/space/SpaceSettingsSection';
 import { useSaveSettings } from './hooks/useSaveSettings';
 import { ConditionsSection, EmailSection, ReportSection } from '@/features/daily/components/DailySettings';
 import { DrillSettingsSection } from '@/features/drill/components/DrillSettingsSection';
 
-const SECTIONS = ['repository', 'execution', 'conditions', 'background', 'system', 'verification', 'drill', 'space', 'report', 'email', 'containers', 'config', 'appearance', 'diagnostics'] as const;
+const SECTIONS = ['repository', 'execution', 'conditions', 'background', 'system', 'verification', 'drill', 'space', 'report', 'email', 'network', 'containers', 'config', 'appearance', 'diagnostics'] as const;
 type SectionId = (typeof SECTIONS)[number];
 
 export default function SettingsScreen() {
@@ -139,6 +140,7 @@ export default function SettingsScreen() {
                 <SpaceSettingsSection settings={settings.data} saver={saver} />
                 <ReportSection />
                 <EmailSection />
+                <NetworkSection />
                 <ContainersSection />
                 <ConfigSection />
                 <AppearanceSection />

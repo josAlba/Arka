@@ -680,6 +680,7 @@ impl BackupPipeline {
                         copy.stored_size,
                         crate::storage::support::elapsed_ms(started),
                         None,
+                        ctx.trace().was_throttled(),
                         self.now(),
                     )
                     .await;

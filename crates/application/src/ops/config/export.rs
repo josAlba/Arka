@@ -457,6 +457,7 @@ impl Writer<'_> {
             when_full: Some(q.when_full().as_str().to_owned()),
             warn_at_percent: Some(q.warn_at_percent().to_string()),
         });
+        node.bandwidth = d.bandwidth().map(|p| super::bandwidth::node(p, None));
         Ok(node)
     }
 }
@@ -738,6 +739,9 @@ pub(crate) async fn export_document(
             appearance: writer.appearance(s.appearance()).await?,
             tags: s.tags().iter().map(|t| t.as_str().to_owned()).collect(),
             accesses,
+            bandwidth: s
+                .bandwidth()
+                .map(|b| super::bandwidth::node(b.policy(), Some(b.applies_to_databases()))),
         });
     }
     let mut destinations = Vec::with_capacity(chosen.destinations.len());

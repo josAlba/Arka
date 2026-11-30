@@ -532,7 +532,7 @@ impl DestinationStore for RemoteDestinationStore {
                 &conn,
                 &path,
                 &meta,
-                Box::new(TokioRead(handle)),
+                crate::bandwidth::throttled_reader(Box::new(TokioRead(handle)), ctx),
                 Precondition::NotExists,
                 ctx,
             )

@@ -1699,6 +1699,7 @@ impl BackupPipeline {
             stored.size,
             stored.elapsed_ms,
             None,
+            ctx.trace().was_throttled(),
             self.now(),
         )
         .await;
@@ -1792,6 +1793,7 @@ impl BackupPipeline {
                         stored.size,
                         stored.elapsed_ms,
                         None,
+                        ctx.trace().was_throttled(),
                         self.now(),
                     )
                     .await;
@@ -2294,6 +2296,8 @@ impl BackupPipeline {
         let sink = exec.sink.clone();
         let base = exec.meter.base.saturating_add(bytes_offset);
         let total = exec.meter.total;
+        let trace = Arc::new(crate::ports::BandwidthTrace::default());
+        let limit = trace.clone();
         TransferContext::new(exec.cancel.clone(), move |t: Transfer| {
             sink.publish(ProgressUpdate {
                 phase,
@@ -2303,7 +2307,9 @@ impl BackupPipeline {
                 items_total,
                 current_item: t.current_item,
             });
+            sink.limit(limit.limit_bps());
         })
+        .with_trace(trace)
     }
 }
 
@@ -2413,7 +2419,7 @@ fn hook_summary_es(run: &HookRun) -> String {
 fn with_item(ctx: TransferContext, index: u64, name: &str) -> TransferContext {
     let inner = ctx.clone();
     let name = name.to_owned();
-    TransferContext::new(ctx.cancel, move |t: Transfer| {
+    ctx.with_progress(move |t: Transfer| {
         inner.report(Transfer {
             bytes: t.bytes,
             items: index,

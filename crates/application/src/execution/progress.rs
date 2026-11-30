@@ -17,6 +17,8 @@ struct Entry {
     last: Option<ProgressUpdate>,
     sampled_at: Option<DateTime<Utc>>,
     throughput_bps: u64,
+    /// The bandwidth limit of the current phase.
+    limit_bps: Option<u64>,
 }
 
 type Runs = Arc<Mutex<HashMap<RunId, Entry>>>;
@@ -65,8 +67,18 @@ impl ProgressSink for Sink {
         if update.phase >= RunPhase::Retention {
             entry.throughput_bps = 0;
         }
+        if entry.last.as_ref().is_some_and(|l| l.phase != update.phase) {
+            entry.limit_bps = None;
+        }
         entry.last = Some(update);
         entry.sampled_at = Some(now);
+    }
+
+    fn limit(&self, limit_bps: Option<u64>) {
+        let mut runs = self.runs.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = runs.get_mut(&self.run) {
+            entry.limit_bps = limit_bps;
+        }
     }
 }
 
@@ -83,6 +95,7 @@ impl ProgressRegistry for MemoryProgressRegistry {
                     last: None,
                     sampled_at: None,
                     throughput_bps: 0,
+                    limit_bps: None,
                 },
             );
         Arc::new(Sink {
@@ -105,12 +118,13 @@ impl ProgressRegistry for MemoryProgressRegistry {
             .iter()
             .filter_map(|(id, e)| {
                 let last = e.last.as_ref()?;
-                let eta_s = match (last.bytes_total, e.throughput_bps) {
-                    (Some(total), bps) if bps > 0 => {
-                        Some(total.saturating_sub(last.bytes_done) / bps)
-                    }
-                    _ => None,
-                };
+                let eta_s = last.bytes_total.and_then(|total| {
+                    crate::ports::eta_seconds(
+                        total.saturating_sub(last.bytes_done),
+                        e.throughput_bps,
+                        e.limit_bps,
+                    )
+                });
                 Some(RunProgressDto {
                     run_id: id.to_string(),
                     plan_id: e.plan.to_string(),
@@ -123,6 +137,7 @@ impl ProgressRegistry for MemoryProgressRegistry {
                     throughput_bps: e.throughput_bps,
                     eta_s,
                     current_item: last.current_item.clone(),
+                    limit_bps: e.limit_bps,
                 })
             })
             .collect();

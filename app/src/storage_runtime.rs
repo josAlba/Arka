@@ -223,6 +223,8 @@ pub struct StorageInputs {
     pub dedup_owner: arka_application::storage::objects::LockOwner,
     /// Where the index caches of the deduplicated repositories live.
     pub dedup_cache_root: std::path::PathBuf,
+    /// The bandwidth limits of the network destinations (SDD §10.17).
+    pub governor: Arc<dyn arka_application::ports::BandwidthGovernor>,
 }
 
 /// Builds the ports of the Storage context.
@@ -235,11 +237,14 @@ pub async fn prepare(
         Some(v) => v,
         None => SystemVolumeWatcher::start(cancel.clone()).await,
     };
-    let registry = Arc::new(DestinationRegistry::new(
-        inputs.this_mac.clone(),
-        volumes.clone(),
-        inputs.secrets.clone(),
-    ));
+    let registry = Arc::new(
+        DestinationRegistry::new(
+            inputs.this_mac.clone(),
+            volumes.clone(),
+            inputs.secrets.clone(),
+        )
+        .with_governor(inputs.governor.clone()),
+    );
     // `age` per destination: copies sealed with the public key; the identities the
     // user unlocks are kept for a while (SDD §16.1).
     let staging_root = inputs.this_mac.config().staging_root.clone();

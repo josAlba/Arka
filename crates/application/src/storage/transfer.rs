@@ -361,6 +361,7 @@ impl DestinationTransferService {
                     key,
                     resealed,
                     elapsed_ms,
+                    throttled,
                 }) => {
                     let (from, to, now) = (t.from(), t.to(), self.ctx.clock.now());
                     let recorded = self
@@ -380,6 +381,7 @@ impl DestinationTransferService {
                         stored.0,
                         elapsed_ms,
                         None,
+                        throttled,
                         now,
                     )
                     .await;
@@ -520,6 +522,7 @@ impl DestinationTransferService {
             key: target_key,
             resealed: !as_is,
             elapsed_ms,
+            throttled: ctx.trace().was_throttled(),
         })
     }
 
@@ -610,6 +613,7 @@ impl DestinationTransferService {
             stored: (copy.stored_size, copy.stored_sha256),
             key: copy.key,
             elapsed_ms: super::support::elapsed_ms(write_started),
+            throttled: ctx.trace().was_throttled(),
         })
     }
 
@@ -745,21 +749,30 @@ impl DestinationTransferService {
             throughput_bps: 0,
             eta_s: None,
             current: Some(version.file().file_name().to_owned()),
+            limit_bps: None,
         };
         let (version_id, plan_id, total) = (
             version.id().to_string(),
             version.plan_id().to_string(),
             copy_size(version, t.from()).bytes(),
         );
+        let trace = Arc::new(crate::ports::BandwidthTrace::default());
+        let limit = trace.clone();
         TransferContext::new(cancel.clone(), move |tr: Transfer| {
             let mut dto = base.clone();
             dto.bytes_done = dto.bytes_done.saturating_add(tr.bytes);
             let throughput = throughput(dto.bytes_done, clock.now() - started);
             dto.throughput_bps = throughput;
-            dto.eta_s = eta(dto.bytes_total.saturating_sub(dto.bytes_done), throughput);
+            dto.limit_bps = limit.limit_bps();
+            dto.eta_s = crate::ports::eta_seconds(
+                dto.bytes_total.saturating_sub(dto.bytes_done),
+                throughput,
+                dto.limit_bps,
+            );
             publish_lines(&*lines, &dto, &version_id, &plan_id, tr.bytes, total);
             progress.publish(dto);
         })
+        .with_trace(trace)
     }
 
     fn publish(
@@ -786,6 +799,7 @@ impl DestinationTransferService {
                 throughput,
             ),
             current: Some(version.file().file_name().to_owned()),
+            limit_bps: None,
         };
         publish_lines(
             &*self.lines,
@@ -956,6 +970,8 @@ enum Copied {
         key: Option<arka_domain::storage::KeyId>,
         resealed: bool,
         elapsed_ms: u64,
+        /// A bandwidth limit slowed it down (its speed is not a sample, SDD §10.17).
+        throttled: bool,
     },
     /// A problem of this version: skipped, kept in the source.
     Skipped(String),
@@ -1010,6 +1026,7 @@ fn publish_lines(
             bytes_total: Some(total),
             remaining,
             throughput_bps: dto.throughput_bps,
+            limit_bps: dto.limit_bps,
         });
     }
 }

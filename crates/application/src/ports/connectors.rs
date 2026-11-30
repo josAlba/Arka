@@ -225,11 +225,14 @@ pub struct Transfer {
 
 type ProgressFn = Arc<dyn Fn(Transfer) + Send + Sync>;
 
-/// Cancellation and progress reporting handed to long operations.
+/// Cancellation and progress reporting handed to long operations, and the bandwidth limit
+/// that applies to them (SDD §10.17).
 #[derive(Clone)]
 pub struct TransferContext {
     pub cancel: CancellationToken,
     progress: ProgressFn,
+    throttle: Option<Arc<dyn super::bandwidth::Throttle>>,
+    trace: Arc<super::bandwidth::BandwidthTrace>,
 }
 
 impl TransferContext {
@@ -240,6 +243,8 @@ impl TransferContext {
         Self {
             cancel,
             progress: Arc::new(progress),
+            throttle: None,
+            trace: Arc::default(),
         }
     }
 
@@ -247,6 +252,61 @@ impl TransferContext {
     #[must_use]
     pub fn detached(cancel: CancellationToken) -> Self {
         Self::new(cancel, |_| {})
+    }
+
+    /// The same operation (cancellation, throttle and trace) with another progress report
+    /// (an item of a bigger operation, offsets…).
+    #[must_use]
+    pub fn with_progress(&self, progress: impl Fn(Transfer) + Send + Sync + 'static) -> Self {
+        Self {
+            cancel: self.cancel.clone(),
+            progress: Arc::new(progress),
+            throttle: self.throttle.clone(),
+            trace: self.trace.clone(),
+        }
+    }
+
+    /// Shares `trace` (the caller reads it to know whether a limit slowed the operation and
+    /// which one is in force).
+    #[must_use]
+    pub fn with_trace(mut self, trace: Arc<super::bandwidth::BandwidthTrace>) -> Self {
+        self.trace = trace;
+        self
+    }
+
+    /// Adds a throttle (both apply when it already had one).
+    #[must_use]
+    pub fn with_throttle(&self, throttle: Option<Arc<dyn super::bandwidth::Throttle>>) -> Self {
+        let mut out = self.clone();
+        out.throttle = match (self.throttle.clone(), throttle) {
+            (Some(first), Some(second)) => Some(Arc::new(super::bandwidth::ChainedThrottle {
+                first,
+                second,
+            })),
+            (a, b) => a.or(b),
+        };
+        out
+    }
+
+    /// The throttle of the operation, if any.
+    #[must_use]
+    pub fn throttle(&self) -> Option<&Arc<dyn super::bandwidth::Throttle>> {
+        self.throttle.as_ref()
+    }
+
+    /// What the throttles of the operation did.
+    #[must_use]
+    pub fn trace(&self) -> &Arc<super::bandwidth::BandwidthTrace> {
+        &self.trace
+    }
+
+    /// Waits for the tokens of `bytes` (adapters call it for every chunk they move). Without
+    /// a throttle it returns at once.
+    pub async fn pace(&self, bytes: u64) {
+        if let Some(throttle) = &self.throttle {
+            let waited = throttle.acquire(bytes).await;
+            self.trace.record(throttle.limit_bps(), waited);
+        }
     }
 
     /// Reports the cumulative progress of the operation (cheap; call it often).

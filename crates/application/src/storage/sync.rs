@@ -273,6 +273,8 @@ impl CopySynchronizer {
         );
         let (version_str, total) = (version_id.to_string(), version.stored_size().bytes());
         let clock = self.ctx.clock.clone();
+        let trace = Arc::new(crate::ports::BandwidthTrace::default());
+        let limit = trace.clone();
         let ctx = TransferContext::new(cancel.clone(), move |t: Transfer| {
             let secs = (clock.now() - started).num_milliseconds().max(1);
             progress.publish(DeliveryProgressDto {
@@ -286,8 +288,10 @@ impl CopySynchronizer {
                     i64::try_from(t.bytes).unwrap_or(i64::MAX) * 1000 / secs,
                 )
                 .unwrap_or(0),
+                limit_bps: limit.limit_bps(),
             });
-        });
+        })
+        .with_trace(trace);
         let result = deliver(
             &*self.ctx.encryptor,
             destination,
@@ -323,6 +327,7 @@ impl CopySynchronizer {
                     stored.size,
                     stored.elapsed_ms,
                     None,
+                    ctx.trace().was_throttled(),
                     now,
                 )
                 .await;
@@ -383,6 +388,8 @@ impl CopySynchronizer {
             version.id().to_string(),
         );
         let clock = self.ctx.clock.clone();
+        let trace = Arc::new(crate::ports::BandwidthTrace::default());
+        let limit = trace.clone();
         let ctx = TransferContext::new(cancel.clone(), move |t: Transfer| {
             let secs = (clock.now() - started).num_milliseconds().max(1);
             progress.publish(DeliveryProgressDto {
@@ -396,8 +403,10 @@ impl CopySynchronizer {
                     i64::try_from(t.bytes).unwrap_or(i64::MAX) * 1000 / secs,
                 )
                 .unwrap_or(0),
+                limit_bps: limit.limit_bps(),
             });
-        });
+        })
+        .with_trace(trace);
         for source_id in sources {
             if cancel.is_cancelled() {
                 return Ok(Delivered::Later);
@@ -450,6 +459,7 @@ impl CopySynchronizer {
                         copy.stored_size,
                         super::support::elapsed_ms(write_started),
                         None,
+                        ctx.trace().was_throttled(),
                         now,
                     )
                     .await;

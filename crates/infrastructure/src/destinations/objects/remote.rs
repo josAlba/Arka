@@ -196,8 +196,8 @@ impl RepositoryObjects for RemoteObjects {
             .await
             .map_err(|e| StoreError::Io(format!("{}: {e}", file.display())))?
             .len();
-        self.write(key, Box::new(TokioRead(handle)), size, ctx)
-            .await
+        let data = crate::bandwidth::throttled_reader(Box::new(TokioRead(handle)), ctx);
+        self.write(key, data, size, ctx).await
     }
 
     async fn put_bytes(&self, key: &ObjectKey, bytes: Vec<u8>) -> Result<StoredObject, StoreError> {

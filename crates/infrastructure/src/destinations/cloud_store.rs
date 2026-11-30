@@ -432,7 +432,15 @@ impl DestinationStore for CloudDestinationStore {
             });
         });
         if let Err(e) = backend
-            .put_file(rel, file, size, false, progress, &ctx.cancel)
+            .put_file(
+                rel,
+                file,
+                size,
+                false,
+                progress,
+                crate::bandwidth::ctx_pace(ctx),
+                &ctx.cancel,
+            )
             .await
         {
             Self::remove_quiet(&*backend, &sidecar).await;
@@ -497,6 +505,7 @@ impl DestinationStore for CloudDestinationStore {
                 size,
                 true,
                 Arc::new(|_| {}),
+                None,
                 &tokio_util::sync::CancellationToken::new(),
             )
             .await

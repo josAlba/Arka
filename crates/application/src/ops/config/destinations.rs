@@ -76,6 +76,8 @@ pub(crate) struct DestinationDraft {
     pub node: DestinationNode,
     pub encryption: Option<EncryptionDraft>,
     pub quota: Option<DestinationQuota>,
+    /// Its speed limit (SDD §10.17).
+    pub bandwidth: Option<arka_domain::shared::BandwidthPolicy>,
     pub enabled: bool,
     /// `None` for *Este Mac* (its folder is a path of each computer).
     pub place: Option<Place>,
@@ -286,6 +288,12 @@ pub(crate) fn destination_draft(
         node: node.clone(),
         encryption,
         quota,
+        bandwidth: node
+            .bandwidth
+            .as_ref()
+            .map(super::bandwidth::policy)
+            .transpose()?
+            .flatten(),
         enabled,
         place,
         volume,

@@ -46,7 +46,7 @@ use arka_domain::services::NextFireCalculator;
 use arka_domain::shared::VersionId;
 use arka_infrastructure::compression::ZipArchiver;
 use arka_infrastructure::connectors::{
-    CompositeHealthProbe, ZipArchiveReader, default_registry, default_restore_registry,
+    CompositeHealthProbe, ZipArchiveReader, limited_registry, limited_restore_registry,
 };
 use arka_infrastructure::events::{EventBus, OutboxRelay};
 use arka_infrastructure::execution::{
@@ -409,8 +409,17 @@ impl Backend {
         };
         let power = Arc::new(HostPowerGuard::new());
 
-        // 3. Connectors, archiver and live progress.
-        let connectors = Arc::new(default_registry());
+        // 3. Bandwidth limits (SDD §10.17), connectors, archiver and live progress.
+        let governor: Arc<dyn arka_application::ports::BandwidthGovernor> =
+            Arc::new(arka_infrastructure::bandwidth::TokenBucketGovernor::new(
+                clock.clone(),
+                Arc::new(arka_infrastructure::bandwidth::TokioMonotonic::new()),
+                arka_infrastructure::bandwidth::system_local_time(),
+            ));
+        let bandwidth_settings: Arc<
+            dyn arka_application::bandwidth::ports::BandwidthSettingsStore,
+        > = Arc::new(arka_infrastructure::bandwidth::SqliteBandwidthSettings::new(db.clone()));
+        let connectors = Arc::new(limited_registry(Some(governor.clone())));
         let archiver = Arc::new(ZipArchiver::new());
         let progress = Arc::new(MemoryProgressRegistry::new(clock.clone()));
 
@@ -443,6 +452,7 @@ impl Backend {
                     host: system.host_name(),
                 },
                 dedup_cache_root: config.staging_root.with_file_name("dedup"),
+                governor: governor.clone(),
             },
             &cancel,
         )
@@ -499,7 +509,7 @@ impl Backend {
         let restore_ctx = RestoreContext {
             space: Some(space.measurer.clone()),
             executor: Arc::new(executor.clone()),
-            registry: Arc::new(default_restore_registry()),
+            registry: Arc::new(limited_restore_registry(Some(governor.clone()))),
             archives: Arc::new(ZipArchiveReader::new()),
             reader: p.restore_history.clone(),
             // The index of each version (SDD §12.3).
@@ -575,8 +585,26 @@ impl Backend {
                 destination: read_store.clone(),
                 archives: restore_ctx.archives.clone(),
                 index: restore_ctx.index.clone(),
+                governor: governor.clone(),
             },
         );
+        // Bandwidth limits (SDD §10.17): the stored ones go to the governor now.
+        let bandwidth = arka_application::bandwidth::BandwidthContext {
+            governor: governor.clone(),
+            settings: bandwidth_settings.clone(),
+            destinations: storage_parts.ctx.destinations.clone(),
+            activity: p.activity_log.clone(),
+        };
+        if let Err(e) = arka_application::bandwidth::load_limits(
+            &*governor,
+            &*bandwidth_settings,
+            &*p.servers,
+            &*storage_parts.ctx.destinations,
+        )
+        .await
+        {
+            tracing::warn!(error = %e, "bandwidth limits not loaded");
+        }
         // Arka in the background (SDD §14.15): the pause of the scheduled copies.
         let background_store =
             Arc::new(arka_infrastructure::persistence::SqliteBackgroundStore::new(db.clone()));
@@ -636,7 +664,11 @@ impl Backend {
                                                             commands::register_restore(
                                                                 commands::register_all(
                                                                     arka_application::ui_prefs::register_commands(
-                                                                        CommandBus::builder(scope),
+                                                                        arka_application::bandwidth::register_commands(
+                                                                            CommandBus::builder(scope),
+                                                                            &ctx,
+                                                                            &bandwidth,
+                                                                        ),
                                                                         &ctx,
                                                                         &ui_prefs,
                                                                     ),
@@ -709,7 +741,11 @@ impl Backend {
                                                             queries::register_restore(
                                                                 queries::register_all(
                                                                     arka_application::ui_prefs::register_queries(
-                                                                        QueryBus::builder(),
+                                                                        arka_application::bandwidth::register_queries(
+                                                                            QueryBus::builder(),
+                                                                            &ctx,
+                                                                            &bandwidth,
+                                                                        ),
                                                                         &ui_prefs,
                                                                     ),
                                                                     &ctx,
@@ -826,6 +862,7 @@ impl Backend {
         let ops_rx = events.subscribe();
         let daily_rx = events.subscribe();
         let snapshot_rx = events.subscribe();
+        let bandwidth_rx = events.subscribe();
         let relay =
             OutboxRelay::new(db.clone(), events.clone()).with_projections(p.projections.clone());
         let relay_task = relay.clone().spawn(relay_cancel.clone());
@@ -965,6 +1002,12 @@ impl Backend {
             command_bus.clone(),
             power,
             Some(ops.notifier.clone()),
+            &cancel,
+        ));
+        // The limits changed by anything but their commands (an import, a removal).
+        tasks.push(crate::bandwidth_runtime::start(
+            governor.clone(),
+            bandwidth_rx,
             &cancel,
         ));
         // The snapshots of the configuration and the catalog in every destination (§16.2).

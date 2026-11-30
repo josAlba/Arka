@@ -477,6 +477,17 @@ export const commands = {
 	resizeTrayPanel: (height: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resize_tray_panel", { height }, options),
 	/**  Closes the quick panel (Escape). */
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("hide_tray_panel", undefined, options),
+	/**  `GetBandwidth`: every limit, and the ones in force now. */
+	getBandwidth: (options?: InvokeOptions) => __TAURI_INVOKE<BandwidthDto>("get_bandwidth", undefined, options),
+	/**  `SetGlobalBandwidth`: the general limit (`null`: none). */
+	setGlobalBandwidth: (policy: BandwidthPolicyDto | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_global_bandwidth", { policy }, options),
+	/**  `SetDestinationBandwidth`: the limit of a network destination (`null`: none). */
+	setDestinationBandwidth: (destinationId: string, policy: BandwidthPolicyDto | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_destination_bandwidth", { destinationId, policy }, options),
+	/**
+	 *  `SetServerBandwidth`: the limit of a server (`null`: none) and whether it also applies
+	 *  to its databases.
+	 */
+	setServerBandwidth: (serverId: string, policy: BandwidthPolicyDto | null, applyToDatabases: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_server_bandwidth", { serverId, policy, applyToDatabases }, options),
 	/**  `GetUiPreferences`: the stored JSON of `key` (`null`: never saved). */
 	getUiPreferences: (key: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_ui_preferences", { key }, options),
 	/**  `SetUiPreferences`: replaces the JSON of `key` (`null`: forgets it). */
@@ -844,6 +855,39 @@ export type AppNotificationPayload = AppNotificationDto;
 export type AppearanceDto = {
 	color?: IdentityColorDto | null,
 	icon?: IconRefDto | null,
+};
+
+/**  `GetBandwidth`: every limit, and the ones in force now. */
+export type BandwidthDto = {
+	general: BandwidthPolicyDto | null,
+	generalNow: BandwidthNowDto,
+	destinations: DestinationBandwidthDto[],
+	servers: ServerBandwidthDto[],
+};
+
+/**  The limits in force now (bytes per second; `None` = none). */
+export type BandwidthNowDto = {
+	upload: number | null,
+	download: number | null,
+};
+
+/**  A bandwidth policy: base limits and windows (the first window that covers a moment wins). */
+export type BandwidthPolicyDto = {
+	upload?: number | null,
+	download?: number | null,
+	windows?: BandwidthWindowDto[],
+};
+
+/**  A time window of a policy. */
+export type BandwidthWindowDto = {
+	/**  Bit 0 = Monday … bit 6 = Sunday. */
+	days: number,
+	/**  `HH:MM`, local time. */
+	from: string,
+	/**  `HH:MM`; earlier than `from` crosses midnight. */
+	to: string,
+	upload?: number | null,
+	download?: number | null,
 };
 
 /**  One slice of the resource breakdown (tables of a DB, file types of a tree). */
@@ -1331,6 +1375,8 @@ export type DeliveryProgressDto = {
 	/**  Copies of this destination left, this one included. */
 	remaining: number,
 	throughputBps: number,
+	/**  The bandwidth limit slowing it down now (SDD §10.17), in bytes per second. */
+	limitBps: number | null,
 };
 
 /**  What `DeliverPendingCopies` started. */
@@ -1347,6 +1393,16 @@ export type DestinationAdviceDto = {
 	recommendedPrimary: string | null,
 	recommendedOffsite: string | null,
 	destinations: DestinationEstimateDto[],
+};
+
+/**  The limit of a destination. */
+export type DestinationBandwidthDto = {
+	destinationId: string,
+	name: string,
+	/**  The destination goes through the network (local disks are never limited). */
+	limitable: boolean,
+	policy: BandwidthPolicyDto | null,
+	now: BandwidthNowDto,
 };
 
 /**  The side panel of a destination (`GetDestinationDetail`). */
@@ -4203,6 +4259,8 @@ export type RunProgressDto = {
 	throughputBps: number,
 	etaS?: number | null,
 	currentItem?: string | null,
+	/**  The bandwidth limit slowing the run down now (SDD §10.17), in bytes per second. */
+	limitBps?: number | null,
 };
 
 /**  `run://progress`: every active run, ≤ 10 Hz. */
@@ -4379,6 +4437,17 @@ export type SecretsModeInput = { mode: "exclude" } | { mode: "encrypt"; password
 
 /**  A rule of a group (also what the UI sends). Never a Docker id. */
 export type SelectorDto = { kind: "container"; serverId: string; name: string } | { kind: "composeService"; serverId: string; project: string; service: string } | { kind: "composeProject"; serverId: string; project: string } | { kind: "pattern"; serverId?: string | null; name?: string | null; image?: string | null };
+
+/**  The limit of a server. */
+export type ServerBandwidthDto = {
+	serverId: string,
+	name: string,
+	/**  It is not this computer (which is never limited). */
+	limitable: boolean,
+	policy: BandwidthPolicyDto | null,
+	applyToDatabases: boolean,
+	now: BandwidthNowDto,
+};
 
 /**  Output of `GetServer`. */
 export type ServerDetailDto = {
@@ -4944,6 +5013,8 @@ export type TransferProgressDto = {
 	etaS: number | null,
 	/**  The file being copied. */
 	current: string | null,
+	/**  The bandwidth limit slowing it down now (SDD §10.17), in bytes per second. */
+	limitBps: number | null,
 };
 
 /**  `transfer://progress`: the transfers between destinations in flight (≤ 10 Hz). */

@@ -36,6 +36,7 @@ import { StatusLabel } from './DestinationCard';
 import { AtRestLock, DestinationIcon } from './DestinationIcon';
 import { spaceText, spaceTitle } from '../model/quota';
 import { QuotaDialog } from './QuotaDialog';
+import { DestinationLimitButton } from '@/features/settings/components/bandwidth/LimitButton';
 import { SpaceRing } from './SpaceRing';
 import { TransferRow } from './TransferRow';
 import { EncryptionSection } from './EncryptionSection';
@@ -247,6 +248,7 @@ export function DestinationDetail() {
             <Button icon={<Gauge size={14} aria-hidden />} onClick={() => setQuotaOpen(true)} data-testid="destination-quota">
               {t('quota.action')}
             </Button>
+            <DestinationLimitButton destinationId={d.id} name={d.name} />
             <Button
               icon={<ArrowRightLeft size={14} aria-hidden />}
               disabled={transfer !== undefined}

@@ -1,5 +1,6 @@
 //! Export and import of the configuration in XML (SDD §9.5, RF-22b).
 
+mod bandwidth;
 mod destinations;
 pub mod document;
 pub(crate) mod export;
@@ -7,11 +8,12 @@ pub(crate) mod import;
 mod values;
 
 pub use document::{
-    AccessNode, AppearanceNode, CONFIG_FORMAT_VERSION, CONFIG_NAMESPACE, ConditionsNode,
-    ConfigDocument, DestinationNode, EncryptionNode, GfsNode, GroupNode, HookNode, ImageNode,
-    MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, QuotaNode, RemoteNode, RetentionNode, S3Node,
-    SEAL_SCHEME, ScheduleNode, SecretNode, ServerNode, SettingsNode, SourceNode, SourceVolumeNode,
-    TargetNode, TaskNode, TunnelNode, VerificationNode, VolumeNode, WebDavNode,
+    AccessNode, AppearanceNode, BandwidthNode, BandwidthWindowNode, CONFIG_FORMAT_VERSION,
+    CONFIG_NAMESPACE, ConditionsNode, ConfigDocument, DestinationNode, EncryptionNode, GfsNode,
+    GroupNode, HookNode, ImageNode, MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, QuotaNode,
+    RemoteNode, RetentionNode, S3Node, SEAL_SCHEME, ScheduleNode, SecretNode, ServerNode,
+    SettingsNode, SourceNode, SourceVolumeNode, TargetNode, TaskNode, TunnelNode, VerificationNode,
+    VolumeNode, WebDavNode,
 };
 pub use export::SecretsMode;
 

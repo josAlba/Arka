@@ -5,11 +5,12 @@
 //! [`ConfigDocument`] of raw values (the application validates them).
 
 use arka_application::ops::config::{
-    AccessNode, AppearanceNode, CONFIG_FORMAT_VERSION, CONFIG_NAMESPACE, ConditionsNode,
-    ConfigDocument, DestinationNode, EncryptionNode, GfsNode, GroupNode, HookNode, ImageNode,
-    MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, QuotaNode, RemoteNode, RetentionNode, S3Node,
-    ScheduleNode, SecretNode, ServerNode, SettingsNode, SourceNode, SourceVolumeNode, TargetNode,
-    TaskNode, TunnelNode, VerificationNode, VolumeNode, WebDavNode,
+    AccessNode, AppearanceNode, BandwidthNode, BandwidthWindowNode, CONFIG_FORMAT_VERSION,
+    CONFIG_NAMESPACE, ConditionsNode, ConfigDocument, DestinationNode, EncryptionNode, GfsNode,
+    GroupNode, HookNode, ImageNode, MAX_CONFIG_BYTES, NotificationsNode, OptionsNode, QuotaNode,
+    RemoteNode, RetentionNode, S3Node, ScheduleNode, SecretNode, ServerNode, SettingsNode,
+    SourceNode, SourceVolumeNode, TargetNode, TaskNode, TunnelNode, VerificationNode, VolumeNode,
+    WebDavNode,
 };
 use arka_application::ops::ports::ConfigFormatError;
 use base64::Engine as _;
@@ -232,7 +233,33 @@ fn server(el: &El) -> Result<ServerNode, ConfigFormatError> {
         appearance: appearance(el),
         tags: el.texts("tags", "tag"),
         accesses: el.all("access").map(access).collect::<Result<_, _>>()?,
+        bandwidth: bandwidth(el)?,
     })
+}
+
+/// `<bandwidth upload download apply-to-databases><window days from to upload download/>`.
+fn bandwidth(el: &El) -> Result<Option<BandwidthNode>, ConfigFormatError> {
+    el.child("bandwidth")
+        .map(|b| -> Result<BandwidthNode, ConfigFormatError> {
+            Ok(BandwidthNode {
+                upload: b.attr("upload"),
+                download: b.attr("download"),
+                apply_to_databases: b.attr("apply-to-databases"),
+                windows: b
+                    .all("window")
+                    .map(|w| -> Result<BandwidthWindowNode, ConfigFormatError> {
+                        Ok(BandwidthWindowNode {
+                            days: w.req("days")?,
+                            from: w.req("from")?,
+                            to: w.req("to")?,
+                            upload: w.attr("upload"),
+                            download: w.attr("download"),
+                        })
+                    })
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .transpose()
 }
 
 fn retention(r: Option<&El>) -> RetentionNode {
@@ -351,6 +378,7 @@ fn destination(el: &El) -> Result<DestinationNode, ConfigFormatError> {
                 })
             })
             .transpose()?,
+        bandwidth: bandwidth(el)?,
     })
 }
 

@@ -161,6 +161,8 @@ fn base64_of_hex(hex: &str) -> Option<String> {
 struct Payload {
     bytes: Bytes,
     sha256: String,
+    /// Lets each chunk of the body go (a bandwidth limit).
+    pace: Option<crate::pace::Pace>,
 }
 
 impl Payload {
@@ -168,12 +170,17 @@ impl Payload {
         Self {
             bytes: Bytes::new(),
             sha256: EMPTY_SHA256.to_owned(),
+            pace: None,
         }
     }
 
     fn of(bytes: Bytes) -> Self {
         let sha256 = super::encode::sha256_hex(&bytes);
-        Self { bytes, sha256 }
+        Self {
+            bytes,
+            sha256,
+            pace: None,
+        }
     }
 }
 
@@ -234,6 +241,10 @@ impl S3Client {
             ("x-amz-content-sha256".to_owned(), payload.sha256.clone()),
         ];
         headers.extend(extra.iter().cloned());
+        // A paced body is a stream: its length has to be said.
+        if payload.pace.is_some() {
+            headers.push(("content-length".to_owned(), payload.bytes.len().to_string()));
+        }
         let (authorization, mut signed) = sign(
             &self.config.credentials,
             method,
@@ -258,7 +269,10 @@ impl S3Client {
                     method,
                     path,
                     headers: signed,
-                    body: bytes_body(payload.bytes),
+                    body: match payload.pace {
+                        Some(pace) => super::http::paced_bytes_body(payload.bytes, pace),
+                        None => bytes_body(payload.bytes),
+                    },
                     timeout,
                 },
                 cancel,
@@ -390,7 +404,8 @@ impl S3Client {
         cancel: &CancellationToken,
     ) -> Result<()> {
         let payload_sha = super::encode::sha256_hex(&bytes);
-        self.put_part_of(key, bytes, payload_sha, cancel).await
+        self.put_part_of(key, bytes, payload_sha, None, cancel)
+            .await
     }
 
     async fn put_part_of(
@@ -398,9 +413,14 @@ impl S3Client {
         key: &str,
         bytes: Bytes,
         sha256: String,
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let payload = Payload { bytes, sha256 };
+        let payload = Payload {
+            bytes,
+            sha256,
+            pace,
+        };
         let headers = |with_checksum: bool| {
             let mut extra = vec![(
                 "content-type".to_owned(),
@@ -477,13 +497,14 @@ impl S3Client {
 
     /// Uploads the file at `path` (`size` bytes) as `key`: one `PutObject` up to one part,
     /// a multipart upload above (aborted on any failure or cancellation). `progress` gets the
-    /// bytes uploaded so far.
+    /// bytes uploaded so far; `pace`, when given, lets each chunk go (a bandwidth limit).
     pub async fn upload_file(
         &self,
         key: &str,
         path: &Path,
         size: u64,
         progress: &(dyn Fn(u64) + Send + Sync),
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<()> {
         let part = part_size(size);
@@ -492,13 +513,13 @@ impl S3Client {
             if cancel.is_cancelled() {
                 return Err(EngineError::Cancelled);
             }
-            self.put_part_of(key, bytes, sha, cancel).await?;
+            self.put_part_of(key, bytes, sha, pace, cancel).await?;
             progress(size);
             return Ok(());
         }
         let upload_id = self.create_upload(key, cancel).await?;
         let result = self
-            .upload_parts(key, &upload_id, path, size, part, progress, cancel)
+            .upload_parts(key, &upload_id, path, size, part, progress, pace, cancel)
             .await;
         match result {
             Ok(parts) => match self.complete_upload(key, &upload_id, &parts, cancel).await {
@@ -554,6 +575,7 @@ impl S3Client {
         size: u64,
         part: u64,
         progress: &(dyn Fn(u64) + Send + Sync),
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<Vec<(u32, String)>> {
         let count = size.div_ceil(part);
@@ -562,6 +584,7 @@ impl S3Client {
         let mut parts: Vec<(u32, String)> = futures_util::stream::iter(numbers)
             .map(|index| {
                 let done = &done;
+                let pace = pace.clone();
                 async move {
                     if cancel.is_cancelled() {
                         return Err(EngineError::Cancelled);
@@ -575,7 +598,11 @@ impl S3Client {
                         ("partNumber".to_owned(), number.to_string()),
                         ("uploadId".to_owned(), upload_id.to_owned()),
                     ];
-                    let payload = Payload { bytes, sha256: sha };
+                    let payload = Payload {
+                        bytes,
+                        sha256: sha,
+                        pace,
+                    };
                     let response = self
                         .call(
                             "upload part",

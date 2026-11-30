@@ -11,8 +11,8 @@ use std::time::Duration;
 use arka_application::files::ports::RemoteFs;
 use arka_application::ops::ports::RepositoryScan;
 use arka_application::ports::{
-    BrowseEntry, Delivery, DestinationStore, RepositoryStatus, SecretStore, StoreError, StoredFile,
-    TransferContext,
+    BandwidthDirection, BandwidthGovernor, BandwidthScope, BrowseEntry, Delivery, DestinationStore,
+    RepositoryStatus, SecretStore, StoreError, StoredFile, TransferContext,
 };
 use arka_application::space::ports::SpaceProbe;
 use arka_application::storage::objects::{
@@ -83,16 +83,68 @@ impl Drop for GateGuard {
     }
 }
 
-/// A store whose writes are counted by its destination's [`WriteGate`].
+/// The bandwidth limits of a network destination (SDD §10.17): the general one and its own.
+#[derive(Clone)]
+pub struct DestinationLimiter {
+    governor: Arc<dyn BandwidthGovernor>,
+    scopes: [BandwidthScope; 2],
+}
+
+impl DestinationLimiter {
+    #[must_use]
+    pub fn new(governor: Arc<dyn BandwidthGovernor>, destination: DestinationId) -> Self {
+        Self {
+            governor,
+            scopes: [
+                BandwidthScope::General,
+                BandwidthScope::Destination(destination),
+            ],
+        }
+    }
+
+    fn ctx(&self, ctx: &TransferContext, direction: BandwidthDirection) -> TransferContext {
+        ctx.with_throttle(self.governor.throttle(&self.scopes, direction))
+    }
+
+    fn reader(
+        &self,
+        reader: Box<dyn AsyncRead + Unpin + Send>,
+        ctx: Option<&TransferContext>,
+    ) -> Box<dyn AsyncRead + Unpin + Send> {
+        let ctx = match ctx {
+            Some(ctx) => self.ctx(ctx, BandwidthDirection::Download),
+            None => TransferContext::detached(tokio_util::sync::CancellationToken::new())
+                .with_throttle(
+                    self.governor
+                        .throttle(&self.scopes, BandwidthDirection::Download),
+                ),
+        };
+        crate::bandwidth::throttled_reader(reader, &ctx)
+    }
+}
+
+/// A store whose writes are counted by its destination's [`WriteGate`] and whose transfers
+/// go through its bandwidth limits, when it has them.
 pub struct TrackedStore {
     inner: Arc<dyn DestinationStore>,
     gate: Arc<WriteGate>,
+    limiter: Option<DestinationLimiter>,
 }
 
 impl TrackedStore {
     #[must_use]
     pub fn new(inner: Arc<dyn DestinationStore>, gate: Arc<WriteGate>) -> Self {
-        Self { inner, gate }
+        Self {
+            inner,
+            gate,
+            limiter: None,
+        }
+    }
+
+    #[must_use]
+    pub fn limited(mut self, limiter: Option<DestinationLimiter>) -> Self {
+        self.limiter = limiter;
+        self
     }
 }
 
@@ -115,7 +167,13 @@ impl DestinationStore for TrackedStore {
         ctx: &TransferContext,
     ) -> Result<StoredFile, StoreError> {
         let _guard = self.gate.enter();
-        self.inner.store(file, target, sha256, delivery, ctx).await
+        match &self.limiter {
+            Some(limiter) => {
+                let ctx = limiter.ctx(ctx, BandwidthDirection::Upload);
+                self.inner.store(file, target, sha256, delivery, &ctx).await
+            }
+            None => self.inner.store(file, target, sha256, delivery, ctx).await,
+        }
     }
 
     async fn read_meta(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -164,7 +222,11 @@ impl DestinationStore for TrackedStore {
         &self,
         path: &RepositoryPath,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
-        self.inner.open(path).await
+        let reader = self.inner.open(path).await?;
+        Ok(match &self.limiter {
+            Some(limiter) => limiter.reader(reader, None),
+            None => reader,
+        })
     }
 
     fn local_file(&self, path: &RepositoryPath) -> Option<PathBuf> {
@@ -188,17 +250,28 @@ impl DestinationStore for TrackedStore {
     }
 }
 
-/// The objects of a destination whose writes are counted by its [`WriteGate`] (like
-/// [`TrackedStore`]).
+/// The objects of a destination whose writes are counted by its [`WriteGate`] and whose
+/// transfers go through its bandwidth limits (like [`TrackedStore`]).
 pub struct TrackedObjects {
     inner: Arc<dyn RepositoryObjects>,
     gate: Arc<WriteGate>,
+    limiter: Option<DestinationLimiter>,
 }
 
 impl TrackedObjects {
     #[must_use]
     pub fn new(inner: Arc<dyn RepositoryObjects>, gate: Arc<WriteGate>) -> Self {
-        Self { inner, gate }
+        Self {
+            inner,
+            gate,
+            limiter: None,
+        }
+    }
+
+    #[must_use]
+    pub fn limited(mut self, limiter: Option<DestinationLimiter>) -> Self {
+        self.limiter = limiter;
+        self
     }
 }
 
@@ -211,7 +284,13 @@ impl RepositoryObjects for TrackedObjects {
         ctx: &TransferContext,
     ) -> Result<StoredObject, StoreError> {
         let _guard = self.gate.enter();
-        self.inner.put(key, file, ctx).await
+        match &self.limiter {
+            Some(limiter) => {
+                let ctx = limiter.ctx(ctx, BandwidthDirection::Upload);
+                self.inner.put(key, file, &ctx).await
+            }
+            None => self.inner.put(key, file, ctx).await,
+        }
     }
 
     async fn put_bytes(&self, key: &ObjectKey, bytes: Vec<u8>) -> Result<StoredObject, StoreError> {
@@ -224,7 +303,11 @@ impl RepositoryObjects for TrackedObjects {
         key: &ObjectKey,
         ctx: &TransferContext,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
-        self.inner.get(key, ctx).await
+        let reader = self.inner.get(key, ctx).await?;
+        Ok(match &self.limiter {
+            Some(limiter) => limiter.reader(reader, Some(ctx)),
+            None => reader,
+        })
     }
 
     async fn get_range(
@@ -234,7 +317,11 @@ impl RepositoryObjects for TrackedObjects {
         len: u64,
         ctx: &TransferContext,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
-        self.inner.get_range(key, offset, len, ctx).await
+        let reader = self.inner.get_range(key, offset, len, ctx).await?;
+        Ok(match &self.limiter {
+            Some(limiter) => limiter.reader(reader, Some(ctx)),
+            None => reader,
+        })
     }
 
     async fn stat(&self, key: &ObjectKey) -> Result<Option<StoredObject>, StoreError> {
@@ -280,6 +367,8 @@ pub struct DestinationRegistry {
     http: arka_engines::cloud::http::HttpClient,
     cache: Mutex<HashMap<DestinationId, Cached>>,
     gates: Mutex<HashMap<DestinationId, Arc<WriteGate>>>,
+    /// The bandwidth limits of the network destinations (SDD §10.17).
+    governor: Option<Arc<dyn BandwidthGovernor>>,
 }
 
 impl std::fmt::Debug for DestinationRegistry {
@@ -308,7 +397,15 @@ impl DestinationRegistry {
             http: arka_engines::cloud::http::HttpClient::new(),
             cache: Mutex::new(HashMap::new()),
             gates: Mutex::new(HashMap::new()),
+            governor: None,
         }
+    }
+
+    /// Network destinations go through the bandwidth limits of `governor`.
+    #[must_use]
+    pub fn with_governor(mut self, governor: Arc<dyn BandwidthGovernor>) -> Self {
+        self.governor = Some(governor);
+        self
     }
 
     #[must_use]
@@ -409,11 +506,17 @@ impl DestinationRegistry {
                 }
             };
         let gate = self.gate(destination.id());
+        // This Mac and the volumes mounted here are never limited.
+        let limiter = self
+            .governor
+            .clone()
+            .filter(|_| arka_application::bandwidth::destination_is_limitable(destination))
+            .map(|g| DestinationLimiter::new(g, destination.id()));
         Ok(Cached {
             kind: destination.kind(),
             location: destination.location().clone(),
-            store: Arc::new(TrackedStore::new(inner, gate.clone())),
-            objects: Arc::new(TrackedObjects::new(objects, gate)),
+            store: Arc::new(TrackedStore::new(inner, gate.clone()).limited(limiter.clone())),
+            objects: Arc::new(TrackedObjects::new(objects, gate).limited(limiter)),
         })
     }
 

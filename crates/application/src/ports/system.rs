@@ -92,6 +92,11 @@ impl ProgressUpdate {
 /// Where a run publishes its ephemeral progress (not a domain event, never persisted).
 pub trait ProgressSink: Send + Sync {
     fn publish(&self, update: ProgressUpdate);
+    /// The bandwidth limit slowing the current phase down (SDD §10.17; `None` = none). It
+    /// lasts until the phase changes.
+    fn limit(&self, limit_bps: Option<u64>) {
+        let _ = limit_bps;
+    }
 }
 
 /// In-memory progress of every active run; the UI bridge samples it every 100 ms.

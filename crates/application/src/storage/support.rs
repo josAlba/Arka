@@ -146,7 +146,8 @@ pub(crate) async fn deliver_index(
 
 /// Appends a measured transfer to the speed statistics of a destination (SDD §6.11.1).
 /// Small transfers say nothing about the sustained speed and are not recorded (the quick
-/// measure always is).
+/// measure always is), and neither are the ones a bandwidth limit slowed down (`throttled`,
+/// SDD §10.17): they would measure the limit, not the destination.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_speed(
     outbox: &dyn crate::ports::OutboxWriter,
@@ -156,8 +157,13 @@ pub(crate) async fn record_speed(
     bytes: ByteSize,
     elapsed_ms: u64,
     open_ms: Option<u64>,
+    throttled: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) {
+    if throttled {
+        tracing::debug!(%destination, "speed sample discarded: a bandwidth limit slowed it down");
+        return;
+    }
     let sample = arka_domain::storage::SpeedSample {
         at: now,
         direction,

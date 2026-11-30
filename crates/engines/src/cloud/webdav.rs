@@ -351,13 +351,15 @@ impl WebDavClient {
     }
 
     /// `PUT` of the file at `path` (`size` bytes) streamed; restarted from the beginning on
-    /// a transient failure. `progress` gets the bytes sent so far.
+    /// a transient failure. `progress` gets the bytes sent so far; `pace`, when given, lets each
+    /// chunk go (a bandwidth limit).
     pub async fn put_file(
         &self,
         relative: &str,
         path: &Path,
         size: u64,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<()> {
         retry(cancel, || async {
@@ -376,7 +378,7 @@ impl WebDavClient {
                     "PUT",
                     relative,
                     headers,
-                    file_body(file, progress.clone()),
+                    file_body(file, progress.clone(), pace.clone()),
                     UPLOAD_TIMEOUT,
                     cancel,
                 )

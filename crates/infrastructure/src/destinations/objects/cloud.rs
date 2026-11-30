@@ -100,7 +100,15 @@ impl RepositoryObjects for CloudObjects {
             });
         });
         backend
-            .put_file(key.as_str(), file, size, true, progress, &ctx.cancel)
+            .put_file(
+                key.as_str(),
+                file,
+                size,
+                true,
+                progress,
+                crate::bandwidth::ctx_pace(ctx),
+                &ctx.cancel,
+            )
             .await
             .map_err(|e| cloud_error(&e))?;
         Self::check_size(&*backend, key, size).await
