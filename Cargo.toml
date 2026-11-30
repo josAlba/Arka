@@ -8,6 +8,7 @@ edition = "2024"
 license = "GPL-3.0-only"
 publish = false
 authors = ["josAlba"]
+homepage = "https://arka-dev.com"
 repository = "https://github.com/josAlba/Arka"
 
 [workspace.lints.rust]
