@@ -452,9 +452,16 @@ async fn the_probe_passes_the_same_contract_over_the_api_and_the_cli() {
         .err()
         .unwrap();
     assert_eq!(err.kind, ConnectorErrorKind::HostKeyUnknown);
-    let report = AccessTester::test(&probe, &resolved(&docker, None))
+    // The first test never logs in to an unconfirmed key: it only reports it (TOFU).
+    let first = AccessTester::test(&probe, &resolved(&docker, None))
         .await
         .unwrap();
+    assert!(!first.authenticated, "{first:?}");
+    let key = first.host_key.unwrap().to_string();
+    let report = AccessTester::test(&probe, &resolved(&docker, Some(key.clone())))
+        .await
+        .unwrap();
+    assert!(report.authenticated, "{report:?}");
     assert!(
         report
             .server_version
@@ -463,7 +470,6 @@ async fn the_probe_passes_the_same_contract_over_the_api_and_the_cli() {
             .contains("4 contenedores"),
         "{report:?}"
     );
-    let key = report.host_key.unwrap().to_string();
 
     let api = ContainerProbe::open(&probe, &resolved(&docker, Some(key.clone())))
         .await

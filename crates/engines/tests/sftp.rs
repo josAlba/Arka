@@ -436,7 +436,10 @@ async fn sftp_lists_folders_in_parallel() {
     )
     .await;
     let port = slow_proxy(fx.port, Duration::from_millis(10)).await;
-    let client = sftp::connect(&info(port, None)).await.unwrap();
+    let key = arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", port)
+        .await
+        .unwrap();
+    let client = sftp::connect(&info(port, Some(key))).await.unwrap();
 
     let walk = |concurrency: usize| {
         let client = client.clone();
