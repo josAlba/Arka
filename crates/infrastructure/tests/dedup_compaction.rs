@@ -575,3 +575,74 @@ proptest! {
         });
     }
 }
+
+/// A restore (any read of a version) fixes the packs of its chunks when it opens the version:
+/// a compaction never runs under it — it is put off and the read ends with every file whole;
+/// once the read is dropped, the compaction goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_compaction_never_rewrites_the_packs_a_read_is_using() {
+    let f = fixture();
+    let a = files(&[1, 2, 3]);
+    let b = files(&[2, 3, 4]);
+    let (ta, _) = write(&f, &a, "v1").await;
+    let (tb, sb) = write(&f, &b, "v2").await;
+    // v1 goes: the packs it shares with v2 must be rewritten to free its chunks.
+    assert!(f.service.delete_tree(&f.destination, &ta).await.unwrap());
+    let packs = f.root.join(".arka/dedup/packs");
+    let before = files_under(&packs);
+
+    // A restore opens v2 and reads its first file…
+    let entries = f
+        .service
+        .open_version(&f.destination, &tb, &sb, &ctx())
+        .await
+        .unwrap();
+    let files_of: Vec<usize> = entries
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == ArchiveEntryKind::File)
+        .map(|(i, _)| i)
+        .collect();
+    let mut first = entries.read(files_of[0]).await.unwrap();
+    let mut read = BTreeMap::new();
+    let mut bytes = Vec::new();
+    first.read_to_end(&mut bytes).await.unwrap();
+    read.insert(files_of[0], bytes);
+    // …and the retention of the safety backup launches the compaction meanwhile.
+    let outcome = compact(&f, settings()).await;
+    assert!(outcome.interrupted, "put off under a read: {outcome:?}");
+    assert_eq!(outcome.packs_deleted, 0, "{outcome:?}");
+    assert_eq!(files_under(&packs), before, "no pack touched");
+    assert!(
+        !f.locks.is_busy(f.destination.id()),
+        "the destination is free"
+    );
+    // The restore ends: every file whole (each reader checks its SHA-256).
+    for &i in &files_of[1..] {
+        let mut reader = entries.read(i).await.unwrap();
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.unwrap();
+        read.insert(i, bytes);
+    }
+    let restored: Files = read
+        .into_iter()
+        .map(|(i, bytes)| {
+            let path = &entries.entries()[i].path;
+            (path.strip_prefix("files/").unwrap().to_owned(), bytes)
+        })
+        .collect();
+    assert_eq!(restored, b);
+    // A reader handed out keeps the packs too, even with the version dropped.
+    let held_reader = entries.read(files_of[0]).await.unwrap();
+    drop(entries);
+    assert!(compact(&f, settings()).await.interrupted);
+    drop(first);
+    drop(held_reader);
+
+    // Nothing reads any more: the compaction goes on and v2 still reads.
+    let outcome = compact(&f, settings()).await;
+    assert!(!outcome.interrupted, "{outcome:?}");
+    assert!(outcome.packs_deleted > 0, "{outcome:?}");
+    assert_eq!(read_all(&f, &tb, &sb).await, b);
+}

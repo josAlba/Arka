@@ -119,6 +119,8 @@ impl DedupService {
         ctx: &TransferContext,
         mut held: Held,
     ) -> Result<ReplicatedCopy, ReplicateError> {
+        // The chunks are read from the source packs: no compaction of the source meanwhile.
+        let _reading = self.read_lease(from.id()).await;
         let source = match self.open(from, false).await {
             Ok(Some(repo)) => repo,
             Ok(None) => {

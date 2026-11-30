@@ -31,6 +31,7 @@ use futures::io::AsyncRead;
 use sha2::Digest;
 use tokio_util::sync::CancellationToken;
 
+use super::readers::ReadLease;
 use super::repo::{Repo, blocking, dedup_error, key, lock};
 
 /// Up to this many packs are checked one by one when a version is opened; more, with one
@@ -54,6 +55,9 @@ pub(crate) struct DedupEntries {
     /// The keys of the epochs this installation knows (HMAC of each chunk).
     keys: Arc<HashMap<KeyId, Keys>>,
     files: u64,
+    /// The read of the repository: no compaction while the version or a reader of one of
+    /// its files lives.
+    reading: Arc<ReadLease>,
 }
 
 fn corrupt(message: impl Into<String>) -> ArchiveError {
@@ -86,6 +90,7 @@ impl DedupEntries {
         expected: &Sha256,
         keys: HashMap<KeyId, Keys>,
         scratch: &Path,
+        reading: ReadLease,
     ) -> Result<Self, ArchiveError> {
         tokio::fs::create_dir_all(scratch)
             .await
@@ -219,6 +224,7 @@ impl DedupEntries {
             locations: Arc::new(locations),
             keys: Arc::new(keys),
             files,
+            reading: Arc::new(reading),
         })
     }
 }
@@ -273,6 +279,7 @@ struct FileRead {
     expected: String,
     path: String,
     cancel: CancellationToken,
+    _reading: Arc<ReadLease>,
 }
 
 async fn next_chunk(mut st: FileRead) -> Result<Option<(Vec<u8>, FileRead)>, std::io::Error> {
@@ -352,6 +359,7 @@ impl ArchiveEntries for DedupEntries {
                 .map(|e| e.path.clone())
                 .unwrap_or_default(),
             cancel: CancellationToken::new(),
+            _reading: self.reading.clone(),
         };
         let stream = futures::stream::try_unfold(state, next_chunk);
         Ok(Box::new(Box::pin(stream).into_async_read()))

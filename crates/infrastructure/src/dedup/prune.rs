@@ -352,6 +352,16 @@ impl DedupService {
         let Some(lease) = self.d.destination_locks.lease(&[id], &token).await else {
             return Ok(interrupted);
         };
+        // Never under a read of the repository (a restore, an export…): it would delete the
+        // packs the read fixed when it opened the version. The next pass goes on.
+        let Some(_compacting) = self.readers.compact(id) else {
+            tracing::info!(
+                destination = %id,
+                reads = self.readers.readers(id),
+                "compaction put off: a version of the destination is being read"
+            );
+            return Ok(interrupted);
+        };
         self.compact_holding(destination, &token, settings, Held::new(Some(lease)))
             .await
     }

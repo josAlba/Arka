@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::keys::KeychainDedupKeys;
 use super::reader::DedupEntries;
+use super::readers::{ReadLease, ReaderGates};
 use super::repo::{
     Repo, RepoCrypto, Temp, Unlocker, blocking, check_format, dedup_error, initialise, key, lock,
     open_cache, read_all, read_config, sync_cache,
@@ -74,6 +75,8 @@ pub struct DedupService {
     /// The compaction running on each destination: a write that needs the destination
     /// cancels it (it gives the destination up and goes on later, SDD §10.16).
     pub(super) pruning: Mutex<HashMap<DestinationId, CancellationToken>>,
+    /// The reads of each repository: the compaction never runs under them (SDD §10.16).
+    pub(super) readers: Arc<ReaderGates>,
     /// `arka-restore` of this system, copied to the repositories of the volumes (SDD §16.4;
     /// `None`: not bundled with this build).
     restore_tool: Option<PathBuf>,
@@ -181,9 +184,22 @@ impl DedupService {
             d: deps,
             caches: tokio::sync::Mutex::new(HashMap::new()),
             pruning: Mutex::new(HashMap::new()),
+            readers: Arc::default(),
             restore_tool: None,
             recovery_checked: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Registers a read of `destination` (see [`ReaderGates`]): a compaction running on it is
+    /// asked to stop, and the read waits until it has.
+    pub(super) async fn read_lease(&self, destination: DestinationId) -> ReadLease {
+        self.readers
+            .read(destination, || {
+                if let Some(prune) = lock(&self.pruning).get(&destination) {
+                    prune.cancel();
+                }
+            })
+            .await
     }
 
     /// Copies `tool` (the `arka-restore` binary of this system) next to `RECOVERY.md` in
@@ -592,6 +608,9 @@ impl DedupRepositories for DedupService {
         ctx: &TransferContext,
     ) -> Result<Box<dyn ArchiveEntries>, ArchiveError> {
         let unavailable = |e: StoreError| ArchiveError::Io(e.to_string());
+        // Registered before the locations of the chunks are read: until the version is
+        // dropped, no compaction rewrites the packs it uses.
+        let reading = self.read_lease(destination.id()).await;
         let repo = match self.open(destination, false).await {
             Ok(Some(repo)) => repo,
             Ok(None) => {
@@ -616,6 +635,7 @@ impl DedupRepositories for DedupService {
             sha256,
             keys,
             &self.scratch_dir(destination.id()),
+            reading,
         )
         .await
         .map(|e| Box::new(e) as Box<dyn ArchiveEntries>)

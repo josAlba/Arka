@@ -182,6 +182,8 @@ impl DedupService {
                 folder.display()
             )));
         }
+        // No compaction rewrites the packs of the version until the zip is written.
+        let reading = self.read_lease(destination.id()).await;
         let repo = match self.open(destination, false).await {
             Ok(Some(repo)) => repo,
             Ok(None) => {
@@ -225,7 +227,7 @@ impl DedupService {
         .map_err(io)?;
         drop(loaded);
         let keys = self.epoch_keys(&repo).await;
-        let entries = DedupEntries::open(repo, &stored, sha256, keys, &scratch).await?;
+        let entries = DedupEntries::open(repo, &stored, sha256, keys, &scratch, reading).await?;
 
         let target = free_name(folder, name).await;
         let file_name = target
