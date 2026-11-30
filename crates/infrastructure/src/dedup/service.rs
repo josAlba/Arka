@@ -297,6 +297,9 @@ impl DedupService {
             match caches.get(&destination.id()) {
                 Some((id, cache)) if *id == repo_id => cache.clone(),
                 _ => {
+                    // The cache of another repository in that folder is closed first: on
+                    // Windows its files cannot be replaced while a connection holds them.
+                    drop(caches.remove(&destination.id()));
                     let path = self
                         .d
                         .cache_root

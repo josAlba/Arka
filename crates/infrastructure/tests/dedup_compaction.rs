@@ -470,8 +470,8 @@ async fn a_tree_the_cache_never_counted_protects_its_chunks() {
     let f = fixture();
     let a = files(&[31, 32]);
     let (ta, sa) = write(&f, &a, "v1").await;
-    // Another Arka's cache: this one forgets everything it counted (a fresh cache).
-    std::fs::remove_dir_all(f.dir.path().join("dedup")).unwrap();
+    // Another Arka with a fresh cache of its own (`dedup-other`): it never counted the
+    // tree. The first cache stays where it is; it is still open (Windows cannot delete it).
     let g = Fixture {
         service: DedupService::new(DedupServiceDeps {
             stores: Arc::new(Stores {
