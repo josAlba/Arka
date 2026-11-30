@@ -175,6 +175,9 @@ pub struct OpsInputs {
     pub daily: Arc<dyn arka_application::daily::ports::DailyStore>,
     /// `RebuildCatalog` also finds the trees of the deduplicated versions (ADR-013 §7).
     pub dedup: Arc<dyn arka_application::storage::dedup::DedupRepositories>,
+    /// The unlocked identities: `RebuildCatalog` describes the encrypted copies of an
+    /// unlocked destination that its catalog does not (issue #27).
+    pub keys: Arc<arka_application::storage::crypto::DestinationKeys>,
 }
 
 /// Builds the ports of the operations context (before the buses).
@@ -221,6 +224,7 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
         None => center,
     });
     let alerts = Arc::new(SqliteAlertRepository::new(p.db.clone()));
+    let scratch = inputs.destination.config().staging_root.join("decrypted");
     let ctx = OpsContext {
         verifier: Arc::new(VolumeVerifier::new(inputs.destination.clone())),
         verification: verification.clone(),
@@ -230,7 +234,8 @@ pub fn prepare(p: &Persistence, inputs: OpsInputs) -> OpsRuntime {
                 p.destinations.clone(),
                 inputs.stores.clone(),
             )
-            .with_dedup(inputs.dedup.clone(), p.plans.clone()),
+            .with_dedup(inputs.dedup.clone(), p.plans.clone())
+            .with_keys(inputs.keys.clone(), scratch),
         ),
         catalog: p.versions.clone(),
         codec: Arc::new(XmlConfigCodec),

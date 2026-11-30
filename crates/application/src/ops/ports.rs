@@ -388,6 +388,20 @@ pub struct SealedScan {
 pub struct UnreadableFile {
     pub file: String,
     pub reason: String,
+    /// An encrypted copy (or tree) of a locked destination: unlocking it and rebuilding
+    /// again describes it (issue #27).
+    pub locked: bool,
+}
+
+impl UnreadableFile {
+    #[must_use]
+    pub fn new(file: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            file: file.into(),
+            reason: reason.into(),
+            locked: false,
+        }
+    }
 }
 
 /// What a scan of the repository found.

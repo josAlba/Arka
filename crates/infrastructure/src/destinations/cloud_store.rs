@@ -628,10 +628,10 @@ impl DestinationStore for CloudDestinationStore {
                 && !f.path.starts_with(&format!("{META_DIR}/"))
                 && !described.contains(&f.path)
             {
-                out.unreadable.push(UnreadableFile {
-                    file: f.path.clone(),
-                    reason: "sin entrada en el catálogo del destino (.arka/catalog.json)".into(),
-                });
+                out.unreadable.push(UnreadableFile::new(
+                    f.path.clone(),
+                    "sin entrada en el catálogo del destino (.arka/catalog.json)",
+                ));
             }
         }
         out.versions

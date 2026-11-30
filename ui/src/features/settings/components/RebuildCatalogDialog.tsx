@@ -3,7 +3,7 @@
  * would change (add, mark missing, recover, without a task, unreadable), then the
  * whole change at once.
  */
-import { CircleCheck, DatabaseBackup, FilePlus2, FileQuestion, FileWarning, FileX2, RefreshCw, Undo2 } from 'lucide-react';
+import { CircleCheck, DatabaseBackup, FilePlus2, FileQuestion, FileWarning, FileX2, Lock, RefreshCw, Undo2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, Dialog, Skeleton } from '@/design-system/primitives';
@@ -61,6 +61,7 @@ function RebuildBody({ onDone }: { onDone: () => void }) {
     );
   }
   const total = changes(p);
+  const lockedCount = p.unreadable.filter((u) => u.locked).length;
   return (
     <div className="flex flex-col gap-4" data-testid="rebuild-preview">
       <p className="num text-xs text-fg-2" role="status">
@@ -83,11 +84,17 @@ function RebuildBody({ onDone }: { onDone: () => void }) {
             {t('ops.rebuild.unreadable')}
             <Badge className="h-5 px-2 text-[11px]">{p.unreadable.length}</Badge>
           </h3>
+          {lockedCount > 0 && (
+            <p role="note" className="mb-1.5 flex items-center gap-2 text-xs text-warn">
+              <Lock size={13} aria-hidden />
+              {t('ops.rebuild.lockedHint', { count: lockedCount })}
+            </p>
+          )}
           <ul className="divide-y divide-border-1 rounded-md border border-border-1 bg-bg-2">
             {p.unreadable.slice(0, SHOWN).map((u) => (
               <li key={u.file} className="px-3 py-2">
                 <p className="num truncate text-xs text-fg-1">{u.file}</p>
-                <p className="text-xs text-err">{u.reason}</p>
+                <p className="text-xs text-err">{u.locked ? t('ops.rebuild.locked') : u.reason}</p>
               </li>
             ))}
           </ul>

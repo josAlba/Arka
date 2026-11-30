@@ -43,6 +43,9 @@ use super::writer::{
 use crate::scheduling::DestinationLocks;
 use crate::version_index::{close_index, file_counts, open_index, read_dedup, read_index_meta};
 
+/// Why an encrypted tree of a locked destination is not described (`RebuildCatalog`).
+const TREE_LOCKED: &str = "árbol cifrado: desbloquea el destino y vuelve a reconstruir el registro";
+
 /// What [`DedupService`] is built from.
 pub struct DedupServiceDeps {
     pub stores: Arc<dyn DestinationStores>,
@@ -635,9 +638,7 @@ impl DedupRepositories for DedupService {
                         Self::load_tree(&repo, &object.key, &dir)
                             .await
                             .map_err(|e| match e {
-                                StoreError::Locked(_) => {
-                                    "árbol cifrado: desbloquea el destino para leerlo".to_owned()
-                                }
+                                StoreError::Locked(_) => TREE_LOCKED.to_owned(),
                                 other => other.to_string(),
                             })?;
                     let stored_sha = Self::sidecar(&*repo.objects, object.key.as_str())
@@ -695,8 +696,8 @@ impl DedupRepositories for DedupService {
                 match described {
                     Ok(version) => out.versions.push(version),
                     Err(reason) => out.unreadable.push(UnreadableFile {
-                        file: object.key.as_str().to_owned(),
-                        reason,
+                        locked: reason == TREE_LOCKED,
+                        ..UnreadableFile::new(object.key.as_str(), reason)
                     }),
                 }
             }

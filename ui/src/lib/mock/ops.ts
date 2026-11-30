@@ -76,7 +76,7 @@ interface DiskState {
   orphans: { planId: string; at: number }[];
   /** A version of a task that no longer exists. */
   unassigned: RebuildEntryDto[];
-  unreadable: { file: string; reason: string }[];
+  unreadable: { file: string; reason: string; locked: boolean }[];
 }
 
 interface Pass {
@@ -238,7 +238,9 @@ export class MockOps {
       unassigned: [
         { file: 'old-mail/db-mailbox/2026-03-02_031500.zip', planName: 'mailbox (MySQL)', serverName: 'old-mail', createdAt: '2026-03-02T03:15:00.000Z', storedBytes: 182_000_000, source: 'index' },
       ],
-      unreadable: [{ file: 'web-01/fs-var-www/2026-09-14_040000.zip', reason: 'Falta su fichero .sha256 y el zip no tiene índice' }],
+      unreadable: [{ file: 'web-01/fs-var-www/2026-09-14_040000.zip', reason: 'Falta su fichero .sha256 y el zip no tiene índice', locked: false },
+        { file: 'web-01/db-shop/2026-09-15_031500.zip.age', reason: 'copia cifrada: desbloquea el destino y vuelve a reconstruir el registro', locked: true },
+      ],
     };
     return this.disk;
   }

@@ -102,7 +102,7 @@ export interface RebuildPreviewDto {
   toRecover: RebuildEntryDto[];
   /** Versions on disk with no task to attach them to. */
   unassigned: RebuildEntryDto[];
-  unreadable: { file: string; reason: string }[];
+  unreadable: { file: string; reason: string; locked: boolean }[];
 }
 
 export interface RebuildResultDto {

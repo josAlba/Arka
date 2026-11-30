@@ -102,7 +102,7 @@ export function rebuildPreviewFromBackend(p: {
   toMarkMissing: BRebuildEntry[];
   toRecover: BRebuildEntry[];
   unassigned: BRebuildEntry[];
-  unreadable: { file: string; reason: string }[];
+  unreadable: { file: string; reason: string; locked: boolean }[];
 }): RebuildPreviewDto {
   return {
     scanned: p.scanned,
@@ -111,7 +111,7 @@ export function rebuildPreviewFromBackend(p: {
     toMarkMissing: p.toMarkMissing.map(rebuildEntry),
     toRecover: p.toRecover.map(rebuildEntry),
     unassigned: p.unassigned.map(rebuildEntry),
-    unreadable: p.unreadable.map((u) => ({ file: u.file, reason: u.reason })),
+    unreadable: p.unreadable.map((u) => ({ file: u.file, reason: u.reason, locked: u.locked })),
   };
 }
 
