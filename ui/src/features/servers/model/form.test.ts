@@ -252,7 +252,13 @@ describe('PostgreSQL, FTP and SSH tunnels', () => {
     const ftp = formFromServer(tunnelled).accesses[1];
     if (!pg || !ftp) throw new Error('accesses');
     expect(withTrustedKey(pg, 'SHA256:new').tunnel?.hostKey).toBe('SHA256:new');
+    expect(withTrustedKey(pg, 'SHA256:new', 'tunnel').tunnel?.hostKey).toBe('SHA256:new');
     expect(withTrustedKey(ftp, 'SHA256:new')).toEqual({ hostKey: 'SHA256:new' });
+    // A database reached directly pins its TLS certificate, never the tunnel's key.
+    const direct = { ...emptyAccess('mysql'), tls: 'required' as const };
+    expect(withTrustedKey(direct, 'SHA256:tls', 'certificate')).toEqual({ certificate: 'SHA256:tls' });
+    expect(withTrustedKey(direct, 'SHA256:tls')).toEqual({ certificate: 'SHA256:tls' });
+    expect(withTrustedKey(pg, 'SHA256:tls', 'certificate')).toEqual({ certificate: 'SHA256:tls' });
     expect(isDatabase('postgres') && isDatabase('mysql') && !isDatabase('ftp')).toBe(true);
   });
 });

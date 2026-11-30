@@ -2,7 +2,7 @@
  * The end: the accesses the server has now, each one to change or remove, and what to do next
  * ("Añadir otro acceso", "Finalizar", "Crear una tarea de copia").
  */
-import { ListPlus, PencilLine, Plus, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { ListPlus, Lock, LockOpen, PencilLine, Plus, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
@@ -10,6 +10,9 @@ import { Button, IconButton, Tooltip } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { ACCESS_ICON } from '../../components/accessIcons';
 import { isDatabase, tunnelOn, usesSftpLogin, type AccessForm, type FormAccessKind } from '../../model/form';
+import { formTransit } from '../../model/transit';
+import { hintKey, securityKey, transitAttr } from '@/lib/transit';
+import type { TransitDto } from '@/lib/contracts';
 import { accessSummary, type WizardDraft } from '../model/flow';
 import { StepTitle } from '../StepTitle';
 
@@ -27,6 +30,8 @@ function pin(a: AccessForm, sftpKey: string | undefined): string | null | undefi
   if (a.kind === 'sftp' || (a.kind === 'docker' && a.docker.via === 'ssh')) return a.hostKey ?? null;
   if (a.kind === 'ftp' && a.ftpSecurity !== 'plain') return a.hostKey ?? null;
   if (isDatabase(a.kind) && tunnelOn(a.tunnel)) return usesSftpLogin(a.tunnel) ? (sftpKey ?? null) : (a.tunnel.hostKey ?? null);
+  // Reached directly with TLS: its certificate (SDD §16).
+  if (isDatabase(a.kind) && a.tls !== 'disabled') return a.certificate ?? null;
   return undefined;
 }
 
@@ -68,6 +73,7 @@ export function StepDone({ draft, onEdit, onRemove, onAdd, onCreateTask }: StepD
                       {isDatabase(a.kind) && tunnelOn(a.tunnel) && ` · ${t('serverWizard.access.viaTunnel', { host: a.tunnel.mode === 'server' ? host : a.tunnel.host.trim() })}`}
                     </p>
                   </div>
+                  <TransitLock transit={formTransit(a)} />
                   {key !== undefined && (
                     <span className={key ? 'inline-flex items-center gap-1 text-xs text-ok' : 'inline-flex items-center gap-1 text-xs text-warn'}>
                       {key ? <ShieldCheck size={13} aria-hidden /> : <ShieldAlert size={13} aria-hidden />}
@@ -111,5 +117,26 @@ export function StepDone({ draft, onEdit, onRemove, onAdd, onCreateTask }: StepD
         )}
       </div>
     </>
+  );
+}
+
+/** The three-state transit lock of an access (SDD §14.3), as in the server panel. */
+function TransitLock({ transit }: { transit: TransitDto | undefined }) {
+  const { t } = useTranslation();
+  if (!transit) return null;
+  const label = `${t(securityKey(transit))} · ${t(`schematic.transit.channel.${transit.channel}`)}`;
+  const hint = hintKey(transit);
+  return (
+    <Tooltip content={hint === undefined ? label : `${label}. ${t(hint)}`}>
+      <span role="img" tabIndex={0} aria-label={label} data-transit={transitAttr(transit)} className="grid size-6 shrink-0 place-items-center rounded-full text-fg-2 outline-none focus-visible:ring-2 focus-visible:ring-accent">
+        {transit.security === 'verified' ? (
+          <Lock size={13} aria-hidden />
+        ) : transit.security === 'unverified' ? (
+          <Lock size={13} aria-hidden className="text-warn" />
+        ) : (
+          <LockOpen size={13} aria-hidden className="text-warn" />
+        )}
+      </span>
+    </Tooltip>
   );
 }

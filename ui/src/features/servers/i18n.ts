@@ -150,6 +150,9 @@ export const serversEs = {
     ftpPlainWarning: 'Sin cifrar: el usuario, la contraseña y los ficheros viajan en claro por la red. Úsalo solo en una red de confianza.',
     ftpCertTrusted: 'Certificado de confianza: {{fingerprint}}',
     ftpCertHint: 'Si el certificado no es de una autoridad pública, «Probar acceso» te pedirá confirmar su huella.',
+    dbCertTrusted: 'Certificado TLS de confianza: {{fingerprint}}',
+    dbCertHintPreferred: 'Hasta confirmar su certificado, la conexión podría ir sin cifrar. «Probar» te pedirá confirmar su huella antes de enviar la contraseña.',
+    dbCertHintRequired: 'La conexión va cifrada, pero nadie ha comprobado aún su certificado. «Probar» te pedirá confirmar su huella antes de enviar la contraseña.',
     pgDumpHint: 'Las copias usan pg_dump de este Mac (por ejemplo, brew install libpq); «Probar acceso» dice cuál.',
     tunnel: {
       title: 'Túnel SSH',
@@ -402,6 +405,9 @@ export const serversEn: DeepString<typeof serversEs> = {
     ftpPlainWarning: 'Unencrypted: the user, the password and the files travel in clear over the network. Use it only on a trusted network.',
     ftpCertTrusted: 'Trusted certificate: {{fingerprint}}',
     ftpCertHint: 'If the certificate is not from a public authority, “Test access” will ask you to confirm its fingerprint.',
+    dbCertTrusted: 'Trusted TLS certificate: {{fingerprint}}',
+    dbCertHintPreferred: 'Until its certificate is confirmed, the connection may travel unencrypted. “Test” will ask you to confirm its fingerprint before sending the password.',
+    dbCertHintRequired: 'The connection is encrypted, but nobody has checked its certificate yet. “Test” will ask you to confirm its fingerprint before sending the password.',
     pgDumpHint: 'Copies use pg_dump on this Mac (for example, brew install libpq); “Test access” tells which one.',
     tunnel: {
       title: 'SSH tunnel',

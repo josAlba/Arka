@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Tooltip } from '@/design-system/primitives';
 import type { SftpLoginDto } from '@/lib/contracts';
-import { toAccessInput, type AccessForm } from '../model/form';
+import { toAccessInput, type AccessForm, type HostKeySubject } from '../model/form';
 import { AccessTestPanel } from '../components/AccessTestPanel';
 
 export interface AccessProbeProps {
@@ -34,7 +34,7 @@ export interface AccessProbeProps {
   prepare: () => Promise<string | undefined | null>;
   disabled?: boolean;
   onResult?: (ok: boolean) => void;
-  onTrusted: (fingerprint: string) => void;
+  onTrusted: (fingerprint: string, subject: HostKeySubject | undefined) => void;
 }
 
 export function AccessProbe({ access, lender, host, serverName, sftp, tunnelOnly, ssh, savesFirst, prepare, disabled, onResult, onTrusted }: AccessProbeProps) {

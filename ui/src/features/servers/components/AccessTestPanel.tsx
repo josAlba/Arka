@@ -20,6 +20,7 @@ import { useLocale } from '@/lib/hooks';
 import { useTestAccess, useTrustHostKey } from '@/lib/ipc';
 import { useToasts } from '@/shell/toasts';
 import { shortFingerprint } from '../model/fingerprint';
+import type { HostKeySubject } from '../model/form';
 import { HandshakeStrip, type HandshakeState } from './HandshakeStrip';
 import { TofuDialog } from './TofuDialog';
 
@@ -31,7 +32,8 @@ export interface AccessTestPanelProps {
   kindLabel: string;
   /** Each increment runs the test once (0 = not yet). */
   runKey: number;
-  onTrusted?: (fingerprint: string) => void;
+  /** The key the user trusted, and what it identifies (the SSH server, a tunnel or a TLS certificate). */
+  onTrusted?: (fingerprint: string, subject: HostKeySubject | undefined) => void;
   /** "Probar SSH": only the SSH tunnel of a database access. */
   tunnelOnly?: boolean;
   /** The SFTP login of the form, for a tunnel that borrows it. */
@@ -110,7 +112,7 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
         onSuccess: () => {
           setResult((r) => (r?.hostKey ? { ...r, hostKey: { ...r.hostKey, trusted: true, changed: false } } : r));
           setTofuOpen(false);
-          onTrusted?.(hostKey.fingerprint);
+          onTrusted?.(hostKey.fingerprint, hostKey.subject);
           toast({ tone: 'ok', text: t('servers.tofu.trusted', { host: keyHost }) });
           // The first test stopped before logging in: now it can.
           if (result?.authenticated === false) run();

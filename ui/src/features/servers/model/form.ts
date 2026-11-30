@@ -6,6 +6,7 @@ import type {
   AccessConfigDto,
   AccessInputDto,
   FtpSecurity,
+  HostKeyDto,
   RedisCopy,
   ServerDto,
   ServerInputDto,
@@ -74,8 +75,10 @@ export interface AccessForm {
   passphrase: string;
   /** A secret is already stored in the keychain (edit mode). */
   hasSecret: boolean;
-  /** Trusted SSH host key (SFTP) or TLS certificate (FTPS), if any. */
+  /** Trusted SSH host key (SFTP, Docker) or TLS certificate (FTPS), if any. */
   hostKey?: string;
+  /** Databases reached directly: the pinned TLS certificate (TOFU), if any. */
+  certificate?: string;
   /** FTP only. */
   ftpSecurity: FtpSecurity;
   /** MySQL / PostgreSQL only. */
@@ -250,7 +253,15 @@ export function accessFromConfig(c: AccessConfigDto): AccessForm {
       return { ...base, folder: c.folder?.path ?? '', folderVolume: c.folder?.volume ?? null };
     case 'mysql':
     case 'postgres':
-      return { ...base, port: c.port, user: c.user, tls: c.tls, ...ownSecret(c.hasSecret, c.loginFrom), tunnel: tunnelFromConfig(c.tunnel) };
+      return {
+        ...base,
+        port: c.port,
+        user: c.user,
+        tls: c.tls,
+        ...ownSecret(c.hasSecret, c.loginFrom),
+        tunnel: tunnelFromConfig(c.tunnel),
+        ...(c.certificate ? { certificate: c.certificate } : {}),
+      };
     case 'mongo':
       return {
         ...base,
@@ -260,6 +271,7 @@ export function accessFromConfig(c: AccessConfigDto): AccessForm {
         ...ownSecret(c.hasSecret, c.loginFrom),
         tunnel: tunnelFromConfig(c.tunnel),
         authSource: c.authSource,
+        ...(c.certificate ? { certificate: c.certificate } : {}),
       };
     case 'redis':
       return { ...base, port: c.port, user: c.user ?? '', ...ownSecret(c.hasSecret, c.loginFrom), redisCopy: c.copy };
@@ -417,12 +429,19 @@ export function addableKinds(form: ServerForm): FormAccessKind[] {
   return FORM_ACCESS_KINDS.filter((k) => !form.accesses.some((a) => a.kind === k));
 }
 
+/** What a trusted key identifies (`HostKeyDto.subject`). */
+export type HostKeySubject = NonNullable<HostKeyDto['subject']>;
+
 /**
- * Where the key a test reports belongs: the SFTP host key, the bastion of a
- * database tunnel or the FTPS certificate.
+ * Where the key a test reports belongs: the SFTP host key, the bastion of a database tunnel,
+ * the TLS certificate of a database reached directly or the FTPS certificate. `subject` is
+ * what the test said the key identifies.
  */
-export function withTrustedKey(a: AccessForm, fingerprint: string): Partial<AccessForm> {
-  if (isDatabase(a.kind)) return { tunnel: { ...a.tunnel, hostKey: fingerprint } };
+export function withTrustedKey(a: AccessForm, fingerprint: string, subject?: HostKeySubject): Partial<AccessForm> {
+  if (isDatabase(a.kind)) {
+    const certificate = subject === 'certificate' || (subject === undefined && !tunnelOn(a.tunnel));
+    return certificate ? { certificate: fingerprint } : { tunnel: { ...a.tunnel, hostKey: fingerprint } };
+  }
   // (A tunnel with the SFTP login trusts the key of the SFTP access: the backend stores it there.)
   return { hostKey: fingerprint };
 }

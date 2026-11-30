@@ -411,6 +411,12 @@ function Database({ access: a, err, onChange, lender, borrowed }: StepAccessProp
           options={(a.kind === 'mongo' ? MONGO_TLS : TLS).map((v) => ({ value: v, label: t(`servers.editor.tlsOptions.${v}`) }))}
         />
         {a.kind === 'mongo' && <p className="text-xs leading-relaxed text-fg-3">{ts('mongo.tlsHint')}</p>}
+        {!tunnelOn(a.tunnel) && a.tls !== 'disabled' &&
+          (a.certificate ? (
+            <KeyStatus trusted text={t('servers.editor.dbCertTrusted', { fingerprint: shortFingerprint(a.certificate) })} />
+          ) : (
+            <p className="text-xs leading-relaxed text-fg-3">{t(a.tls === 'preferred' ? 'servers.editor.dbCertHintPreferred' : 'servers.editor.dbCertHintRequired')}</p>
+          ))}
       </div>
       {a.kind === 'mongo' && <p className="text-xs leading-relaxed text-fg-3">{ts('mongo.toolsHint')}</p>}
       {a.kind === 'postgres' && <p className="text-xs leading-relaxed text-fg-3">{t('servers.editor.pgDumpHint')}</p>}

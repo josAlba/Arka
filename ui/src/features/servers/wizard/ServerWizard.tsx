@@ -28,7 +28,7 @@ import { errorText } from '@/lib/errors';
 import { useCapabilities, useRegisterServer, useServers, useSetServerAppearance, useUpdateServer } from '@/lib/ipc';
 import { useToasts } from '@/shell/toasts';
 import { draftToAppearance, sameDraft, type AppearanceDraft } from '../model/appearance';
-import { isDatabase, lenderOf, loginLender, toServerInput, usesSftpLogin, withTrustedKey, type AccessForm, type FormAccessKind } from '../model/form';
+import { isDatabase, lenderOf, loginLender, toServerInput, usesSftpLogin, withTrustedKey, type AccessForm, type FormAccessKind, type HostKeySubject } from '../model/form';
 import { hasErrors, validateServerForm, type AccessIssues } from '../model/validation';
 import { AccessProbe } from './AccessProbe';
 import {
@@ -212,17 +212,19 @@ export function ServerWizard({ server, start, onCreated, onClose }: ServerWizard
     }
   };
 
-  const trusted = (fingerprint: string, ssh: boolean) =>
+  const trusted = (fingerprint: string, ssh: boolean, subject: HostKeySubject | undefined) =>
     setDraft((d) => {
       const a = d.current;
       if (!a) return d;
-      // The SSH of a tunnel that is (or becomes) the SFTP access: the key is the SFTP's.
-      const sftpKey = ssh || (isDatabase(a.kind) && (usesSftpLogin(a.tunnel) || derivesSftp(d)));
+      // A database reached directly pins its TLS certificate; through a tunnel, the key is the
+      // SSH host's: the SFTP's when the tunnel is (or becomes) the SFTP access.
+      const certificate = subject === 'certificate';
+      const sftpKey = !certificate && (ssh || (isDatabase(a.kind) && (usesSftpLogin(a.tunnel) || derivesSftp(d))));
       if (sftpKey) {
         if (savedSftp(d)) return { ...d, saved: d.saved.map((x) => (x.kind === 'sftp' ? { ...x, hostKey: fingerprint } : x)) };
         return { ...d, current: { ...a, tunnel: { ...a.tunnel, hostKey: fingerprint } } };
       }
-      const patch = withTrustedKey(a, fingerprint);
+      const patch = withTrustedKey(a, fingerprint, subject);
       return {
         ...d,
         current: { ...a, ...patch },
@@ -359,7 +361,9 @@ export function ServerWizard({ server, start, onCreated, onClose }: ServerWizard
       : s === 'kind'
         ? { hint: t('serverWizard.stepHints.kind') }
         : s === 'done'
-          ? { hint: draft.saved.length > 0 ? draft.saved.map((a) => t(`access.${a.kind}`)).join(' · ') : t('serverWizard.stepHints.done') }
+          ? // While an access is configured (the step above already names it), the end is not the
+            // accesses saved on the way, like the SFTP login a tunnel created.
+            { hint: !draft.current && draft.saved.length > 0 ? draft.saved.map((a) => t(`access.${a.kind}`)).join(' · ') : t('serverWizard.stepHints.done') }
           : {}),
   }));
 
@@ -388,7 +392,7 @@ export function ServerWizard({ server, start, onCreated, onClose }: ServerWizard
       prepare={() => prepare('all')}
       disabled={busy}
       onResult={setTested}
-      onTrusted={(fp) => trusted(fp, false)}
+      onTrusted={(fp, subject) => trusted(fp, false, subject)}
     />
   );
 
@@ -397,7 +401,7 @@ export function ServerWizard({ server, start, onCreated, onClose }: ServerWizard
     const sftp = savedSftp(draft);
     if (current.tunnel.mode === 'server' && current.tunnel.useSftp && sftp) {
       sshProbe = (
-        <AccessProbe key="ssh-saved" access={sftp} lender={null} host={draft.server.host} serverName={draft.server.name} ssh savesFirst={false} prepare={async () => savedId} disabled={busy} onTrusted={(fp) => trusted(fp, true)} />
+        <AccessProbe key="ssh-saved" access={sftp} lender={null} host={draft.server.host} serverName={draft.server.name} ssh savesFirst={false} prepare={async () => savedId} disabled={busy} onTrusted={(fp, subject) => trusted(fp, true, subject)} />
       );
     } else if (derivesSftp(draft)) {
       const ready = stepIssues('ssh', draft, errors).length === 0;
@@ -412,7 +416,7 @@ export function ServerWizard({ server, start, onCreated, onClose }: ServerWizard
           savesFirst={savesFirst}
           prepare={() => prepare('ssh')}
           disabled={busy || !ready}
-          onTrusted={(fp) => trusted(fp, true)}
+          onTrusted={(fp, subject) => trusted(fp, true, subject)}
         />
       );
     } else if (!savesFirst) {
@@ -428,7 +432,7 @@ export function ServerWizard({ server, start, onCreated, onClose }: ServerWizard
           savesFirst={false}
           prepare={async () => savedId}
           disabled={busy}
-          onTrusted={(fp) => trusted(fp, false)}
+          onTrusted={(fp, subject) => trusted(fp, false, subject)}
         />
       );
     }
