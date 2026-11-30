@@ -10,8 +10,8 @@
 //!   unconfirmed.
 //! - **Commit**: the last pack, the segment of this write, the presence check of every pack
 //!   uploaded and only then the `.sha256` and the tree. The tree is the commit point.
-//! - **Cleanup** (abandoned, failed or cancelled write): stops the uploads, deletes the packs
-//!   uploaded without a segment, and releases the locks.
+//! - **Cleanup** (abandoned, failed or cancelled write): stops the uploads and waits for the one
+//!   in flight, deletes the packs uploaded without a segment, and releases the locks.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -270,7 +270,19 @@ async fn upload_loop(
     cancel: CancellationToken,
 ) {
     let (objects, cache) = (repo.objects.clone(), repo.cache.clone());
-    while let Some(mut pack) = rx.recv().await {
+    loop {
+        let next = tokio::select! {
+            biased;
+            () = cancel.cancelled() => None,
+            next = rx.recv() => next,
+        };
+        let Some(mut pack) = next else {
+            return;
+        };
+        if cancel.is_cancelled() {
+            let _ = tokio::fs::remove_file(&pack.path).await;
+            return;
+        }
         let result: Result<(), StoreError> = async {
             // Encrypted for the public key of the destination: its name is the SHA-256 of
             // the encrypted file (format §5).
@@ -418,11 +430,14 @@ impl CleanupState {
         }
     }
 
+    /// Stops the upload task and waits for it to end. It is never aborted: an upload in
+    /// flight runs on a blocking thread that an abort would not stop, and it could put its
+    /// pack after the cleanup deleted the leftovers. Cancelled, the put stops at its next
+    /// buffer or ends; either way its key is recorded before the cleanup reads them.
     async fn stop_uploads(&self) {
         self.stop.cancel();
         let handle = lock(&self.uploader).take();
         if let Some(handle) = handle {
-            handle.abort();
             let _ = handle.await;
         }
     }
@@ -838,12 +853,14 @@ impl DedupWriter for DedupFileWriter {
         })
         .await?;
         let handle = lock(&self.cleanup.uploader).take();
-        if let Some(handle) = handle {
+        if let Some(mut handle) = handle {
             tokio::select! {
-                joined = handle => {
+                joined = &mut handle => {
                     joined.map_err(|e| StoreError::Io(format!("pack upload task failed: {e}")))?;
                 }
                 () = ctx.cancel.cancelled() => {
+                    // The cleanup waits for it: an upload still running must not outlive it.
+                    *lock(&self.cleanup.uploader) = Some(handle);
                     return Err(StoreError::Io("cancelled".into()));
                 }
             }
