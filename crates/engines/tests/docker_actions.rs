@@ -10,6 +10,7 @@
 
 mod docker_lab;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arka_engines::docker::db_exec::{self, DbDumpOptions, DbExecEngine, DbExecTarget};
@@ -279,6 +280,7 @@ async fn round_trip(target: &DbExecTarget, seed: &[&str], checksum: &str) {
     );
 
     // Restore into a new database of the same container and compare.
+    let created = AtomicBool::new(false);
     let restored = db_exec::restore(
         target,
         "shop_restored",
@@ -286,10 +288,26 @@ async fn round_trip(target: &DbExecTarget, seed: &[&str], checksum: &str) {
         &mut &sql[..],
         &|_| {},
         &CancellationToken::new(),
+        &created,
     )
     .await
     .unwrap();
     assert_eq!(restored, sql.len() as u64);
+    assert!(created.load(Ordering::SeqCst));
+    // A second new database with the same name is refused and not reported as created.
+    let again = AtomicBool::new(false);
+    db_exec::restore(
+        target,
+        "shop_restored",
+        true,
+        &mut &sql[..],
+        &|_| {},
+        &CancellationToken::new(),
+        &again,
+    )
+    .await
+    .unwrap_err();
+    assert!(!again.load(Ordering::SeqCst));
     let tables = db_exec::tables(target, "shop_restored").await.unwrap();
     assert_eq!(tables.len(), 2, "{tables:?}");
     let a = db_exec::query(target, Some("shop"), checksum)
@@ -311,6 +329,7 @@ async fn round_trip(target: &DbExecTarget, seed: &[&str], checksum: &str) {
         &mut &sql[..],
         &|_| {},
         &CancellationToken::new(),
+        &AtomicBool::new(false),
     )
     .await
     .unwrap();

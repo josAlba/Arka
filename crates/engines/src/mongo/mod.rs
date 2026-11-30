@@ -565,13 +565,16 @@ fn restored_counts(stderr: &str) -> (u64, u64) {
 /// Bytes of the archive read before the tool starts, to look at its prelude.
 const PEEK_LIMIT: usize = 4 * 1024 * 1024;
 
-/// Restores the `.archive.gz` read from `input` with `mongorestore`.
+/// Restores the `.archive.gz` read from `input` with `mongorestore`. MongoDB creates a
+/// database when its first document is written: with `CreateNew`, `created` is set once the
+/// tool has started (the caller checks the name is free right before).
 pub async fn restore<R>(
     info: &MongoConnInfo,
     opts: &MongoRestoreOptions,
     input: &mut R,
     progress: &dyn ProgressSink,
     cancel: &CancellationToken,
+    created: &std::sync::atomic::AtomicBool,
 ) -> Result<MongoRestoreStats>
 where
     R: AsyncRead + Unpin + ?Sized,
@@ -611,6 +614,9 @@ where
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| EngineError::from_io(&e, &tool.path.display().to_string()))?;
+    if opts.mode == MongoRestoreMode::CreateNew {
+        created.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     let stderr = collect_stderr(child.stderr.take());
     let mut stdin = child
         .stdin

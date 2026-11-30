@@ -417,6 +417,7 @@ export const es = {
       destination_locked: 'la copia está cifrada: desbloquea su destino con la contraseña',
       encryption_keys_missing: 'el destino no tiene claves de cifrado de Arka',
       decrypt_not_confirmed: 'confirma que las copias quedarán sin cifrar en el destino nuevo',
+      restore_target_busy: 'otra restauración en curso escribe en ese mismo destino',
     },
   },
   errors: {

@@ -16,15 +16,17 @@ use tokio_util::sync::CancellationToken;
 
 use super::restore_contents::{open_version, tables_of};
 use crate::bus::{Query, QueryHandler};
-use crate::commands::restore_inputs::{PlannedItem, RestoreItemInput, plan_items};
+use crate::commands::restore_inputs::{
+    PlannedItem, RestoreItemInput, ensure_targets_free, plan_items,
+};
 use crate::context::AppContext;
 use crate::dto::{RestoreItemPreviewDto, RestorePreviewDto};
 use crate::error::AppError;
 use crate::execution::{RESTORE_CONNECT_TIMEOUT, RestoreContext};
 use crate::ports::{
     ArchiveEntryKind, ArchiveReader, Clock, ConnectorRegistry, DestinationStore, FileFilter,
-    PlanRepository, ResolvedAccess, RestoreRegistry, SecretStore, ServerRepository,
-    VersionRepository,
+    PlanRepository, ResolvedAccess, RestoreRegistry, RestoreRepository, SecretStore,
+    ServerRepository, VersionRepository,
 };
 use crate::space::ports::SpaceGauge;
 use crate::support::resolve_access;
@@ -52,6 +54,7 @@ pub struct PreviewRestoreHandler {
     servers: Arc<dyn ServerRepository>,
     plans: Arc<dyn PlanRepository>,
     versions: Arc<dyn VersionRepository>,
+    restores: Arc<dyn RestoreRepository>,
     secrets: Arc<dyn SecretStore>,
     connectors: Arc<ConnectorRegistry>,
     destination: Arc<dyn DestinationStore>,
@@ -68,6 +71,7 @@ impl PreviewRestoreHandler {
             servers: ctx.servers.clone(),
             plans: ctx.plans.clone(),
             versions: ctx.versions.clone(),
+            restores: ctx.restores.clone(),
             secrets: ctx.secrets.clone(),
             connectors: ctx.connectors.clone(),
             destination: ctx.destination.clone(),
@@ -290,7 +294,12 @@ impl QueryHandler<PreviewRestore> for PreviewRestoreHandler {
                     match alone {
                         Err(e) => problem(&mut dto, &e.into()),
                         Ok(_) => {
-                            if let Err(e) = self.preview(&planned, &mut dto).await {
+                            // Another active job writes there (`StartRestore` refuses it).
+                            let free =
+                                ensure_targets_free(&*self.restores, [&planned.target]).await;
+                            if let Err(e) = free {
+                                problem(&mut dto, &e);
+                            } else if let Err(e) = self.preview(&planned, &mut dto).await {
                                 problem(&mut dto, &e);
                             }
                             planned_ok.push(planned);

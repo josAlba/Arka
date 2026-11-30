@@ -396,6 +396,29 @@ fn an_existing_database_is_never_dropped_and_create_new_refuses_it() {
 }
 
 #[test]
+fn a_database_created_after_preparing_by_someone_else_is_never_dropped() {
+    let fx = fixture();
+    let env = &fx.env;
+    let v = fx.db_version();
+    // `Preparing` sees no `shop_copy`; someone creates it before `Restoring`.
+    env.restore.restorer.create_after_check("shop_copy");
+    let id = fx.start(vec![fx.new_db(&v, "shop_copy")], false);
+    assert_eq!(fx.run(id), RestoreState::Failed);
+    // The restorer refused to create it over the existing one, and Cleanup left it alone.
+    assert!(env.restore.restorer.dropped().is_empty());
+    assert!(env.restore.restorer.exists("shop_copy"));
+    assert!(env.restore.restorer.restored().is_empty());
+    let job = env.restore_job(id);
+    let item = &job.items()[0];
+    assert!(
+        item.phases()
+            .iter()
+            .any(|p| p.phase() == RestorePhase::Restoring
+                && p.outcome() == Some(PhaseOutcome::Failed))
+    );
+}
+
+#[test]
 fn one_failing_item_does_not_stop_the_others() {
     let fx = fixture();
     let env = &fx.env;
@@ -584,10 +607,12 @@ fn recovery_closes_interrupted_jobs_and_resubmits_queued_ones() {
     let env = &fx.env;
     let v = fx.files_version();
     let queued = fx.start(vec![fx.server_files(&v, ConflictPolicyDto::Skip)], false);
-    let running = fx.start(
-        vec![fx.server_files(&v, ConflictPolicyDto::Overwrite)],
-        false,
-    );
+    // Another folder: two active jobs never write to the same place.
+    let mut elsewhere = fx.server_files(&v, ConflictPolicyDto::Overwrite);
+    if let RestoreTargetInput::ServerFiles { root, .. } = &mut elsewhere.target {
+        *root = "/srv/www".into();
+    }
+    let running = fx.start(vec![elsewhere], false);
     let mut job = env.restore_job(running);
     job.start(env.clock.now()).unwrap();
     let item = job.items()[0].id();

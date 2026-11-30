@@ -8,8 +8,8 @@ use arka_domain::shared::{ServerId, VersionId};
 use arka_domain::tasks::{BackupPlan, DbName, Glob, RemotePath, TableFilter, TableName};
 
 use crate::dto::{AccessKindDto, ConflictPolicyDto, DbRestoreModeDto};
-use crate::error::AppError;
-use crate::ports::{PlanRepository, ServerRepository, VersionRepository};
+use crate::error::{AppError, ConflictKind};
+use crate::ports::{PlanRepository, RestoreRepository, ServerRepository, VersionRepository};
 use crate::support::{load_server, load_version, parse_id};
 
 /// Where an item writes.
@@ -231,6 +231,29 @@ pub(crate) async fn plan_items(
         });
     }
     Ok(out)
+}
+
+/// Refuses targets that an active restore job (queued or running) is still going to write:
+/// the same database of a server, or a folder that contains or is inside one of its folders
+/// (`RestoreTarget::overlaps`). Two jobs to the same place would race, and the `Cleanup` of
+/// one could undo the other.
+pub(crate) async fn ensure_targets_free<'a>(
+    restores: &dyn RestoreRepository,
+    targets: impl IntoIterator<Item = &'a RestoreTarget>,
+) -> Result<(), AppError> {
+    let active = restores.list_active().await?;
+    let busy: Vec<&RestoreTarget> = active
+        .iter()
+        .flat_map(|job| job.items())
+        .filter(|item| !item.state().is_terminal())
+        .map(arka_domain::restore::RestoreItem::target)
+        .collect();
+    for target in targets {
+        if busy.iter().any(|b| b.overlaps(target)) {
+            return Err(AppError::Conflict(ConflictKind::RestoreTargetBusy));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

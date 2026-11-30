@@ -34,6 +34,9 @@ pub enum ConflictKind {
     /// Another transfer is running on one of the two destinations (code `transfer_busy`,
     /// SDD §6.11.2).
     TransferBusy,
+    /// Another active restore job writes to the same database or to an overlapping folder
+    /// (code `restore_target_busy`, SDD §6.12).
+    RestoreTargetBusy,
 }
 
 /// Every way a command or query can fail. Each variant has a stable [`AppError::code`] and an
@@ -149,6 +152,7 @@ impl AppError {
             Self::Conflict(ConflictKind::GitBusy) => "git_busy",
             Self::Conflict(ConflictKind::ServerBusy) => "server_busy",
             Self::Conflict(ConflictKind::TransferBusy) => "transfer_busy",
+            Self::Conflict(ConflictKind::RestoreTargetBusy) => "restore_target_busy",
             Self::Conflict(ConflictKind::ContainerMonitoringOff) => "container_monitoring_off",
             Self::Validation(_) => "validation",
             Self::Connector { .. } => "connector",
@@ -186,6 +190,7 @@ impl AppError {
             Self::Conflict(ConflictKind::GitBusy) => "errors.conflict.gitBusy",
             Self::Conflict(ConflictKind::ServerBusy) => "errors.conflict.serverBusy",
             Self::Conflict(ConflictKind::TransferBusy) => "errors.conflict.transferBusy",
+            Self::Conflict(ConflictKind::RestoreTargetBusy) => "errors.conflict.restoreTargetBusy",
             Self::Conflict(ConflictKind::ContainerMonitoringOff) => {
                 "errors.conflict.containerMonitoringOff"
             }

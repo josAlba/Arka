@@ -4,6 +4,7 @@
 use std::any::Any;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use arka_domain::inventory::AccessKind;
 use arka_domain::restore::{DbRestoreMode, RestoreJob};
@@ -114,6 +115,31 @@ pub struct DbRestoreStats {
     pub warnings: Vec<String>,
 }
 
+/// Whether a `CreateNew` restore created its database. The restorer marks it right after
+/// its `CREATE DATABASE` (or equivalent) succeeds, and only then: a restore that finds the
+/// name taken creates nothing and leaves it unmarked. Only a database marked here may be
+/// dropped when the restore fails (SDD §10.7, `Cleanup`).
+#[derive(Debug, Default)]
+pub struct DatabaseCreation(AtomicBool);
+
+impl DatabaseCreation {
+    /// The database now exists because this restore created it.
+    pub fn mark_created(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn created(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// The flag itself, for the engines (which do not know this type).
+    #[must_use]
+    pub fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
+}
+
 /// Restores dumps into a database engine (MySQL / MariaDB in the MVP).
 #[async_trait]
 pub trait DatabaseRestorer: Send + Sync {
@@ -123,8 +149,8 @@ pub trait DatabaseRestorer: Send + Sync {
         conn: &ResolvedAccess,
         db: &DbName,
     ) -> Result<bool, ConnectorError>;
-    /// Executes the dump read from `sql` (`CreateNew` creates the database first). Reports
-    /// SQL bytes read and statements executed, and honours the cancellation.
+    /// [`Self::restore_tracked`] for callers that do not need to know whether the database
+    /// was created.
     async fn restore(
         &self,
         conn: &ResolvedAccess,
@@ -133,6 +159,25 @@ pub trait DatabaseRestorer: Send + Sync {
         tables: &TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+    ) -> Result<DbRestoreStats, ConnectorError> {
+        let created = DatabaseCreation::default();
+        self.restore_tracked(conn, db, mode, tables, sql, ctx, &created)
+            .await
+    }
+    /// Executes the dump read from `sql` (`CreateNew` creates the database first, and never
+    /// over an existing one). Reports SQL bytes read and statements executed, and honours
+    /// the cancellation. `created` is marked once the database of a `CreateNew` has been
+    /// created by this call, also when the restore then fails.
+    #[allow(clippy::too_many_arguments)]
+    async fn restore_tracked(
+        &self,
+        conn: &ResolvedAccess,
+        db: &DbName,
+        mode: &DbRestoreMode,
+        tables: &TableFilter,
+        sql: Box<dyn AsyncRead + Unpin + Send>,
+        ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError>;
     /// Exact rows of each base table (validation).
     async fn count_rows(

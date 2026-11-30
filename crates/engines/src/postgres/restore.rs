@@ -7,6 +7,7 @@
 //! - With a table filter the dump goes through [`super::filter::TocFilter`].
 
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use sqlx::{Connection, Row};
@@ -145,7 +146,9 @@ pub(crate) fn psql_args(info: &PgConnInfo, db: &str) -> Vec<String> {
     ]
 }
 
-/// Restores the dump read from `sql` into `db` (see the module docs).
+/// Restores the dump read from `sql` into `db` (see the module docs). `created` is set once
+/// the `CREATE DATABASE` of a `CreateNew` succeeded (it fails on a name someone took
+/// meanwhile), also when the restore then fails.
 pub async fn restore<R>(
     info: &PgConnInfo,
     db: &str,
@@ -153,6 +156,7 @@ pub async fn restore<R>(
     mut sql: R,
     progress: &dyn ProgressSink,
     cancel: &CancellationToken,
+    created: &AtomicBool,
 ) -> Result<PgRestoreStats>
 where
     R: AsyncRead + Unpin + Send,
@@ -192,6 +196,7 @@ where
     };
     if opts.mode == PgRestoreMode::CreateNew {
         create_database(info, db).await?;
+        created.store(true, Ordering::SeqCst);
     }
     tracing::info!(db, tool = %psql.version_text, mode = ?opts.mode, "psql restore started");
     let mut child = tokio::process::Command::new(&psql.path)

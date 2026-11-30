@@ -6,6 +6,7 @@
 //! `cargo test -p arka-engines --test postgres -- --include-ignored`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use arka_engines::postgres::{
@@ -138,6 +139,7 @@ async fn restore(
         sql,
         &NoProgress,
         &CancellationToken::new(),
+        &AtomicBool::new(false),
     )
     .await
 }
@@ -456,6 +458,7 @@ async fn postgres_errors_and_cancellation() {
         sql.as_slice(),
         &progress,
         &cancel,
+        &AtomicBool::new(false),
     )
     .await
     .unwrap_err();

@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use arka_application::files::ports::{ByteRange, Precondition, RemoveStats};
 use arka_application::ports::{
-    BandwidthDirection, BandwidthGovernor, BandwidthScope, ConnectorError, DatabaseDumper,
-    DatabaseInfo, DatabaseRestorer, DbCatalog, DbRestoreStats, DumpStats, EntryMeta, FileFilter,
-    FileListing, FileSource, FileWriter, RemoteEntry, RemoteStat, ResolvedAccess, TransferContext,
+    BandwidthDirection, BandwidthGovernor, BandwidthScope, ConnectorError, DatabaseCreation,
+    DatabaseDumper, DatabaseInfo, DatabaseRestorer, DbCatalog, DbRestoreStats, DumpStats,
+    EntryMeta, FileFilter, FileListing, FileSource, FileWriter, RemoteEntry, RemoteStat,
+    ResolvedAccess, TransferContext,
 };
 use arka_domain::inventory::{Access, AccessKind, DockerTransport};
 use arka_domain::shared::ByteSize;
@@ -378,7 +379,7 @@ impl DatabaseRestorer for ThrottledRestorer {
         self.inner.database_exists(conn, db).await
     }
 
-    async fn restore(
+    async fn restore_tracked(
         &self,
         conn: &ResolvedAccess,
         db: &DbName,
@@ -386,13 +387,16 @@ impl DatabaseRestorer for ThrottledRestorer {
         tables: &arka_domain::tasks::TableFilter,
         sql: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
+        created: &DatabaseCreation,
     ) -> Result<DbRestoreStats, ConnectorError> {
         let ctx = ctx.with_throttle(
             self.governor
                 .throttle(&database_scopes(conn), BandwidthDirection::Upload),
         );
         let sql = super::io::throttled_reader(sql, &ctx);
-        self.inner.restore(conn, db, mode, tables, sql, &ctx).await
+        self.inner
+            .restore_tracked(conn, db, mode, tables, sql, &ctx, created)
+            .await
     }
 
     async fn count_rows(
