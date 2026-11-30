@@ -13,7 +13,7 @@ use arka_engines::docker::{
     CpuStats, DockerClient, DockerFailure, DockerTarget, Transport, failure_of,
 };
 use arka_engines::sftp::SftpAuth;
-use arka_engines::ssh_tunnel::SshTunnelInfo;
+use arka_engines::ssh_tunnel::{SshTunnelInfo, scan_host_key};
 use docker_lab::{DockerLab, SOCKET, SSH_PASSWORD, SSH_USER};
 use secrecy::SecretString;
 
@@ -78,13 +78,24 @@ async fn the_api_over_the_forwarded_socket_and_the_cli_fallback() {
     let lab = DockerLab::start(true).await;
     lab.seed().await;
 
-    // First use: no expected key, the fingerprint is reported (TOFU).
-    let client = DockerClient::connect(&target(&lab, None, SSH_PASSWORD))
+    // First use: no expected key, the fingerprint is reported without authenticating (TOFU).
+    let err = DockerClient::connect(&target(&lab, None, SSH_PASSWORD))
+        .await
+        .unwrap_err();
+    let EngineError::HostKeyUnconfirmed { fingerprint } = err else {
+        panic!("expected the fingerprint to confirm, got {err:?}");
+    };
+    assert!(fingerprint.starts_with("SHA256:"));
+    assert_eq!(
+        scan_host_key("127.0.0.1", lab.ssh_port).await.unwrap(),
+        fingerprint
+    );
+    // Once confirmed, it connects.
+    let client = DockerClient::connect(&target(&lab, Some(fingerprint.clone()), SSH_PASSWORD))
         .await
         .unwrap();
     assert_eq!(client.transport(), Transport::Api);
-    let fingerprint = client.host_key_fingerprint().unwrap().to_owned();
-    assert!(fingerprint.starts_with("SHA256:"));
+    assert_eq!(client.host_key_fingerprint(), Some(fingerprint.as_str()));
     read_everything(&client).await;
 
     // Read-only: anything off the allowlist is refused before it is sent.
@@ -133,7 +144,7 @@ async fn the_api_over_the_forwarded_socket_and_the_cli_fallback() {
     assert!(client.list().await.is_err(), "closed");
 
     // The trusted key is accepted; another one is refused before authenticating.
-    let trusted = DockerClient::connect(&target(&lab, Some(fingerprint), SSH_PASSWORD))
+    let trusted = DockerClient::connect(&target(&lab, Some(fingerprint.clone()), SSH_PASSWORD))
         .await
         .unwrap();
     trusted.close().await;
@@ -145,14 +156,14 @@ async fn the_api_over_the_forwarded_socket_and_the_cli_fallback() {
     .await
     .unwrap_err();
     assert_eq!(failure_of(&err), DockerFailure::HostKey);
-    let err = DockerClient::connect(&target(&lab, None, "wrong"))
+    let err = DockerClient::connect(&target(&lab, Some(fingerprint.clone()), "wrong"))
         .await
         .unwrap_err();
     assert_eq!(failure_of(&err), DockerFailure::Auth);
 
     // The server forbids socket forwarding: the same answers through the CLI over `exec`.
     lab.set_forwarding(false).await;
-    let cli = DockerClient::connect(&target(&lab, None, SSH_PASSWORD))
+    let cli = DockerClient::connect(&target(&lab, Some(fingerprint), SSH_PASSWORD))
         .await
         .unwrap();
     assert_eq!(cli.transport(), Transport::Cli);
@@ -166,8 +177,9 @@ async fn the_api_over_the_forwarded_socket_and_the_cli_fallback() {
 async fn errors_explain_why_docker_does_not_answer() {
     // No CLI on the server: forwarding forbidden is reported as such.
     let lab = DockerLab::start(false).await;
+    let key = scan_host_key("127.0.0.1", lab.ssh_port).await.unwrap();
     lab.set_forwarding(false).await;
-    let err = DockerClient::connect(&target(&lab, None, SSH_PASSWORD))
+    let err = DockerClient::connect(&target(&lab, Some(key.clone()), SSH_PASSWORD))
         .await
         .unwrap_err();
     assert_eq!(
@@ -178,7 +190,7 @@ async fn errors_explain_why_docker_does_not_answer() {
     lab.set_forwarding(true).await;
     // A socket that does not exist: Docker stopped.
     let missing = DockerTarget::Ssh {
-        ssh: match target(&lab, None, SSH_PASSWORD) {
+        ssh: match target(&lab, Some(key.clone()), SSH_PASSWORD) {
             DockerTarget::Ssh { ssh, .. } => ssh,
             DockerTarget::Local { .. } => unreachable!(),
         },
@@ -189,7 +201,7 @@ async fn errors_explain_why_docker_does_not_answer() {
     // The socket without permission (only inside this lab).
     lab.docker("version >/dev/null && chmod 600 /var/run/docker.sock")
         .await;
-    let err = DockerClient::connect(&target(&lab, None, SSH_PASSWORD))
+    let err = DockerClient::connect(&target(&lab, Some(key), SSH_PASSWORD))
         .await
         .unwrap_err();
     assert!(

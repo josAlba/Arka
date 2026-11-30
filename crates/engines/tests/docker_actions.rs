@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use arka_engines::docker::db_exec::{self, DbDumpOptions, DbExecEngine, DbExecTarget};
 use arka_engines::docker::{
-    ActionDone, ContainerOp, DockerActionClient, DockerClient, DockerTarget, LogsOptions, Transport,
+    ActionDone, ContainerOp, DockerActionClient, DockerTarget, LogsOptions, Transport,
 };
 use arka_engines::sftp::SftpAuth;
 use arka_engines::ssh_tunnel::SshTunnelInfo;
@@ -25,14 +25,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 async fn target(lab: &DockerLab) -> DockerTarget {
-    // Learn the host key once (TOFU), then require it.
-    let open = DockerTarget::Ssh {
-        ssh: info(lab, None),
-        socket: SOCKET.into(),
-    };
-    let client = DockerClient::connect(&open).await.unwrap();
-    let key = client.host_key_fingerprint().unwrap().to_owned();
-    client.close().await;
+    // Learn the host key once without authenticating (TOFU), then require it.
+    let key = arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", lab.ssh_port)
+        .await
+        .unwrap();
     DockerTarget::Ssh {
         ssh: info(lab, Some(key)),
         socket: SOCKET.into(),
