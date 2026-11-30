@@ -53,12 +53,12 @@ describe('RestoreWizard', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-lane]')).toHaveLength(1));
     next();
     expect(await screen.findByRole('heading', { name: '¿Dónde se restaura?' })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: /Reemplazar shop/ }).getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('radio', { name: /Crear una BD nueva/ }));
+    // A new database by default: nothing existing is replaced.
+    expect(screen.getByRole('radio', { name: /Crear una BD nueva/ }).getAttribute('aria-checked')).toBe('true');
     const name = await screen.findByLabelText<HTMLInputElement>('Nombre de la BD nueva');
     expect(name.value).toMatch(/^shop_restaurada_\d{8}$/);
     next();
-    expect(await screen.findByText('No se reemplaza ninguna base de datos.')).toBeTruthy();
+    expect(await screen.findByText('No se reemplaza ninguna base de datos ni se sobrescriben ficheros en el servidor.')).toBeTruthy();
     next();
     const restore = await screen.findByRole('button', { name: 'Restaurar' });
     await waitFor(() => expect((restore as HTMLButtonElement).disabled).toBe(false), { timeout: 3_000 });
@@ -80,10 +80,11 @@ describe('RestoreWizard', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-lane]')).toHaveLength(1));
     next();
     await screen.findByRole('heading', { name: '¿Dónde se restaura?' });
+    fireEvent.click(screen.getByRole('radio', { name: /Reemplazar shop/ }));
     next();
     const field = await screen.findByLabelText('Escribe shop');
     next();
-    expect((await screen.findByRole('alert')).textContent).toBe('Escribe el nombre de la BD para confirmar que la reemplazas.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Escribe el nombre de la BD o la ruta para confirmar lo que se reemplaza.');
     fireEvent.change(field, { target: { value: 'shop' } });
     next();
     expect(await screen.findByRole('heading', { name: 'Todo listo' })).toBeTruthy();

@@ -25,7 +25,8 @@ describe('restore of the new sources', () => {
   it('Redis is a guided restore that replaces nothing; a volume goes back to its folder', () => {
     const t = defaultTarget({ kind: 'database', title: 'redis', access: 'redis' }, 'srv', undefined);
     expect(t).toMatchObject({ kind: 'database', mode: 'createNew', newName: 'redis' });
-    expect(defaultTarget({ kind: 'database', title: 'shop', access: 'mongo' }, 'srv', undefined)).toMatchObject({ mode: 'replaceExisting' });
+    // Like every database, a MongoDB one starts as a new database (nothing is replaced).
+    expect(defaultTarget({ kind: 'database', title: 'shop', access: 'mongo' }, 'srv', undefined)).toMatchObject({ mode: 'createNew', nameTouched: false });
     expect(originalRoot({ access: 'docker', title: 'shop_uploads' })).toBe('/var/lib/docker/volumes/shop_uploads/_data');
     expect(originalRoot({ access: 'sftp', title: '/var/www' })).toBe('/var/www');
   });

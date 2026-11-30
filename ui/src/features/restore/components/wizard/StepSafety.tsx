@@ -1,7 +1,9 @@
 /**
  * Step 4 — "Seguridad": the switch "Hacer una copia del estado actual antes de restaurar" (on by
  * default, explained: it is what makes "Deshacer" possible) and, for every database that will be
- * replaced, a field where its name has to be typed (the final button waits until it matches).
+ * replaced, a field where its name has to be typed; for every folder of the server whose files
+ * will be overwritten, the same with its path and the number of files that already exist there
+ * (the final button waits until they match).
  */
 import { Check, Database, Folder, ShieldCheck, ShieldOff, TriangleAlert } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -11,12 +13,13 @@ import { quick, reduced as reducedPreset, spring } from '@/design-system/motion'
 import { Switch } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { ServerDto } from '@/lib/contracts';
-import { confirmNameOf } from '../../model/draft';
+import { confirmNameOf, overwriteConfirmOf } from '../../model/draft';
 import { StepTitle } from './RestoreStepper';
 import type { WhereItem } from './StepWhere';
 
 export function StepSafety({
   items,
+  serverId,
   servers,
   safetyBackup,
   confirm,
@@ -25,6 +28,8 @@ export function StepSafety({
   onConfirm,
 }: {
   items: readonly WhereItem[];
+  /** The server of the restore (where the files of the server are written). */
+  serverId: string | null;
   servers: readonly ServerDto[];
   safetyBackup: boolean;
   confirm: Readonly<Record<string, string>>;
@@ -39,6 +44,8 @@ export function StepSafety({
   const destructive = items.filter((i) => i.preview?.destructive ?? (i.target.kind === 'database' ? i.target.mode === 'replaceExisting' : i.target.conflict === 'overwrite'));
   const needed = destructive.length > 0;
   const replaced = items.filter((i) => i.target.kind === 'database' && i.target.mode === 'replaceExisting');
+  const overwritten = items.filter((i) => overwriteConfirmOf(i.lane, i.target) !== undefined);
+  const serverName = (id: string | null | undefined) => servers.find((s) => s.id === id)?.name ?? '';
   const on = safetyBackup && needed;
   const what = copied.map((i) => i.lane.title).join(' + ') || destructive.map((i) => i.lane.title).join(' + ');
 
@@ -93,20 +100,40 @@ export function StepSafety({
 
       <section className="mt-6">
         <h3 className="mb-3 text-sm font-semibold text-fg-1">{t('restore.wizard.safety.confirmTitle')}</h3>
-        {replaced.length === 0 ? (
+        {replaced.length === 0 && overwritten.length === 0 ? (
           <p className="text-sm text-fg-3">{t('restore.wizard.safety.nothingReplaced')}</p>
         ) : (
           <div className="flex flex-col gap-3">
-            {replaced.map((i) => (
-              <ConfirmField
-                key={i.lane.planId}
-                db={confirmNameOf(i.lane)}
-                server={servers.find((s) => i.target.kind === 'database' && s.id === i.target.serverId)?.name ?? ''}
-                value={confirm[i.lane.planId] ?? ''}
-                showIssues={showIssues}
-                onChange={(text) => onConfirm(i.lane.planId, text)}
-              />
-            ))}
+            {replaced.map((i) => {
+              const db = confirmNameOf(i.lane);
+              return (
+                <ConfirmField
+                  key={i.lane.planId}
+                  expected={db}
+                  body={t('restore.wizard.safety.confirmBody', { db, server: serverName(i.target.kind === 'database' ? i.target.serverId : null) })}
+                  okText={t('restore.wizard.safety.confirmOk')}
+                  value={confirm[i.lane.planId] ?? ''}
+                  showIssues={showIssues}
+                  onChange={(text) => onConfirm(i.lane.planId, text)}
+                />
+              );
+            })}
+            {overwritten.map((i) => {
+              const path = overwriteConfirmOf(i.lane, i.target) ?? '';
+              const conflicts = i.preview?.conflicts;
+              const vars = { path, server: serverName(serverId), count: conflicts ?? 0 };
+              return (
+                <ConfirmField
+                  key={i.lane.planId}
+                  expected={path}
+                  body={conflicts !== undefined && conflicts > 0 ? t('restore.wizard.safety.confirmFilesConflicts', vars) : t('restore.wizard.safety.confirmFilesBody', vars)}
+                  okText={t('restore.wizard.safety.confirmPathOk')}
+                  value={confirm[i.lane.planId] ?? ''}
+                  showIssues={showIssues}
+                  onChange={(text) => onConfirm(i.lane.planId, text)}
+                />
+              );
+            })}
           </div>
         )}
       </section>
@@ -114,7 +141,22 @@ export function StepSafety({
   );
 }
 
-function ConfirmField({ db, server, value, showIssues, onChange }: { db: string; server: string; value: string; showIssues: boolean; onChange: (text: string) => void }) {
+function ConfirmField({
+  expected: db,
+  body,
+  okText,
+  value,
+  showIssues,
+  onChange,
+}: {
+  /** What has to be typed: the name of the database, or the folder whose files are overwritten. */
+  expected: string;
+  body: string;
+  okText: string;
+  value: string;
+  showIssues: boolean;
+  onChange: (text: string) => void;
+}) {
   const { t } = useTranslation();
   const { reduced } = useMotionPreference();
   const ok = value.trim() === db;
@@ -124,7 +166,7 @@ function ConfirmField({ db, server, value, showIssues, onChange }: { db: string;
     <div className={cx('rounded-lg border px-5 py-4 transition-colors duration-200', ok ? 'border-border-1 bg-bg-2/70' : 'border-err/40 bg-tint-err')}>
       <p className="flex items-start gap-2 text-sm text-fg-1">
         <TriangleAlert size={15} className="mt-0.5 shrink-0 text-err" aria-hidden />
-        <span>{t('restore.wizard.safety.confirmBody', { db, server })}</span>
+        <span>{body}</span>
       </p>
       <label className="mt-3 flex items-center gap-3">
         <span className="sr-only">{t('restore.wizard.safety.confirmLabel', { db })}</span>
@@ -153,7 +195,7 @@ function ConfirmField({ db, server, value, showIssues, onChange }: { db: string;
               className="flex items-center gap-1.5 text-xs font-medium text-ok"
             >
               <Check size={14} strokeWidth={2.8} aria-hidden />
-              {t('restore.wizard.safety.confirmOk')}
+              {okText}
             </motion.span>
           ) : wrong ? (
             <motion.span key="wrong" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={quick} className="text-xs text-err">

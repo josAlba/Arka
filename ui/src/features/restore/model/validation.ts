@@ -3,7 +3,7 @@
  * and the preview of the backend come in through the context.
  */
 import type { RestoreLaneDto, RestorePreviewDto, ServerDto } from '@/lib/contracts';
-import { confirmNameOf, isSqliteLane, resolution, STEPS, targetDatabase, type RestoreDraft, type StepId } from './draft';
+import { confirmNameOf, isSqliteLane, overwriteConfirmOf, resolution, STEPS, targetDatabase, type RestoreDraft, type StepId } from './draft';
 import { isValidDbName, isValidSqlitePath } from './naming';
 
 export type Issue =
@@ -74,7 +74,11 @@ export function stepIssues(step: StepId, draft: RestoreDraft, ctx: ValidationCon
     case 'safety':
       lanes.forEach((lane) => {
         const t = draft.targets[lane.planId];
-        if (t?.kind === 'database' && t.mode === 'replaceExisting' && (draft.confirm[lane.planId] ?? '').trim() !== confirmNameOf(lane)) out.push('confirm');
+        const typed = (draft.confirm[lane.planId] ?? '').trim();
+        if (t?.kind === 'database' && t.mode === 'replaceExisting' && typed !== confirmNameOf(lane)) out.push('confirm');
+        // Overwriting files on the server: its folder is typed, like a replaced database.
+        const folder = t ? overwriteConfirmOf(lane, t) : undefined;
+        if (folder !== undefined && typed !== folder) out.push('confirm');
       });
       break;
     case 'summary':
