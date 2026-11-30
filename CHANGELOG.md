@@ -5,12 +5,36 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-30
+
 ### Cambiado
-- **Dar de alta un servidor es ahora un asistente guiado**, paso a paso, en lugar de un formulario con todos los accesos a la vez: primero el alias y el host (con «Es este equipo»), después «¿Qué quieres configurar?» con una tarjeta por acceso (SFTP, FTP, carpeta de este equipo, MySQL/MariaDB, PostgreSQL, MongoDB, Redis, SQLite y Docker), los pasos de ese acceso con «Probar» al final —la huella SSH o el certificado FTPS se confirman dentro del flujo— y, al terminar, «Añadir otro acceso», «Finalizar» o «Crear una tarea de copia».
+- **Dar de alta un servidor es ahora un asistente guiado**, paso a paso, en lugar de un formulario con todos los accesos a la vez: primero el alias y el host (con «Es este equipo»), después «¿Qué quieres configurar?» con una tarjeta por acceso (SFTP, FTP, carpeta de este equipo, MySQL/MariaDB, PostgreSQL, MongoDB, Redis, SQLite y Docker), los pasos de ese acceso con «Probar» al final —la huella SSH o el certificado TLS (de FTPS o de la base de datos) se confirman dentro del flujo— y, al terminar, «Añadir otro acceso», «Finalizar» o «Crear una tarea de copia».
   - Arka deduce lo que puede: el puerto de cada protocolo, el usuario del acceso anterior y el usuario y la contraseña de SFTP para la base de datos.
   - El túnel SSH de una base de datos usa el acceso SFTP del servidor si ya lo tiene; si no, el inicio de sesión SSH que escribes se guarda también como acceso SFTP, así que no hay que repetirlo.
   - «Añadir acceso» en la tarjeta y en el detalle del servidor abre el asistente en la elección del acceso, y «Cambiar» en cada acceso del detalle abre sus pasos ya rellenos.
   - Intro avanza, el foco va al título de cada paso, los errores dicen qué hacer, ir atrás no pierde lo escrito y cerrar pregunta antes de descartar lo que no se ha guardado.
+- Mientras **prepara una copia**, Arka dice qué está haciendo (conectando, listando, estimando la base de datos, comprobando el destino o ejecutando el script previo) y cuánto lleva encontrado («12 340 ficheros · 1,2 GB» y la carpeta actual) en lugar de quedarse en «0 %». Listar una carpeta grande por SFTP es además mucho más rápido.
+- **Restaurar empieza por lo seguro**: una base de datos se restaura por defecto en una base de datos nueva y los ficheros que ya existen se saltan. Sobrescribir ficheros en el servidor pide, como reemplazar una base de datos, escribir la ruta para confirmarlo, con el número de ficheros que ya están allí.
+- El **candado** de la conexión de una base de datos tiene ahora tres estados: cerrado si va cifrada a un servidor comprobado, cerrado con un aviso si va cifrada pero nadie ha comprobado su certificado, y abierto si va (o puede ir) sin cifrar.
+
+### Corregido
+- En **Windows**, Arka ya no abre una ventana de consola detrás de la aplicación (cerrarla cerraba Arka), ni la abren las herramientas que usa por debajo (`pg_dump`, `mongodump`, `git`, los scripts…).
+- Una copia cancelada o que superaba su tiempo máximo podía dejar **un destino bloqueado** hasta reiniciar Arka, y las copias siguientes a ese destino esperaban para siempre.
+- La **compactación** de un destino con copias incrementales ya no puede empezar mientras se lee una versión (una restauración, una exportación a zip, el explorador de datos o una prueba de restauración), que antes podía fallar a medias.
+- La limpieza de restos de un destino ya no borra los ficheros de una copia que todavía se está entregando.
+- Proteger una versión mientras la retención decidía podía perderse, y una copia recién entregada podía volver a quedar pendiente.
+- El sincronizador comprueba la huella de la versión antes de entregarla a otro destino: una copia dañada ya no se extiende a las demás, se marca como corrupta y se usa otro destino que la tenga sana.
+- Si Arka no podía leer su propia base de datos al guardar una copia en otro destino, la ejecución fallaba y borraba la versión ya guardada; ahora esa copia queda pendiente y se entrega después.
+- Una restauración en una base de datos nueva que fallaba podía borrar una base de datos con el mismo nombre que no había creado Arka. Ya no, y dos restauraciones no pueden escribir a la vez en la misma base de datos o carpeta.
+
+### Seguridad
+- **Arka no envía la contraseña a un servidor cuya huella no has confirmado.** Al probar un acceso SFTP, el túnel SSH de una base de datos, Docker por SSH o un destino SFTP o FTPS nuevo, la prueba se detiene en cuanto el servidor presenta su huella o su certificado; al confirmarla, la prueba se repite sola e inicia sesión.
+- **Las bases de datos con TLS fijan su certificado** la primera vez, como FTPS: MySQL/MariaDB, PostgreSQL y MongoDB conectados directamente comprueban en cada conexión que el certificado es el confirmado (o de una autoridad pública) antes de enviar las credenciales, y con un certificado confirmado nunca vuelven a conectar sin cifrar. Los accesos que ya tenías siguen funcionando como antes hasta que pruebes el acceso y confirmes su certificado.
+- Las instantáneas de la configuración y las claves guardadas en los destinos llevan una firma: «Recuperar desde mis copias» rechaza las que se hayan modificado.
+- Los logs ocultan contraseñas, tokens y credenciales que aparezcan en mensajes de error o en la salida de las herramientas.
+- El panel de la barra de menús solo puede usar las órdenes que necesita, `docker exec` rechaza nombres de bases de datos y tablas que podrían tomarse como opciones, y restaurar en Windows rechaza nombres de fichero no válidos en ese sistema.
+- La contraseña de una configuración exportada con secretos pide la misma fortaleza que la de un destino cifrado.
+- `RECOVERY.md` explica cómo comprobar la copia de `arka-restore` con las huellas de la publicación.
 
 ## [0.3.1] - 2026-11-30
 
