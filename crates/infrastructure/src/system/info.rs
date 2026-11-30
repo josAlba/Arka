@@ -5,9 +5,6 @@
 //! - Windows: `%COMPUTERNAME%` and the family [`MacModel::WindowsPc`].
 //! - Elsewhere (only built by the CI): the host name and [`MacModel::Other`].
 
-#[cfg(target_os = "macos")]
-use std::process::Command;
-
 use arka_application::dto::MacModel;
 use arka_application::ports::SystemInfo;
 
@@ -24,7 +21,10 @@ pub type MacSystemInfo = HostSystemInfo;
 
 #[cfg(target_os = "macos")]
 fn run(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
+    let output = arka_engines::process::std_command(program)
+        .args(args)
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }

@@ -108,3 +108,22 @@ test('captures · task detail', async ({ page }) => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/23x-task-detail-bottom.png` });
 });
+
+test('Preparando says what it is doing and what the walk of the source found', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('task-row').filter({ hasText: '/var/www' }).first().click({ position: { x: 300, y: 20 } });
+  await expect(detail(page)).toBeVisible();
+  await detail(page).getByRole('button', { name: /^Copiar ahora/ }).first().click();
+  const status = page.getByTestId('task-status');
+  // While it walks the source: the step, an indeterminate bar, the files and bytes found and
+  // the folder being read; no "0 %".
+  await expect(status.getByTestId('preparing-step')).toHaveText('Recorriendo el origen', { timeout: 15_000 });
+  await expect(status.getByTestId('preparing-found')).toHaveText(/^[\d\s.]+ ficheros? · [\d,.]+ [KMGT]?B$/);
+  await expect(status.getByRole('progressbar', { name: /Preparando · Recorriendo el origen/ })).toBeVisible();
+  await expect(status.getByText('0 %')).toHaveCount(0);
+  const dock = page.getByRole('region', { name: 'Copias en curso' });
+  await expect(dock.getByTestId('dock-preparing')).toHaveAttribute('title', /^Recorriendo el origen · .+ ficheros? · /);
+  await expect(dock.getByTestId('dock-preparing')).toContainText(/ficheros? · /);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${OUT}/23x-task-preparing.png` });
+});

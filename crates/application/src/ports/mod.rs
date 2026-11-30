@@ -20,8 +20,8 @@ pub use connectors::{
     AccessTestReport, AccessTester, ConnectorRegistry, DatabaseDumper, DatabaseInfo, DbCatalog,
     DbObjectStats, DumpStats, DumpWarning, EntryStream, FileFilter, FileListing, FileSource,
     FileStat, HealthProbe, HealthReport, IgnoreFileReport, IgnoreReport, IgnoreWarning,
-    IgnoredEntry, RemoteEntry, ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo,
-    Transfer, TransferContext, secret_refs,
+    IgnoredEntry, ListingObserver, ListingProgress, RemoteEntry, ResolvedAccess, TableDumpDetail,
+    TableDumpStats, TableInfo, Transfer, TransferContext, secret_refs,
 };
 pub use connectors::{DockerVolumeInfo, DockerVolumes, VolumeUserInfo};
 pub use errors::{

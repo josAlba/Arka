@@ -104,7 +104,7 @@ async fn candidate_dirs() -> Vec<PathBuf> {
 async fn version_of(path: &Path) -> Option<PgTool> {
     let output = tokio::time::timeout(
         VERSION_TIMEOUT,
-        tokio::process::Command::new(path)
+        crate::process::command(path)
             .arg("--version")
             .stdin(Stdio::null())
             .kill_on_drop(true)

@@ -1,11 +1,12 @@
 //! Files of this computer (`Access::Local`) over `arka_engines::local_fs`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use arka_application::dto::EntryKind;
 use arka_application::ports::{
     AccessTestReport, AccessTester, ConnectorError, FileFilter, FileListing, FileSource,
-    RemoteEntry, ResolvedAccess,
+    ListingObserver, RemoteEntry, ResolvedAccess,
 };
 use arka_domain::inventory::AccessKind;
 use arka_domain::tasks::RemotePath;
@@ -17,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::compat::TokioRead;
 use super::errors::{map_engine_error, map_io_error};
-use super::files::{IgnoreCollector, cancellable, engine_filter, into_listing};
+use super::files::{IgnoreCollector, ScanBridge, cancellable, engine_filter, hooks, into_listing};
 
 /// `FileSource` + `AccessTester` for [`AccessKind::Local`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -128,29 +129,32 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-#[async_trait]
-impl FileSource for LocalConnector {
-    fn supports(&self, access: AccessKind) -> bool {
-        access == AccessKind::Local
-    }
-
-    async fn list(
+impl LocalConnector {
+    async fn list_with(
         &self,
         conn: &ResolvedAccess,
         root: &RemotePath,
         filter: &FileFilter,
         cancel: &CancellationToken,
+        observer: Option<Arc<dyn ListingObserver>>,
     ) -> Result<FileListing, ConnectorError> {
         let (include, exclude, options) = engine_filter(filter);
         let read_root = native_read_path(conn, root.as_str());
         let ignore = IgnoreCollector::for_filter(filter);
+        let progress = ScanBridge::sink(
+            observer,
+            Some((
+                read_root.to_string_lossy().into_owned(),
+                root.as_str().to_owned(),
+            )),
+        );
         let mut listing = cancellable(cancel, async {
-            local_fs::list_ignoring(
+            local_fs::list_walking(
                 &read_root,
                 &include,
                 &exclude,
                 options,
-                IgnoreCollector::hook(ignore.as_ref()),
+                hooks(IgnoreCollector::hook(ignore.as_ref()), progress),
             )
             .await
             .map_err(map_engine_error)
@@ -166,6 +170,35 @@ impl FileSource for LocalConnector {
             }
         }
         Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
+    }
+}
+
+#[async_trait]
+impl FileSource for LocalConnector {
+    fn supports(&self, access: AccessKind) -> bool {
+        access == AccessKind::Local
+    }
+
+    async fn list(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+    ) -> Result<FileListing, ConnectorError> {
+        self.list_with(conn, root, filter, cancel, None).await
+    }
+
+    async fn list_observed(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+        observer: Arc<dyn ListingObserver>,
+    ) -> Result<FileListing, ConnectorError> {
+        self.list_with(conn, root, filter, cancel, Some(observer))
+            .await
     }
 
     async fn read_dir(

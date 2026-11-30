@@ -21,6 +21,7 @@ pub mod mysql_dump;
 pub mod mysql_restore;
 pub mod pace;
 pub mod postgres;
+pub mod process;
 pub mod redis;
 pub mod sftp;
 pub mod sftp_fs;
@@ -34,7 +35,8 @@ pub mod ssh_tunnel;
 pub use common::{CancellationToken, EngineError, NoProgress, Progress, ProgressSink, Result};
 pub use files::{
     CopyStats, CopyWarning, EntryKind, FileReader, FileStat, IgnoreFileContent, IgnoreHook,
-    ListOptions, Listing, PathFilter, RemoteEntry, copy_files_to_zip,
+    ListHooks, ListOptions, Listing, PathFilter, RemoteEntry, ScanProgress, ScanSink,
+    copy_files_to_zip,
 };
 
 /// Los futuros públicos deben ser `Send` para poder envolverlos en los puertos

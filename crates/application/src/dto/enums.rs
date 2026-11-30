@@ -101,6 +101,26 @@ pub enum LineState {
     Disabled,
 }
 
+/// What Preparing is doing now (SDD §10.4): the long steps before the copy starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub enum PreparingStepDto {
+    /// Resolving the access and opening the connection.
+    Connecting,
+    /// Walking the file tree of the source.
+    Listing,
+    /// Estimating the size of the database.
+    EstimatingDatabase,
+    /// Checking the primary destination and its free space.
+    CheckingDestination,
+    /// Running the script before the copy.
+    RunningHook,
+}
+
 /// `'preparing' | … | 'cleanup'`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(

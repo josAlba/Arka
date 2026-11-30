@@ -1,14 +1,19 @@
-/** Live run in the panel: phase track, interpolated bar, MB/s, ETA and current item. */
+/**
+ * Live run in the panel: phase track, interpolated bar, MB/s, ETA and current item. Preparing has
+ * no known end: its step, an indeterminate bar and what the walk of the source found so far.
+ */
 import { motion, useSpring } from 'motion/react';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
+import { IndeterminateBar } from '@/design-system/primitives';
 import { progressSpring, reduced as reducedPreset, spring } from '@/design-system/motion';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { RunProgressDto } from '@/lib/contracts';
 import { formatBytes, formatEta, formatPercent, formatThroughput } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { progressFraction } from '@/lib/live-store';
+import { isPreparing, preparingFolder, preparingFound, preparingLabel } from '@/lib/preparing';
 import { PHASE_ORDER } from '../../model/labels';
 
 export function LiveRun({ progress }: { progress: RunProgressDto }) {
@@ -22,16 +27,29 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
     else bar.set(fraction);
   }, [bar, fraction, reduced]);
   const current = PHASE_ORDER.indexOf(progress.phase);
+  const preparing = isPreparing(progress);
+  const found = preparing ? preparingFound(t, progress, locale) : undefined;
+  const folder = preparing ? preparingFolder(progress, 56) : progress.currentItem;
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between">
         <span className="text-sm font-medium text-ok">{t(`phase.${progress.phase}`)}</span>
-        <span className="num text-2xl font-semibold tracking-[-0.03em] text-fg-1">{formatPercent(fraction, locale)}</span>
+        {preparing ? (
+          <span className="truncate text-sm text-fg-2" data-testid="preparing-step">
+            {preparingLabel(t, progress)}
+          </span>
+        ) : (
+          <span className="num text-2xl font-semibold tracking-[-0.03em] text-fg-1">{formatPercent(fraction, locale)}</span>
+        )}
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-hover">
-        <motion.div className="h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
-      </div>
+      {preparing ? (
+        <IndeterminateBar label={`${t(`phase.${progress.phase}`)} · ${preparingLabel(t, progress)}`} />
+      ) : (
+        <div className="h-1.5 overflow-hidden rounded-full bg-hover">
+          <motion.div className="h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
+        </div>
+      )}
       <ol className="flex gap-1" aria-label={t('panel.phases')}>
         {PHASE_ORDER.map((phase, i) => (
           <li key={phase} className="flex-1" title={t(`phase.${phase}`)}>
@@ -47,6 +65,16 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
           </li>
         ))}
       </ol>
+      {preparing ? (
+        found && (
+          <dl className="num text-xs">
+            <dt className="font-sans text-fg-3">{t('panel.found')}</dt>
+            <dd className="text-fg-1" data-testid="preparing-found">
+              {found}
+            </dd>
+          </dl>
+        )
+      ) : (
       <dl className="num grid grid-cols-3 gap-2 text-xs">
         <div>
           <dt className="font-sans text-fg-3">{t('panel.speed')}</dt>
@@ -64,7 +92,12 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
           </dd>
         </div>
       </dl>
-      {progress.currentItem && <p className="num truncate text-[11px] text-fg-3">{progress.currentItem}</p>}
+      )}
+      {folder && (
+        <p className="num truncate text-[11px] text-fg-3" title={progress.currentItem}>
+          {folder}
+        </p>
+      )}
     </div>
   );
 }

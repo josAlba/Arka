@@ -138,6 +138,9 @@ impl ProgressRegistry for MemoryProgressRegistry {
                     eta_s,
                     current_item: last.current_item.clone(),
                     limit_bps: e.limit_bps,
+                    step: last.step,
+                    found_bytes: last.found_bytes,
+                    found_dirs: last.found_dirs,
                 })
             })
             .collect();
@@ -161,6 +164,9 @@ mod tests {
             items_done: 1,
             items_total: Some(3),
             current_item: Some("orders".into()),
+            step: None,
+            found_bytes: None,
+            found_dirs: None,
         }
     }
 

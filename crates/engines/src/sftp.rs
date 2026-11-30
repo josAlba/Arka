@@ -25,13 +25,16 @@ use tokio::net::TcpStream;
 
 use crate::common::{EngineError, Result};
 use crate::files::{
-    EntryKind, FileReader, IgnoreFileContent, IgnoreHook, ListOptions, Listing, PathFilter,
-    RemoteEntry, ignore_files_in,
+    EntryKind, FileReader, IgnoreFileContent, IgnoreHook, ListHooks, ListOptions, Listing,
+    PathFilter, RemoteEntry, ScanMeter, ignore_files_in,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Profundidad máxima al seguir enlaces (protección extra frente a ciclos).
 const MAX_DEPTH: usize = 256;
+/// Folders read at the same time while listing, on the same session: over the internet each
+/// `read_dir` is a round trip, so a tree of thousands of folders is listed in parallel.
+pub const LIST_CONCURRENCY: usize = 16;
 
 #[derive(Debug, Clone)]
 pub enum SftpAuth {
@@ -439,7 +442,42 @@ impl SftpClient {
         opts: ListOptions,
         ignore: Option<Arc<dyn IgnoreHook>>,
     ) -> Result<Listing> {
-        let ignore = ignore.as_deref();
+        self.list_walking(root, include, exclude, opts, ListHooks::ignoring(ignore))
+            .await
+    }
+
+    /// Like [`list_ignoring`](Self::list_ignoring), reporting what it finds to
+    /// `hooks.progress` while it walks. Up to [`LIST_CONCURRENCY`] folders are read at
+    /// the same time; the ignore files of a folder are still read before its entries and
+    /// a folder is only read after its parent. The entries are sorted by `rel_path`.
+    pub async fn list_walking(
+        &self,
+        root: &str,
+        include: &[String],
+        exclude: &[String],
+        opts: ListOptions,
+        hooks: ListHooks,
+    ) -> Result<Listing> {
+        self.list_walking_with(root, include, exclude, opts, hooks, LIST_CONCURRENCY)
+            .await
+    }
+
+    /// Like [`list_walking`](Self::list_walking), with up to `concurrency` folders in
+    /// flight (1 = one after another, as before the parallel listing).
+    pub async fn list_walking_with(
+        &self,
+        root: &str,
+        include: &[String],
+        exclude: &[String],
+        opts: ListOptions,
+        hooks: ListHooks,
+        concurrency: usize,
+    ) -> Result<Listing> {
+        use futures_util::StreamExt;
+        use futures_util::stream::FuturesUnordered;
+
+        let ignore = hooks.ignore.as_deref();
+        let mut meter = ScanMeter::new(hooks.progress.as_deref());
         let filter = PathFilter::new(include, exclude)?;
         let sftp = &self.conn.sftp;
         let root_md = sftp
@@ -469,9 +507,22 @@ impl SftpClient {
         // (ruta remota, ruta relativa, profundidad)
         let mut queue: VecDeque<(String, String, usize)> = VecDeque::new();
         queue.push_back((root.to_owned(), String::new(), 0));
+        let mut in_flight = FuturesUnordered::new();
 
-        while let Some((dir, rel_dir, depth)) = queue.pop_front() {
-            let read = match sftp.read_dir(dir.as_str()).await {
+        loop {
+            while in_flight.len() < concurrency.max(1)
+                && let Some((dir, rel_dir, depth)) = queue.pop_front()
+            {
+                in_flight.push(async move {
+                    let read = sftp.read_dir(dir.as_str()).await;
+                    (dir, rel_dir, depth, read)
+                });
+            }
+            let Some((dir, rel_dir, depth, read)) = in_flight.next().await else {
+                break;
+            };
+            meter.enter(&dir);
+            let read = match read {
                 Ok(r) => r,
                 Err(e) if depth > 0 => {
                     listing.warnings.push(map_sftp_err(e, &dir).to_string());
@@ -574,13 +625,16 @@ impl SftpClient {
                     && !(kind != EntryKind::Dir
                         && ignore.is_some_and(|h| h.ignored(&rel, false, md.len())))
                 {
-                    listing
-                        .entries
-                        .push(entry_from(path, rel, &md, kind, link_target));
+                    let entry = entry_from(path, rel, &md, kind, link_target);
+                    meter.entry(entry.kind, entry.size);
+                    listing.entries.push(entry);
                 }
             }
         }
+        meter.finish();
         listing.sort();
+        // Folders finish in any order: keep the warnings stable too.
+        listing.warnings.sort();
         Ok(listing)
     }
 

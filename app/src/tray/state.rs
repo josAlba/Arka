@@ -270,6 +270,9 @@ pub(crate) mod tests {
             eta_s: None,
             current_item: None,
             limit_bps: None,
+            step: None,
+            found_bytes: None,
+            found_dirs: None,
         }
     }
 

@@ -606,6 +606,25 @@ pub struct FileStat {
 /// Stream of entries of a listing.
 pub type EntryStream = BoxStream<'static, Result<RemoteEntry, ConnectorError>>;
 
+/// What a recursive listing has found so far (Preparing, SDD §10.4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListingProgress {
+    /// Folders read.
+    pub dirs: u64,
+    /// Files listed (after the filters).
+    pub files: u64,
+    /// Bytes of those files.
+    pub bytes: u64,
+    /// The folder being read.
+    pub current_dir: String,
+}
+
+/// Receives the progress of a listing while it walks the tree (at most every 100 ms, and
+/// once more with the totals).
+pub trait ListingObserver: Send + Sync {
+    fn listed(&self, progress: &ListingProgress);
+}
+
 #[async_trait]
 pub trait FileSource: Send + Sync {
     fn supports(&self, access: AccessKind) -> bool;
@@ -626,6 +645,20 @@ pub trait FileSource: Send + Sync {
         filter: &FileFilter,
         cancel: &CancellationToken,
     ) -> Result<FileListing, ConnectorError>;
+    /// Like [`list`](Self::list), telling `observer` what it has found while it walks (the
+    /// listing of a large tree over the internet takes minutes). A source that cannot report
+    /// lists without telling anything.
+    async fn list_observed(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+        observer: Arc<dyn ListingObserver>,
+    ) -> Result<FileListing, ConnectorError> {
+        let _ = observer;
+        self.list(conn, root, filter, cancel).await
+    }
     /// One level of a directory (`BrowseSource`).
     async fn read_dir(
         &self,

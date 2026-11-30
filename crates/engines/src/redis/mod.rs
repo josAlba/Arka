@@ -317,7 +317,7 @@ where
     let private = PrivateDir::new("arka-redis").await?;
     let file = private.path().join("dump.rdb");
     tracing::info!(host = %info.host, port = info.port, tool = %tool.version_text, "redis-cli --rdb started");
-    let mut child = tokio::process::Command::new(&tool.path)
+    let mut child = crate::process::command(&tool.path)
         .args(rdb_args(info, &file))
         .envs(rdb_env(info))
         .stdin(Stdio::null())

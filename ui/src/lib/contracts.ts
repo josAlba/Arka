@@ -76,10 +76,17 @@ export interface SchematicDto {
   destinations?: DestinationDto[];
 }
 
+/** What Preparing is doing now (SDD §10.4). */
+export type PreparingStep = 'connecting' | 'listing' | 'estimatingDatabase' | 'checkingDestination' | 'runningHook';
 export interface RunProgressDto {
   runId: string; planId: string; serverId: string; phase: RunPhase;
   bytesDone: number; bytesTotal?: number; itemsDone: number; itemsTotal?: number;
   throughputBps: number; etaS?: number; currentItem?: string;
+  /** Preparing: the step. While walking the source, `itemsDone` counts the files found and
+   * `currentItem` is the folder being read. */
+  step?: PreparingStep;
+  /** Preparing: bytes of the files found and folders read so far. */
+  foundBytes?: number; foundDirs?: number;
 }
 export interface RunStateEvent { runId: string; planId: string; serverId: string;
   state: 'queued' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled' | 'skipped'; phase?: RunPhase }

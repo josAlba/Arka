@@ -335,3 +335,136 @@ async fn sftp_end_to_end() {
 
     client.close().await;
 }
+
+/// A TCP proxy that delays every chunk by `one_way` in each direction (a server across the
+/// internet): `RTT = 2 · one_way`.
+async fn slow_proxy(target: u16, one_way: Duration) -> u16 {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((inbound, _)) = listener.accept().await {
+            let outbound = tokio::net::TcpStream::connect(("127.0.0.1", target))
+                .await
+                .unwrap();
+            let _ = inbound.set_nodelay(true);
+            let _ = outbound.set_nodelay(true);
+            let (ri, wi) = inbound.into_split();
+            let (ro, wo) = outbound.into_split();
+            for (mut r, mut w) in [
+                (
+                    Box::new(ri) as Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+                    Box::new(wo) as Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+                ),
+                (Box::new(ro), Box::new(wi)),
+            ] {
+                let (tx, mut rx) =
+                    tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 64 * 1024];
+                    loop {
+                        match r.read(&mut buf).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                let due = tokio::time::Instant::now() + one_way;
+                                if tx.send((due, buf[..n].to_vec())).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+                tokio::spawn(async move {
+                    while let Some((due, bytes)) = rx.recv().await {
+                        tokio::time::sleep_until(due).await;
+                        if w.write_all(&bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                    let _ = w.shutdown().await;
+                });
+            }
+        }
+    });
+    port
+}
+
+/// A tree of many folders behind a 20 ms round trip: the parallel listing reads several
+/// folders at once and finds exactly what the one-by-one listing finds. Prints the times
+/// (`--nocapture`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker (atmoz/sftp)"]
+async fn sftp_lists_folders_in_parallel() {
+    use std::sync::{Arc, Mutex};
+
+    struct Last(Mutex<Option<arka_engines::ScanProgress>>);
+    impl arka_engines::ScanSink for Last {
+        fn scanned(&self, progress: &arka_engines::ScanProgress) {
+            *self.0.lock().unwrap() = Some(progress.clone());
+        }
+    }
+
+    let fx = start().await;
+    // 12 × 12 folders with two files each.
+    exec_ok(
+        &fx.container,
+        "set -e; R=/home/foo/upload/tree; \
+         for a in $(seq 1 12); do for b in $(seq 1 12); do \
+           mkdir -p $R/a$a/b$b; printf 'x' > $R/a$a/b$b/one; printf 'yy' > $R/a$a/b$b/two; \
+         done; done; chown -R 1001:100 /home/foo/upload",
+    )
+    .await;
+    let port = slow_proxy(fx.port, Duration::from_millis(10)).await;
+    let client = sftp::connect(&info(port, None)).await.unwrap();
+
+    let walk = |concurrency: usize| {
+        let client = client.clone();
+        async move {
+            let last = Arc::new(Last(Mutex::new(None)));
+            let start = std::time::Instant::now();
+            let listing = client
+                .list_walking_with(
+                    "/upload/tree",
+                    &[],
+                    &[],
+                    ListOptions::default(),
+                    arka_engines::ListHooks {
+                        ignore: None,
+                        progress: Some(last.clone()),
+                    },
+                    concurrency,
+                )
+                .await
+                .unwrap();
+            let report = last.0.lock().unwrap().clone().unwrap();
+            (start.elapsed(), listing, report)
+        }
+    };
+    let (sequential, one_by_one, _) = walk(1).await;
+    let (parallel, listing, report) = walk(sftp::LIST_CONCURRENCY).await;
+    println!(
+        "sftp listing of 157 folders at 20 ms RTT: one by one {sequential:?}, {} at a time {parallel:?} ({:.1}× faster)",
+        sftp::LIST_CONCURRENCY,
+        sequential.as_secs_f64() / parallel.as_secs_f64()
+    );
+    // The first walk updates the access time of the folders: compare the rest.
+    let shape = |l: &arka_engines::Listing| {
+        l.entries
+            .iter()
+            .map(|e| (e.rel_path.clone(), e.kind, e.size, e.mtime))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shape(&listing),
+        shape(&one_by_one),
+        "same entries, same order"
+    );
+    assert_eq!(listing.warnings, one_by_one.warnings);
+    assert_eq!(listing.entries.len(), 12 + 144 + 288);
+    assert_eq!(
+        (report.dirs, report.files, report.bytes),
+        (157, 288, 144 * 3)
+    );
+    assert!(parallel * 3 < sequential, "{parallel:?} vs {sequential:?}");
+    client.close().await;
+}

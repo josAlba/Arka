@@ -501,7 +501,7 @@ async fn run_ssh(
 
 async fn run_local(args: &[String], first: Vec<u8>, io: Io<'_>, container: &str) -> Result<()> {
     let (program, rest) = args.split_first().ok_or_else(|| invalid("empty command"))?;
-    let mut child = tokio::process::Command::new(program)
+    let mut child = crate::process::command(program)
         .args(rest)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

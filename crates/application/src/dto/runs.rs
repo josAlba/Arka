@@ -3,7 +3,7 @@
 use arka_domain::DomainEvent;
 use arka_domain::execution::{BackupRun, PhaseOutcome, RunErrorKind};
 
-use super::{RunPhaseDto, RunStateDto, TriggerDto, timestamp};
+use super::{PreparingStepDto, RunPhaseDto, RunStateDto, TriggerDto, timestamp};
 use crate::ports::{RunLogLevel, RunLogLine};
 
 /// `run://progress` sample of one active run (ephemeral telemetry, SDD §10.4).
@@ -54,6 +54,28 @@ pub struct RunProgressDto {
         specta(optional)
     )]
     pub limit_bps: Option<u64>,
+    /// What Preparing is doing now. While it walks the source, `items_done` counts the
+    /// files found and `current_item` is the folder being read.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub step: Option<PreparingStepDto>,
+    /// Bytes of the files found so far while walking the source (Preparing).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub found_bytes: Option<u64>,
+    /// Folders read so far while walking the source (Preparing).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub found_dirs: Option<u64>,
 }
 
 /// `run://state` payload, emitted on every run transition.

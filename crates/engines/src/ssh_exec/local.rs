@@ -3,7 +3,6 @@
 use std::process::Stdio;
 
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 
 use super::{ExecLimits, ExecOutput, ExecRequest, MAX_STDERR, push_capped, validate};
 use crate::common::{CancellationToken, EngineError, Result};
@@ -16,7 +15,7 @@ pub async fn run_local(
     cancel: &CancellationToken,
 ) -> Result<ExecOutput> {
     validate(request)?;
-    let mut command = Command::new(&request.program);
+    let mut command = crate::process::command(&request.program);
     command
         .args(&request.args)
         .stdin(Stdio::null())

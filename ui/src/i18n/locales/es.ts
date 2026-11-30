@@ -76,6 +76,15 @@ export const es = {
     retention: 'Aplicando retención',
     cleanup: 'Limpiando',
   },
+  preparingStep: {
+    connecting: 'Conectando',
+    listing: 'Recorriendo el origen',
+    estimatingDatabase: 'Estimando la base de datos',
+    checkingDestination: 'Comprobando el destino',
+    runningHook: 'Ejecutando el script previo',
+  },
+  preparingFound_one: '{{files}} fichero · {{size}}',
+  preparingFound_other: '{{files}} ficheros · {{size}}',
   health: {
     online: 'En línea',
     degraded: 'Lento',
@@ -272,6 +281,7 @@ export const es = {
     speed: 'Velocidad',
     eta: 'Tiempo restante',
     processed: 'Procesado',
+    found: 'Encontrado',
     phases: 'Fases de la copia',
     mac: {
       title: 'Repositorio',

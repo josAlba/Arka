@@ -122,8 +122,22 @@
   animation: arka-shimmer 1.4s ease-in-out infinite;
 }
 
+/* Indeterminate progress (Preparing): a segment sweeps the track (ambient timing). */
+@keyframes arka-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.loop-indeterminate {
+  animation: arka-indeterminate var(--motion-ambient, 2.4s) var(--ease-standard, ease-in-out) infinite;
+}
+
 /* Pause every loop while the document is hidden or motion is reduced. */
-:root[data-motion='reduced'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer) {
+:root[data-motion='reduced'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
   animation: none !important;
 }
 
@@ -133,7 +147,14 @@
   opacity: 0;
 }
 
-:root[data-hidden='true'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer) {
+/* Reduced motion: the segment stays still and faded across the track. */
+:root[data-motion='reduced'] .loop-indeterminate {
+  transform: none;
+  width: 100% !important;
+  opacity: 0.35;
+}
+
+:root[data-hidden='true'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
   animation-play-state: paused;
 }
 

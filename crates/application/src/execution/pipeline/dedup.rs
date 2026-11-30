@@ -422,6 +422,7 @@ impl BackupPipeline {
                 items_done: read_files + reused_files,
                 items_total: Some(files_total),
                 current_item: Some(file.relative.clone()),
+                ..ProgressUpdate::phase_start(RunPhase::Extracting)
             });
         }
         check(exec)?;

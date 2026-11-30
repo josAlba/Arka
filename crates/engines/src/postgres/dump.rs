@@ -188,7 +188,7 @@ where
     let server = probe(info).await?;
     let tool = tools::find("pg_dump", Some(server.server_major)).await?;
     tracing::info!(db, tool = %tool.version_text, server = %server.server_version, "pg_dump started");
-    let mut cmd = tokio::process::Command::new(&tool.path);
+    let mut cmd = crate::process::command(&tool.path);
     cmd.args(dump_args(info, db, opts))
         .envs(info.env(tool.major))
         .stdin(Stdio::null())
