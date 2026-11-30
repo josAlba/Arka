@@ -74,6 +74,11 @@ pub enum EngineError {
     /// La huella de la host key SSH no coincide con la esperada (TOFU).
     #[error("host key mismatch: expected {expected}, got {actual}")]
     HostKeyMismatch { expected: String, actual: String },
+    /// The SSH host key was never confirmed: the connection stopped right after the key
+    /// exchange, **before** authenticating (TOFU like OpenSSH, SDD §16). The fingerprint is
+    /// returned for the user to confirm; nothing secret was sent.
+    #[error("unconfirmed host key {fingerprint}")]
+    HostKeyUnconfirmed { fingerprint: String },
     /// The TLS certificate is neither valid for a public CA nor the pinned one, and no pin
     /// exists yet: it must be confirmed by the user (TOFU of FTPS, SDD §16).
     #[error("untrusted certificate {fingerprint}")]

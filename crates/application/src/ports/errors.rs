@@ -1,5 +1,6 @@
 //! Errors returned by the ports. Adapters map their own errors into these.
 
+use arka_domain::inventory::HostKeyFingerprint;
 use thiserror::Error;
 
 /// Persistence failure (write repositories, readers, outbox).
@@ -28,7 +29,8 @@ pub enum ConnectorErrorKind {
     NotFound,
     /// The SSH host key does not match the trusted one.
     HostKeyMismatch,
-    /// The SSH host key is unknown and must be confirmed (`TrustHostKey`).
+    /// The SSH host key (or the TLS certificate) is unknown and must be confirmed
+    /// (`TrustHostKey`). Nothing secret was sent to the server.
     HostKeyUnknown,
     Tls,
     Protocol,
@@ -81,6 +83,9 @@ pub struct ConnectorError {
     pub kind: ConnectorErrorKind,
     /// Human readable detail (never contains secrets).
     pub message: String,
+    /// The SSH host key or TLS certificate the server presented when it was never confirmed
+    /// (`HostKeyUnknown` of a first use): the access test reports it for `TrustHostKey`.
+    pub presented_key: Option<HostKeyFingerprint>,
 }
 
 impl ConnectorError {
@@ -88,6 +93,17 @@ impl ConnectorError {
         Self {
             kind,
             message: message.into(),
+            presented_key: None,
+        }
+    }
+
+    /// The server presented a key (or certificate) nobody confirmed: the connection stopped
+    /// before any credential was sent (TOFU, SDD §16).
+    pub fn unconfirmed_key(key: HostKeyFingerprint, message: impl Into<String>) -> Self {
+        Self {
+            kind: ConnectorErrorKind::HostKeyUnknown,
+            message: message.into(),
+            presented_key: Some(key),
         }
     }
 

@@ -147,6 +147,7 @@ fn mysql_access(lab: &Lab, host_key: Option<&str>) -> Access {
         // TLS inside the tunnel too (the image's certificate is self-signed).
         tls: TlsMode::Required,
         tunnel: Some(tunnel(lab.bastion_port, host_key)),
+        certificate: None,
     }
 }
 
@@ -157,6 +158,7 @@ fn pg_access(lab: &Lab, host_key: Option<&str>) -> Access {
         secret: SecretRef::new("arka/test/pg").unwrap(),
         tls: TlsMode::Preferred,
         tunnel: Some(tunnel(lab.bastion_port, host_key)),
+        certificate: None,
     }
 }
 

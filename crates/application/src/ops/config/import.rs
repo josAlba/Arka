@@ -366,6 +366,8 @@ pub(super) fn build_access(
                 password(&mut needed)?,
                 parse_tls(node.tls.as_ref())?,
             );
+            // The pinned TLS certificate, only for a database reached directly.
+            let certificate = fingerprint(node.certificate.as_ref())?.filter(|_| tunnel.is_none());
             if kind == AccessKind::MySql {
                 Access::MySql {
                     port,
@@ -373,6 +375,7 @@ pub(super) fn build_access(
                     secret,
                     tls,
                     tunnel,
+                    certificate,
                 }
             } else {
                 Access::Postgres {
@@ -381,6 +384,7 @@ pub(super) fn build_access(
                     secret,
                     tls,
                     tunnel,
+                    certificate,
                 }
             }
         }
@@ -443,11 +447,13 @@ pub(super) fn build_access(
                     ))
                 })
                 .transpose()?;
+            let certificate = fingerprint(node.certificate.as_ref())?.filter(|_| tunnel.is_none());
             Access::Mongo {
                 port: port(node.port.as_ref(), Port::MONGO)?,
                 user: user()?,
                 secret: password(&mut needed)?,
                 tls: parse_tls(node.tls.as_ref())?,
+                certificate,
                 tunnel,
                 auth_source: DbName::new(
                     node.auth_source

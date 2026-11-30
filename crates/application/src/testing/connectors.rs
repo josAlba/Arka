@@ -536,6 +536,7 @@ impl Default for FakeAccessTester {
                 latency_ms: 1,
                 server_version: None,
                 host_key: None,
+                authenticated: true,
             })),
             last_secrets: Mutex::default(),
         }

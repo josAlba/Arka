@@ -21,13 +21,34 @@ use super::sftp::HostKeyPolicy;
 use super::tunnel::{DbEndpoint, db_endpoint};
 
 /// `DatabaseDumper` + `AccessTester` for [`AccessKind::MySql`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MySqlConnector;
+#[derive(Debug, Clone, Copy)]
+pub struct MySqlConnector {
+    /// How `AccessTester::test` treats a key or certificate nobody confirmed: the access test
+    /// stops before logging in to report it (TOFU); the health probe connects like a backup.
+    test_keys: HostKeyPolicy,
+}
+
+impl Default for MySqlConnector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl MySqlConnector {
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self {
+            test_keys: HostKeyPolicy::TrustOnFirstUse,
+        }
+    }
+
+    /// The tester of the health probes: it connects exactly as a backup does (a key never
+    /// confirmed is refused, an unpinned certificate keeps the connection of a backup).
+    #[must_use]
+    pub const fn for_health() -> Self {
+        Self {
+            test_keys: HostKeyPolicy::RequireTrusted,
+        }
     }
 }
 
@@ -39,7 +60,7 @@ pub(crate) fn conn_info(conn: &ResolvedAccess) -> Result<MySqlConnInfo, Connecto
         user,
         secret,
         tls,
-        tunnel: _,
+        ..
     } = &conn.access
     else {
         return Err(ConnectorError::new(
@@ -63,21 +84,26 @@ pub(crate) fn conn_info(conn: &ResolvedAccess) -> Result<MySqlConnInfo, Connecto
     Ok(info)
 }
 
-/// Connection data plus the tunnel that carries it (if the access has one): through a
-/// tunnel the server is `127.0.0.1:<local port>`, and a certificate is checked against its CA
-/// only (its name is not `127.0.0.1`). Keep the endpoint alive while connected.
+/// Connection data plus the tunnel or TLS pinning proxy that carries it: through either the
+/// server is `127.0.0.1:<local port>`. Through a tunnel a certificate is checked against its
+/// CA only (its name is not `127.0.0.1`). Keep the endpoint alive while connected.
 pub(crate) async fn session(
     conn: &ResolvedAccess,
     policy: HostKeyPolicy,
 ) -> Result<(MySqlConnInfo, DbEndpoint), ConnectorError> {
     let mut info = conn_info(conn)?;
     let endpoint = db_endpoint(conn, info.port, policy).await?;
-    if endpoint.tunnel.is_some() {
+    if endpoint.is_local() {
         info.host.clone_from(&endpoint.host);
         info.port = endpoint.port;
-        if info.tls == mysql_dump::TlsMode::VerifyFull {
-            info.tls = mysql_dump::TlsMode::VerifyCa;
-        }
+    }
+    if endpoint.tunnel.is_some() && info.tls == mysql_dump::TlsMode::VerifyFull {
+        info.tls = mysql_dump::TlsMode::VerifyCa;
+    }
+    if endpoint.pin.is_some() {
+        // The proxy verified the server; the loopback hop is TLS with a throwaway certificate
+        // (never clear text, so `caching_sha2_password` keeps working).
+        info.tls = mysql_dump::TlsMode::Required;
     }
     Ok((info, endpoint))
 }
@@ -263,7 +289,7 @@ impl AccessTester for MySqlConnector {
     }
 
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
-        let (info, endpoint) = session(conn, HostKeyPolicy::TrustOnFirstUse).await?;
+        let (info, endpoint) = session(conn, self.test_keys).await?;
         let probe = with_timeout(conn.connect_timeout, "mysql", async {
             mysql_dump::probe(&info).await.map_err(map_engine_error)
         })
@@ -276,6 +302,7 @@ impl AccessTester for MySqlConnector {
             latency_ms: millis(probe.latency),
             server_version: Some(probe.server_version),
             host_key,
+            authenticated: true,
         })
     }
 }
@@ -296,6 +323,7 @@ mod tests {
             secret: SecretRef::new("arka/web/mysql").unwrap(),
             tls,
             tunnel: None,
+            certificate: None,
         }
     }
 
@@ -365,11 +393,12 @@ mod tests {
                 secret: reference.clone(),
                 tls: TlsMode::Disabled,
                 tunnel: None,
+                certificate: None,
             },
             Duration::from_secs(5),
             vec![(reference, SecretString::from("p"))],
         );
-        let err = MySqlConnector.test(&conn).await.unwrap_err();
+        let err = MySqlConnector::new().test(&conn).await.unwrap_err();
         assert!(err.is_transient(), "{err:?}");
     }
 }

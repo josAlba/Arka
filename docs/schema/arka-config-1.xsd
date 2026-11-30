@@ -222,9 +222,9 @@
 
   <xs:complexType name="Access">
     <xs:annotation><xs:documentation>One way to enter the server. The attributes that apply depend on the kind:
-      mysql/postgres (port, user, tls, tunnel), sftp (port, user, auth, key-path, host-key),
+      mysql/postgres (port, user, tls, tunnel, certificate without a tunnel), sftp (port, user, auth, key-path, host-key),
       ftp (port, user, security, certificate), docker (transport, socket, monitoring and, over
-      ssh, port, user, auth, key-path, host-key), mongo (port, user, tls, tunnel, auth-source),
+      ssh, port, user, auth, key-path, host-key), mongo (port, user, tls, tunnel, auth-source, certificate without a tunnel),
       redis (port, optional user and password, transport sftp|network), local (optional folder
       and, on a removable volume, volume-uuid, volume-root and volume-label). mysql, postgres,
       mongo, redis and ftp may say credentials="sftp" (or "ftp"): they use the user and password

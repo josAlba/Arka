@@ -277,6 +277,7 @@ mod tests {
             tls: TlsMode::Disabled,
             tunnel: None,
             auth_source: DbName::new("admin").unwrap(),
+            certificate: None,
         };
         let redis = Access::Redis {
             port: Port::REDIS,

@@ -60,7 +60,7 @@ pub use runs::{
 };
 pub use schematic::{
     LastRunDto, LocalNodeDto, PlanDetailDto, ResourceNodeDto, ResourceTargetDto, SchematicDto,
-    ServerNodeDto, SourceVolumeDto, TransitChannelDto, TransitDto,
+    ServerNodeDto, SourceVolumeDto, TransitChannelDto, TransitDto, TransitSecurityDto,
 };
 pub use screens::{
     AccessDetailDto, AccessTestDto, BrowseDto, DatabaseEntryDto, DirEntryDto,

@@ -88,7 +88,9 @@ impl CommandHandler<TestTunnel> for TestTunnelHandler {
             BackupOptions::default().connect_timeout(),
         )
         .await?;
-        let report = self.connectors.tester(kind)?.test_tunnel(&conn).await?;
+        let report = crate::ports::AccessTestReport::settle(
+            self.connectors.tester(kind)?.test_tunnel(&conn).await,
+        )?;
         let trusted = report
             .host_key
             .as_ref()
@@ -99,6 +101,7 @@ impl CommandHandler<TestTunnel> for TestTunnelHandler {
             server_version: report.server_version,
             host_key: report.host_key.map(|k| k.to_string()),
             host_key_trusted: trusted,
+            authenticated: report.authenticated,
         })
     }
 }

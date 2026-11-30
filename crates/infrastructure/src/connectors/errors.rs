@@ -21,10 +21,14 @@ pub fn map_engine_error(error: EngineError) -> ConnectorError {
             K::HostKeyMismatch,
             format!("expected {expected}, presented {actual}"),
         ),
-        EngineError::UntrustedCertificate { fingerprint } => (
-            K::HostKeyUnknown,
-            format!("the TLS certificate {fingerprint} was never confirmed"),
-        ),
+        EngineError::UntrustedCertificate { fingerprint } => {
+            let message = format!("the TLS certificate {fingerprint} was never confirmed");
+            return unconfirmed(&fingerprint, message);
+        }
+        EngineError::HostKeyUnconfirmed { fingerprint } => {
+            let message = format!("the SSH host key {fingerprint} was never confirmed");
+            return unconfirmed(&fingerprint, message);
+        }
         EngineError::Tls(m) => (K::Tls, m),
         EngineError::Protocol(m) => (K::Protocol, m),
         EngineError::InvalidInput(m) => (K::InvalidInput, m),
@@ -34,6 +38,14 @@ pub fn map_engine_error(error: EngineError) -> ConnectorError {
         }
     };
     ConnectorError::new(kind, message)
+}
+
+/// A key nobody confirmed: `HostKeyUnknown`, carrying it for the access test (TOFU).
+fn unconfirmed(fingerprint: &str, message: String) -> ConnectorError {
+    match arka_domain::inventory::HostKeyFingerprint::new(fingerprint) {
+        Ok(key) => ConnectorError::unconfirmed_key(key, message),
+        Err(_) => ConnectorError::new(ConnectorErrorKind::HostKeyUnknown, message),
+    }
 }
 
 /// Classifies a local or remote I/O error (`context` = path or operation).

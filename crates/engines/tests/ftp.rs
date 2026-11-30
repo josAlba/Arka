@@ -105,7 +105,11 @@ async fn start(tls: FtpTls, pasv: u16) -> Ftp {
     };
     // vsftpd answers once it listens.
     for _ in 0..100 {
-        if ftp::probe(&ftp.info(None, true)).await.is_ok() {
+        // An unknown certificate also means it listens (the TLS handshake happened).
+        if matches!(
+            ftp::probe(&ftp.info(None)).await,
+            Ok(_) | Err(EngineError::UntrustedCertificate { .. })
+        ) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -129,7 +133,7 @@ async fn start(tls: FtpTls, pasv: u16) -> Ftp {
 }
 
 impl Ftp {
-    fn info(&self, pin: Option<String>, accept_unknown: bool) -> FtpConnInfo {
+    fn info(&self, pin: Option<String>) -> FtpConnInfo {
         FtpConnInfo {
             host: "127.0.0.1".into(),
             port: self.port,
@@ -137,14 +141,16 @@ impl Ftp {
             password: SecretString::from(PASSWORD),
             tls: self.tls,
             expected_cert: pin,
-            accept_unknown_cert: accept_unknown,
         }
     }
 
-    /// TOFU: the certificate the server presents, to pin it.
+    /// TOFU: the certificate the server presents (refused before `USER`/`PASS`), to pin it.
     async fn pinned(&self) -> FtpConnInfo {
-        let probe = ftp::probe(&self.info(None, true)).await.unwrap();
-        self.info(probe.cert.map(|c| c.fingerprint), false)
+        match ftp::probe(&self.info(None)).await {
+            Ok(_) => self.info(None),
+            Err(EngineError::UntrustedCertificate { fingerprint }) => self.info(Some(fingerprint)),
+            Err(e) => panic!("{e:?}"),
+        }
     }
 }
 
@@ -323,11 +329,11 @@ async fn exercise(ftp: &Ftp) {
 async fn plain_ftp() {
     let ftp = start(FtpTls::None, 21100).await;
     exercise(&ftp).await;
-    let mut wrong = ftp.info(None, false);
+    let mut wrong = ftp.info(None);
     wrong.password = SecretString::from("nope");
     let err = ftp::probe(&wrong).await.unwrap_err();
     assert!(matches!(err, EngineError::Auth(_)), "{err:?}");
-    let mut client = ftp::connect(&ftp.info(None, false)).await.unwrap();
+    let mut client = ftp::connect(&ftp.info(None)).await.unwrap();
     let err = client.list("/no/such/dir", &[], &[]).await.unwrap_err();
     assert!(matches!(err, EngineError::NotFound(_)), "{err:?}");
 }
@@ -337,14 +343,22 @@ async fn plain_ftp() {
 async fn explicit_ftps_with_a_pinned_certificate() {
     let ftp = start(FtpTls::Explicit, 21130).await;
     exercise(&ftp).await;
-    // A self-signed certificate is unknown until it is trusted, and a different pin fails.
-    let err = ftp::probe(&ftp.info(None, false)).await.unwrap_err();
+    // A self-signed certificate is unknown until it is trusted (refused before `USER`/`PASS`:
+    // a wrong password still reports the certificate, it never reaches the server), and a
+    // different pin fails.
+    let err = ftp::probe(&ftp.info(None)).await.unwrap_err();
     assert!(
         matches!(err, EngineError::UntrustedCertificate { .. }),
         "{err:?}"
     );
+    let mut wrong = ftp.info(None);
+    wrong.password = SecretString::from("nope");
+    assert!(matches!(
+        ftp::probe(&wrong).await.unwrap_err(),
+        EngineError::UntrustedCertificate { .. }
+    ));
     let other = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned();
-    let err = ftp::probe(&ftp.info(Some(other), false)).await.unwrap_err();
+    let err = ftp::probe(&ftp.info(Some(other))).await.unwrap_err();
     assert!(
         matches!(err, EngineError::HostKeyMismatch { .. }),
         "{err:?}"

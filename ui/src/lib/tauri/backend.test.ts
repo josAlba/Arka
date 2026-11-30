@@ -379,7 +379,7 @@ describe('commands', () => {
 
   it('testAccess needs a saved server and maps connector failures to a result', async () => {
     await expect(backend.testAccess({ host: 'h', access: { kind: 'local' } })).rejects.toThrow('access_not_saved');
-    expect(await backend.testAccess({ serverId: SERVER, host: 'localhost', access: { kind: 'local' } })).toEqual({ ok: true, latencyMs: 0 });
+    expect(await backend.testAccess({ serverId: SERVER, host: 'localhost', access: { kind: 'local' } })).toEqual({ ok: true, authenticated: true, latencyMs: 0 });
     expect(sent('test_access')).toEqual([{ serverId: SERVER, kind: 'local' }]);
     serve({ test_access: () => ipcError('connector', 'errors.connector', 'connector error AuthFailed: Access denied') });
     expect(await backend.testAccess({ serverId: SERVER, host: 'h', access: { kind: 'mysql', port: 3306, user: 'u', tls: 'preferred' } })).toEqual({
@@ -394,7 +394,7 @@ describe('commands', () => {
     const FP = 'SHA256:new';
     serve({
       get_server: () => ({ ...r.getServer, accesses: [{ kind: 'sftp', port: 22, user: 'u', authMethod: 'password', hostKey: 'SHA256:old' }] }),
-      test_access: () => ({ kind: 'sftp', latencyMs: 3, serverVersion: 'OpenSSH_9.6', hostKey: FP, hostKeyTrusted: false }),
+      test_access: () => ({ kind: 'sftp', latencyMs: 3, serverVersion: 'OpenSSH_9.6', hostKey: FP, hostKeyTrusted: false, authenticated: true }),
     });
     const res = await backend.testAccess({ serverId: SERVER, host: 'h', access: { kind: 'sftp', port: 22, user: 'u', auth: 'password' } });
     expect(res.hostKey).toEqual({ subject: 'ssh', fingerprint: FP, trusted: false, changed: true });

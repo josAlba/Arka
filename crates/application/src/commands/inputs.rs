@@ -492,6 +492,9 @@ struct DbDraft {
     secret: SecretRef,
     tls: TlsMode,
     tunnel: Option<SshTunnel>,
+    /// The pinned TLS certificate, kept while it still names the same server and port and the
+    /// connection still pins it (SDD §16).
+    certificate: Option<HostKeyFingerprint>,
 }
 
 /// Whether a login is borrowed now (`loginFrom`) or the stored one was (SDD §6.2).
@@ -516,6 +519,8 @@ fn build_db(
     secrets: &mut Vec<(SecretRef, SecretString)>,
 ) -> Result<DbDraft, AppError> {
     let stored = existing.filter(|a| a.kind() == kind);
+    let old_certificate = stored.and_then(Access::database_certificate).cloned();
+    let old_port = stored.and_then(Access::port);
     let (old_secret, old_tunnel) = match stored {
         Some(
             Access::MySql { secret, tunnel, .. }
@@ -539,12 +544,20 @@ fn build_db(
     let tunnel = tunnel
         .map(|t| t.build(server, kind, old_tunnel, secrets))
         .transpose()?;
+    let new_port = port(p, default_port)?;
+    let tls: TlsMode = tls.unwrap_or_default().into();
+    let certificate = old_certificate.filter(|_| {
+        tunnel.is_none()
+            && old_port == Some(new_port)
+            && matches!(tls, TlsMode::Preferred | TlsMode::Required)
+    });
     Ok(DbDraft {
-        port: port(p, default_port)?,
+        port: new_port,
         user: Username::new(user)?,
         secret: reference,
-        tls: tls.unwrap_or_default().into(),
+        tls,
         tunnel,
+        certificate,
     })
 }
 
@@ -724,6 +737,7 @@ impl AccessInput {
                     secret: d.secret,
                     tls: d.tls,
                     tunnel: d.tunnel,
+                    certificate: d.certificate,
                 }
             }
             Self::Postgres {
@@ -756,6 +770,7 @@ impl AccessInput {
                     secret: d.secret,
                     tls: d.tls,
                     tunnel: d.tunnel,
+                    certificate: d.certificate,
                 }
             }
             Self::Sftp {
@@ -932,6 +947,7 @@ impl AccessInput {
                     user: d.user,
                     secret: d.secret,
                     tls,
+                    certificate: d.certificate.filter(|_| tls == TlsMode::Required),
                     tunnel: d.tunnel,
                     auth_source: DbName::new(
                         auth_source
@@ -1920,6 +1936,7 @@ mod tests {
             tunnel: Some(t.with_host_key(Some(
                 HostKeyFingerprint::new(crate::testing::FINGERPRINT).unwrap(),
             ))),
+            certificate: None,
         };
         let edit = |host: &str| AccessInput::Postgres {
             login_from: None,

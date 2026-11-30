@@ -296,6 +296,7 @@ export function DestinationDetail() {
         host={d?.location.host ?? ''}
         hostKey={presented}
         pending={trust.isPending}
+        notSent
         onTrust={() => {
           if (!d || !presented) return;
           trust.mutate(

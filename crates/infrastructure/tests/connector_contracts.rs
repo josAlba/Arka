@@ -10,7 +10,7 @@ mod phase2;
 
 use std::time::Duration;
 
-use arka_application::ports::{AccessTester, FileSource, ResolvedAccess};
+use arka_application::ports::{AccessTestReport, AccessTester, FileSource, ResolvedAccess};
 use arka_domain::inventory::{
     Access, FtpSecurity, Host, HostKeyFingerprint, Port, SecretRef, SshAuth, TlsMode, Username,
 };
@@ -35,6 +35,39 @@ fn resolved(host: &str, access: Access, secrets: Vec<(&str, &str)>) -> ResolvedA
             .map(|(r, s)| (SecretRef::new(r).unwrap(), SecretString::from(s)))
             .collect(),
     )
+}
+
+/// The rules of a pinned database certificate (SDD §16): another certificate is refused before
+/// logging in (`HostKeyMismatch`); with none pinned, the access test only reports it, even with
+/// a wrong password (nothing was sent); and the operations of an access pinned before this
+/// version keep connecting as they did.
+async fn pinning_rules<T>(
+    connector: &T,
+    with: &dyn Fn(Option<HostKeyFingerprint>) -> ResolvedAccess,
+    wrong_password: &dyn Fn(Option<HostKeyFingerprint>) -> ResolvedAccess,
+) where
+    T: AccessTester + arka_application::ports::DatabaseDumper,
+{
+    use arka_application::ports::ConnectorErrorKind;
+    let other =
+        HostKeyFingerprint::new("SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s").unwrap();
+    let err = connector
+        .list_databases(&with(Some(other.clone())))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ConnectorErrorKind::HostKeyMismatch, "{err:?}");
+    let err = connector.test(&with(Some(other))).await.unwrap_err();
+    assert_eq!(err.kind, ConnectorErrorKind::HostKeyMismatch, "{err:?}");
+    let report = AccessTestReport::settle(connector.test(&wrong_password(None)).await).unwrap();
+    assert!(!report.authenticated, "{report:?}");
+    assert!(connector.list_databases(&with(None)).await.is_ok());
+}
+
+/// TOFU of a database certificate: the first test stops before logging in and reports it.
+async fn pin_first(tester: &dyn AccessTester, conn: &ResolvedAccess) -> HostKeyFingerprint {
+    let report = AccessTestReport::settle(tester.test(conn).await).unwrap();
+    assert!(!report.authenticated, "{report:?}");
+    report.host_key.expect("the certificate is reported")
 }
 
 #[tokio::test]
@@ -155,7 +188,9 @@ async fn ftp_and_ftps_follow_the_file_contracts() {
         ftp_access(21240, FtpSecurity::ExplicitTls, None),
         secrets.clone(),
     );
-    let report = ftp.test(&unknown).await.unwrap();
+    // TOFU: refused before `USER`/`PASS`, and reported to be confirmed.
+    let report = AccessTestReport::settle(ftp.test(&unknown).await).unwrap();
+    assert!(!report.authenticated);
     let cert = report
         .host_key
         .expect("a self-signed certificate is reported");
@@ -233,11 +268,14 @@ async fn sftp_follows_the_file_contracts() {
     };
     let secrets = vec![("arka/test/sftp", "pass-Arka1")];
     let sftp = SftpConnector::new();
-    let key = sftp
-        .test(&resolved("127.0.0.1", access(None), secrets.clone()))
-        .await
-        .unwrap()
-        .host_key;
+    // TOFU: the first test stops before authenticating and reports the key.
+    let first = AccessTestReport::settle(
+        sftp.test(&resolved("127.0.0.1", access(None), secrets.clone()))
+            .await,
+    )
+    .unwrap();
+    assert!(!first.authenticated);
+    let key = first.host_key;
     let conn = resolved("127.0.0.1", access(key), secrets);
     contract::tester(&sftp, &conn).await;
     contract::file_source(&sftp, &conn, "/upload/site").await;
@@ -250,10 +288,20 @@ async fn sftp_follows_the_file_contracts() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker (postgres:16) and pg_dump/psql"]
 async fn postgres_follows_the_database_contracts() {
+    // TLS with the image's self-signed certificate: pinned on first use (SDD §16).
     let container = GenericImage::new("postgres", "16")
         .with_exposed_port(5432.tcp())
         .with_wait_for(WaitFor::Nothing)
         .with_env_var("POSTGRES_PASSWORD", PG_PASSWORD)
+        .with_cmd([
+            "postgres",
+            "-c",
+            "ssl=on",
+            "-c",
+            "ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem",
+            "-c",
+            "ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key",
+        ])
         .start()
         .await
         .unwrap();
@@ -265,18 +313,38 @@ async fn postgres_follows_the_database_contracts() {
     .await;
     psql(&container, "postgres", "CREATE DATABASE shop").await;
     psql(&container, "shop", PG_SEED).await;
-    let access = Access::Postgres {
+    let access = |certificate| Access::Postgres {
         port: Port::new(port).unwrap(),
         user: Username::new("postgres").unwrap(),
         secret: SecretRef::new("arka/test/pg").unwrap(),
         tls: TlsMode::Preferred,
         tunnel: None,
+        certificate,
     };
-    let conn = resolved("127.0.0.1", access, vec![("arka/test/pg", PG_PASSWORD)]);
     let pg = PostgresConnector::new();
+    let cert = pin_first(
+        &pg,
+        &resolved(
+            "127.0.0.1",
+            access(None),
+            vec![("arka/test/pg", PG_PASSWORD)],
+        ),
+    )
+    .await;
+    let conn = resolved(
+        "127.0.0.1",
+        access(Some(cert)),
+        vec![("arka/test/pg", PG_PASSWORD)],
+    );
     contract::tester(&pg, &conn).await;
     let sql = contract::dumper(&pg, &conn, "shop").await;
     contract::restorer(&pg, &conn, &sql, "shop_copy").await;
+    pinning_rules(
+        &pg,
+        &|c| resolved("127.0.0.1", access(c), vec![("arka/test/pg", PG_PASSWORD)]),
+        &|c| resolved("127.0.0.1", access(c), vec![("arka/test/pg", "nope")]),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -302,20 +370,44 @@ async fn mysql_follows_the_database_contracts() {
          INSERT INTO shop.customers VALUES (1, 'Ana'), (2, 'Luis');",
     )
     .await;
-    let access = Access::MySql {
+    let access = |certificate| Access::MySql {
         port: Port::new(port).unwrap(),
         user: Username::new("root").unwrap(),
         secret: SecretRef::new("arka/test/mysql").unwrap(),
         tls: TlsMode::Preferred,
         tunnel: None,
+        certificate,
     };
+    let mysql = MySqlConnector::new();
+    // MySQL 8.4 generates a self-signed certificate: pinned on first use, then every
+    // operation (dump, restore) goes through the pinning proxy.
+    let cert = pin_first(
+        &mysql,
+        &resolved(
+            "127.0.0.1",
+            access(None),
+            vec![("arka/test/mysql", MYSQL_ROOT_PW)],
+        ),
+    )
+    .await;
     let conn = resolved(
         "127.0.0.1",
-        access,
+        access(Some(cert)),
         vec![("arka/test/mysql", MYSQL_ROOT_PW)],
     );
-    let mysql = MySqlConnector::new();
     contract::tester(&mysql, &conn).await;
     let sql = contract::dumper(&mysql, &conn, "shop").await;
     contract::restorer(&mysql, &conn, &sql, "shop_copy").await;
+    pinning_rules(
+        &mysql,
+        &|c| {
+            resolved(
+                "127.0.0.1",
+                access(c),
+                vec![("arka/test/mysql", MYSQL_ROOT_PW)],
+            )
+        },
+        &|c| resolved("127.0.0.1", access(c), vec![("arka/test/mysql", "nope")]),
+    )
+    .await;
 }

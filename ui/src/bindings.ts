@@ -586,7 +586,10 @@ export type AccessDetailDto = {
 	/**  `'password' | 'privateKey'` (SFTP). */
 	authMethod?: string | null,
 	keyPath?: string | null,
-	/**  Trusted fingerprint: the SSH host key (SFTP) or the TLS certificate (FTPS). */
+	/**
+	 *  Trusted fingerprint: the SSH host key (SFTP, Docker) or the TLS certificate (FTPS, or a
+	 *  database reached directly).
+	 */
 	hostKey?: string | null,
 	/**  `'plain' | 'explicit_tls' | 'implicit_tls'` (FTP). */
 	ftpSecurity?: string | null,
@@ -687,11 +690,17 @@ export type AccessTestDto = {
 	serverVersion?: string | null,
 	/**
 	 *  Key presented by the server, to confirm with `TrustHostKey`: SSH host key (SFTP, or the
-	 *  bastion of a database tunnel) or TLS certificate (FTPS without a public CA).
+	 *  bastion of a database tunnel) or TLS certificate (FTPS or a database without a public
+	 *  CA).
 	 */
 	hostKey?: string | null,
 	/**  The presented host key equals the trusted one. */
 	hostKeyTrusted: boolean,
+	/**
+	 *  Whether the test logged in. `false`: the key was never confirmed, so nothing was sent
+	 *  to the server (TOFU, SDD §16); trust `host_key` and the test runs again.
+	 */
+	authenticated: boolean,
 };
 
 /**  `'done' | 'alreadyInState'`. */
@@ -5132,11 +5141,25 @@ export type TransferVersionDto = {
 /**  The channel of a server → Mac line. */
 export type TransitChannelDto = "ssh" | "sshTunnel" | "tls" | "tlsIfOffered" | "ftps" | "plainFtp" | "plainDatabase";
 
-/**  The transit lock of a line: closed when `encrypted`, open with an amber dot otherwise. */
+/**
+ *  The transit lock of a line: closed when the channel is `verified`, closed with a warning
+ *  when it is encrypted but `unverified`, open with an amber dot when it is (or may be) in
+ *  clear. `encrypted` is `security != open`.
+ */
 export type TransitDto = {
 	encrypted: boolean,
+	security: TransitSecurityDto,
 	channel: TransitChannelDto,
 };
+
+/**  How safe a transit is (the three states of the lock, SDD §14.3). */
+export type TransitSecurityDto = 
+/**  Encrypted to a verified server: closed lock. */
+"verified" | 
+/**  Encrypted, the certificate never checked: closed lock with a warning. */
+"unverified" | 
+/**  In clear, or it may be: open lock with an amber dot. */
+"open";
 
 /**  The repository volume of this computer (*Este Mac*). */
 export type TrayDiskDto = {

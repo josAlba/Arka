@@ -1445,6 +1445,7 @@
     "nextRuns": []
   },
   "testAccess": {
+    "authenticated": true,
     "hostKeyTrusted": false,
     "kind": "local",
     "latencyMs": 0

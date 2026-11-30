@@ -59,7 +59,7 @@ impl QueryHandler<GetFileExplorer> for GetFileExplorerHandler {
             .filter_map(|kind| {
                 server.access(kind.kind()).map(|a| FsAccessInfoDto {
                     kind,
-                    transit: a.transit().map(TransitDto::from),
+                    transit: TransitDto::of(a),
                 })
             })
             .collect();

@@ -692,15 +692,63 @@ pub trait HealthProbe: Send + Sync {
 pub struct AccessTestReport {
     pub latency_ms: u32,
     pub server_version: Option<String>,
-    /// The SSH host key the server presented (SFTP and tunnels).
+    /// The key the server presented: SSH host key (SFTP, Docker, tunnels) or TLS certificate
+    /// (FTPS, databases).
     pub host_key: Option<HostKeyFingerprint>,
+    /// Whether the test logged in. `false`: the key was never confirmed, so the test stopped
+    /// right after the key exchange (or the TLS handshake) without sending any credential
+    /// (TOFU, SDD §16); it is repeated once the user trusts `host_key`.
+    pub authenticated: bool,
+}
+
+impl AccessTestReport {
+    /// A test that logged in.
+    #[must_use]
+    pub const fn authenticated(
+        latency_ms: u32,
+        server_version: Option<String>,
+        host_key: Option<HostKeyFingerprint>,
+    ) -> Self {
+        Self {
+            latency_ms,
+            server_version,
+            host_key,
+            authenticated: true,
+        }
+    }
+
+    /// A test that stopped before logging in: `host_key` must be confirmed first.
+    #[must_use]
+    pub const fn unconfirmed(latency_ms: u32, host_key: HostKeyFingerprint) -> Self {
+        Self {
+            latency_ms,
+            server_version: None,
+            host_key: Some(host_key),
+            authenticated: false,
+        }
+    }
+
+    /// The outcome of a test: a key never confirmed is not a failure, it is a report that
+    /// did not log in (the user confirms the key and the test runs again).
+    pub fn settle(result: Result<Self, ConnectorError>) -> Result<Self, ConnectorError> {
+        match result {
+            Err(ConnectorError {
+                kind: ConnectorErrorKind::HostKeyUnknown,
+                presented_key: Some(key),
+                ..
+            }) => Ok(Self::unconfirmed(0, key)),
+            other => other,
+        }
+    }
 }
 
 #[async_trait]
 pub trait AccessTester: Send + Sync {
     fn supports(&self, access: AccessKind) -> bool;
-    /// Connects and authenticates. Unlike the other connectors, an unknown host key is not an
-    /// error: it is returned for the user to confirm. A changed one is `HostKeyMismatch`.
+    /// Connects and authenticates. Unlike the other connectors, an unknown host key (or TLS
+    /// certificate) is not an error: the test stops **before** sending any credential and
+    /// returns it for the user to confirm ([`AccessTestReport::unconfirmed`]). A changed one
+    /// is `HostKeyMismatch`.
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError>;
 
     /// Opens only the SSH tunnel of a database access ("Probar SSH"): its latency and host key

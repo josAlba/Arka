@@ -26,6 +26,10 @@ pub enum Access {
         secret: SecretRef,
         tls: TlsMode,
         tunnel: Option<SshTunnel>,
+        /// SHA-256 of the TLS certificate of the database, trusted on first use (TOFU, SDD
+        /// §16) when it is not valid for a public CA. Only without a tunnel (through one, the
+        /// SSH host key of the tunnel protects the way). Same `SHA256:…` format as a host key.
+        certificate: Option<HostKeyFingerprint>,
     },
     Postgres {
         port: Port,
@@ -33,6 +37,10 @@ pub enum Access {
         secret: SecretRef,
         tls: TlsMode,
         tunnel: Option<SshTunnel>,
+        /// SHA-256 of the TLS certificate of the database, trusted on first use (TOFU, SDD
+        /// §16) when it is not valid for a public CA. Only without a tunnel (through one, the
+        /// SSH host key of the tunnel protects the way). Same `SHA256:…` format as a host key.
+        certificate: Option<HostKeyFingerprint>,
     },
     Sftp {
         port: Port,
@@ -67,6 +75,10 @@ pub enum Access {
         tunnel: Option<SshTunnel>,
         /// The database the user is defined in (`--authenticationDatabase`, `admin`).
         auth_source: DbName,
+        /// SHA-256 of the TLS certificate of the database, trusted on first use (TOFU, SDD
+        /// §16) when it is not valid for a public CA. Only without a tunnel (through one, the
+        /// SSH host key of the tunnel protects the way). Same `SHA256:…` format as a host key.
+        certificate: Option<HostKeyFingerprint>,
     },
     /// Redis (RF-57) with `requirepass` (no user) or an ACL user. The RDB comes through SSH
     /// (`BGSAVE` + copy of `dump.rdb`) or over the network (`redis-cli --rdb`).
@@ -221,17 +233,17 @@ impl Access {
     #[must_use]
     pub const fn transit(&self) -> Option<TransitChannel> {
         match self {
-            Self::MySql { tls, tunnel, .. } | Self::Postgres { tls, tunnel, .. } => {
-                Some(if tunnel.is_some() {
-                    TransitChannel::SshTunnel
-                } else {
-                    match tls {
-                        TlsMode::Disabled => TransitChannel::PlainDatabase,
-                        TlsMode::Preferred => TransitChannel::TlsIfOffered,
-                        TlsMode::Required | TlsMode::VerifyIdentity => TransitChannel::Tls,
-                    }
-                })
-            }
+            Self::MySql { tls, tunnel, .. }
+            | Self::Postgres { tls, tunnel, .. }
+            | Self::Mongo { tls, tunnel, .. } => Some(if tunnel.is_some() {
+                TransitChannel::SshTunnel
+            } else {
+                match tls {
+                    TlsMode::Disabled => TransitChannel::PlainDatabase,
+                    TlsMode::Preferred => TransitChannel::TlsIfOffered,
+                    TlsMode::Required | TlsMode::VerifyIdentity => TransitChannel::Tls,
+                }
+            }),
             Self::Sftp { .. } => Some(TransitChannel::Ssh),
             Self::Ftp { security, .. } => Some(match security {
                 FtpSecurity::Plain => TransitChannel::PlainFtp,
@@ -243,19 +255,87 @@ impl Access {
             } => None,
             Self::Docker { .. } => Some(TransitChannel::Ssh),
             Self::Local { .. } => None,
-            Self::Mongo { tls, tunnel, .. } => Some(if tunnel.is_some() {
-                TransitChannel::SshTunnel
-            } else {
-                match tls {
-                    TlsMode::Disabled | TlsMode::Preferred => TransitChannel::PlainDatabase,
-                    TlsMode::Required | TlsMode::VerifyIdentity => TransitChannel::Tls,
-                }
-            }),
             Self::Redis { copy, .. } => Some(if copy.is_ssh() {
                 TransitChannel::Ssh
             } else {
                 TransitChannel::PlainDatabase
             }),
+        }
+    }
+
+    /// How safe that channel is (the three states of the transit lock, SDD §14.3):
+    /// - **verified**: encrypted to a server whose identity was checked: an SSH host key
+    ///   (confirmed before any copy), FTPS (a public CA or a pinned certificate), a database
+    ///   with `VerifyIdentity` or with a pinned certificate (`Preferred` then never falls back
+    ///   to clear text);
+    /// - **unverified**: encrypted, but nobody checked whose the certificate is (`Required`
+    ///   without a pinned certificate);
+    /// - **open**: in clear, or it may be (`Disabled`, plain FTP, Redis over the network, and
+    ///   `Preferred` without a pinned certificate: the server may not offer TLS).
+    ///
+    /// `None` for this same Mac.
+    #[must_use]
+    pub const fn transit_security(&self) -> Option<TransitSecurity> {
+        match self {
+            Self::MySql {
+                tls,
+                tunnel,
+                certificate,
+                ..
+            }
+            | Self::Postgres {
+                tls,
+                tunnel,
+                certificate,
+                ..
+            }
+            | Self::Mongo {
+                tls,
+                tunnel,
+                certificate,
+                ..
+            } => Some(if tunnel.is_some() {
+                TransitSecurity::Verified
+            } else {
+                match (tls, certificate.is_some()) {
+                    (TlsMode::Disabled, _) => TransitSecurity::Open,
+                    (TlsMode::VerifyIdentity, _)
+                    | (TlsMode::Preferred | TlsMode::Required, true) => TransitSecurity::Verified,
+                    (TlsMode::Required, false) => TransitSecurity::Unverified,
+                    (TlsMode::Preferred, false) => TransitSecurity::Open,
+                }
+            }),
+            _ => match self.transit() {
+                Some(channel) if channel.is_encrypted() => Some(TransitSecurity::Verified),
+                Some(_) => Some(TransitSecurity::Open),
+                None => None,
+            },
+        }
+    }
+
+    /// The TLS certificate a database access trusts (TOFU), and whether it can have one: a
+    /// direct connection (no tunnel) that asks for TLS without checking a CA.
+    #[must_use]
+    pub const fn database_certificate(&self) -> Option<&HostKeyFingerprint> {
+        match self {
+            Self::MySql { certificate, .. }
+            | Self::Postgres { certificate, .. }
+            | Self::Mongo { certificate, .. } => certificate.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether a direct database connection pins its TLS certificate: `Preferred` or
+    /// `Required`, without a tunnel (`VerifyIdentity` checks a public CA instead).
+    #[must_use]
+    pub const fn pins_database_certificate(&self) -> bool {
+        match self {
+            Self::MySql { tls, tunnel, .. }
+            | Self::Postgres { tls, tunnel, .. }
+            | Self::Mongo { tls, tunnel, .. } => {
+                tunnel.is_none() && matches!(tls, TlsMode::Preferred | TlsMode::Required)
+            }
+            _ => false,
         }
     }
 
@@ -297,7 +377,8 @@ pub enum TransitChannel {
     SshTunnel,
     /// A database with mandatory TLS.
     Tls,
-    /// A database with TLS when the server offers it (the default).
+    /// A database with TLS when the server offers it (the default). Without a pinned
+    /// certificate it may travel in clear ([`TransitSecurity::Open`]).
     TlsIfOffered,
     /// FTP over TLS (explicit or implicit).
     Ftps,
@@ -307,9 +388,20 @@ pub enum TransitChannel {
     PlainDatabase,
 }
 
+/// How safe the transit of an access is (the three states of the lock, SDD §14.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TransitSecurity {
+    /// Encrypted to a server whose identity was checked (closed lock).
+    Verified,
+    /// Encrypted, but the certificate was never checked (closed lock with a warning).
+    Unverified,
+    /// In clear, or it may be (open lock).
+    Open,
+}
+
 impl TransitChannel {
-    /// Whether the connection is encrypted (closed lock). `TlsIfOffered` counts as encrypted:
-    /// only an explicitly disabled TLS opens the lock (SDD §14.3).
+    /// Whether the channel itself can be encrypted. `TlsIfOffered` counts as encrypted here;
+    /// [`Access::transit_security`] says whether it really is, and whether it is verified.
     #[must_use]
     pub const fn is_encrypted(self) -> bool {
         !matches!(self, Self::PlainFtp | Self::PlainDatabase)
@@ -423,6 +515,7 @@ mod tests {
                     None,
                 )
             }),
+            certificate: None,
         }
     }
 

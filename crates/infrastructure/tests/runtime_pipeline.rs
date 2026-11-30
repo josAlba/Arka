@@ -376,6 +376,7 @@ async fn mysql_backup_end_to_end_with_retention() {
                 secret: SecretRef::new("arka/local/mysql").unwrap(),
                 tls: TlsMode::Preferred,
                 tunnel: None,
+                certificate: None,
             }],
         )
         .await;

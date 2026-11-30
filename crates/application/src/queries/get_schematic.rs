@@ -189,6 +189,7 @@ mod tests {
                 secret,
                 tls: arka_domain::inventory::TlsMode::Disabled,
                 tunnel: None,
+                certificate: None,
             },
             other => other,
         };

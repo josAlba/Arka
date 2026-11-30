@@ -250,19 +250,28 @@ describe('servers', () => {
 
 describe('TestAccess', () => {
   it('maps a successful test', () => {
-    expect(accessTestFromBackend({ kind: 'mysql', latencyMs: 4, serverVersion: '8.4.3', hostKey: null, hostKeyTrusted: false })).toEqual({
+    expect(accessTestFromBackend({ kind: 'mysql', latencyMs: 4, serverVersion: '8.4.3', hostKey: null, hostKeyTrusted: false, authenticated: true })).toEqual({
       ok: true,
+      authenticated: true,
       latencyMs: 4,
       serverVersion: '8.4.3',
     });
   });
   it('flags a new and a changed host key', () => {
-    const t = { kind: 'sftp' as const, latencyMs: 9, serverVersion: 'OpenSSH_9.6', hostKey: FP, hostKeyTrusted: false };
+    const t = { kind: 'sftp' as const, latencyMs: 9, serverVersion: 'OpenSSH_9.6', hostKey: FP, hostKeyTrusted: false, authenticated: true };
     expect(accessTestFromBackend(t).hostKey).toEqual({ subject: 'ssh', fingerprint: FP, trusted: false, changed: false });
     expect(accessTestFromBackend(t, 'SHA256:other').hostKey).toEqual({ subject: 'ssh', fingerprint: FP, trusted: false, changed: true });
     expect(accessTestFromBackend({ ...t, hostKeyTrusted: true }, FP).hostKey).toEqual({ subject: 'ssh', fingerprint: FP, trusted: true, changed: false });
-    expect(accessTestFromBackend({ ...t, kind: 'postgres' }).hostKey?.subject).toBe('tunnel');
+    expect(accessTestFromBackend({ ...t, kind: 'postgres' }, null, true).hostKey?.subject).toBe('tunnel');
+    // A database reached directly: its key is its TLS certificate.
+    expect(accessTestFromBackend({ ...t, kind: 'postgres' }).hostKey?.subject).toBe('certificate');
     expect(accessTestFromBackend({ ...t, kind: 'ftp' }).hostKey?.subject).toBe('certificate');
+  });
+  it('a key never confirmed stops the test before logging in', () => {
+    const r = accessTestFromBackend({ kind: 'sftp', latencyMs: 0, hostKey: FP, hostKeyTrusted: false, authenticated: false });
+    expect(r.authenticated).toBe(false);
+    expect(r.latencyMs).toBeUndefined();
+    expect(r.hostKey?.trusted).toBe(false);
   });
   it('classifies connector failures for the hints', () => {
     const fail = (details: string) => accessTestFailure({ code: 'connector', messageKey: 'errors.connector', details });

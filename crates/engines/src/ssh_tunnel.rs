@@ -4,7 +4,8 @@
 //! - [`open`] connects to the bastion with the same TOFU check as SFTP: the SHA-256 fingerprint
 //!   of the host key is computed **before** authenticating; an expected fingerprint that does
 //!   not match aborts with [`EngineError::HostKeyMismatch`]. Without an expected fingerprint
-//!   the connection goes on and the fingerprint is returned to be confirmed.
+//!   the connection also stops after the key exchange, without authenticating, and the
+//!   fingerprint is returned to be confirmed ([`EngineError::HostKeyUnconfirmed`]).
 //! - It listens on an ephemeral port of `127.0.0.1` and forwards every accepted connection to
 //!   `target_host:target_port` through a `direct-tcpip` channel. Every operation opens its own
 //!   tunnel, so two concurrent copies never share (or cross) ports.
@@ -106,7 +107,8 @@ pub(crate) fn map_ssh_err(err: russh::Error) -> EngineError {
 }
 
 /// Connects and authenticates to the bastion. Returns the session and its fingerprint.
-/// Also the SSH login of the Docker engine (`docker`).
+/// Also the SSH login of the Docker engine (`docker`). Without an expected fingerprint it
+/// never authenticates: [`EngineError::HostKeyUnconfirmed`].
 pub(crate) async fn connect_ssh(info: &SshTunnelInfo) -> Result<(Handle<Checker>, String)> {
     tracing::debug!(host = %info.host, port = info.port, user = %info.user, "opening ssh tunnel");
     let socket = TcpStream::connect((info.host.as_str(), info.port))
@@ -137,6 +139,14 @@ pub(crate) async fn connect_ssh(info: &SshTunnelInfo) -> Result<(Handle<Checker>
     };
     let fingerprint = fingerprint
         .ok_or_else(|| EngineError::Protocol("server host key not received".to_owned()))?;
+    if info.expected_host_key.is_none() {
+        // First use: stop before authenticating (no password reaches an unknown key).
+        let _ = handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await;
+        tracing::debug!(host = %info.host, %fingerprint, "ssh host key not confirmed yet");
+        return Err(EngineError::HostKeyUnconfirmed { fingerprint });
+    }
     let authenticated = crate::ssh_auth::authenticate(&mut handle, &info.user, &info.auth).await?;
     if !authenticated {
         return Err(EngineError::Auth(format!(
@@ -145,6 +155,29 @@ pub(crate) async fn connect_ssh(info: &SshTunnelInfo) -> Result<(Handle<Checker>
         )));
     }
     Ok((handle, fingerprint))
+}
+
+/// The fingerprint of the SSH host key of `host:port`, without authenticating (like
+/// `ssh-keyscan`): the first step of TOFU, and how tests reach a fresh server.
+pub async fn scan_host_key(host: &str, port: u16) -> Result<String> {
+    let info = SshTunnelInfo {
+        host: host.to_owned(),
+        port,
+        user: String::new(),
+        auth: SftpAuth::Password(secrecy::SecretString::from(String::new())),
+        expected_host_key: None,
+    };
+    match tokio::time::timeout(CONNECT_TIMEOUT, connect_ssh(&info)).await {
+        Ok(Err(EngineError::HostKeyUnconfirmed { fingerprint })) => Ok(fingerprint),
+        Ok(Err(e)) => Err(e),
+        Ok(Ok(_)) => Err(EngineError::Internal(
+            "an unconfirmed host key authenticated".to_owned(),
+        )),
+        Err(_) => Err(EngineError::Timeout(format!(
+            "ssh connection to {host}:{port} not established after {}s",
+            CONNECT_TIMEOUT.as_secs()
+        ))),
+    }
 }
 
 /// An open tunnel: `127.0.0.1:<local_port>` → bastion → `target`.

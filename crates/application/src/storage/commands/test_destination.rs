@@ -304,7 +304,8 @@ impl TestDestinationHandler {
             Ok(conn) => conn,
             Err(e) => return Some(failed("SecretMissing", e.to_string())),
         };
-        match tester.test(&conn).await {
+        // A key never confirmed stops the test before logging in (TOFU, SDD §16).
+        match crate::ports::AccessTestReport::settle(tester.test(&conn).await) {
             Ok(report) => match (report.host_key, trusted_key(access)) {
                 (Some(presented), None) => Some(DestinationTestDto {
                     code: Some("hostKeyUnknown".into()),

@@ -46,6 +46,7 @@ fn mysql() -> Access {
         secret: SecretRef::new("arka/web-01/mysql").unwrap(),
         tls: arka_domain::inventory::TlsMode::Preferred,
         tunnel: None,
+        certificate: None,
     }
 }
 

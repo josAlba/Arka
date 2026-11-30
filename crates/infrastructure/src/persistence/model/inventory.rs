@@ -152,6 +152,9 @@ pub(crate) enum AccessJson {
         secret: String,
         tls: String,
         tunnel: Option<Box<TunnelJson>>,
+        /// Pinned TLS certificate of the database (TOFU). Absent in rows written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate: Option<String>,
     },
     Postgres {
         port: u16,
@@ -159,6 +162,9 @@ pub(crate) enum AccessJson {
         secret: String,
         tls: String,
         tunnel: Option<Box<TunnelJson>>,
+        /// Pinned TLS certificate of the database (TOFU). Absent in rows written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate: Option<String>,
     },
     Sftp {
         port: u16,
@@ -194,6 +200,9 @@ pub(crate) enum AccessJson {
         /// Boxed: keeps the enum (and the destinations' location) small.
         tunnel: Option<Box<TunnelJson>>,
         auth_source: String,
+        /// Pinned TLS certificate of the database (TOFU). Absent in rows written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate: Option<String>,
     },
     /// Redis (RF-57).
     Redis {
@@ -298,12 +307,14 @@ impl From<&Access> for AccessJson {
                 secret,
                 tls,
                 tunnel,
+                certificate,
             } => Self::Mysql {
                 port: port.get(),
                 user: user.as_str().to_owned(),
                 secret: secret.as_str().to_owned(),
                 tls: tls.as_str().to_owned(),
                 tunnel: tunnel.as_ref().map(|t| Box::new(t.into())),
+                certificate: certificate.as_ref().map(|k| k.as_str().to_owned()),
             },
             Access::Postgres {
                 port,
@@ -311,12 +322,14 @@ impl From<&Access> for AccessJson {
                 secret,
                 tls,
                 tunnel,
+                certificate,
             } => Self::Postgres {
                 port: port.get(),
                 user: user.as_str().to_owned(),
                 secret: secret.as_str().to_owned(),
                 tls: tls.as_str().to_owned(),
                 tunnel: tunnel.as_ref().map(|t| Box::new(t.into())),
+                certificate: certificate.as_ref().map(|k| k.as_str().to_owned()),
             },
             Access::Sftp {
                 port,
@@ -362,6 +375,7 @@ impl From<&Access> for AccessJson {
                 tls,
                 tunnel,
                 auth_source,
+                certificate,
             } => Self::Mongo {
                 port: port.get(),
                 user: user.as_str().to_owned(),
@@ -369,6 +383,7 @@ impl From<&Access> for AccessJson {
                 tls: tls.as_str().to_owned(),
                 tunnel: tunnel.as_ref().map(|t| Box::new(t.into())),
                 auth_source: auth_source.as_str().to_owned(),
+                certificate: certificate.as_ref().map(|k| k.as_str().to_owned()),
             },
             Access::Redis {
                 port,
@@ -421,12 +436,14 @@ impl AccessJson {
                 secret,
                 tls,
                 tunnel,
+                certificate,
             } => Access::MySql {
                 port: valid(Port::new(port))?,
                 user: valid(Username::new(user))?,
                 secret: valid(SecretRef::new(secret))?,
                 tls: enums::tls_mode(&tls)?,
                 tunnel: tunnel.map(|t| t.into_domain()).transpose()?,
+                certificate: fingerprint(certificate)?,
             },
             Self::Postgres {
                 port,
@@ -434,12 +451,14 @@ impl AccessJson {
                 secret,
                 tls,
                 tunnel,
+                certificate,
             } => Access::Postgres {
                 port: valid(Port::new(port))?,
                 user: valid(Username::new(user))?,
                 secret: valid(SecretRef::new(secret))?,
                 tls: enums::tls_mode(&tls)?,
                 tunnel: tunnel.map(|t| t.into_domain()).transpose()?,
+                certificate: fingerprint(certificate)?,
             },
             Self::Sftp {
                 port,
@@ -489,6 +508,7 @@ impl AccessJson {
                 tls,
                 tunnel,
                 auth_source,
+                certificate,
             } => Access::Mongo {
                 port: valid(Port::new(port))?,
                 user: valid(Username::new(user))?,
@@ -496,6 +516,7 @@ impl AccessJson {
                 tls: enums::tls_mode(&tls)?,
                 tunnel: tunnel.map(|t| (*t).into_domain()).transpose()?,
                 auth_source: valid(arka_domain::tasks::DbName::new(auth_source))?,
+                certificate: fingerprint(certificate)?,
             },
             Self::Redis {
                 port,

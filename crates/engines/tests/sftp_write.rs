@@ -46,7 +46,12 @@ async fn sftp_atomic_writes() {
         port,
         user: USER.into(),
         auth: SftpAuth::Password(SecretString::from(PASSWORD)),
-        expected_host_key: None,
+        // Confirmed first (TOFU): an unknown key is never logged into.
+        expected_host_key: Some(
+            arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", port)
+                .await
+                .unwrap(),
+        ),
     };
     let client = sftp::connect(&info).await.unwrap();
 

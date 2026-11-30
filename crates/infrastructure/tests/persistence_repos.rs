@@ -111,6 +111,7 @@ fn every_access() -> Vec<Access> {
                 key_auth.clone(),
                 Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
             )),
+            certificate: None,
         },
         Access::Postgres {
             port: Port::POSTGRES,
@@ -118,6 +119,7 @@ fn every_access() -> Vec<Access> {
             secret: SecretRef::new("arka/web-01/postgres").unwrap(),
             tls: TlsMode::Disabled,
             tunnel: None,
+            certificate: None,
         },
         Access::Sftp {
             port: Port::SSH,

@@ -5,7 +5,8 @@
 //! - Certificates (SDD §16): a certificate valid for a public CA and the host name is
 //!   accepted. Any other (self-signed, private CA) is pinned by its SHA-256 fingerprint on
 //!   first use, like an SSH host key: an unknown one is
-//!   [`EngineError::UntrustedCertificate`], a different one [`EngineError::HostKeyMismatch`].
+//!   [`EngineError::UntrustedCertificate`] (the handshake is refused, so `USER`/`PASS` are
+//!   never sent to it), a different one [`EngineError::HostKeyMismatch`].
 //! - Binary transfers, passive mode with the NAT workaround (the data connection goes to the
 //!   address of the control connection, not to the one in the `PASV` reply).
 //! - Listing with `MLSD` when the server announces `MLST`, otherwise `LIST -a` (Unix and DOS
@@ -60,20 +61,13 @@ pub struct FtpConnInfo {
     pub user: String,
     pub password: SecretString,
     pub tls: FtpTls,
-    /// Pinned certificate (`SHA256:…`) when it is not valid for a public CA.
+    /// Pinned certificate (`SHA256:…`) when it is not valid for a public CA. Without it, only
+    /// a certificate valid for a public CA is accepted; any other is reported with its
+    /// fingerprint (TOFU) before logging in.
     pub expected_cert: Option<String>,
-    /// Accept an unknown certificate and report it (only to test an access, TOFU).
-    pub accept_unknown_cert: bool,
 }
 
-/// What the server presented over TLS.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CertInfo {
-    /// SHA-256 of the leaf certificate (`SHA256:<base64>`).
-    pub fingerprint: String,
-    /// Valid for a public CA and the host name: no pin is needed.
-    pub ca_valid: bool,
-}
+pub use crate::tls_pin::CertInfo;
 
 /// Result of [`probe`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,11 +167,7 @@ async fn connect_inner(info: &FtpConnInfo) -> Result<FtpClient> {
     tracing::debug!(host = %info.host, port = info.port, user = %info.user, tls = ?info.tls, "connecting via ftp");
     let seen = Arc::new(Mutex::new(None));
     let connector = || -> Result<AsyncRustlsConnector> {
-        tls::connector(
-            info.expected_cert.clone(),
-            info.accept_unknown_cert,
-            Arc::clone(&seen),
-        )
+        tls::connector(info.expected_cert.clone(), Arc::clone(&seen))
     };
     let tls_failure = |err: FtpError| -> EngineError {
         // A refused certificate is reported with its fingerprint (TOFU) or as a mismatch.
@@ -710,7 +700,6 @@ mod tests {
             password: SecretString::from("hunter2"),
             tls: FtpTls::Explicit,
             expected_cert: None,
-            accept_unknown_cert: false,
         };
         assert!(!format!("{info:?}").contains("hunter2"));
     }
@@ -724,7 +713,6 @@ mod tests {
             password: SecretString::from("p"),
             tls: FtpTls::None,
             expected_cert: None,
-            accept_unknown_cert: false,
         };
         assert!(probe(&info).await.unwrap_err().is_transient());
     }

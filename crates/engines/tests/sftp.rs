@@ -127,14 +127,35 @@ fn s(v: &[&str]) -> Vec<String> {
 async fn sftp_end_to_end() {
     let fx = start().await;
 
-    // --- TOFU: sin huella esperada se conecta y se devuelve la huella.
-    let probe = sftp::probe(&info(fx.port, None)).await.unwrap();
-    assert!(
-        probe.host_key_fingerprint.starts_with("SHA256:"),
-        "{probe:?}"
+    // --- TOFU: sin huella esperada se corta tras el intercambio de claves, sin autenticarse,
+    // y se devuelve la huella (como OpenSSH): ni la contraseña buena ni una mala llegan.
+    let fp = match sftp::probe(&info(fx.port, None)).await.unwrap_err() {
+        EngineError::HostKeyUnconfirmed { fingerprint } => fingerprint,
+        other => panic!("expected HostKeyUnconfirmed, got {other:?}"),
+    };
+    assert!(fp.starts_with("SHA256:"), "{fp}");
+    let mut wrong_first = info(fx.port, None);
+    wrong_first.auth = SftpAuth::Password(SecretString::from("nope"));
+    assert!(matches!(
+        sftp::probe(&wrong_first).await.unwrap_err(),
+        EngineError::HostKeyUnconfirmed { .. }
+    ));
+    assert_eq!(
+        arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", fx.port)
+            .await
+            .unwrap(),
+        fp
     );
+    // sshd never saw a login attempt.
+    let logs = String::from_utf8_lossy(&fx.container.stderr_to_vec().await.unwrap()).into_owned();
+    assert!(
+        !logs.contains("password for") && !logs.contains("Accepted"),
+        "the first test must not authenticate:\n{logs}"
+    );
+
+    let probe = sftp::probe(&info(fx.port, Some(fp.clone()))).await.unwrap();
+    assert_eq!(probe.host_key_fingerprint, fp);
     assert!(probe.banner.starts_with("SSH-2.0-"), "{probe:?}");
-    let fp = probe.host_key_fingerprint.clone();
 
     // Con la huella guardada, conecta.
     let client = sftp::connect(&info(fx.port, Some(fp.clone())))

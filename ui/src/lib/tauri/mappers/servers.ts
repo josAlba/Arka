@@ -126,6 +126,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         tls: tlsFromBackend(a.tls),
         hasSecret: true,
         ...(tunnel ? { tunnel } : {}),
+        ...some('certificate', a.hostKey),
         ...lenderFromBackend(a.loginFrom),
       };
     }
@@ -177,6 +178,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         hasSecret: true,
         authSource: a.authSource ?? 'admin',
         ...(tunnel ? { tunnel } : {}),
+        ...some('certificate', a.hostKey),
         ...lenderFromBackend(a.loginFrom),
       };
     }
@@ -267,7 +269,8 @@ export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto
 /** The fingerprint an access already trusts (SFTP, the tunnel of a database, FTPS). */
 export function storedFingerprint(a: AccessDetailDto | undefined): string | undefined {
   if (!a) return undefined;
-  if (a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') return a.tunnel?.hostKey ?? undefined;
+  // A database: its tunnel's host key or, reached directly, its TLS certificate.
+  if ((a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo') && a.tunnel) return a.tunnel.hostKey ?? undefined;
   return a.hostKey ?? undefined;
 }
 
@@ -378,13 +381,20 @@ export function serverEditToBackend(current: ServerDetailDto, input: ServerInput
 
 // --- TestAccess --------------------------------------------------------------------------
 
-/** `SHA256:…` → its hash name; the algorithm of the key itself is not reported. */
-export function accessTestFromBackend(t: AccessTestDto, storedHostKey?: string | null): AccessTestResultDto {
+/**
+ * `SHA256:…` → its hash name; the algorithm of the key itself is not reported. `tunnel`: the
+ * database access goes through an SSH tunnel (its key is the bastion's; without one, the key
+ * of a database is its TLS certificate).
+ */
+export function accessTestFromBackend(t: AccessTestDto, storedHostKey?: string | null, tunnel = false): AccessTestResultDto {
   const hostKey = t.hostKey ?? null;
-  const subject = t.kind === 'ftp' ? 'certificate' : t.kind === 'sftp' ? 'ssh' : 'tunnel';
+  const database = t.kind === 'mysql' || t.kind === 'postgres' || t.kind === 'mongo';
+  const subject = t.kind === 'ftp' ? 'certificate' : database ? (tunnel ? 'tunnel' : 'certificate') : t.kind === 'sftp' || t.kind === 'docker' ? 'ssh' : 'tunnel';
   return {
     ok: true,
-    latencyMs: t.latencyMs,
+    authenticated: t.authenticated,
+    // Stopped before logging in: there is no latency of a login to show.
+    ...(t.authenticated ? { latencyMs: t.latencyMs } : {}),
     ...some('serverVersion', t.serverVersion),
     ...(hostKey
       ? {

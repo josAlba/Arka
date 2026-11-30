@@ -807,8 +807,22 @@ export class MockEngine {
     this.invalidated.emit({ keys: [['schematic'], ['servers'], ['serverGroups'], ['activity'], ...extra] });
   }
 
-  /** `TestAccess` — the result and how long the simulated handshake takes. */
+  /**
+   * `TestAccess` — the result and how long the simulated handshake takes. A key (or
+   * certificate) never confirmed stops the test before logging in, like the backend (TOFU,
+   * SDD §16): no version, `authenticated: false`.
+   */
   testAccess(input: TestAccessInputDto): { result: AccessTestResultDto; delayMs: number } {
+    const { result, delayMs } = this.testAccessLoggedIn(input);
+    if (!result.ok) return { result, delayMs };
+    if (result.hostKey && !result.hostKey.trusted) {
+      const { hostKey } = result;
+      return { result: { ok: true, authenticated: false, hostKey }, delayMs: Math.round(delayMs * 0.6) };
+    }
+    return { result: { ...result, authenticated: true }, delayMs };
+  }
+
+  private testAccessLoggedIn(input: TestAccessInputDto): { result: AccessTestResultDto; delayMs: number } {
     const host = input.host.trim().toLowerCase();
     const a = input.access;
     const random = createRandom(seedOf(`${host}:${a.kind}`));
@@ -876,7 +890,21 @@ export class MockEngine {
     if (a.kind === 'mysql' || a.kind === 'postgres') {
       const serverVersion =
         a.kind === 'mysql' ? (existing?.versions.mysql ?? 'MySQL 8.4.3') : 'PostgreSQL 16.4 · pg_dump 18.1';
-      if (!tunnel) return { result: { ok: true, latencyMs, serverVersion }, delayMs };
+      if (!tunnel) {
+        if (a.tls === 'disabled') return { result: { ok: true, latencyMs, serverVersion }, delayMs };
+        // Its TLS certificate (self-signed): pinned on first use (SDD §16).
+        const fingerprint = hostKeyOf(`tls:${host}:${a.port}`);
+        const known = this.world.knownHosts[`${host}:${a.port}`];
+        return {
+          result: {
+            ok: true,
+            latencyMs,
+            serverVersion,
+            hostKey: { subject: 'certificate', fingerprint, trusted: known === fingerprint, changed: known !== undefined && known !== fingerprint },
+          },
+          delayMs,
+        };
+      }
       const bastion = tunnel.host.toLowerCase();
       const fingerprint = hostKeyOf(bastion);
       const known = this.world.knownHosts[`${bastion}:${tunnel.port}`];
@@ -929,7 +957,11 @@ export class MockEngine {
       for (const c of server.accessConfigs) {
         if (kind === 'sftp' && c.kind === 'sftp' && c.port === input.port) c.hostKey = input.fingerprint;
         if (kind === 'ftp' && c.kind === 'ftp') c.certificate = input.fingerprint;
-        if ((c.kind === 'mysql' || c.kind === 'postgres' || c.kind === 'mongo') && c.kind === kind && c.tunnel) c.tunnel.hostKey = input.fingerprint;
+        if ((c.kind === 'mysql' || c.kind === 'postgres' || c.kind === 'mongo') && c.kind === kind) {
+          // The tunnel's host key or, reached directly, the TLS certificate of the database.
+          if (c.tunnel) c.tunnel.hostKey = input.fingerprint;
+          else c.certificate = input.fingerprint;
+        }
       }
     }
     this.log.add({

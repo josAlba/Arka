@@ -1,9 +1,11 @@
 /**
  * Runs `TestAccess` for one access and shows the handshake and its result:
  * version and latency, or the error with a hint. An untrusted SSH host key
- * opens the TOFU dialog automatically.
+ * (or TLS certificate) opens the TOFU dialog automatically. A key never
+ * confirmed stops the test before the password is sent (SDD §16): once the
+ * user trusts it, the test runs again by itself and logs in.
  */
-import { CircleAlert, CircleCheck, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { CircleAlert, CircleCheck, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -62,7 +64,8 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
       {
         onSuccess: (r) => {
           setOutcome({ key, result: r });
-          onResult?.(r.ok);
+          // Stopped before logging in: the access is not proven yet.
+          onResult?.(r.ok && r.authenticated !== false);
           if (r.ok && r.hostKey && !r.hostKey.trusted) setTofuOpen(true);
         },
         onError: (e) => {
@@ -84,6 +87,8 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
   if (runKey === 0) return null;
 
   const state: HandshakeState = test.isPending ? 'testing' : result ? (result.ok ? 'ok' : 'error') : 'idle';
+  // The server answered but nothing was sent yet: its key waits for the user.
+  const unconfirmed = state === 'ok' && result?.authenticated === false;
   // Whose key it is: the SSH host of a database tunnel (the server itself or a bastion, with
   // its own login or the SFTP one), or the server itself (SSH / FTPS).
   const tunnel = (access.kind === 'mysql' || access.kind === 'postgres' || access.kind === 'mongo') && access.tunnel ? resolveTunnel(access.tunnel, host, sftp) : null;
@@ -107,6 +112,8 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
           setTofuOpen(false);
           onTrusted?.(hostKey.fingerprint);
           toast({ tone: 'ok', text: t('servers.tofu.trusted', { host: keyHost }) });
+          // The first test stopped before logging in: now it can.
+          if (result?.authenticated === false) run();
         },
         onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }),
       },
@@ -132,10 +139,20 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
             )}
             {state === 'ok' && result && (
               <div className="flex flex-col gap-2">
-                <p className="flex items-center gap-1.5 text-sm font-medium text-ok">
-                  <CircleCheck size={14} aria-hidden />
-                  {t('servers.test.ok', { kind: kindLabel })}
-                </p>
+                {unconfirmed ? (
+                  <div className="flex flex-col gap-1">
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-warn">
+                      <KeyRound size={14} aria-hidden />
+                      {t('servers.test.unconfirmed', { kind: kindLabel })}
+                    </p>
+                    <p className="text-xs leading-relaxed text-fg-3">{t('servers.test.unconfirmedHint')}</p>
+                  </div>
+                ) : (
+                  <p className="flex items-center gap-1.5 text-sm font-medium text-ok">
+                    <CircleCheck size={14} aria-hidden />
+                    {t('servers.test.ok', { kind: kindLabel })}
+                  </p>
+                )}
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
                   {result.serverVersion && (
                     <>
@@ -189,7 +206,16 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
           </motion.div>
         </AnimatePresence>
       </div>
-      <TofuDialog open={tofuOpen} onOpenChange={setTofuOpen} host={keyHost} hostKey={hostKey} pending={trust.isPending} onTrust={doTrust} />
+      <TofuDialog
+        open={tofuOpen}
+        onOpenChange={setTofuOpen}
+        host={keyHost}
+        hostKey={hostKey}
+        pending={trust.isPending}
+        onTrust={doTrust}
+        database={access.kind === 'mysql' || access.kind === 'postgres' || access.kind === 'mongo'}
+        notSent={result?.authenticated === false}
+      />
     </div>
   );
 }

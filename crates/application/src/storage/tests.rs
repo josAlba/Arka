@@ -606,6 +606,7 @@ fn a_remote_destination_asks_to_trust_its_host_key_first() {
         latency_ms: 3,
         server_version: None,
         host_key: Some(arka_domain::inventory::HostKeyFingerprint::new(FINGERPRINT).unwrap()),
+        authenticated: true,
     }));
     let bus = fakes.commands(&env);
     let test = || {

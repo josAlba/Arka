@@ -191,18 +191,27 @@ async fn wait_for_login(port: u16) {
     use arka_engines::docker::{DockerClient, DockerTarget};
     use arka_engines::sftp::SftpAuth;
     use arka_engines::ssh_tunnel::SshTunnelInfo;
-    let target = DockerTarget::Ssh {
-        ssh: SshTunnelInfo {
-            host: "127.0.0.1".into(),
-            port,
-            user: SSH_USER.into(),
-            auth: SftpAuth::Password(secrecy::SecretString::from(SSH_PASSWORD.to_owned())),
-            expected_host_key: None,
-        },
-        socket: SOCKET.into(),
-    };
     let mut last = String::new();
     for _ in 0..60 {
+        // The key is confirmed first (TOFU): an unknown one is never logged into.
+        let key = match arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", port).await {
+            Ok(key) => key,
+            Err(e) => {
+                last = e.to_string();
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            }
+        };
+        let target = DockerTarget::Ssh {
+            ssh: SshTunnelInfo {
+                host: "127.0.0.1".into(),
+                port,
+                user: SSH_USER.into(),
+                auth: SftpAuth::Password(secrecy::SecretString::from(SSH_PASSWORD.to_owned())),
+                expected_host_key: Some(key),
+            },
+            socket: SOCKET.into(),
+        };
         match DockerClient::connect(&target).await {
             Ok(client) => {
                 client.close().await;

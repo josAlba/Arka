@@ -45,15 +45,24 @@ async fn sshd() -> (ContainerAsync<GenericImage>, u16, String) {
         .await
         .expect("start sshd");
     let port = ssh.get_host_port_ipv4(2222).await.unwrap();
-    let info = SshTunnelInfo {
-        host: "127.0.0.1".into(),
-        port,
-        user: USER.into(),
-        auth: SftpAuth::Password(SecretString::from(PASSWORD)),
-        expected_host_key: None,
-    };
     let mut last = String::new();
     for _ in 0..60 {
+        // The key is confirmed first (TOFU): an unknown one is never logged into.
+        let key = match arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", port).await {
+            Ok(key) => key,
+            Err(e) => {
+                last = e.to_string();
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            }
+        };
+        let info = SshTunnelInfo {
+            host: "127.0.0.1".into(),
+            port,
+            user: USER.into(),
+            auth: SftpAuth::Password(SecretString::from(PASSWORD)),
+            expected_host_key: Some(key),
+        };
         match arka_engines::ssh_exec::connect(&info).await {
             Ok(session) => {
                 let fp = session.host_key_fingerprint().to_owned();

@@ -29,13 +29,34 @@ use super::sftp::HostKeyPolicy;
 use super::tunnel::{DbEndpoint, db_endpoint};
 
 /// `DatabaseDumper` + `DatabaseRestorer` + `AccessTester` for [`AccessKind::Mongo`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MongoConnector;
+#[derive(Debug, Clone, Copy)]
+pub struct MongoConnector {
+    /// How `AccessTester::test` treats a key or certificate nobody confirmed: the access test
+    /// stops before logging in to report it (TOFU); the health probe connects like a backup.
+    test_keys: HostKeyPolicy,
+}
+
+impl Default for MongoConnector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl MongoConnector {
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self {
+            test_keys: HostKeyPolicy::TrustOnFirstUse,
+        }
+    }
+
+    /// The tester of the health probes: it connects exactly as a backup does (a key never
+    /// confirmed is refused, an unpinned certificate keeps the connection of a backup).
+    #[must_use]
+    pub const fn for_health() -> Self {
+        Self {
+            test_keys: HostKeyPolicy::RequireTrusted,
+        }
     }
 }
 
@@ -72,20 +93,24 @@ pub(crate) fn conn_info(conn: &ResolvedAccess) -> Result<MongoConnInfo, Connecto
     Ok(info)
 }
 
-/// Connection data plus its tunnel (keep the endpoint alive while connected). Through a
-/// tunnel the certificate cannot match `127.0.0.1`: it is not checked.
+/// Connection data plus its tunnel or TLS pinning proxy (keep the endpoint alive while
+/// connected). Through a tunnel the certificate cannot match `127.0.0.1`: it is not checked.
 pub(crate) async fn session(
     conn: &ResolvedAccess,
     policy: HostKeyPolicy,
 ) -> Result<(MongoConnInfo, DbEndpoint), ConnectorError> {
     let mut info = conn_info(conn)?;
     let endpoint = db_endpoint(conn, info.port, policy).await?;
-    if endpoint.tunnel.is_some() {
+    if endpoint.is_local() {
         info.host.clone_from(&endpoint.host);
         info.port = endpoint.port;
-        if info.tls == MongoTls::Verify {
-            info.tls = MongoTls::Insecure;
-        }
+    }
+    if endpoint.tunnel.is_some() && info.tls == MongoTls::Verify {
+        info.tls = MongoTls::Insecure;
+    }
+    if endpoint.pin.is_some() {
+        // The proxy verified the server: the loopback hop is plain.
+        info.tls = MongoTls::Disabled;
     }
     Ok((info, endpoint))
 }
@@ -338,7 +363,7 @@ impl AccessTester for MongoConnector {
 
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
         let started = std::time::Instant::now();
-        let (info, endpoint) = session(conn, HostKeyPolicy::TrustOnFirstUse).await?;
+        let (info, endpoint) = session(conn, self.test_keys).await?;
         let probe = with_timeout(conn.connect_timeout, "mongodb", async {
             let mut c = client(&info).await?;
             mongo::server_info(&mut c).await.map_err(map_engine_error)
@@ -365,6 +390,7 @@ impl AccessTester for MongoConnector {
             latency_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
             server_version: Some(format!("MongoDB {}{set} · {tool}", server.version)),
             host_key,
+            authenticated: true,
         })
     }
 }
@@ -547,6 +573,7 @@ mod tests {
             tls,
             tunnel: None,
             auth_source: DbName::new("admin").unwrap(),
+            certificate: None,
         }
     }
 
@@ -591,7 +618,7 @@ mod tests {
         assert_eq!(excluded(&only, &all), vec!["users", "logs"]);
         assert!(excluded(&TableSelection::all(), &all).is_empty());
         assert_eq!(
-            MongoConnector.dump_file_name(&DbName::new("shop").unwrap()),
+            MongoConnector::new().dump_file_name(&DbName::new("shop").unwrap()),
             "shop.archive.gz"
         );
     }
@@ -604,7 +631,7 @@ mod tests {
             *port = Port::new(1).unwrap();
         }
         let conn = resolved(a, vec![(reference, SecretString::from("p"))]);
-        let err = MongoConnector.test(&conn).await.unwrap_err();
+        let err = MongoConnector::new().test(&conn).await.unwrap_err();
         assert!(err.is_transient(), "{err:?}");
     }
 }

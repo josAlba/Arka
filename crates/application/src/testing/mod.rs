@@ -86,6 +86,7 @@ pub fn mysql_access() -> Access {
         secret: SecretRef::new("arka/web-01/mysql").unwrap(),
         tls: TlsMode::Preferred,
         tunnel: None,
+        certificate: None,
     }
 }
 

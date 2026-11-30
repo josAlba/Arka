@@ -34,13 +34,10 @@ use super::files::{
     to_port_entry,
 };
 use super::mysql::with_timeout;
-use super::sftp::HostKeyPolicy;
 
-/// Connection data of a resolved FTP access.
-pub(crate) fn conn_info(
-    conn: &ResolvedAccess,
-    policy: HostKeyPolicy,
-) -> Result<FtpConnInfo, ConnectorError> {
+/// Connection data of a resolved FTP access. A certificate that is neither valid for a public
+/// CA nor the pinned one is refused during the handshake, before `USER`/`PASS` (SDD §16).
+pub(crate) fn conn_info(conn: &ResolvedAccess) -> Result<FtpConnInfo, ConnectorError> {
     let Access::Ftp {
         port,
         user,
@@ -71,7 +68,6 @@ pub(crate) fn conn_info(
             FtpSecurity::ImplicitTls => FtpTls::Implicit,
         },
         expected_cert: certificate.as_ref().map(|c| c.as_str().to_owned()),
-        accept_unknown_cert: policy == HostKeyPolicy::TrustOnFirstUse,
     })
 }
 
@@ -153,7 +149,7 @@ impl FtpConnector {
 
     /// An idle connection of the pool (still alive) or a new one.
     async fn take(&self, conn: &ResolvedAccess) -> Result<(PoolKey, FtpClient), ConnectorError> {
-        let info = conn_info(conn, HostKeyPolicy::RequireTrusted)?;
+        let info = conn_info(conn)?;
         let key = PoolKey::of(conn, &info);
         loop {
             let idle = {
@@ -366,7 +362,7 @@ impl AccessTester for FtpConnector {
     }
 
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
-        let info = conn_info(conn, HostKeyPolicy::TrustOnFirstUse)?;
+        let info = conn_info(conn)?;
         let probe = with_timeout(conn.connect_timeout, "ftp", async {
             ftp::probe(&info).await.map_err(map_engine_error)
         })
@@ -384,6 +380,7 @@ impl AccessTester for FtpConnector {
                 .cert
                 .filter(|c| !c.ca_valid)
                 .and_then(|c| HostKeyFingerprint::new(&c.fingerprint).ok()),
+            authenticated: true,
         })
     }
 }
@@ -400,7 +397,7 @@ impl AccessTester for FtpHealthTester {
     }
 
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
-        let info = conn_info(conn, HostKeyPolicy::RequireTrusted)?;
+        let info = conn_info(conn)?;
         let probe = with_timeout(conn.connect_timeout, "ftp", async {
             ftp::probe(&info).await.map_err(map_engine_error)
         })
@@ -409,6 +406,7 @@ impl AccessTester for FtpHealthTester {
             latency_ms: u32::try_from(probe.latency.as_millis()).unwrap_or(u32::MAX),
             server_version: None,
             host_key: None,
+            authenticated: true,
         })
     }
 }
@@ -528,22 +526,12 @@ mod tests {
 
     #[test]
     fn builds_connection_info() {
-        let info = conn_info(
-            &resolved(FtpSecurity::ImplicitTls, Some(FP), 990),
-            HostKeyPolicy::RequireTrusted,
-        )
-        .unwrap();
+        let info = conn_info(&resolved(FtpSecurity::ImplicitTls, Some(FP), 990)).unwrap();
         assert_eq!(info.tls, FtpTls::Implicit);
         assert_eq!(info.expected_cert.as_deref(), Some(FP));
-        assert!(!info.accept_unknown_cert);
         assert_eq!(info.password.expose_secret(), "pw");
-        let tofu = conn_info(
-            &resolved(FtpSecurity::Plain, None, 21),
-            HostKeyPolicy::TrustOnFirstUse,
-        )
-        .unwrap();
+        let tofu = conn_info(&resolved(FtpSecurity::Plain, None, 21)).unwrap();
         assert_eq!(tofu.tls, FtpTls::None);
-        assert!(tofu.accept_unknown_cert);
         let local = ResolvedAccess::new(
             ServerId::new(),
             Host::parse("localhost").unwrap(),
@@ -552,9 +540,7 @@ mod tests {
             vec![],
         );
         assert_eq!(
-            conn_info(&local, HostKeyPolicy::RequireTrusted)
-                .unwrap_err()
-                .kind,
+            conn_info(&local).unwrap_err().kind,
             ConnectorErrorKind::InvalidInput
         );
     }

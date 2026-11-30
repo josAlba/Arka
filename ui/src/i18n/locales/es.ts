@@ -177,7 +177,10 @@ export const es = {
     transit: {
       encrypted: 'Conexión cifrada',
       plain: 'Los datos viajan sin cifrar por la red',
+      mayBePlain: 'Los datos pueden viajar sin cifrar: el certificado de la base de datos no está confirmado',
+      unverified: 'Conexión cifrada sin verificar el servidor',
       howTo: 'Cómo protegerla: activa TLS en la base de datos, usa FTPS o SFTP, o un túnel SSH (Servidores → Editar).',
+      howToVerify: 'Prueba el acceso (Servidores → Probar acceso) y confirma la huella del certificado: desde entonces Arka rechaza cualquier otro.',
       channel: {
         ssh: 'SSH (SFTP)',
         sshTunnel: 'Túnel SSH',

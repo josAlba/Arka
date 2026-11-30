@@ -184,6 +184,6 @@ pub(crate) fn with_transit(
             .iter()
             .find(|s| s.id().to_string() == node.server_id)
             .and_then(|s| s.access(node.access.into()));
-        node.transit = access.and_then(|a| a.transit()).map(Into::into);
+        node.transit = access.and_then(crate::dto::TransitDto::of);
     }
 }

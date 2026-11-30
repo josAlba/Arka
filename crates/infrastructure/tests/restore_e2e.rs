@@ -479,6 +479,7 @@ fn mysql_access(port: u16, user: &str, secret: &str) -> Access {
         secret: SecretRef::new(secret).unwrap(),
         tls: TlsMode::Preferred,
         tunnel: None,
+        certificate: None,
     }
 }
 

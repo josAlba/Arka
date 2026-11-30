@@ -20,7 +20,7 @@ mod ssh_auth;
 mod ssh_tunnel;
 mod tls_mode;
 
-pub use access::{Access, AccessKind, RedisCopy, TransitChannel, Username};
+pub use access::{Access, AccessKind, RedisCopy, TransitChannel, TransitSecurity, Username};
 pub use bandwidth::ServerBandwidth;
 pub use docker::{DockerTransport, MonitoringMode, SocketPath};
 pub use ftp_security::FtpSecurity;

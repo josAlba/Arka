@@ -452,6 +452,7 @@ impl AccessTester for DockerProbe {
             latency_ms: latency,
             server_version: Some(result?),
             host_key,
+            authenticated: true,
         })
     }
 }
