@@ -2,8 +2,8 @@
 //! heatmap (`runs` + the warnings of their versions).
 
 use arka_application::dto::{
-    FinishedOutcomeDto, FinishedRunDto, Page, SourceKindDto, TriggerDto, VersionDto,
-    VersionStatusDto, timestamp,
+    DedupStatsDto, FinishedOutcomeDto, FinishedRunDto, Page, SourceKindDto, TriggerDto, VersionDto,
+    VersionFormatDto, VersionStatusDto, timestamp,
 };
 use arka_application::ports::{
     CatalogReader, FinishedRunFilter, PageRequest, RepoError, VersionFilter,
@@ -40,6 +40,9 @@ struct VersionRmRow {
     trigger: String,
     warnings: i64,
     copies_json: String,
+    /// From `versions` (`'zip'` | `'dedup'`; absent for a row without its version).
+    format: Option<String>,
+    dedup_json: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -151,6 +154,13 @@ impl VersionRmRow {
             },
             warnings: u32_of(self.warnings)?,
             drill: None,
+            format: match self.format.as_deref() {
+                Some("dedup") => VersionFormatDto::Dedup,
+                _ => VersionFormatDto::Zip,
+            },
+            dedup: crate::persistence::model::dedup::dedup_from_db(self.dedup_json.as_deref())?
+                .as_ref()
+                .map(DedupStatsDto::from),
         })
     }
 }
@@ -241,7 +251,10 @@ impl CatalogReader for SqliteCatalogReader {
                 let mut select = QueryBuilder::<Sqlite>::new(
                     "SELECT id, plan_id, run_id, plan_name, server_id, server_name, kind, created_at,
                             file, original_size, stored_size, sha256, duration_ms, contents,
-                            pinned, status, deleted_reason, trigger, warnings, copies_json
+                            pinned, status, deleted_reason, trigger, warnings, copies_json,
+                            (SELECT v.format FROM versions v WHERE v.id = rm_versions.id) AS format,
+                            (SELECT v.dedup_json FROM versions v WHERE v.id = rm_versions.id)
+                                AS dedup_json
                      FROM rm_versions",
                 );
                 push_filters(&mut select, &filter);

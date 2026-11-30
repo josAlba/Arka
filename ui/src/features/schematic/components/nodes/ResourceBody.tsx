@@ -20,6 +20,7 @@ import { progressFraction, useRunProgress } from '@/lib/live-store';
 import { useCelebration } from '../../hooks/useRunSignals';
 import { engineLabel } from '../../model/labels';
 import { StateIcon } from '../StateIcon';
+import { IncrementalBadge } from '@/features/incremental/components/IncrementalBadge';
 
 export function ResourceBody({ resource: r, className }: { resource: ResourceNodeDto; className?: string }) {
   const { t } = useTranslation();
@@ -49,7 +50,10 @@ export function ResourceBody({ resource: r, className }: { resource: ResourceNod
             >
               {r.title}
             </h3>
-            <span className="shrink-0 text-xs text-fg-3">{engineLabel(r, t(`access.${r.access}`))}</span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {r.format === 'dedup' && <IncrementalBadge iconOnly testId={`incremental-badge-${r.id}`} />}
+              <span className="text-xs text-fg-3">{engineLabel(r, t(`access.${r.access}`))}</span>
+            </span>
           </div>
           <p className="num mt-0.5 truncate text-xs text-fg-3">{facts}</p>
         </div>

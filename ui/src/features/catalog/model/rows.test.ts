@@ -38,8 +38,9 @@ describe('version figures', () => {
 });
 
 describe('incremental versions', () => {
-  it('are the ones whose file is a tree', () => {
-    expect(isIncremental({ file: 'web-01/files-www/2026-11-26_031500.tree.zst' })).toBe(true);
-    expect(isIncremental({ file: 'web-01/files-www/2026-11-26_031500.zip' })).toBe(false);
+  it('are the ones the backend says are deduplicated (not by their file name)', () => {
+    expect(isIncremental({ format: 'dedup' })).toBe(true);
+    expect(isIncremental({ format: 'zip' })).toBe(false);
+    expect(isIncremental({})).toBe(false);
   });
 });

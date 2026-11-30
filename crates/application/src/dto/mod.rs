@@ -23,11 +23,11 @@ pub use appearance::{
     AppearanceDto, IconRefDto, IdentityColorDto, IdentityDto, IdentitySourceDto, PaletteColorDto,
     UploadedImageDto,
 };
-pub use catalog::{ActivityDto, BreakdownItemDto, Page, VersionDto};
+pub use catalog::{ActivityDto, BreakdownItemDto, DedupStatsDto, Page, VersionDto};
 pub use enums::{
     AccessKindDto, ActivityCategory, ActivityLevel, DbEngine, EntryKind, Health, LineState,
     MacModel, RunOutcomeDto, RunPhaseDto, RunStateDto, SourceKindDto, TableKind, TriggerDto,
-    VersionStatusDto,
+    VersionFormatDto, VersionStatusDto,
 };
 pub use events::{ReadModelInvalidatedEvent, RepositoryStatusEvent, ServerHealthEvent};
 pub use explorer::{

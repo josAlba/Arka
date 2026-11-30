@@ -1,4 +1,5 @@
 /** Table view of the tasks: one row per task, state stripe on the left, actions on the right. */
+import { IncrementalBadge } from '@/features/incremental/components/IncrementalBadge';
 import { ServerName } from '@/shell/IdentityMark';
 import { Container as ContainerIcon } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -95,6 +96,7 @@ function TaskRow({ plan, index, actions, onDelete }: { plan: PlanDto; index: num
           <span className={cx('truncate font-semibold text-fg-1', plan.source.kind === 'files' ? 'num text-[13px]' : 'text-md')} title={plan.name}>
             {planTitle(plan)}
           </span>
+          {plan.options.format === 'dedup' && plan.source.kind === 'files' && <IncrementalBadge testId={`task-incremental-${plan.id}`} />}
         </div>
         <p className="mt-1 pl-[23px] text-xs leading-snug text-fg-3">
           <ServerName name={plan.serverName} identity={plan.serverIdentity} size={14} className="inline-flex items-center gap-1 align-[-3px] whitespace-nowrap text-fg-2" />

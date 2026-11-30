@@ -224,6 +224,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage::eject_volume,
             storage::deliver_pending_copies,
             storage::compact_repository,
+            storage::get_dedup_repository,
             storage::repair_repository,
             storage::export_version_as_zip,
             storage::change_plan_targets,

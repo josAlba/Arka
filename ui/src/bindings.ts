@@ -214,6 +214,11 @@ export const commands = {
 	 */
 	compactRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("compact_repository", { destinationId }, options),
 	/**
+	 *  `GetDedupRepository`: the physical and logical space of the deduplicated repository of
+	 *  a destination (`None`: it keeps no incremental version, or it cannot be read now).
+	 */
+	getDedupRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<DedupRepositoryDto | null>("get_dedup_repository", { destinationId }, options),
+	/**
 	 *  `RepairRepository` ("Reparar", SDD §10.8): writes again to the deduplicated repository
 	 *  of a destination the chunks its damaged packs held, copied from the other connected
 	 *  destinations that have them, and verifies again its corrupt copies.
@@ -1347,6 +1352,66 @@ export type DbEngine = "mysql" | "postgres" | "sqlite" |
 
 /**  `'createNew' | 'replaceExisting'`. */
 export type DbRestoreModeDto = "createNew" | "replaceExisting";
+
+/**  The share of a plan in a deduplicated repository (`GetDedupRepository`). */
+export type DedupPlanSpaceDto = {
+	planId: string,
+	planName: string,
+	/**
+	 *  Its share of the physical space: each chunk divided by the plans that use it,
+	 *  plus its trees (`None`: the repository cannot be read now).
+	 */
+	attributedBytes: number | null,
+	/**  What its versions here would take without deduplicating. */
+	logicalBytes: number,
+	versions: number,
+};
+
+/**
+ *  The deduplicated repository of a destination (`GetDedupRepository`, SDD §14.4), when the
+ *  registry says it keeps incremental versions:
+ *  "Ocupa 310 GB · guarda 4,1 TB de versiones · ahorro ×13 · 3,2 GB pendientes de
+ *  compactar".
+ */
+export type DedupRepositoryDto = {
+	/**
+	 *  What the repository really takes (every chunk once, plus the trees). `None`: it
+	 *  cannot be read now (disconnected, locked or damaged): the registry still says what
+	 *  it keeps, and "Compactar" and "Reparar" stay at hand.
+	 */
+	physicalBytes: number | null,
+	/**  The sum of the logical sizes of the incremental versions it keeps. */
+	logicalBytes: number,
+	/**  Chunks no version uses: what "Compactar ahora" would free (`None`: not read now). */
+	garbageBytes: number | null,
+	/**  Incremental versions available in it. */
+	versions: number,
+	/**  Per plan, the largest share first. */
+	plans: DedupPlanSpaceDto[],
+};
+
+/**
+ *  The statistics of an incremental version (`DedupStats`, SDD §6.5): the badge of the
+ *  registry ("incremental · 120 MB nuevos de 4,2 GB") and the section of its report.
+ */
+export type DedupStatsDto = {
+	/**  What its files take without deduplicating (= `originalSize`). */
+	logicalBytes: number,
+	/**  New chunks, uncompressed. */
+	newRawBytes: number,
+	/**  What it added to its primary destination (packs and tree; = `storedSize`). */
+	newStoredBytes: number,
+	/**  Files reused from the previous tree, or chunks that were already there. */
+	reusedBytes: number,
+	filesRead: number,
+	filesReused: number,
+	chunksTotal: number,
+	chunksNew: number,
+	/**  The epoch of the deduplication key (16 hexadecimal characters). */
+	keyId: string,
+	/**  It read every file (no previous tree was used). */
+	fullRead: boolean,
+};
 
 /**  A scheduled copy waiting for its conditions. */
 export type DeferredRunDto = {
@@ -3335,6 +3400,8 @@ export type PlanSummaryDto = {
 	versionsKept: number,
 	storedBytes: number,
 	activeRunId?: string | null,
+	/**  How it stores its versions (ADR-013): the "Incremental" badge of the list. */
+	format?: VersionFormatDto,
 	/**
 	 *  The full definition (source, schedule, retention, options). Filled by `ListPlans` so
 	 *  the UI does not need one `GetPlan` per task.
@@ -3868,6 +3935,8 @@ export type ResourceNodeDto = {
 	targets?: ResourceTargetDto[],
 	/**  The removable volume of the source (SDD §6.3.1). */
 	sourceVolume?: SourceVolumeDto | null,
+	/**  How its plan stores the versions (ADR-013): the "Incremental" badge. */
+	format?: VersionFormatDto,
 };
 
 /**  A destination of a resource. */
@@ -5348,6 +5417,10 @@ export type VersionDto = {
 	copies?: VersionCopyDto[],
 	/**  Its last restore drill (SDD §10.11): "Restauración probada hace 3 días ✓". */
 	drill?: VersionDrillDto | null,
+	/**  Zip or incremental (ADR-013). */
+	format?: VersionFormatDto,
+	/**  What an incremental version read, reused and added (absent for a zip). */
+	dedup?: DedupStatsDto | null,
 };
 
 /**  An entry of one folder of a files version (the tree of the wizard). */
@@ -5386,6 +5459,13 @@ export type VersionFilterInput = {
 	search?: string | null,
 };
 
+/**  How a version is stored (ADR-013): `'zip' | 'dedup'`. */
+export type VersionFormatDto = 
+/**  A self-contained zip. */
+"zip" | 
+/**  Incremental and deduplicated (its file is its tree, `….tree.zst`). */
+"dedup";
+
 /**  How a plan stores its versions (ADR-013). */
 export type VersionFormatInput = 
 /**  A self-contained zip per version. */
@@ -5420,6 +5500,8 @@ export type VersionReportDto = {
 	tree?: ReportTreeDto | null,
 	/**  The ignore files applied (none: absent). */
 	ignore?: ReportIgnoreDto | null,
+	/**  An incremental version (ADR-013): what it read, reused and added. */
+	dedup?: DedupStatsDto | null,
 };
 
 /**  `'available' | 'missing' | 'corrupt' | 'deleted'`. */

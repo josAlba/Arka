@@ -21,6 +21,7 @@ import { useSchedulePreview } from '@/lib/ipc';
 import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule, draftToSchedule } from '@/lib/schedule';
 import { canEditSelection, draftAccess, type StepId, type WizardDraft } from '../../model/draft';
+import { supportsIncremental } from '@/features/incremental/model';
 import '../../tasks.css';
 
 export function StepSummary({
@@ -45,6 +46,7 @@ export function StepSummary({
 }) {
   const { t, i18n } = useTranslation();
   const { t: td } = useTranslation('destinations');
+  const { t: ti } = useTranslation('incremental');
   const where = targetsSummary(draft.targets, destinations);
   const locale = useLocale();
   const schedule = draftToSchedule(draft.schedule);
@@ -70,15 +72,21 @@ export function StepSummary({
       label: td('task.summary'),
       value: where.copies > 0 ? td('task.summaryValue', { primary: where.primary, count: where.copies }) : td('task.summaryOnly', { primary: where.primary }),
     },
+    ...(supportsIncremental(draft.kind)
+      ? [{ step: 'options' as const, label: ti('mode.summary'), value: o.format === 'dedup' ? ti('mode.dedup') : ti('mode.zip') }]
+      : []),
     {
       step: 'options',
       label: t('tasks.wizard.summary.options'),
-      value: t('tasks.wizard.summary.optionsValue', {
-        method: o.method === 'zstd' ? t('tasks.wizard.options.zstd') : t('tasks.wizard.options.deflate'),
-        level: o.compressionLevel,
-        retries: o.retries,
-        timeout: o.timeoutMinutes,
-      }),
+      value:
+        o.format === 'dedup' && supportsIncremental(draft.kind)
+          ? t('tasks.wizard.summary.optionsValueIncremental', { retries: o.retries, timeout: o.timeoutMinutes })
+          : t('tasks.wizard.summary.optionsValue', {
+              method: o.method === 'zstd' ? t('tasks.wizard.options.zstd') : t('tasks.wizard.options.deflate'),
+              level: o.compressionLevel,
+              retries: o.retries,
+              timeout: o.timeoutMinutes,
+            }),
     },
     { step: 'options', label: t('tasks.wizard.summary.name'), value: draft.name },
   ];

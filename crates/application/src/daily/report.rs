@@ -811,6 +811,7 @@ mod tests {
             stored_bytes: ByteSize::new(0),
             quota_exceeded: false,
             damaged_versions: 0,
+            format: arka_domain::shared::VersionFormat::Zip,
         }
     }
 

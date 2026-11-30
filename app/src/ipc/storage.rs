@@ -12,19 +12,20 @@ use arka_application::storage::commands::{
     UpdateDestination,
 };
 use arka_application::storage::dto::{
+    DedupRepositoryDto, DestinationAdviceDto, RecoveryKeyDto, RecoverySnapshotDto,
+    RecoverySourceDto,
+};
+use arka_application::storage::dto::{
     DeliveryProgressDto, DeliveryRequestDto, DestinationDetailDto, DestinationDto,
     DestinationKindDto, DestinationListingDto, DestinationLocationInput, DestinationQuotaDto,
     DestinationTestDto, DestinationTransferDto, EjectReportDto, MoveRootReportDto, QuotaPreviewDto,
     TransferModeDto, TransferPreviewDto, TransferProgressDto, VolumeDto, VolumeLocationDto,
 };
-use arka_application::storage::dto::{
-    DestinationAdviceDto, RecoveryKeyDto, RecoverySnapshotDto, RecoverySourceDto,
-};
 use arka_application::storage::queries::{
-    BrowseDestination, DetectRecoverySources, DetectVolumes, GetDestinationAdvice,
-    GetDestinationDetail, GetDestinationTransfer, GetRecoverySnapshot, ListDestinationTransfers,
-    ListDestinations, LocateVolume, PrepareDestinationEncryption, PreviewDestinationQuota,
-    PreviewDestinationTransfer,
+    BrowseDestination, DetectRecoverySources, DetectVolumes, GetDedupRepository,
+    GetDestinationAdvice, GetDestinationDetail, GetDestinationTransfer, GetRecoverySnapshot,
+    ListDestinationTransfers, ListDestinations, LocateVolume, PrepareDestinationEncryption,
+    PreviewDestinationQuota, PreviewDestinationTransfer,
 };
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -238,6 +239,20 @@ pub async fn deliver_pending_copies(
     Ok(backend(&state)
         .await?
         .dispatch(DeliverPendingCopies { destination_id })
+        .await?)
+}
+
+/// `GetDedupRepository`: the physical and logical space of the deduplicated repository of
+/// a destination (`None`: it keeps no incremental version, or it cannot be read now).
+#[tauri::command]
+#[specta::specta]
+pub async fn get_dedup_repository(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<Option<DedupRepositoryDto>, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .ask(GetDedupRepository { destination_id })
         .await?)
 }
 

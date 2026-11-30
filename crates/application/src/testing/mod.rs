@@ -154,6 +154,7 @@ pub fn resource_row(server: &ServerRow, title: &str) -> ResourceRow {
         stored_bytes: ByteSize::ZERO,
         quota_exceeded: false,
         damaged_versions: 0,
+        format: arka_domain::shared::VersionFormat::Zip,
     }
 }
 
@@ -183,6 +184,8 @@ pub fn version_dto(plan: PlanId, file: &str) -> VersionDto {
         warnings: 0,
         copies: Vec::new(),
         drill: None,
+        format: crate::dto::VersionFormatDto::Zip,
+        dedup: None,
     }
 }
 

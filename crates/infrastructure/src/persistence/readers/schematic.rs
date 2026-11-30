@@ -90,6 +90,8 @@ struct ResourceRmRow {
     stored_bytes: i64,
     quota_exceeded: bool,
     damaged_versions: i64,
+    /// From the options of the plan (absent: a zip).
+    format: Option<String>,
 }
 
 fn engine(raw: &str) -> Result<DbEngine, RepoError> {
@@ -143,6 +145,10 @@ impl ResourceRmRow {
             stored_bytes: ByteSize::new(uint(self.stored_bytes)?),
             quota_exceeded: self.quota_exceeded,
             damaged_versions: u32_of(self.damaged_versions)?,
+            format: match self.format.as_deref() {
+                Some("dedup") => arka_domain::shared::VersionFormat::Dedup,
+                _ => arka_domain::shared::VersionFormat::Zip,
+            },
         })
     }
 }
@@ -155,7 +161,9 @@ const RESOURCE_COLUMNS: &str = "plan_id, plan_name, server_id, kind, access, tit
     engine_version, size_bytes, item_count, schedule_json, retention_json, enabled, last_run_id,
     last_run_finished_at, last_run_succeeded, last_run_duration_ms, last_run_error,
     last_run_warnings, last_success_at, active_run_id, active_run_state, versions_kept,
-    stored_bytes, quota_exceeded, damaged_versions";
+    stored_bytes, quota_exceeded, damaged_versions,
+    (SELECT json_extract(p.options_json, '$.format') FROM plans p
+      WHERE p.id = rm_resources.plan_id) AS format";
 
 /// SQLite implementation of [`SchematicReader`].
 ///

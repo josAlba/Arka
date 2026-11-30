@@ -20,6 +20,7 @@ import type {
 } from '@/lib/contracts';
 import { THIS_MAC_DESTINATION } from '@/lib/contracts-destinations';
 import { RETENTION_PRESETS } from '@/lib/retention-format';
+import { optionsForKind } from '@/features/incremental/model';
 import { draftToSchedule, scheduleToDraft, type ScheduleDraft } from '@/lib/schedule';
 
 export const STEPS = ['server', 'resource', 'schedule', 'retention', 'destinations', 'options', 'summary'] as const;
@@ -258,7 +259,7 @@ export function draftToInput(draft: WizardDraft, server: Pick<ServerDto, 'id' | 
     source,
     schedule: draftToSchedule(draft.schedule),
     retention: draft.retention,
-    options: cleanOptions(draft.options),
+    options: cleanOptions(draft.options, draft.kind),
     enabled: draft.enabled,
     targets: draft.targets.map((t) => ({ ...t })),
   };
@@ -279,7 +280,7 @@ export function draftToUpdate(draft: WizardDraft): PlanUpdateDto {
     name: draft.name.trim(),
     schedule: draftToSchedule(draft.schedule),
     retention: draft.retention,
-    options: cleanOptions(draft.options),
+    options: cleanOptions(draft.options, draft.kind),
     enabled: draft.enabled,
     targets: draft.targets.map((t) => ({ ...t })),
   };
@@ -341,9 +342,12 @@ export function uniqueName(base: string, taken: readonly string[]): string {
   }
 }
 
-/** The options to save: scripts without empty programs or arguments (SDD §10.12). */
-function cleanOptions(options: BackupOptionsDto): BackupOptionsDto {
-  const rest = { ...options };
+/**
+ * The options to save: scripts without empty programs or arguments (SDD §10.12), and the backup
+ * mode only where it applies (a database always goes in a zip, ADR-013).
+ */
+function cleanOptions(options: BackupOptionsDto, kind: ResourceKind): BackupOptionsDto {
+  const rest = optionsForKind(options, kind);
   delete rest.hooks;
   const hooks = cleanHooks(options.hooks);
   return hooks ? { ...rest, hooks } : rest;

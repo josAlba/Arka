@@ -309,6 +309,9 @@ ipc_struct! {
         /// The ignore files applied (none: absent).
         #[cfg_attr(feature = "ipc", serde(default, skip_serializing_if = "Option::is_none"), specta(optional))]
         pub ignore: Option<ReportIgnoreDto>,
+        /// An incremental version (ADR-013): what it read, reused and added.
+        #[cfg_attr(feature = "ipc", serde(default, skip_serializing_if = "Option::is_none"), specta(optional))]
+        pub dedup: Option<super::DedupStatsDto>,
     }
 }
 

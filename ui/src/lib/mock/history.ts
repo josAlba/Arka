@@ -54,7 +54,7 @@ export function slugOf(resource: { kind: 'database' | 'files'; title: string }):
 
 export function makeVersion(args: {
   random: Random;
-  plan: Pick<MockPlan, 'resource' | 'contentsLabel' | 'ratio' | 'name'>;
+  plan: Pick<MockPlan, 'resource' | 'contentsLabel' | 'ratio' | 'name'> & Partial<Pick<MockPlan, 'options'>>;
   serverName: string;
   repositoryPath: string;
   at: number;
@@ -68,9 +68,20 @@ export function makeVersion(args: {
   const r = plan.resource;
   const base = (r.sizeBytes ?? 1e9) * (args.growth ?? 1);
   const original = Math.round(base * (1 - (args.sizeJitter ?? 0) * random()));
-  const file = `${stamp(at)}.zip`;
+  // An incremental task (ADR-013): its version is a tree naming chunks, and it stores only what
+  // changed (here 0,4–3 % of the source).
+  const incremental = plan.options?.format === 'dedup' && r.kind === 'files';
+  const file = incremental ? `${stamp(at)}.tree.zst` : `${stamp(at)}.zip`;
+  // The same draws as a zip version, in the same order (the rest of the story stays the same).
+  const id = `ver-${hex(random, 12)}`;
+  const jitter = between(random, 0.96, 1.04);
+  const changed = incremental ? 0.004 + ((jitter - 0.96) / 0.08) * 0.026 : 0;
+  const newRaw = Math.round(original * changed);
+  const newStored = Math.round(newRaw * 0.9) + 180_000;
+  const files = r.itemCount ?? 1_000;
+  const filesRead = Math.max(1, Math.round(files * changed * 1.5));
   return {
-    id: `ver-${hex(random, 12)}`,
+    id,
     planId: r.id,
     planName: plan.name,
     serverId: r.serverId,
@@ -80,7 +91,7 @@ export function makeVersion(args: {
     file,
     absolutePath: `${repositoryPath}/${serverName}/${slugOf(r)}/${file}`,
     originalSize: original,
-    storedSize: Math.round(original * plan.ratio * between(random, 0.96, 1.04)),
+    storedSize: incremental ? newStored : Math.round(original * plan.ratio * jitter),
     sha256: hex(random, 64),
     durationMs: args.durationMs,
     contents: plan.contentsLabel,
@@ -88,6 +99,23 @@ export function makeVersion(args: {
     status: 'available',
     trigger: args.trigger,
     warnings: 0,
+    ...(incremental
+      ? {
+          format: 'dedup' as const,
+          dedup: {
+            logicalBytes: original,
+            newRawBytes: newRaw,
+            newStoredBytes: newStored,
+            reusedBytes: original - newRaw,
+            filesRead,
+            filesReused: Math.max(0, files - filesRead),
+            chunksTotal: Math.max(1, Math.round(original / 1_048_576)),
+            chunksNew: Math.max(1, Math.round(newRaw / 1_048_576)),
+            keyId: 'a1b2c3d4e5f60718',
+            fullRead: false,
+          },
+        }
+      : {}),
   };
 }
 

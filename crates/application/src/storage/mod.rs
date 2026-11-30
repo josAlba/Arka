@@ -55,13 +55,14 @@ use self::commands::{
 };
 use self::queries::{
     BrowseDestination, BrowseDestinationHandler, DetectRecoverySources,
-    DetectRecoverySourcesHandler, DetectVolumes, DetectVolumesHandler, GetDestinationAdvice,
-    GetDestinationAdviceHandler, GetDestinationDetail, GetDestinationDetailHandler,
-    GetDestinationTransfer, GetDestinationTransferHandler, GetRecoverySnapshot,
-    GetRecoverySnapshotHandler, ListDestinationTransfers, ListDestinationTransfersHandler,
-    ListDestinations, ListDestinationsHandler, LocateVolume, LocateVolumeHandler,
-    PrepareDestinationEncryption, PrepareDestinationEncryptionHandler, PreviewDestinationQuota,
-    PreviewDestinationQuotaHandler, PreviewDestinationTransfer, PreviewDestinationTransferHandler,
+    DetectRecoverySourcesHandler, DetectVolumes, DetectVolumesHandler, GetDedupRepository,
+    GetDedupRepositoryHandler, GetDestinationAdvice, GetDestinationAdviceHandler,
+    GetDestinationDetail, GetDestinationDetailHandler, GetDestinationTransfer,
+    GetDestinationTransferHandler, GetRecoverySnapshot, GetRecoverySnapshotHandler,
+    ListDestinationTransfers, ListDestinationTransfersHandler, ListDestinations,
+    ListDestinationsHandler, LocateVolume, LocateVolumeHandler, PrepareDestinationEncryption,
+    PrepareDestinationEncryptionHandler, PreviewDestinationQuota, PreviewDestinationQuotaHandler,
+    PreviewDestinationTransfer, PreviewDestinationTransferHandler,
 };
 use crate::bus::{CommandBusBuilder, QueryBusBuilder};
 use crate::ports::SettingsRepository;
@@ -174,6 +175,7 @@ pub fn register_queries(builder: QueryBusBuilder, ctx: &StorageContext) -> Query
             PrepareDestinationEncryptionHandler::new(ctx),
         ))
         .handler::<GetDestinationAdvice>(Arc::new(GetDestinationAdviceHandler::new(ctx)))
+        .handler::<GetDedupRepository>(Arc::new(GetDedupRepositoryHandler::new(ctx)))
 }
 
 /// The queries of the recovery from the copies (SDD §16.2), which need the adapters of the

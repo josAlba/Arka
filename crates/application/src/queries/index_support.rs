@@ -231,6 +231,7 @@ pub(crate) async fn build_report(
             log: Vec::new(),
             tree: None,
             ignore: None,
+            dedup: version.dedup().map(Into::into),
         });
     };
     let m = &report.meta;
@@ -273,6 +274,7 @@ pub(crate) async fn build_report(
         format_version: Some(report.format_version),
         tree: tree_dto(&report),
         ignore,
+        dedup: version.dedup().map(Into::into),
         summary,
         host: Some(ReportHostDto {
             name: m.host.name.clone(),

@@ -717,6 +717,7 @@ mod dedup {
         unreadable: Mutex<HashSet<String>>,
         copied: Mutex<Vec<(DestinationId, DestinationId, String)>>,
         deleted: Mutex<Vec<(DestinationId, String)>>,
+        space: Mutex<Option<arka_domain::services::RepositorySpace>>,
     }
 
     #[async_trait]
@@ -763,6 +764,13 @@ mod dedup {
                 .unwrap()
                 .push((destination.id(), tree.as_str().to_owned()));
             Ok(true)
+        }
+        async fn space(
+            &self,
+            _destination: &Destination,
+            _trees: &std::collections::HashMap<String, (VersionId, arka_domain::shared::PlanId)>,
+        ) -> Result<Option<arka_domain::services::RepositorySpace>, StoreError> {
+            Ok(self.space.lock().unwrap().clone())
         }
         async fn replicate(
             &self,
@@ -950,5 +958,46 @@ mod dedup {
                 .unwrap()
                 .contains(&(mac, CompactionReason::Manual))
         );
+    }
+
+    #[test]
+    fn the_dedup_repository_shows_physical_against_logical_space() {
+        use crate::storage::queries::GetDedupRepository;
+        let mut w = world();
+        let repos = Arc::new(Repos::default());
+        w.fakes.ctx.repositories = repos.clone();
+        let mac = w.fakes.this_mac().to_string();
+        let ask = |w: &World| {
+            block_on(w.fakes.queries(&w.env).ask(GetDedupRepository {
+                destination_id: mac.clone(),
+            }))
+            .unwrap()
+        };
+        // Zip versions only: nothing to show (and nothing read).
+        w.versions(1, 1);
+        assert_eq!(ask(&w), None);
+        let a = dedup_version(&w, 1, None);
+        let b = dedup_version(&w, 2, None);
+        // The repository cannot be read now: the registry still says what it keeps.
+        let unread = ask(&w).expect("it keeps incremental versions");
+        assert_eq!(unread.versions, 2);
+        assert_eq!(unread.logical_bytes, 8000);
+        assert_eq!(unread.physical_bytes, None);
+        assert_eq!(unread.plans[0].attributed_bytes, None);
+        // Two trees sharing a chunk, and a chunk no tree uses (garbage).
+        let chunk = |n: u8| arka_domain::shared::ChunkId::from_bytes([n; 32]);
+        let mut space = arka_domain::services::RepositorySpace::new();
+        for n in 1..=3 {
+            space.add_chunk(chunk(n), ByteSize::new(100));
+        }
+        space.add_tree(a.id(), w.plan.id(), ByteSize::new(10), [chunk(1), chunk(2)]);
+        space.add_tree(b.id(), w.plan.id(), ByteSize::new(10), [chunk(1)]);
+        *repos.space.lock().unwrap() = Some(space);
+        let read = ask(&w).unwrap();
+        assert_eq!(read.physical_bytes, Some(320));
+        assert_eq!(read.garbage_bytes, Some(100));
+        assert_eq!(read.plans.len(), 1);
+        assert_eq!(read.plans[0].attributed_bytes, Some(220));
+        assert_eq!(read.plans[0].versions, 2);
     }
 }

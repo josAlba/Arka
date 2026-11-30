@@ -388,7 +388,8 @@ export function buildBaseWorld(now: number, seed = 7, historyDays = 90, showcase
       source: { kind: 'files', access: 'sftp', root: '/volume1/media', include: [], exclude: ['@eaDir/', '*.tmp'], followSymlinks: false, preserveMetadata: true },
       schedule: { kind: 'cron', expression: '0 2 * * 0' },
       retention: { keepLast: 5, maxTotalBytes: 120 * GB, minKeep: 3 },
-      options: { compressionLevel: 1, timeoutMinutes: 240 },
+      // Incremental (ADR-013): a large media library that changes little.
+      options: { compressionLevel: 1, timeoutMinutes: 240, format: 'dedup', fullReadEveryDays: 30 },
       createdAt: created,
       sizeBytes: 48.6 * GB, itemCount: 9_412,
       breakdown: [

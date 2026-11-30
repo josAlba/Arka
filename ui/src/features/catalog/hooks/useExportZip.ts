@@ -8,7 +8,7 @@ import { usePickFolder } from '@/lib/ipc-files';
 import { useToasts } from '@/shell/toasts';
 import { isIncremental } from '../model/rows';
 
-export function useExportZip(v: Pick<VersionDto, 'id' | 'file' | 'status'>) {
+export function useExportZip(v: Pick<VersionDto, 'id' | 'status' | 'format'>) {
   const { t } = useTranslation();
   const toast = useToasts((s) => s.push);
   const pick = usePickFolder();
