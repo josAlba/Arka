@@ -330,7 +330,7 @@ impl FtpClient {
         exclude: &[String],
         opts: ListOptions,
     ) -> Result<Listing> {
-        listing::list(self, root, include, exclude, opts, None).await
+        listing::list(self, root, include, exclude, opts, None, None).await
     }
 
     /// Like [`Self::list_detailed`], applying the ignore files of the tree (SDD §6.3.2).
@@ -342,7 +342,36 @@ impl FtpClient {
         opts: ListOptions,
         ignore: Option<std::sync::Arc<dyn crate::files::IgnoreHook>>,
     ) -> Result<Listing> {
-        listing::list(self, root, include, exclude, opts, ignore.as_deref()).await
+        self.list_walking(
+            root,
+            include,
+            exclude,
+            opts,
+            crate::files::ListHooks::ignoring(ignore),
+        )
+        .await
+    }
+
+    /// Like [`Self::list_ignoring`], reporting what it finds to `hooks.progress` while it
+    /// walks. One connection makes one transfer at a time: the folders are read one by one.
+    pub async fn list_walking(
+        &mut self,
+        root: &str,
+        include: &[String],
+        exclude: &[String],
+        opts: ListOptions,
+        hooks: crate::files::ListHooks,
+    ) -> Result<Listing> {
+        listing::list(
+            self,
+            root,
+            include,
+            exclude,
+            opts,
+            hooks.ignore.as_deref(),
+            hooks.progress.as_deref(),
+        )
+        .await
     }
 
     /// Like [`Self::list_detailed`], entries only.

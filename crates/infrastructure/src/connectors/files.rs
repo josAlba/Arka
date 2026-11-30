@@ -6,12 +6,12 @@ use arka_application::dto::EntryKind;
 use arka_application::ignore::{IgnoreFileLoad, IgnoreTracker};
 use arka_application::ports::{
     ConnectorError, ConnectorErrorKind, EntryStream, FileFilter, FileListing, FileStat,
-    IgnoreReport, RemoteEntry,
+    IgnoreReport, ListingObserver, ListingProgress, RemoteEntry,
 };
 use arka_domain::tasks::{FileSelectionOptions, IgnoreRules};
 use arka_engines::{
-    EntryKind as EngineKind, IgnoreFileContent, IgnoreHook, ListOptions, Listing,
-    RemoteEntry as EngineEntry,
+    EntryKind as EngineKind, IgnoreFileContent, IgnoreHook, ListHooks, ListOptions, Listing,
+    RemoteEntry as EngineEntry, ScanProgress, ScanSink,
 };
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
@@ -90,6 +90,48 @@ impl IgnoreHook for IgnoreCollector {
     fn ignored(&self, rel: &str, is_dir: bool, size: u64) -> bool {
         self.tracker().check(rel, is_dir, size)
     }
+}
+
+/// The progress of a walk of the engines, told to the observer of the port. `rename`
+/// shows a folder read through another path (a local snapshot) with the path of the source.
+pub(crate) struct ScanBridge {
+    observer: Arc<dyn ListingObserver>,
+    rename: Option<(String, String)>,
+}
+
+impl ScanBridge {
+    pub(crate) fn sink(
+        observer: Option<Arc<dyn ListingObserver>>,
+        rename: Option<(String, String)>,
+    ) -> Option<Arc<dyn ScanSink>> {
+        observer.map(|observer| Arc::new(Self { observer, rename }) as Arc<dyn ScanSink>)
+    }
+}
+
+impl ScanSink for ScanBridge {
+    fn scanned(&self, progress: &ScanProgress) {
+        let current_dir = match &self.rename {
+            Some((from, to)) => match progress.current_dir.strip_prefix(from.as_str()) {
+                Some(rest) => format!("{}{}", to.trim_end_matches('/'), rest.replace('\\', "/")),
+                None => progress.current_dir.clone(),
+            },
+            None => progress.current_dir.clone(),
+        };
+        self.observer.listed(&ListingProgress {
+            dirs: progress.dirs,
+            files: progress.files,
+            bytes: progress.bytes,
+            current_dir,
+        });
+    }
+}
+
+/// The hooks of a walk: the ignore files and the progress.
+pub(crate) fn hooks(
+    ignore: Option<Arc<dyn IgnoreHook>>,
+    progress: Option<Arc<dyn ScanSink>>,
+) -> ListHooks {
+    ListHooks { ignore, progress }
 }
 
 /// A listing of the engines as the port answers it, with what the ignore files did.

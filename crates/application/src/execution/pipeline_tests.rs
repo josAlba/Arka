@@ -995,3 +995,17 @@ fn a_failing_index_fails_the_attempt_and_cleans_up() {
     assert!(env.store.zip_files().is_empty());
     assert_clean(&env);
 }
+
+// --- Preparing telemetry ---------------------------------------------------------------------
+
+/// The listing of a files source is observed: Preparing tells what the walk found.
+#[test]
+fn files_listing_is_observed_while_preparing() {
+    let (env, plan) = files_env();
+    run_ok(&env, &plan);
+    let reports = env.files.listing_reports();
+    assert_eq!(reports.len(), 1, "the pipeline lists through list_observed");
+    assert_eq!(reports[0].files, 3);
+    assert_eq!(reports[0].current_dir, "/var/www");
+    assert_clean(&env);
+}

@@ -11,6 +11,7 @@ import type { PlanDto } from '@/lib/contracts';
 import { formatNextRun, formatPercent, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import { progressFraction, useLiveStore, useRunProgress } from '@/lib/live-store';
+import { isPreparing, preparingFound, preparingLabel } from '@/lib/preparing';
 import type { useTaskActions } from '../hooks/useTaskActions';
 
 type Actions = ReturnType<typeof useTaskActions>;
@@ -31,8 +32,10 @@ export function StateCell({ plan }: { plan: PlanDto }) {
       <span className="inline-flex items-center gap-2 text-xs font-medium text-ok">
         <ProgressRing value={f} size={18} stroke={2.5} label={t('tasks.row.copying', { phase: t(`phase.${progress.phase}`), percent: formatPercent(f, locale) })} />
         <span className="flex flex-col leading-tight">
-          <span>{t(`phase.${progress.phase}`)}</span>
-          <span className="num text-[11px] text-fg-3">{formatPercent(f, locale)}</span>
+          <span>{isPreparing(progress) ? preparingLabel(t, progress) : t(`phase.${progress.phase}`)}</span>
+          <span className="num text-[11px] text-fg-3">
+            {isPreparing(progress) ? (preparingFound(t, progress, locale) ?? t(`phase.${progress.phase}`)) : formatPercent(f, locale)}
+          </span>
         </span>
       </span>
     );

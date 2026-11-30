@@ -115,6 +115,108 @@ pub trait IgnoreHook: Send + Sync {
     fn ignored(&self, rel: &str, is_dir: bool, size: u64) -> bool;
 }
 
+/// What a recursive listing has found so far (Preparing, SDD §10.4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanProgress {
+    /// Folders read.
+    pub dirs: u64,
+    /// Files listed (those the filters let through).
+    pub files: u64,
+    /// Bytes of those files.
+    pub bytes: u64,
+    /// The folder being read (full path of the source).
+    pub current_dir: String,
+}
+
+/// Where a listing reports what it has found while it walks the tree.
+pub trait ScanSink: Send + Sync {
+    fn scanned(&self, progress: &ScanProgress);
+}
+
+/// Interval between two reports of a listing (the last one is always sent).
+pub(crate) const SCAN_REPORT_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Counts what a listing finds and reports it to its [`ScanSink`] at most every
+/// [`SCAN_REPORT_INTERVAL`].
+pub(crate) struct ScanMeter<'a> {
+    sink: Option<&'a dyn ScanSink>,
+    progress: ScanProgress,
+    last: Option<Instant>,
+}
+
+impl<'a> ScanMeter<'a> {
+    pub(crate) fn new(sink: Option<&'a dyn ScanSink>) -> Self {
+        Self {
+            sink,
+            progress: ScanProgress::default(),
+            last: None,
+        }
+    }
+
+    /// A folder is being read.
+    pub(crate) fn enter(&mut self, dir: &str) {
+        self.progress.dirs += 1;
+        if self.sink.is_some() {
+            dir.clone_into(&mut self.progress.current_dir);
+        }
+        self.maybe_report();
+    }
+
+    /// An entry was listed.
+    pub(crate) fn entry(&mut self, kind: EntryKind, size: u64) {
+        if kind == EntryKind::File {
+            self.progress.files += 1;
+            self.progress.bytes = self.progress.bytes.saturating_add(size);
+        }
+        self.maybe_report();
+    }
+
+    fn maybe_report(&mut self) {
+        let Some(sink) = self.sink else { return };
+        if self
+            .last
+            .is_none_or(|t| t.elapsed() >= SCAN_REPORT_INTERVAL)
+        {
+            self.last = Some(Instant::now());
+            sink.scanned(&self.progress);
+        }
+    }
+
+    /// The last report, with the totals.
+    pub(crate) fn finish(&mut self) {
+        if let Some(sink) = self.sink {
+            sink.scanned(&self.progress);
+        }
+    }
+}
+
+/// What a listing calls while it walks: the ignore files and the progress sink.
+#[derive(Clone, Default)]
+pub struct ListHooks {
+    pub ignore: Option<std::sync::Arc<dyn IgnoreHook>>,
+    pub progress: Option<std::sync::Arc<dyn ScanSink>>,
+}
+
+impl std::fmt::Debug for ListHooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ListHooks")
+            .field("ignore", &self.ignore.is_some())
+            .field("progress", &self.progress.is_some())
+            .finish()
+    }
+}
+
+impl ListHooks {
+    /// Only the ignore files (no progress).
+    #[must_use]
+    pub fn ignoring(ignore: Option<std::sync::Arc<dyn IgnoreHook>>) -> Self {
+        Self {
+            ignore,
+            progress: None,
+        }
+    }
+}
+
 /// The ignore files among the names of a directory, in the order of the hook.
 pub(crate) fn ignore_files_in(hook: &dyn IgnoreHook, names: impl Fn(&str) -> bool) -> Vec<&str> {
     hook.file_names()

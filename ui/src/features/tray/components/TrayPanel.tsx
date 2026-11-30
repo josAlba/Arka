@@ -23,7 +23,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { progressSpring, quick, reduced as reducedPreset, stagger } from '@/design-system/motion';
-import { Button, IconButton, Menu, Skeleton } from '@/design-system/primitives';
+import { Button, IconButton, IndeterminateBar, Menu, Skeleton } from '@/design-system/primitives';
 import { TONE_COLOR, type Tone } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { alertTexts, severityTone } from '@/features/alerts/model/text';
@@ -36,6 +36,7 @@ import { useLocale, useNow } from '@/lib/hooks';
 import { getBackend, useCancelRestore, useCancelRun } from '@/lib/ipc';
 import { usePauseSchedule, useResumeSchedule, useRunAllPlansNow, useTrayStatus } from '@/lib/ipc-tray';
 import { progressFraction, useLiveStore } from '@/lib/live-store';
+import { isPreparing, preparingSummary } from '@/lib/preparing';
 import { restoreFraction, useRestoreLive } from '@/lib/restore-live';
 import { IdentityMark } from '@/shell/IdentityMark';
 import { headline, type Headline, type HeadlineTone } from '../model/headline';
@@ -269,11 +270,14 @@ function RunRow({ run }: { run: TrayRunDto }) {
   const cancel = useCancelRun();
   const fraction = progress ? progressFraction(progress) : 0;
   const pct = Math.round(fraction * 100);
-  const detail = progress
-    ? [tt(`phase.${progress.phase}`), formatThroughput(progress.throughputBps, locale), progress.etaS !== undefined ? formatEta(progress.etaS) : null]
-        .filter(Boolean)
-        .join(' · ')
-    : t('panel.active.waiting');
+  const preparing = progress !== undefined && isPreparing(progress);
+  const detail = !progress
+    ? t('panel.active.waiting')
+    : preparing
+      ? preparingSummary(tt, progress, locale)
+      : [tt(`phase.${progress.phase}`), formatThroughput(progress.throughputBps, locale), progress.etaS !== undefined ? formatEta(progress.etaS) : null]
+          .filter(Boolean)
+          .join(' · ');
   return (
     <div className="flex items-center gap-3 px-4 py-1.5" data-testid={`tray-run-${run.planId}`}>
       <IdentityMark identity={run.identity} size={22} />
@@ -282,9 +286,9 @@ function RunRow({ run }: { run: TrayRunDto }) {
           <span className="truncate font-medium">
             {run.planName} <span className="font-normal text-fg-3">· {run.serverName}</span>
           </span>
-          <span className="num shrink-0 text-xs font-medium">{pct} %</span>
+          {!preparing && <span className="num shrink-0 text-xs font-medium">{pct} %</span>}
         </div>
-        <Bar fraction={fraction} label={`${run.planName} ${pct} %`} />
+        {preparing ? <IndeterminateBar label={`${run.planName}: ${detail}`} /> : <Bar fraction={fraction} label={`${run.planName} ${pct} %`} />}
         <p className="num mt-1 truncate text-[11px] text-fg-3">{cancelling ? t('panel.active.cancelling') : detail}</p>
       </div>
       <IconButton size="sm" tooltip={false} label={t('panel.active.cancel', { name: run.planName })} icon={<X size={14} />} disabled={cancelling} onClick={() => cancel.mutate(run.runId)} />

@@ -160,6 +160,10 @@ interface ActiveRun {
 }
 
 const CANCEL_DELAY_MS = 700;
+/** Preparing of a files copy runs this much slower (a long walk of the source, SDD §10.4). */
+const PREPARING_SLOWDOWN = 0.2;
+/** Share of Preparing (`PHASES`). */
+const PREPARING_SHARE = PHASES[0]?.[1] ?? 0.05;
 /** Versions sent with a plan detail: all the live ones + the most recent ghosts. */
 const DETAIL_GHOSTS = 24;
 const PROBE_DELAY_MS = 1_500;
@@ -1311,7 +1315,8 @@ export class MockEngine {
     const target = factor ? plan.throughputBps * factor * variability : 0;
     // Smooth the sample so MB/s does not jitter like noise.
     run.throughputBps = run.throughputBps + (target - run.throughputBps) * 0.35;
-    const speed = factor ? Math.max(0.4, variability) : 1;
+    // Walking a files source is the slow part of Preparing (many folders over the internet).
+    const speed = factor ? Math.max(0.4, variability) : run.phase === 'preparing' && plan.source.kind === 'files' ? PREPARING_SLOWDOWN : 1;
     run.fraction = Math.min(1, run.fraction + (dt / run.durationMs) * speed);
 
     if (run.failAt !== null && run.fraction >= run.failAt) {
@@ -1483,8 +1488,47 @@ export class MockEngine {
     return plan.resource.enabled && server.health !== 'offline' && !this.activeRunOf(plan.resource.id);
   }
 
+  /** Preparing: its step and, for a files source, what the walk has found so far. */
+  private preparingProgress(run: ActiveRun, plan: MockPlan): Partial<RunProgressDto> {
+    const share = Math.min(1, run.fraction / PREPARING_SHARE);
+    const source = plan.source;
+    const files = source.kind === 'files';
+    if (share < 0.08) return { step: 'connecting', itemsDone: 0 };
+    if (share < 0.88) {
+      if (source.kind !== 'files') return { step: 'estimatingDatabase', itemsDone: 0 };
+      const walked = (share - 0.08) / 0.8;
+      const found = Math.floor((plan.resource.itemCount ?? 0) * walked);
+      const sample = plan.itemSamples[Math.floor(walked * 97) % Math.max(1, plan.itemSamples.length)] ?? '';
+      const root = source.root.replace(/\/$/, '');
+      const rel = sample.startsWith(root) ? sample.slice(root.length + 1) : sample;
+      const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+      return {
+        step: 'listing',
+        itemsDone: found,
+        foundBytes: Math.round((plan.resource.sizeBytes ?? 0) * walked),
+        foundDirs: Math.max(1, Math.round(found / 14)),
+        currentItem: dir ? `${root}/${dir}` : root,
+      };
+    }
+    return files
+      ? { step: 'checkingDestination', itemsDone: plan.resource.itemCount ?? 0, foundBytes: plan.resource.sizeBytes ?? 0 }
+      : { step: 'checkingDestination', itemsDone: 0 };
+  }
+
   private toProgress(run: ActiveRun): RunProgressDto {
     const plan = this.plan(run.planId);
+    if (run.phase === 'preparing') {
+      return {
+        runId: run.runId,
+        planId: run.planId,
+        serverId: run.serverId,
+        phase: run.phase,
+        bytesDone: 0,
+        throughputBps: 0,
+        itemsDone: 0,
+        ...this.preparingProgress(run, plan),
+      };
+    }
     const size = plan.resource.sizeBytes ?? 0;
     const items = plan.resource.itemCount;
     const extractShare = Math.min(1, Math.max(0, (run.fraction - 0.05) / 0.47));

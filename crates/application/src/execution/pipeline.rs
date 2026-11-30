@@ -57,16 +57,17 @@ use super::index_builder::{Journal, file_row, phases, plan_row, with_stats};
 use super::manifest::{Manifest, ManifestSource};
 use crate::daily::hooks::{HookRun, HookRunner};
 use crate::daily::ports::{SnapshotGuard, SnapshotOutcome, SourceSnapshots};
-use crate::dto::EntryKind;
+use crate::dto::{EntryKind, PreparingStepDto};
 use crate::error::AppError;
 use crate::ports::{
     ArchiveError, ArchiveOptions, ArchiveWriter, Archiver, Clock, ConnectorErrorKind,
     ConnectorRegistry, Delivery, DestinationStore, DumpStats, EntryMeta, EntryStats, FileFilter,
     FileListing, INDEX_FORMAT_VERSION, INDEX_STAGING_NAME, INDEX_ZIP_ENTRY, IgnoreReport,
     IndexBackup, IndexFile, IndexFileKind, IndexFileStatus, IndexHost, IndexIgnoreFile, IndexMeta,
-    IndexObject, IndexServer, IndexTable, OutboxWriter, PowerGuard, ProgressRegistry, ProgressSink,
-    ProgressUpdate, RemoteEntry, ResolvedAccess, RunRepository, SecretStore, Sleeper, StagingArea,
-    StoreError, Transfer, TransferContext, VersionIndexWriter, VersionRepository,
+    IndexObject, IndexServer, IndexTable, ListingObserver, ListingProgress, OutboxWriter,
+    PowerGuard, ProgressRegistry, ProgressSink, ProgressUpdate, RemoteEntry, ResolvedAccess,
+    RunRepository, SecretStore, Sleeper, StagingArea, StoreError, Transfer, TransferContext,
+    VersionIndexWriter, VersionRepository,
 };
 use crate::storage::StorageContext;
 use crate::storage::ports::mounted_volume;
@@ -173,6 +174,22 @@ struct Scratch {
     /// The write of a deduplicated version (ADR-013): what `Cleanup` undoes if it did not
     /// commit.
     dedup: Option<Arc<dyn crate::storage::dedup::DedupCleanup>>,
+}
+
+/// The progress of the listing of a files source, published as Preparing (SDD §10.4): the
+/// files and bytes found and the folder being read.
+struct ListingToProgress(Arc<dyn ProgressSink>);
+
+impl ListingObserver for ListingToProgress {
+    fn listed(&self, progress: &ListingProgress) {
+        self.0.publish(ProgressUpdate {
+            items_done: progress.files,
+            current_item: Some(progress.current_dir.clone()),
+            found_bytes: Some(progress.bytes),
+            found_dirs: Some(progress.dirs),
+            ..ProgressUpdate::preparing(PreparingStepDto::Listing)
+        });
+    }
 }
 
 /// Pipeline-wide byte progress (`RunProgressDto.bytes_*` cover the whole run).
@@ -576,6 +593,8 @@ impl BackupPipeline {
         // --- Preparing --------------------------------------------------------------------
         self.begin(exec, RunPhase::Preparing).await?;
         check(exec)?;
+        exec.sink
+            .publish(ProgressUpdate::preparing(PreparingStepDto::Connecting));
         let conn = resolve_access(
             &*self.d.secrets,
             snapshot.server_id(),
@@ -620,6 +639,19 @@ impl BackupPipeline {
             ),
         };
         // The destination first: an unreachable destination is the clearer error.
+        exec.sink.publish(match &work {
+            Work::Files {
+                total, directories, ..
+            } => ProgressUpdate {
+                items_done: items,
+                found_bytes: Some(*total),
+                found_dirs: Some(*directories),
+                ..ProgressUpdate::preparing(PreparingStepDto::CheckingDestination)
+            },
+            Work::Database { .. } => {
+                ProgressUpdate::preparing(PreparingStepDto::CheckingDestination)
+            }
+        });
         let free = match &self.storage {
             Some(storage) => self.prepare_primary(exec, storage, needed).await?,
             None => self.d.destination.free_space().await?,
@@ -906,6 +938,9 @@ impl BackupPipeline {
                 ..
             } => {
                 let dumper = self.d.connectors.dumper(*access)?;
+                exec.sink.publish(ProgressUpdate::preparing(
+                    PreparingStepDto::EstimatingDatabase,
+                ));
                 let estimate = dumper.estimate(conn, database, selection).await?;
                 Ok(Work::Database { dumper, estimate })
             }
@@ -934,10 +969,17 @@ impl BackupPipeline {
                 };
                 // A removable source is read where its volume is mounted now.
                 let root = exec.source_root.clone().unwrap_or_else(|| root.clone());
+                exec.sink.publish(ProgressUpdate {
+                    current_item: Some(root.as_str().to_owned()),
+                    ..ProgressUpdate::preparing(PreparingStepDto::Listing)
+                });
+                let observer = Arc::new(ListingToProgress(Arc::clone(&exec.sink)));
                 let FileListing {
                     entries: mut stream,
                     ignore,
-                } = source.list(conn, &root, &filter, &exec.cancel).await?;
+                } = source
+                    .list_observed(conn, &root, &filter, &exec.cancel, observer)
+                    .await?;
                 let (mut files, mut directories, mut total) = (Vec::new(), 0u64, 0u64);
                 let mut others = Vec::new();
                 let mut skipped = 0u32;
@@ -974,12 +1016,6 @@ impl BackupPipeline {
                             tracing::debug!(path = %entry.path, "symlink skipped");
                             others.push(entry);
                         }
-                    }
-                    if files.len() % 256 == 0 {
-                        exec.sink.publish(ProgressUpdate {
-                            items_done: u64::try_from(files.len()).unwrap_or(u64::MAX),
-                            ..ProgressUpdate::phase_start(RunPhase::Preparing)
-                        });
                     }
                 }
                 Ok(Work::Files {
@@ -1343,6 +1379,7 @@ impl BackupPipeline {
                 items_done: copied,
                 items_total: Some(files_total),
                 current_item: Some(file.relative.clone()),
+                ..ProgressUpdate::phase_start(RunPhase::Extracting)
             });
         }
         check(exec)?;
@@ -1921,6 +1958,8 @@ impl BackupPipeline {
             return Ok(());
         };
         exec.hook_before_ran = true;
+        exec.sink
+            .publish(ProgressUpdate::preparing(PreparingStepDto::RunningHook));
         let Some(runner) = &self.hooks else {
             return Err(Failure::Run(RunError::permanent(
                 code("HookUnavailable"),
@@ -2306,6 +2345,7 @@ impl BackupPipeline {
                 items_done: t.items,
                 items_total,
                 current_item: t.current_item,
+                ..ProgressUpdate::phase_start(phase)
             });
             sink.limit(limit.limit_bps());
         })
@@ -2457,5 +2497,39 @@ fn into_app(f: Failure) -> AppError {
         Failure::Internal(e) => e,
         Failure::Cancelled => AppError::Internal("cancelled".into()),
         Failure::Run(e) => AppError::Internal(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod listing_progress_tests {
+    use std::sync::Arc;
+
+    use arka_domain::shared::{PlanId, RunId, ServerId};
+
+    use super::ListingToProgress;
+    use crate::dto::{PreparingStepDto, RunPhaseDto};
+    use crate::execution::MemoryProgressRegistry;
+    use crate::ports::{ListingObserver, ListingProgress, ProgressRegistry};
+    use crate::testing::FixedClock;
+
+    #[test]
+    fn a_listing_report_becomes_a_preparing_sample() {
+        let registry = MemoryProgressRegistry::new(Arc::new(FixedClock::default()));
+        let sink = registry.open(RunId::new(), PlanId::new(), ServerId::new());
+        ListingToProgress(sink).listed(&ListingProgress {
+            dirs: 12,
+            files: 12_340,
+            bytes: 1_200_000_000,
+            current_dir: "/root/shop/img".into(),
+        });
+        let sample = registry.snapshot().remove(0);
+        assert_eq!(sample.phase, RunPhaseDto::Preparing);
+        assert_eq!(sample.step, Some(PreparingStepDto::Listing));
+        assert_eq!(sample.items_done, 12_340);
+        assert_eq!(sample.found_bytes, Some(1_200_000_000));
+        assert_eq!(sample.found_dirs, Some(12));
+        assert_eq!(sample.current_item.as_deref(), Some("/root/shop/img"));
+        assert_eq!(sample.bytes_done, 0, "the bytes found are not throughput");
+        assert_eq!(sample.throughput_bps, 0);
     }
 }

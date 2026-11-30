@@ -11,7 +11,7 @@ use super::{FtpClient, join, map_ftp_err, parse_ftp_time};
 use crate::common::{EngineError, Result};
 use crate::files::{
     EntryKind, FileStat, IgnoreFileContent, IgnoreHook, ListOptions, Listing, PathFilter,
-    RemoteEntry, ignore_files_in,
+    RemoteEntry, ScanMeter, ScanSink, ignore_files_in,
 };
 
 /// Depth limit (also stops symbolic link loops the server resolves for us).
@@ -298,9 +298,11 @@ pub(super) async fn list(
     exclude: &[String],
     opts: ListOptions,
     ignore: Option<&dyn IgnoreHook>,
+    progress: Option<&dyn ScanSink>,
 ) -> Result<Listing> {
     let filter = PathFilter::new(include, exclude)?;
     let mut listing = Listing::default();
+    let mut meter = ScanMeter::new(progress);
     match probe_path(client, root).await? {
         None => {
             return Err(EngineError::NotFound(format!(
@@ -329,6 +331,7 @@ pub(super) async fn list(
     let mut queue: VecDeque<(String, String, usize)> = VecDeque::new();
     queue.push_back((root.to_owned(), String::new(), 0));
     while let Some((dir, rel_dir, depth)) = queue.pop_front() {
+        meter.enter(&dir);
         let items = match read_dir(client, &dir).await {
             Ok(items) => items,
             Err(e) if depth > 0 && !e.is_transient() => {
@@ -396,10 +399,13 @@ pub(super) async fn list(
                 && !(kind != EntryKind::Dir
                     && ignore.is_some_and(|h| h.ignored(&rel, false, resolved.size)))
             {
-                listing.entries.push(entry(path, rel, &resolved, kind));
+                let entry = entry(path, rel, &resolved, kind);
+                meter.entry(entry.kind, entry.size);
+                listing.entries.push(entry);
             }
         }
     }
+    meter.finish();
     listing.sort();
     Ok(listing)
 }

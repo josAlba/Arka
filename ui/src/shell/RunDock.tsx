@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { progressSpring, reduced as reducedPreset, smooth, spring } from '@/design-system/motion';
-import { IconButton } from '@/design-system/primitives';
+import { IconButton, IndeterminateBar } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useSchematicUi } from '@/features/schematic/store';
 import { nextRunOf } from '@/features/schematic/model/labels';
@@ -19,6 +19,7 @@ import { useLocale, useNow } from '@/lib/hooks';
 import { useCancelRun, useSchematic } from '@/lib/ipc';
 import { errorText } from '@/lib/errors';
 import { progressFraction, useLiveStore } from '@/lib/live-store';
+import { isPreparing, preparingFolder, preparingFound, preparingLabel, preparingSummary } from '@/lib/preparing';
 import { RestoreDockRow } from '@/features/restore/components/RestoreDockRows';
 import { useActiveRestores } from '@/features/restore/hooks/useActiveRestores';
 import { TransferRow } from '@/features/destinations/components/TransferRow';
@@ -165,6 +166,11 @@ function RunRow({ progress: p, dto }: { progress: RunProgressDto; dto: Schematic
     else bar.set(fraction);
   }, [bar, fraction, reduced]);
   const title = resource?.title ?? p.planId;
+  const preparing = isPreparing(p);
+  const folder = preparing ? preparingFolder(p, 64) : undefined;
+  const summary = preparing ? preparingSummary(t, p, locale) : undefined;
+  // The column is narrow: what the walk found says more than the step (the tooltip has both).
+  const short = preparing ? (preparingFound(t, p, locale) ?? preparingLabel(t, p)) : undefined;
 
   return (
     <div
@@ -177,12 +183,18 @@ function RunRow({ progress: p, dto }: { progress: RunProgressDto; dto: Schematic
         <span className={cx('truncate font-medium text-fg-1', resource?.kind === 'files' && 'num text-[13px]')}>{title}</span>
         <span className="truncate text-fg-3">{server?.name}</span>
       </span>
-      <span className="h-1.5 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={Math.round(fraction * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={title}>
-        <motion.span className="block h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
+      {preparing ? (
+        <IndeterminateBar label={`${title}: ${summary ?? ''}`} />
+      ) : (
+        <span className="h-1.5 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={Math.round(fraction * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={title}>
+          <motion.span className="block h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
+        </span>
+      )}
+      <span className="num text-right text-sm font-medium text-fg-1">{preparing ? '' : formatPercent(fraction, locale)}</span>
+      <span className="truncate text-xs text-fg-2" title={summary && folder ? `${summary}\n${folder}` : summary} data-testid={preparing ? 'dock-preparing' : undefined}>
+        {cancelling ? t('dock.cancelling') : preparing ? short : t(`phase.${p.phase}`)}
       </span>
-      <span className="num text-right text-sm font-medium text-fg-1">{formatPercent(fraction, locale)}</span>
-      <span className="truncate text-xs text-fg-2">{cancelling ? t('dock.cancelling') : t(`phase.${p.phase}`)}</span>
-      <span className="num text-right text-xs text-fg-2">{formatThroughput(p.throughputBps, locale)}</span>
+      <span className="num text-right text-xs text-fg-2">{preparing ? '' : formatThroughput(p.throughputBps, locale)}</span>
       <span className="num text-right text-xs text-fg-3" title={p.etaS !== undefined ? t('dock.eta', { eta: formatEta(p.etaS) }) : undefined}>
         {p.etaS !== undefined ? formatEta(p.etaS) : ''}
       </span>

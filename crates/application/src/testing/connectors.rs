@@ -219,6 +219,8 @@ struct FilesState {
     changed: BTreeMap<String, Vec<u8>>,
     /// The date the listing gives (none by default).
     modified: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
+    /// What the listings reported to their observers.
+    listed: Vec<crate::ports::ListingProgress>,
 }
 
 /// A file tree in memory (absolute paths).
@@ -249,6 +251,11 @@ impl FakeFileSource {
         lock(&self.state)
             .changed
             .insert(path.to_owned(), bytes.to_vec());
+    }
+
+    /// What the observed listings reported (the last report of each).
+    pub fn listing_reports(&self) -> Vec<crate::ports::ListingProgress> {
+        lock(&self.state).listed.clone()
     }
 
     /// The modification date the listing gives for `path`.
@@ -408,6 +415,39 @@ impl FileSource for FakeFileSource {
                     .chain(errors.into_iter().map(Err)),
             )),
             ignore: tracker.into_report(),
+        })
+    }
+
+    async fn list_observed(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+        observer: std::sync::Arc<dyn crate::ports::ListingObserver>,
+    ) -> Result<FileListing, ConnectorError> {
+        use futures::StreamExt;
+        let listing = self.list(conn, root, filter, cancel).await?;
+        let items: Vec<_> = listing.entries.collect().await;
+        let mut progress = crate::ports::ListingProgress {
+            current_dir: root.as_str().to_owned(),
+            ..Default::default()
+        };
+        for entry in items.iter().flatten() {
+            match entry.kind {
+                EntryKind::File => {
+                    progress.files += 1;
+                    progress.bytes += entry.size;
+                }
+                EntryKind::Directory => progress.dirs += 1,
+                EntryKind::Symlink => {}
+            }
+        }
+        observer.listed(&progress);
+        lock(&self.state).listed.push(progress);
+        Ok(FileListing {
+            entries: Box::pin(stream::iter(items)),
+            ignore: listing.ignore,
         })
     }
 

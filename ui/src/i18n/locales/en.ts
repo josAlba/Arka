@@ -80,6 +80,15 @@ export const en: Translation = {
     retention: 'Applying retention',
     cleanup: 'Cleaning up',
   },
+  preparingStep: {
+    connecting: 'Connecting',
+    listing: 'Walking the source',
+    estimatingDatabase: 'Estimating the database',
+    checkingDestination: 'Checking the destination',
+    runningHook: 'Running the script before the copy',
+  },
+  preparingFound_one: '{{files}} file · {{size}}',
+  preparingFound_other: '{{files}} files · {{size}}',
   health: {
     online: 'Online',
     degraded: 'Slow',
@@ -275,6 +284,7 @@ export const en: Translation = {
     speed: 'Speed',
     eta: 'Time left',
     processed: 'Processed',
+    found: 'Found',
     phases: 'Copy phases',
     mac: {
       title: 'Repository',

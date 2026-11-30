@@ -17,6 +17,7 @@ import type { ResourceNodeDto, RunProgressDto } from '@/lib/contracts';
 import { formatBytes, formatNextRun, formatPercent, formatRelative, formatThroughput } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import { progressFraction, useRunProgress } from '@/lib/live-store';
+import { isPreparing, preparingLabel } from '@/lib/preparing';
 import { useCelebration } from '../../hooks/useRunSignals';
 import { engineLabel } from '../../model/labels';
 import { StateIcon } from '../StateIcon';
@@ -180,14 +181,17 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
   const deferred = useDeferred(r.id);
 
   if (progress) {
+    const preparing = isPreparing(progress);
     return (
       <div className="flex h-5 items-center justify-between gap-2 text-xs">
         <span className="flex min-w-0 items-center gap-1.5 font-medium" style={{ color: 'var(--id-vivid, var(--line-active))' }}>
           <StateIcon state="copying" size={13} color="var(--id-vivid, var(--line-active))" />
-          <span className="truncate">{t(`phase.${progress.phase}`)}</span>
-          <span className="num">{formatPercent(progressFraction(progress), locale)}</span>
+          <span className="truncate">{preparing ? preparingLabel(t, progress) : t(`phase.${progress.phase}`)}</span>
+          {!preparing && <span className="num">{formatPercent(progressFraction(progress), locale)}</span>}
         </span>
-        <span className="num shrink-0 text-fg-2">{formatThroughput(progress.throughputBps, locale)}</span>
+        <span className="num shrink-0 text-fg-2">
+          {preparing ? (progress.foundBytes !== undefined ? formatBytes(progress.foundBytes, locale) : '') : formatThroughput(progress.throughputBps, locale)}
+        </span>
       </div>
     );
   }

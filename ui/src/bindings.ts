@@ -3426,6 +3426,19 @@ export type PowerStateDto = {
 	ssid: string | null,
 };
 
+/**  What Preparing is doing now (SDD §10.4): the long steps before the copy starts. */
+export type PreparingStepDto = 
+/**  Resolving the access and opening the connection. */
+"connecting" | 
+/**  Walking the file tree of the source. */
+"listing" | 
+/**  Estimating the size of the database. */
+"estimatingDatabase" | 
+/**  Checking the primary destination and its free space. */
+"checkingDestination" | 
+/**  Running the script before the copy. */
+"runningHook";
+
 export type PreviewDataExplorer = {
 	versionId: string,
 };
@@ -4330,6 +4343,15 @@ export type RunProgressDto = {
 	currentItem?: string | null,
 	/**  The bandwidth limit slowing the run down now (SDD §10.17), in bytes per second. */
 	limitBps?: number | null,
+	/**
+	 *  What Preparing is doing now. While it walks the source, `items_done` counts the
+	 *  files found and `current_item` is the folder being read.
+	 */
+	step?: PreparingStepDto | null,
+	/**  Bytes of the files found so far while walking the source (Preparing). */
+	foundBytes?: number | null,
+	/**  Folders read so far while walking the source (Preparing). */
+	foundDirs?: number | null,
 };
 
 /**  `run://progress`: every active run, ≤ 10 Hz. */

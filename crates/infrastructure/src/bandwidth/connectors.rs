@@ -92,6 +92,19 @@ impl FileSource for ThrottledFileSource {
         self.inner.list(conn, root, filter, cancel).await
     }
 
+    async fn list_observed(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+        observer: Arc<dyn arka_application::ports::ListingObserver>,
+    ) -> Result<FileListing, ConnectorError> {
+        self.inner
+            .list_observed(conn, root, filter, cancel, observer)
+            .await
+    }
+
     async fn read_dir(
         &self,
         conn: &ResolvedAccess,

@@ -7,6 +7,7 @@ export { CountUp } from './CountUp';
 export { Dialog, DialogClose } from './Dialog';
 export { Field, INPUT_CLASS, NumberField, TextInput } from './Field';
 export { IconButton } from './IconButton';
+export { IndeterminateBar } from './IndeterminateBar';
 export { Kbd } from './Kbd';
 export { Menu, type MenuItem } from './Menu';
 export { ProgressRing } from './ProgressRing';

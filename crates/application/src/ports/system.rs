@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 
 use super::{SecretError, StoreError};
-use crate::dto::{MacModel, RunProgressDto};
+use crate::dto::{MacModel, PreparingStepDto, RunProgressDto};
 use crate::error::AppError;
 
 /// The only source of "now" outside the infrastructure.
@@ -72,6 +72,12 @@ pub struct ProgressUpdate {
     pub items_done: u64,
     pub items_total: Option<u64>,
     pub current_item: Option<String>,
+    /// What Preparing is doing (`None` in the other phases).
+    pub step: Option<PreparingStepDto>,
+    /// While walking the source: bytes of the files found (`items_done` counts them).
+    pub found_bytes: Option<u64>,
+    /// While walking the source: folders read.
+    pub found_dirs: Option<u64>,
 }
 
 impl ProgressUpdate {
@@ -85,7 +91,18 @@ impl ProgressUpdate {
             items_done: 0,
             items_total: None,
             current_item: None,
+            step: None,
+            found_bytes: None,
+            found_dirs: None,
         }
+    }
+
+    /// Preparing, doing `step`.
+    #[must_use]
+    pub const fn preparing(step: PreparingStepDto) -> Self {
+        let mut update = Self::phase_start(RunPhase::Preparing);
+        update.step = Some(step);
+        update
     }
 }
 

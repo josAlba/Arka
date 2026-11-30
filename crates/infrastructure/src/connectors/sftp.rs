@@ -9,12 +9,12 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use arka_application::ports::{
     AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, FileFilter, FileListing,
-    FileSource, RemoteEntry, ResolvedAccess,
+    FileSource, ListingObserver, RemoteEntry, ResolvedAccess,
 };
 use arka_domain::inventory::{Access, AccessKind, HostKeyFingerprint, SshAuth};
 use arka_domain::shared::ServerId;
@@ -27,7 +27,8 @@ use tokio_util::sync::CancellationToken;
 use super::compat::TokioRead;
 use super::errors::map_engine_error;
 use super::files::{
-    IgnoreCollector, cancellable, engine_filter, into_listing, one_level, to_port_entry,
+    IgnoreCollector, ScanBridge, cancellable, engine_filter, hooks, into_listing, one_level,
+    to_port_entry,
 };
 use super::mysql::with_timeout;
 
@@ -229,6 +230,37 @@ impl SftpConnector {
     }
 }
 
+impl SftpConnector {
+    async fn list_with(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+        observer: Option<Arc<dyn ListingObserver>>,
+    ) -> Result<FileListing, ConnectorError> {
+        let (include, exclude, options) = engine_filter(filter);
+        let ignore = IgnoreCollector::for_filter(filter);
+        let progress = ScanBridge::sink(observer, None);
+        let listing = cancellable(
+            cancel,
+            self.with_client(conn, |client| {
+                let (include, exclude) = (include.clone(), exclude.clone());
+                // A retry after a broken session starts again with fresh rules.
+                let hooks = hooks(ignore.as_ref().map(|c| c.restart()), progress.clone());
+                async move {
+                    client
+                        .list_walking(root.as_str(), &include, &exclude, options, hooks)
+                        .await
+                        .map_err(map_engine_error)
+                }
+            }),
+        )
+        .await?;
+        Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
+    }
+}
+
 #[async_trait]
 impl FileSource for SftpConnector {
     fn supports(&self, access: AccessKind) -> bool {
@@ -242,24 +274,19 @@ impl FileSource for SftpConnector {
         filter: &FileFilter,
         cancel: &CancellationToken,
     ) -> Result<FileListing, ConnectorError> {
-        let (include, exclude, options) = engine_filter(filter);
-        let ignore = IgnoreCollector::for_filter(filter);
-        let listing = cancellable(
-            cancel,
-            self.with_client(conn, |client| {
-                let (include, exclude) = (include.clone(), exclude.clone());
-                // A retry after a broken session starts again with fresh rules.
-                let ignore = ignore.as_ref().map(|c| c.restart());
-                async move {
-                    client
-                        .list_ignoring(root.as_str(), &include, &exclude, options, ignore)
-                        .await
-                        .map_err(map_engine_error)
-                }
-            }),
-        )
-        .await?;
-        Ok(into_listing(listing, root.as_str(), ignore.as_ref()))
+        self.list_with(conn, root, filter, cancel, None).await
+    }
+
+    async fn list_observed(
+        &self,
+        conn: &ResolvedAccess,
+        root: &RemotePath,
+        filter: &FileFilter,
+        cancel: &CancellationToken,
+        observer: Arc<dyn ListingObserver>,
+    ) -> Result<FileListing, ConnectorError> {
+        self.list_with(conn, root, filter, cancel, Some(observer))
+            .await
     }
 
     async fn read_dir(

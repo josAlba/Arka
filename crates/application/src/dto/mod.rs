@@ -26,8 +26,8 @@ pub use appearance::{
 pub use catalog::{ActivityDto, BreakdownItemDto, DedupStatsDto, Page, VersionDto};
 pub use enums::{
     AccessKindDto, ActivityCategory, ActivityLevel, DbEngine, EntryKind, Health, LineState,
-    MacModel, RunOutcomeDto, RunPhaseDto, RunStateDto, SourceKindDto, TableKind, TriggerDto,
-    VersionFormatDto, VersionStatusDto,
+    MacModel, PreparingStepDto, RunOutcomeDto, RunPhaseDto, RunStateDto, SourceKindDto, TableKind,
+    TriggerDto, VersionFormatDto, VersionStatusDto,
 };
 pub use events::{ReadModelInvalidatedEvent, RepositoryStatusEvent, ServerHealthEvent};
 pub use explorer::{

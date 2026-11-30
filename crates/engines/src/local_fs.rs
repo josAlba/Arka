@@ -9,8 +9,8 @@ use tokio::io::AsyncRead;
 
 use crate::common::{EngineError, Result};
 use crate::files::{
-    EntryKind, FileReader, FileStat, IgnoreFileContent, IgnoreHook, ListOptions, Listing,
-    PathFilter, RemoteEntry, ignore_files_in,
+    EntryKind, FileReader, FileStat, IgnoreFileContent, IgnoreHook, ListHooks, ListOptions,
+    Listing, PathFilter, RemoteEntry, ScanMeter, ScanSink, ignore_files_in,
 };
 
 /// Lista `root` recursivamente con los filtros (ver [`PathFilter`]).
@@ -41,10 +41,29 @@ pub async fn list_ignoring(
     opts: ListOptions,
     ignore: Option<Arc<dyn IgnoreHook>>,
 ) -> Result<Listing> {
+    list_walking(root, include, exclude, opts, ListHooks::ignoring(ignore)).await
+}
+
+/// Like [`list_ignoring`], reporting what it finds to `hooks.progress` while it walks.
+pub async fn list_walking(
+    root: &Path,
+    include: &[String],
+    exclude: &[String],
+    opts: ListOptions,
+    hooks: ListHooks,
+) -> Result<Listing> {
     let filter = PathFilter::new(include, exclude)?;
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || list_blocking(&root, &filter, opts, ignore.as_deref()))
-        .await?
+    tokio::task::spawn_blocking(move || {
+        list_blocking(
+            &root,
+            &filter,
+            opts,
+            hooks.ignore.as_deref(),
+            hooks.progress.as_deref(),
+        )
+    })
+    .await?
 }
 
 /// Reads the ignore files of `dir` (relative path `rel_dir`) into the hook.
@@ -181,8 +200,11 @@ fn list_blocking(
     filter: &PathFilter,
     opts: ListOptions,
     ignore: Option<&dyn IgnoreHook>,
+    progress: Option<&dyn ScanSink>,
 ) -> Result<Listing> {
     let ctx = root.display().to_string();
+    // Read by the pruning closure of the walker and by the loop.
+    let meter = std::cell::RefCell::new(ScanMeter::new(progress));
     let root_md = std::fs::metadata(root).map_err(|e| EngineError::from_io(&e, &ctx))?;
     let mut listing = Listing::default();
     let mut names = Names::default();
@@ -209,6 +231,7 @@ fn list_blocking(
         return Ok(listing);
     }
 
+    meter.borrow_mut().enter(&ctx);
     if let Some(hook) = ignore {
         load_ignore_files(hook, root, "");
     }
@@ -234,6 +257,7 @@ fn list_blocking(
                 }
                 load_ignore_files(hook, e.path(), &rel);
             }
+            meter.borrow_mut().enter(&e.path().display().to_string());
             true
         });
 
@@ -306,6 +330,7 @@ fn list_blocking(
             tracing::debug!(path = %rel, "skipping special file");
             continue;
         };
+        meter.borrow_mut().entry(kind, size);
         listing.entries.push(RemoteEntry {
             path,
             rel_path: rel,
@@ -317,6 +342,7 @@ fn list_blocking(
             stat: file_stat(&md, &mut names),
         });
     }
+    meter.borrow_mut().finish();
     listing.sort();
     Ok(listing)
 }
@@ -398,6 +424,51 @@ mod tests {
                 (dir.is_empty() || rel.starts_with(&format!("{dir}/"))) && rule == name
             })
         }
+    }
+
+    /// Records every report of a walk.
+    #[derive(Default)]
+    struct Reports(std::sync::Mutex<Vec<crate::files::ScanProgress>>);
+
+    impl crate::files::ScanSink for Reports {
+        fn scanned(&self, progress: &crate::files::ScanProgress) {
+            self.0.lock().unwrap().push(progress.clone());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_walk_reports_what_it_finds() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for d in 0..40 {
+            let sub = root.join(format!("d{d:02}/inner"));
+            std::fs::create_dir_all(&sub).unwrap();
+            for f in 0..10 {
+                std::fs::write(sub.join(format!("f{f}.txt")), [b'x'; 7]).unwrap();
+            }
+        }
+        std::fs::write(root.join("skip.log"), "no").unwrap();
+        let reports = Arc::new(Reports::default());
+        let listing = list_walking(
+            root,
+            &[],
+            &["*.log".to_owned()],
+            ListOptions::default(),
+            ListHooks {
+                ignore: None,
+                progress: Some(reports.clone()),
+            },
+        )
+        .await
+        .unwrap();
+        let reports = reports.0.lock().unwrap();
+        assert!(!reports.is_empty());
+        let last = reports.last().unwrap();
+        assert_eq!(last.files, 400);
+        assert_eq!(last.bytes, 400 * 7);
+        assert_eq!(last.dirs, 81, "the root and 80 folders");
+        assert_eq!(listing.total_bytes(), last.bytes);
+        assert!(reports.windows(2).all(|w| w[0].files <= w[1].files));
     }
 
     #[tokio::test]

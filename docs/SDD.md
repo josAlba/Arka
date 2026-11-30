@@ -1582,7 +1582,7 @@ flowchart LR
 
 | Fase | BD | Ficheros | Progreso | Hilo |
 |---|---|---|---|---|
-| `Preparing` | Resuelve secretos, conecta, comprueba que el destino principal está disponible y el espacio libre en staging y en él, y estima el tamaño (`information_schema`) | Conecta y lista el árbol remoto con los filtros (total de ficheros y bytes) | indeterminado | async |
+| `Preparing` | Resuelve secretos, conecta, comprueba que el destino principal está disponible y el espacio libre en staging y en él, y estima el tamaño (`information_schema`) | Conecta y lista el árbol remoto con los filtros (total de ficheros y bytes); por SFTP, hasta 16 carpetas a la vez en la misma sesión | indeterminado, con el paso en curso y, al recorrer, ficheros, bytes y carpeta (§10.4) | async |
 | `Extracting` | Volcado consistente → `staging/<run>/<db>.sql` | **Streaming** de cada fichero → entrada del zip | filas/tablas o bytes/ficheros | async |
 | `Compressing` | `.sql` → `staging/<run>/<versión>.zip` + `manifest.json` | (ocurre a la vez que `Extracting`) Se cierra el zip y se escribe el manifiesto | bytes | **blocking** |
 | `Verifying` | Reabre el zip en staging, comprueba los CRC de todas las entradas y calcula el SHA-256 | igual | bytes | **blocking** |
@@ -1608,7 +1608,9 @@ Una tarea en modo **incremental deduplicada** (§6.3.3) recorre las mismas fases
 ### 10.4 Progreso en tiempo real
 
 - Cada ejecución publica en un `tokio::sync::watch`. El `UiBridge` muestrea todas las ejecuciones activas cada **100 ms** y emite un único `run://progress` con un array.
-- Cada muestra contiene: `{ run_id, plan_id, server_id, phase, destination_id?, bytes_done, bytes_total?, items_done, items_total?, throughput_bps, eta_s?, current_item? }`.
+- Cada muestra contiene: `{ run_id, plan_id, server_id, phase, destination_id?, bytes_done, bytes_total?, items_done, items_total?, throughput_bps, eta_s?, current_item?, limit_bps?, step?, found_bytes?, found_dirs? }`.
+- **Preparando** no tiene un final conocido, así que la UI no muestra porcentaje: enseña una barra indeterminada y el **paso** en curso (`step`: `connecting` «Conectando», `listing` «Recorriendo el origen», `estimatingDatabase` «Estimando la base de datos», `checkingDestination` «Comprobando el destino», `runningHook` «Ejecutando el script previo»). Mientras recorre un origen de ficheros, `items_done` son los ficheros encontrados, `found_bytes` sus bytes, `found_dirs` las carpetas leídas y `current_item` la carpeta que se está leyendo: «12 340 ficheros · 1,2 GB · /root/…/img» (ruta acortada por el medio). Los bytes encontrados no son `bytes_done`: no cuentan como velocidad ni como avance.
+- **Listado observado**: `FileSource::list_observed` recibe un `ListingObserver` y los motores (SFTP, FTP, local y los volúmenes Docker, que se leen por SFTP o en local) le informan **mientras recorren**, como mucho cada 100 ms y una vez más con los totales. El listado SFTP lee hasta **16 carpetas a la vez** (`LIST_CONCURRENCY`) en la misma sesión: cada `read_dir` es una ida y vuelta, así que un árbol de miles de carpetas por internet se recorre ~13× más rápido (medido: 157 carpetas a 20 ms de RTT, 16,9 s → 1,2 s). Los ficheros de exclusión de una carpeta se siguen leyendo antes que sus entradas, una carpeta se lee solo después de su padre y el resultado se ordena al final (el mismo que uno a uno). FTP sigue leyendo una carpeta detrás de otra (una conexión hace una transferencia a la vez).
 - El frontend interpola entre muestras (*springs*) para que las líneas y los anillos avancen de forma continua a 60 fps.
 
 ### 10.5 Monitor de contenedores
@@ -3309,7 +3311,7 @@ async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<Run
 
 | Evento | Payload | Frecuencia |
 |---|---|---|
-| `run://progress` | `RunProgress[]` | ≤ 10 Hz, solo con ejecuciones activas |
+| `run://progress` | `RunProgress[]` (en Preparando, además `step`, `foundBytes` y `foundDirs`, §10.4) | ≤ 10 Hz, solo con ejecuciones activas |
 | `run://state` | `{ run_id, plan_id, server_id, state, phase? }` | en cada transición |
 | `restore://progress` · `restore://state` | progreso por elemento y transiciones del trabajo (`RestoreJob`) | ≤ 10 Hz / en cada transición |
 | `server://health` | `{ server_id, health }` | en cada cambio |
