@@ -452,12 +452,13 @@ async fn the_probe_passes_the_same_contract_over_the_api_and_the_cli() {
         .err()
         .unwrap();
     assert_eq!(err.kind, ConnectorErrorKind::HostKeyUnknown);
-    // The first test never logs in to an unconfirmed key: it only reports it (TOFU).
+    // The first test never logs in to an unconfirmed key: it only presents it (TOFU).
     let first = AccessTester::test(&probe, &resolved(&docker, None))
         .await
+        .err()
         .unwrap();
-    assert!(!first.authenticated, "{first:?}");
-    let key = first.host_key.unwrap().to_string();
+    assert_eq!(first.kind, ConnectorErrorKind::HostKeyUnknown, "{first:?}");
+    let key = first.presented_key.unwrap().to_string();
     let report = AccessTester::test(&probe, &resolved(&docker, Some(key.clone())))
         .await
         .unwrap();
@@ -525,10 +526,12 @@ async fn the_monitor_watches_a_real_engine_end_to_end() {
     let docker = DockerLab::start(false).await;
     docker.seed().await;
     let probe = DockerProbe::new();
+    // TOFU: the first test presents the key without logging in.
     let key = AccessTester::test(&probe, &resolved(&docker, None))
         .await
+        .err()
         .unwrap()
-        .host_key
+        .presented_key
         .unwrap();
 
     let lab = lab(Arc::new(NoInspector)).await;
