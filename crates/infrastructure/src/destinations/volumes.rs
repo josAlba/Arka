@@ -528,7 +528,7 @@ fn space_of(path: &Path) -> (u64, u64) {
 /// Runs a program with fixed arguments and returns its standard output.
 #[allow(dead_code)]
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new(program)
+    let output = arka_engines::process::std_command(program)
         .args(args)
         .output()
         .map_err(|e| format!("{program}: {e}"))?;

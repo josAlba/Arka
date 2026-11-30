@@ -21,6 +21,7 @@ pub mod mysql_dump;
 pub mod mysql_restore;
 pub mod pace;
 pub mod postgres;
+pub mod process;
 pub mod redis;
 pub mod sftp;
 pub mod sftp_fs;

@@ -3490,6 +3490,7 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 - Logs: fichero rotativo de la app en `~/Library/Logs/Arka/arka.log` (macOS) o `%LOCALAPPDATA%\Arka\logs\arka.log` (Windows), un log por ejecución (§8.2) y la tabla `activity` para la UI. Los datos (`arka.db`, el estado del scheduler) van en `~/Library/Application Support/Arka` o `%APPDATA%\Arka`.
 - Métricas para las gráficas: duración por fase, throughput, tamaño original y comprimido, ratio, tasa de éxito y crecimiento del repositorio.
 - *Ajustes → Diagnóstico*: rutas, versión, estado de los proyectores y del scheduler, y "Exportar paquete de soporte" (sin secretos).
+- **Windows**: la app se compila como programa de ventana (`windows_subsystem = "windows"` en las versiones de distribución), así que no abre una consola detrás de la ventana; el log sigue en `%LOCALAPPDATA%\Arka\logs`. Todo proceso hijo (`pg_dump`, `mongodump`, `docker`, `git`, los scripts antes y después…) se lanza con `CREATE_NO_WINDOW` a través de `arka_engines::process`, para que tampoco abra la suya. `arka-restore` sigue siendo de consola (es una herramienta de línea de órdenes).
 
 ---
 

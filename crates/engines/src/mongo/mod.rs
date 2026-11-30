@@ -379,7 +379,7 @@ where
         .write_private("mongodump.yaml", config_yaml(info).as_bytes())
         .await?;
     tracing::info!(db = %opts.database, oplog = opts.oplog, tool = %tool.version_text, server = %server.version, "mongodump started");
-    let mut child = tokio::process::Command::new(&tool.path)
+    let mut child = crate::process::command(&tool.path)
         .args(dump_args(info, opts, &config))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -603,7 +603,7 @@ where
         .write_private("mongorestore.yaml", config_yaml(info).as_bytes())
         .await?;
     tracing::info!(target = %opts.target, mode = ?opts.mode, oplog, tool = %tool.version_text, "mongorestore started");
-    let mut child = tokio::process::Command::new(&tool.path)
+    let mut child = crate::process::command(&tool.path)
         .args(restore_args(info, opts, oplog, &config))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

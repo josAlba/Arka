@@ -194,7 +194,7 @@ where
         create_database(info, db).await?;
     }
     tracing::info!(db, tool = %psql.version_text, mode = ?opts.mode, "psql restore started");
-    let mut child = tokio::process::Command::new(&psql.path)
+    let mut child = crate::process::command(&psql.path)
         .args(psql_args(info, db))
         .envs(info.env(psql.major))
         // Notices of `DROP … IF EXISTS` are noise.
