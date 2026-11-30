@@ -1,7 +1,8 @@
 //! Architecture rules (AGENTS.md §4), checked on every `cargo test`.
 //!
 //! - **Dependency rule** (hexagonal / DIP): `domain` ← `application` ← `infrastructure` ← `app`,
-//!   with `engines` and `dedup` independent of the domain (`infrastructure → dedup`).
+//!   with `engines` and `dedup` independent of the domain (`infrastructure → dedup`) and the
+//!   `arka-restore` CLI on `dedup` only.
 //!   Checked on the real dependency graph (`cargo metadata`).
 //! - **Pure domain** (DDD): no I/O, no async runtime, no clock, no serialization (pure value
 //!   types such as `std::net::IpAddr` are fine).
@@ -172,6 +173,31 @@ fn dedup_knows_nothing_about_the_domain() {
             "hyper",
             "russh",
             "sqlx",
+        ],
+    );
+}
+
+#[test]
+fn arka_restore_knows_nothing_about_the_domain_nor_tauri() {
+    // ADR-013 point 8: the recovery CLI stands alone on the format crate (no app, no Tauri,
+    // no network), so it runs on any computer with just the backups. Its only Arka
+    // dependency, `arka-dedup`, is checked above.
+    assert_none_of(
+        "arka-restore",
+        &[
+            "arka-domain",
+            "arka-application",
+            "arka-infrastructure",
+            "arka-engines",
+            "arka-platform",
+            "arka-app",
+            "tauri",
+            "specta",
+            "tokio",
+            "hyper",
+            "russh",
+            "sqlx",
+            "reqwest",
         ],
     );
 }

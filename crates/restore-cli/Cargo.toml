@@ -1,0 +1,33 @@
+[package]
+name = "arka-restore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "arka-restore: recovers Arka's backups without Arka (ADR-013, docs/format/arka-dedup-1.md). Lists, checks and restores the versions of a repository folder, decrypting it with the password or the recovery key when the destination encrypts."
+
+[lints]
+workspace = true
+
+[lib]
+name = "arka_restore"
+path = "src/lib.rs"
+
+[[bin]]
+name = "arka-restore"
+path = "src/main.rs"
+
+# Only the format crate and what it already pulls in, plus `rpassword` (reads the password
+# without echo on macOS, Windows and Linux; a few hundred lines, no transitive dependency
+# outside libc/windows-sys). No Tauri, no domain, no network.
+[dependencies]
+arka-dedup = { path = "../dedup" }
+age = { version = "0.11", default-features = false }
+sha2 = "0.11.2"
+globset = { version = "0.4.22", default-features = false }
+tempfile = "3.27.0"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+getrandom = "0.3"
+rpassword = "7"

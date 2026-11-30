@@ -2,8 +2,9 @@ name: Release
 
 # Se ejecuta al empujar un tag vX.Y.Z (o a mano). Compila los instaladores de
 # macOS (.dmg universal, Apple Silicon + Intel), Windows (.exe NSIS) y Linux
-# (.AppImage y .deb), los adjunta a la release con la huella SHA-256 de cada
-# fichero y la publica cuando las tres plataformas han terminado bien.
+# (.AppImage y .deb) y la herramienta arka-restore de cada sistema, los adjunta a
+# la release con la huella SHA-256 de cada fichero y la publica cuando las tres
+# plataformas han terminado bien.
 
 on:
   push:
@@ -118,6 +119,44 @@ jobs:
           fi
           echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "Firma de macOS activada."
+      # arka-restore (SDD §16.4): la herramienta para recuperar las copias sin Arka. Se
+      # publica sola en la release (dist-tools/) y va dentro de la app como `externalBin`
+      # (app/binaries/<nombre>-<triple>, que Tauri copia junto al ejecutable y firma con la
+      # app), desde donde Arka la copia a los destinos de volumen. Solo para la CI: el
+      # `externalBin` se añade con `--config app/tauri.tools.conf.json`, así `pnpm tauri dev`
+      # no necesita el binario.
+      - name: Compilar arka-restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-tools app/binaries
+          case "$RUNNER_OS" in
+            macOS)
+              cargo build --release --locked -p arka-restore --target aarch64-apple-darwin
+              cargo build --release --locked -p arka-restore --target x86_64-apple-darwin
+              lipo -create -output dist-tools/arka-restore-macos-universal \
+                target/aarch64-apple-darwin/release/arka-restore \
+                target/x86_64-apple-darwin/release/arka-restore
+              cp dist-tools/arka-restore-macos-universal app/binaries/arka-restore-universal-apple-darwin
+              # La copia suelta, con la misma firma que la app si hay certificado.
+              if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+                codesign --force --timestamp=none --options runtime \
+                  -s "$APPLE_SIGNING_IDENTITY" dist-tools/arka-restore-macos-universal
+              fi
+              ;;
+            Windows)
+              cargo build --release --locked -p arka-restore
+              cp target/release/arka-restore.exe dist-tools/arka-restore-windows-x86_64.exe
+              cp target/release/arka-restore.exe app/binaries/arka-restore-x86_64-pc-windows-msvc.exe
+              ;;
+            Linux)
+              cargo build --release --locked -p arka-restore
+              cp target/release/arka-restore dist-tools/arka-restore-linux-x86_64
+              cp target/release/arka-restore app/binaries/arka-restore-x86_64-unknown-linux-gnu
+              ;;
+          esac
+          for tool in dist-tools/arka-restore-*; do "$tool" --version; done
+          ls -la dist-tools app/binaries
       - name: Compilar y adjuntar a la release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -128,7 +167,7 @@ jobs:
         with:
           projectPath: app
           tauriScript: pnpm --dir ../ui exec tauri
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} --config ${{ github.workspace }}/app/tauri.tools.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: Arka ${{ github.ref_name }}
           releaseDraft: true
@@ -142,6 +181,7 @@ jobs:
             | Windows 10/11 (x64) | `Arka_*_x64-setup.exe` |
             | Linux x64 (cualquier distribución) | `Arka_*_amd64.AppImage` |
             | Linux x64 (Debian, Ubuntu y derivadas) | `Arka_*_amd64.deb` |
+            | Recuperar copias sin Arka (línea de órdenes) | `arka-restore-macos-universal`, `arka-restore-windows-x86_64.exe`, `arka-restore-linux-x86_64` |
 
             > Los instaladores de Windows y Linux **no están firmados**. La app de macOS está firmada con el certificado propio de Arka (no con uno de Apple).
             > - **macOS**: la primera vez, clic derecho sobre Arka → **Abrir** → **Abrir** (Gatekeeper sigue avisando de que el desarrollador no está identificado). Si dice que la app "está dañada", ejecuta `xattr -cr /Applications/Arka.app`. Cuando macOS pida acceso al llavero, pulsa **Permitir siempre**: como cada versión lleva la misma firma, el llavero ya no volverá a preguntar al actualizar.
@@ -151,9 +191,19 @@ jobs:
             >
             > En Linux, Arka guarda las contraseñas en el llavero del escritorio (Secret Service: GNOME Keyring o KWallet), que debe estar instalado y desbloqueado. El icono de la bandeja necesita AppIndicator (en GNOME, la extensión *AppIndicator*).
 
+            `arka-restore` recupera las copias (también las incrementales y las cifradas) sin instalar Arka: `arka-restore --help` (en macOS y Linux, `chmod +x` antes). Ver `RECOVERY.md` en `.arka/dedup/` de cada destino.
+
             Cada fichero tiene al lado su `.sha256` (y todos juntos en `SHA256SUMS.txt`) para comprobar la descarga: `shasum -a 256 -c Arka_*.dmg.sha256` en macOS, `sha256sum -c Arka_*.AppImage.sha256` en Linux o `Get-FileHash Arka_*.exe` en Windows.
 
             Consulta el [CHANGELOG](https://github.com/josAlba/Arka/blob/main/CHANGELOG.md) para ver los cambios.
+
+      # La herramienta suelta (la release ya existe: la crea el paso anterior).
+      - name: Adjuntar arka-restore a la release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist-tools/* --repo "$GITHUB_REPOSITORY" --clobber
 
   # Cuando las tres compilaciones terminan bien: calcula el SHA-256 de cada instalador,
   # sube un `.sha256` por fichero y `SHA256SUMS.txt`, y publica la release.
@@ -181,7 +231,9 @@ jobs:
         run: |
           mkdir assets && cd assets
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.dmg' --pattern '*.exe' \
-            --pattern '*.msi' --pattern '*.AppImage' --pattern '*.deb' --pattern '*.rpm'
+            --pattern '*.msi' --pattern '*.AppImage' --pattern '*.deb' --pattern '*.rpm' \
+            --pattern 'arka-restore-macos-universal' --pattern 'arka-restore-windows-x86_64.exe' \
+            --pattern 'arka-restore-linux-x86_64'
           ls -la
       - name: Calcular y subir las huellas
         working-directory: assets

@@ -73,6 +73,53 @@ pub struct DedupService {
     /// The compaction running on each destination: a write that needs the destination
     /// cancels it (it gives the destination up and goes on later, SDD §10.16).
     pub(super) pruning: Mutex<HashMap<DestinationId, CancellationToken>>,
+    /// `arka-restore` of this system, copied to the repositories of the volumes (SDD §16.4;
+    /// `None`: not bundled with this build).
+    restore_tool: Option<PathBuf>,
+    /// The destinations whose `RECOVERY.md` and `arka-restore` were already checked in this
+    /// process.
+    recovery_checked: Mutex<HashSet<DestinationId>>,
+}
+
+/// The name of `arka-restore` of this system in `.arka/dedup/tools/` (format §1): `macos`
+/// is the universal binary of the releases.
+#[must_use]
+pub fn restore_tool_name() -> String {
+    let os = std::env::consts::OS;
+    let arch = if os == "macos" {
+        "universal"
+    } else {
+        std::env::consts::ARCH
+    };
+    format!("arka-restore-{os}-{arch}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Whether two files have the same bytes (sizes first).
+fn same_contents(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    let hash = |p: &Path| -> Option<Vec<u8>> {
+        use std::io::Read as _;
+        let mut file = std::fs::File::open(p).ok()?;
+        let mut hasher = sha2::Sha256::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            let n = file.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(buf.get(..n)?);
+        }
+        Some(hasher.finalize().to_vec())
+    };
+    match (hash(a), hash(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
 }
 
 impl std::fmt::Debug for DedupService {
@@ -133,6 +180,76 @@ impl DedupService {
             d: deps,
             caches: tokio::sync::Mutex::new(HashMap::new()),
             pruning: Mutex::new(HashMap::new()),
+            restore_tool: None,
+            recovery_checked: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// Copies `tool` (the `arka-restore` binary of this system) next to `RECOVERY.md` in
+    /// the repositories of the volume destinations it writes to (SDD §16.4).
+    #[must_use]
+    pub fn with_restore_tool(mut self, tool: Option<PathBuf>) -> Self {
+        self.restore_tool = tool.filter(|p| p.is_file());
+        self
+    }
+
+    /// Brings what recovers the repository without Arka up to date, once per process and
+    /// destination: `RECOVERY.md` (an older Arka wrote other text) and, in volume
+    /// destinations, `arka-restore` in `.arka/dedup/tools/` when it is missing or another
+    /// version. Never fails a write.
+    async fn refresh_recovery_files(
+        &self,
+        destination: &Destination,
+        objects: &dyn RepositoryObjects,
+    ) {
+        if !lock(&self.recovery_checked).insert(destination.id()) {
+            return;
+        }
+        if let Ok(object) = key(arka_dedup::repo::RECOVERY_FILE) {
+            let current = read_all(objects, &object).await.ok();
+            if current.as_deref() != Some(super::repo::RECOVERY.as_bytes())
+                && let Err(e) = objects
+                    .put_bytes(&object, super::repo::RECOVERY.as_bytes().to_vec())
+                    .await
+            {
+                tracing::warn!(destination = %destination.id(), error = %e, "RECOVERY.md not updated");
+            }
+        }
+        let Some(tool) = self.restore_tool.clone() else {
+            return;
+        };
+        let Ok(object) = key(&format!(
+            "{}/tools/{}",
+            arka_dedup::repo::DEDUP_DIR,
+            restore_tool_name()
+        )) else {
+            return;
+        };
+        // Only volumes: a remote destination links the releases instead (cost and traffic).
+        let Some(local) = objects.local_path(&object) else {
+            return;
+        };
+        let (src, dst) = (tool.clone(), local.clone());
+        if blocking(move || Ok(same_contents(&src, &dst)))
+            .await
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let ctx = TransferContext::detached(CancellationToken::new());
+        match objects.put(&object, &tool, &ctx).await {
+            Ok(_) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o755));
+                }
+                tracing::info!(destination = %destination.id(), "arka-restore copied to the repository");
+            }
+            Err(e) => {
+                tracing::warn!(destination = %destination.id(), error = %e, "arka-restore not copied");
+            }
         }
     }
 
@@ -160,6 +277,9 @@ impl DedupService {
             None => return Ok(None),
         };
         check_format(&config).map_err(DedupOpenError::Format)?;
+        if create {
+            self.refresh_recovery_files(destination, &*objects).await;
+        }
         let unlocker = self.d.destination_keys.as_ref().map(|keys| Unlocker {
             keys: keys.clone(),
             stores: self.d.stores.clone(),

@@ -27,6 +27,9 @@ El repositorio deduplicado vive en la **misma raíz** que las versiones zip de l
 │   ├── packs/<aa>/<pack-id>.pack[.age]         paquetes de fragmentos
 │   ├── index/<segment-id>.idx[.age]            segmentos del índice
 │   └── tools/arka-restore-<so>-<arq>[.exe]     opcional: la herramienta de recuperación
+│                                               (arka-restore-macos-universal,
+│                                                arka-restore-windows-x86_64.exe,
+│                                                arka-restore-linux-x86_64)
 └── <servidor>/<tarea>/
     ├── 2026-11-26_031500.tree.zst[.age]        árbol de la versión (la versión en sí)
     └── 2026-11-26_031500.tree.zst[.age].sha256

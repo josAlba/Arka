@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Añadido
+- **`arka-restore`, para recuperar las copias sin Arka**: una herramienta de línea de órdenes que se publica en cada release para macOS, Windows y Linux (con su huella SHA-256) y que Arka deja también en `.arka/dedup/tools/` de cada disco o pendrive de destino. Lista las tareas y versiones de una carpeta de copias, muestra los ficheros de una versión incremental y la restaura entera o solo lo que elijas, comprobando cada fragmento y el SHA-256 de cada fichero. Si el destino está cifrado pide la contraseña (sin mostrarla) o las 24 palabras de la clave de recuperación. Las versiones zip las copia, descifradas si hace falta. `RECOVERY.md` y la hoja de recuperación explican cómo usarla.
+
 ## [0.2.1] - 2026-11-29
 
 ### Añadido

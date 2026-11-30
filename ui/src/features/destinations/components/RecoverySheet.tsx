@@ -1,7 +1,8 @@
 /**
  * The recovery sheet (SDD §16.1.10): the 24 words that open the copies without the password,
  * printable (a print stylesheet hides the rest of the app) and copyable, and how to open the
- * copies without Arka with the `age` CLI.
+ * copies without Arka: with the `age` CLI (zip versions) or with `arka-restore` (every
+ * version, incremental ones included: SDD §16.4).
  */
 import { Copy, Printer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -60,6 +61,13 @@ export function RecoverySheet({
         <code className="block font-mono text-fg-1">age -d .arka/keys/identity.recovery.age &gt; id.txt</code>
         <p className="mt-1">{t('crypto.sheet.cli3')}</p>
         <code className="block font-mono text-fg-1">age -d -i id.txt versión.zip.age &gt; versión.zip</code>
+      </div>
+      <div className="text-xs text-fg-2" data-testid="recovery-sheet-restore">
+        <p className="font-medium text-fg-1">{t('crypto.sheet.restoreTitle')}</p>
+        <p className="mt-1">{t('crypto.sheet.restore1')}</p>
+        <code className="block font-mono text-fg-1">arka-restore list &lt;carpeta&gt;</code>
+        <p className="mt-1">{t('crypto.sheet.restore2')}</p>
+        <code className="block font-mono text-fg-1">arka-restore restore &lt;carpeta&gt; &lt;versión&gt; &lt;destino&gt;</code>
       </div>
       <label className="recovery-sheet-actions flex items-center gap-2 text-sm text-fg-1">
         <Checkbox checked={saved} onChange={onSaved} label={t('crypto.sheet.saved')} />

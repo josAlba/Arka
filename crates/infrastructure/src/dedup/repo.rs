@@ -30,18 +30,54 @@ use tokio_util::sync::CancellationToken;
 /// Largest small object read whole (`repo.json`, a segment).
 const MAX_SMALL: u64 = 4 * 1024 * 1024 * 1024;
 
-/// What `.arka/dedup/RECOVERY.md` says (ADR-013 §8).
-const RECOVERY: &str = "# Copias incrementales de Arka / Arka incremental backups\n\n\
+/// What `.arka/dedup/RECOVERY.md` says (ADR-013 §8, SDD §16.4).
+pub(crate) const RECOVERY: &str = "\
+# Copias incrementales de Arka / Arka incremental backups
+
+## Español
+
 Esta carpeta guarda las copias incrementales (deduplicadas) de Arka: paquetes de fragmentos \
-(`packs/`), el índice (`index/`) y, en la carpeta de cada tarea, el árbol de cada versión \
-(`*.tree.zst`). El formato es abierto: `docs/format/arka-dedup-1.md` en el repositorio \
-público de Arka. Para recuperar sin Arka, descarga `arka-restore` de las releases de Arka y \
-ejecuta `arka-restore list <carpeta>` y `arka-restore restore <carpeta> <versión> <destino>`.\n\n\
-This folder holds Arka's incremental (deduplicated) backups: packs of chunks (`packs/`), the \
-index (`index/`) and, in the folder of each task, the tree of each version (`*.tree.zst`). \
-The format is open: `docs/format/arka-dedup-1.md` in Arka's public repository. To recover \
-without Arka, download `arka-restore` from Arka's releases and run \
-`arka-restore list <folder>` and `arka-restore restore <folder> <version> <target>`.\n";
+(`packs/`), el índice (`index/`) y, en la carpeta de cada tarea (`<servidor>/<tarea>/`), el \
+árbol de cada versión (`*.tree.zst`). Los ficheros no están enteros en ningún sitio: hace \
+falta una herramienta que los reconstruya. Si el destino está cifrado (`*.age`), hace falta \
+además su contraseña o las 24 palabras de su clave de recuperación.
+
+Para recuperar sin Arka usa `arka-restore`, una herramienta gratuita de línea de órdenes:
+
+- En los discos y pendrives está en `.arka/dedup/tools/` (`arka-restore-macos-universal`, \
+  `arka-restore-windows-x86_64.exe` o `arka-restore-linux-x86_64`).
+- Si no, descárgala de las releases de Arka: https://github.com/josAlba/Arka/releases \
+  (compara su SHA-256 con el de `SHA256SUMS.txt`).
+
+Con `<carpeta>` la raíz de este destino (la que contiene `.arka/`; un destino remoto se \
+descarga antes entero, por ejemplo con `rclone`):
+
+```
+arka-restore list <carpeta>                                  # tareas y versiones
+arka-restore ls <carpeta> <versión> [ruta]                   # ficheros de una versión
+arka-restore restore <carpeta> <versión> <destino> [--include <patrón>]
+arka-restore check <carpeta> [--read-data] [--rebuild-index] # comprobar el repositorio
+```
+
+`arka-restore --help` explica todas las opciones. El formato es abierto: \
+`docs/format/arka-dedup-1.md` en https://github.com/josAlba/Arka
+
+## English
+
+This folder holds Arka's incremental (deduplicated) backups: packs of chunks (`packs/`), \
+the index (`index/`) and, in the folder of each task (`<server>/<task>/`), the tree of each \
+version (`*.tree.zst`). Files are not stored whole anywhere: a tool has to rebuild them. If \
+the destination is encrypted (`*.age`), you also need its password or the 24 words of its \
+recovery key.
+
+To recover without Arka use `arka-restore`, a free command-line tool: on disks and pen \
+drives it is in `.arka/dedup/tools/`; otherwise download it from Arka's releases \
+(https://github.com/josAlba/Arka/releases) and check its SHA-256 against `SHA256SUMS.txt`. \
+With `<folder>` the root of this destination (the one holding `.arka/`; download a remote \
+destination entirely first, e.g. with `rclone`), run the commands above (`list`, `ls`, \
+`restore`, `check`); `arka-restore --help` explains every option. The format is open: \
+`docs/format/arka-dedup-1.md` in https://github.com/josAlba/Arka
+";
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
