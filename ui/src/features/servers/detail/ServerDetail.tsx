@@ -5,7 +5,7 @@
  * cards. It adds what a full view has room for: the health pulse, the host-key state and "Probar"
  * of each access, a summary of its containers, its open alerts and its recent activity.
  */
-import { Container, FileUp, PencilLine, PlayCircle, PlugZap, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { Container, FileUp, PencilLine, PlayCircle, PlugZap, Plus, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { navigate } from '@/app/router';
@@ -70,6 +70,8 @@ function Loaded({ serverId, server }: { serverId: string; server: ServerDto | un
   const locale = useLocale();
   const { data } = useSchematic();
   const openEdit = useServerEditor((s) => s.openEdit);
+  const openAddAccess = useServerEditor((s) => s.openAddAccess);
+  const openEditAccess = useServerEditor((s) => s.openEditAccess);
   const [testing, setTesting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const node = data?.servers.find((s) => s.id === serverId);
@@ -114,6 +116,9 @@ function Loaded({ serverId, server }: { serverId: string; server: ServerDto | un
             <Button icon={<PencilLine size={14} aria-hidden />} onClick={() => openEdit(serverId)}>
               {t('servers.card.edit')}
             </Button>
+            <Button icon={<Plus size={14} aria-hidden />} disabled={!server} onClick={() => openAddAccess(serverId)}>
+              {t('servers.card.addAccess')}
+            </Button>
             <Button icon={<PlugZap size={14} aria-hidden />} disabled={!server} onClick={() => setTesting(true)}>
               {t('servers.card.test')}
             </Button>
@@ -142,7 +147,7 @@ function Loaded({ serverId, server }: { serverId: string; server: ServerDto | un
           </div>
         </DetailSection>
         <StatusSection node={node} resources={resources} lastCheckedAt={server?.lastCheckedAt} />
-        <AccessesSection configs={server?.accessConfigs} node={node} trailing={(a) => <AccessTrust access={a} onTest={() => setTesting(true)} />} />
+        <AccessesSection configs={server?.accessConfigs} node={node} trailing={(a) => <AccessTrust access={a} onTest={() => setTesting(true)} onEdit={() => openEditAccess(serverId, a.kind)} />} />
         <TasksSection resources={resources} onOpen={(planId) => navigate('tasks', planId)} />
         {sections.map(({ id, Component }) => (
           <Component key={id} ctx={ctx} />
@@ -158,7 +163,7 @@ function Loaded({ serverId, server }: { serverId: string; server: ServerDto | un
 }
 
 /** The host key an access trusts (SSH, the tunnel or the FTPS certificate) and its "Probar". */
-function AccessTrust({ access: a, onTest }: { access: AccessConfigDto; onTest: () => void }) {
+function AccessTrust({ access: a, onTest, onEdit }: { access: AccessConfigDto; onTest: () => void; onEdit: () => void }) {
   const { t } = useTranslation();
   const pin =
     a.kind === 'sftp' || (a.kind === 'docker' && a.via === 'ssh')
@@ -179,6 +184,9 @@ function AccessTrust({ access: a, onTest }: { access: AccessConfigDto; onTest: (
       )}
       <Button size="sm" variant="ghost" icon={<PlugZap size={12} aria-hidden />} onClick={onTest} aria-label={t('servers.detail.testAccess', { kind: t(`access.${a.kind}`) })}>
         {t('servers.detail.test')}
+      </Button>
+      <Button size="sm" variant="ghost" icon={<PencilLine size={12} aria-hidden />} onClick={onEdit} aria-label={t('servers.detail.editAccess', { kind: t(`access.${a.kind}`) })}>
+        {t('servers.detail.edit')}
       </Button>
     </span>
   );

@@ -1,6 +1,7 @@
 /** Spanish — default language of the UI. */
 import { catalogEs } from '@/features/catalog/i18n';
 import { serversEs } from '@/features/servers/i18n';
+import { serverWizardEs } from '@/features/servers/wizard/i18n';
 import { appearanceEs } from '../appearance';
 import { groupsEs } from '../groups';
 import { opsEs } from '../ops';
@@ -519,6 +520,7 @@ export const es = {
   serverPanel: serverPanelEs,
   catalog: catalogEs,
   servers: serversEs,
+  serverWizard: serverWizardEs,
   groups: groupsEs,
   appearance: appearanceEs,
   settings: settingsEs,

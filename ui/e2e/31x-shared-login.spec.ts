@@ -18,38 +18,48 @@ async function open(page: Page, hash: string) {
 test('shared login · MySQL uses the user and password of SFTP', async ({ page }) => {
   await open(page, '#/servers');
   await page.getByRole('button', { name: 'Nuevo servidor' }).click();
-  const editor = page.getByRole('dialog', { name: 'Nuevo servidor' });
-  await editor.getByLabel('Nombre').fill('hosting-01');
-  await editor.getByLabel('Host').fill('hosting-01.lan');
-  await editor.getByRole('button', { name: /^SFTP/ }).click();
-  const sftp = editor.getByRole('region', { name: 'SFTP' });
-  await sftp.getByLabel('Usuario').fill('cliente');
-  await sftp.getByRole('radio', { name: 'Contraseña' }).click();
-  await sftp.getByLabel('Contraseña').fill('s3cret');
+  const wizard = page.getByRole('dialog', { name: 'Nuevo servidor' });
+  const title = wizard.locator('[data-step-title]');
+  await wizard.getByLabel('Alias', { exact: true }).fill('hosting-01');
+  await wizard.getByLabel('Host', { exact: true }).fill('hosting-01.lan');
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByRole('button', { name: /^SFTP \/ SSH/ }).click();
+  await wizard.getByLabel('Usuario', { exact: true }).fill('cliente');
+  await wizard.getByRole('radio', { name: 'Contraseña' }).click();
+  await wizard.getByLabel('Contraseña', { exact: true }).fill('s3cret');
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByRole('button', { name: 'Guardar sin probar' }).click();
+  await expect(title).toHaveText('Accesos de hosting-01');
 
-  await editor.getByRole('button', { name: /^MySQL/ }).click();
-  const mysql = editor.getByRole('region', { name: 'MySQL' });
-  const toggle = mysql.getByRole('switch', { name: 'Usar el usuario y la contraseña de SFTP' });
+  await wizard.getByRole('button', { name: 'Añadir otro acceso' }).click();
+  await wizard.getByRole('button', { name: /^MySQL \/ MariaDB/ }).click();
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(title).toHaveText('MySQL / MariaDB · Usuario de la base de datos');
+  const toggle = wizard.getByRole('switch', { name: 'Usar el usuario y la contraseña de SFTP' });
   await expect(toggle).toBeChecked();
-  await expect(mysql.getByTestId('shared-login')).toContainText('Entra como cliente');
-  await expect(mysql.getByLabel('Contraseña', { exact: true })).toHaveCount(0);
-  await mysql.getByTestId('shared-login').scrollIntoViewIfNeeded();
+  await expect(wizard.getByTestId('shared-login')).toContainText('Entra como cliente');
+  await expect(wizard.getByLabel('Contraseña', { exact: true })).toHaveCount(0);
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/31x-shared-login-editor.png` });
 
   // Typing another login is one click away.
   await toggle.click();
-  await expect(mysql.getByLabel('Contraseña', { exact: true })).toBeVisible();
+  await expect(wizard.getByLabel('Contraseña', { exact: true })).toBeVisible();
   await toggle.click();
 
-  await editor.getByRole('button', { name: 'Añadir servidor' }).click();
-  await expect(editor).toHaveCount(0);
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByRole('button', { name: 'Guardar sin probar' }).click();
+  await wizard.getByRole('button', { name: 'Finalizar' }).click();
+  await expect(wizard).toHaveCount(0);
   const card = page.getByRole('article', { name: /hosting-01/ });
   await expect(card).toBeVisible();
 
-  // Editing keeps the reference.
-  await page.getByRole('button', { name: 'Acciones de hosting-01' }).click();
-  await page.getByRole('menuitem', { name: 'Editar' }).click();
-  const edit = page.getByRole('dialog', { name: /hosting-01/ });
-  await expect(edit.getByRole('region', { name: 'MySQL' }).getByRole('switch', { name: 'Usar el usuario y la contraseña de SFTP' })).toBeChecked();
+  // Changing the access keeps the reference.
+  await card.getByRole('button', { name: 'Añadir acceso' }).click();
+  const edit = page.getByRole('dialog', { name: 'Añadir acceso a hosting-01' });
+  await edit.getByRole('button', { name: /^MySQL \/ MariaDB.*Configurado/ }).click();
+  await edit.getByRole('button', { name: 'Siguiente' }).click();
+  await edit.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(edit.getByRole('switch', { name: 'Usar el usuario y la contraseña de SFTP' })).toBeChecked();
 });

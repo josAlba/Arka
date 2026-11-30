@@ -23,6 +23,7 @@ export default function ServersScreen() {
   const servers = useServers();
   const openCreate = useServerEditor((s) => s.openCreate);
   const openEdit = useServerEditor((s) => s.openEdit);
+  const openAddAccess = useServerEditor((s) => s.openAddAccess);
   const [testing, setTesting] = useState<ServerDto | null>(null);
   const [deleting, setDeleting] = useState<ServerDto | null>(null);
   const groups = useServerGroups();
@@ -52,6 +53,7 @@ export default function ServersScreen() {
         onMove={(group) => groupActions.moveServer(s, group?.id ?? null, group?.name ?? t('groups.ungrouped'))}
         onTest={() => setTesting(s)}
         onEdit={() => openEdit(s.id)}
+        onAddAccess={() => openAddAccess(s.id)}
         onAppearance={() => openEdit(s.id, { appearance: true })}
         onDelete={() => setDeleting(s)}
       />
