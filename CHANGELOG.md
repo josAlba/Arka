@@ -5,7 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-11-30
+## [0.3.1] - 2026-11-30
+
+La versión 0.3.0 no llegó a publicarse: sus cambios van en esta.
 
 ### Añadido
 - **Copias incrementales deduplicadas** para las tareas de ficheros: en el asistente, en *Opciones*, se elige entre «Copia completa (zip)» (como hasta ahora, y la opción por defecto) e «Incremental deduplicada». En modo incremental, cada copia solo lee los ficheros que han cambiado y solo guarda los trozos nuevos, así que una carpeta grande que apenas cambia se copia en segundos y ocupa una fracción del espacio. Cada versión se sigue viendo y restaurando entera, y de vez en cuando (cada 30 días por defecto) se leen todos los ficheros para no fiarse solo de las fechas. Arka la recomienda en carpetas grandes, pero nunca la activa sola.
