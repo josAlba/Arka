@@ -1644,7 +1644,7 @@ El `ContainerMonitor` (infraestructura) es un componente aparte del motor de cop
 Entrega las copias `Pending` a sus destinos fuera de las ejecuciones (ADR-011):
 
 - **Cuándo**: al montarse un volumen conocido (`VolumeWatcher`), cuando un destino remoto vuelve a responder, con reintentos con *backoff* (1 min → 1 h) y con el botón "Entregar ahora".
-- **De dónde**: lee la versión de la copia del **principal** (si el principal es remoto, la descarga en *streaming*), la cifra si el destino lo pide y la escribe con la misma escritura atómica que `Storing`. Nunca usa el staging de una ejecución.
+- **De dónde**: lee la versión de la copia del **principal** (si el principal es remoto, la descarga en *streaming*), comprueba su SHA-256 contra el de la versión, la cifra si el destino lo pide y la escribe con la misma escritura atómica que `Storing`. Si la copia leída no coincide, se marca `Corrupt` (`VersionCorruptDetected` y su alerta), la copia pendiente sigue pendiente y se prueba con otro destino que tenga la versión `Available` (descifrándola si está cifrada); así el daño de un destino nunca pasa a los demás. Nunca usa el staging de una ejecución.
 - **Concurrencia**: semáforo propio (2 entregas a la vez y 1 por destino), independiente del de las ejecuciones. Mantiene la *power assertion* mientras entrega.
 - **Después** de entregar, aplica la retención pendiente de ese destino (§7.4).
 - **Progreso**: `destination://progress` (§15), dibujado como partículas en la línea Mac → destino.

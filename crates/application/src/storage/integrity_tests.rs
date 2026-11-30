@@ -1,19 +1,23 @@
-//! Integrity of the registry of copies under concurrency (SDD §6.5, §7.4): a pin is never
-//! lost to the retention and a delivered copy never goes back to pending.
+//! Integrity of the registry of copies under concurrency (SDD §6.5, §7.4) and of the copies
+//! the synchronizer delivers (SDD §10.6): a pin is never lost to the retention, a delivered
+//! copy never goes back to pending, and a damaged copy never spreads.
 
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use arka_domain::catalog::BackupVersion;
+use arka_domain::catalog::{BackupVersion, CopyState};
 use arka_domain::shared::{DestinationId, PlanId, VersionId};
 use arka_domain::tasks::{PlanTarget, PlanTargets, RetentionPolicy, TargetRole};
 use async_trait::async_trait;
 use futures::executor::block_on;
+use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
 
+use super::commands::EnableDestinationEncryption;
 use super::support::{PlanRef, apply_retention};
+use super::sync::{CopySynchronizer, NoProgress};
 use super::testing::StorageFakes;
 use crate::execution::RunOutcome;
 use crate::ports::{RepoError, VersionRepository};
@@ -193,4 +197,121 @@ fn a_copy_delivered_while_the_retention_of_another_destination_runs_stays_delive
         "the delivered copy is not undone"
     );
     assert_eq!(usb_store.zips().len(), 1);
+}
+
+/// Damages the copy of *Este Mac* of `version` (bit rot on the disk).
+fn damage_primary(env: &TestEnv, version: &BackupVersion) {
+    env.store.put_file(version.file().as_str(), b"rotten bytes");
+}
+
+#[test]
+fn a_damaged_primary_is_never_spread_and_is_marked_corrupt() {
+    let (env, fakes, plan) = env_with_plan();
+    let (usb, usb_store) = fakes.seed_usb(&env, "Pendrive", "AAAA-1111");
+    let plan = retarget(
+        &env,
+        &plan,
+        vec![
+            PlanTarget::primary(fakes.this_mac()),
+            PlanTarget::copy(usb.id()),
+        ],
+    );
+    usb_store.unplug();
+    let id = run(&env, &fakes, &plan);
+    damage_primary(&env, &env.version(id));
+    usb_store.plug();
+    let sync = CopySynchronizer::new(fakes.ctx.clone(), Arc::new(NoProgress));
+    let report = block_on(sync.deliver(usb.id(), &CancellationToken::new())).unwrap();
+    assert_eq!(report.delivered, 0);
+    assert_eq!(report.still_pending, 1);
+    let v = env.version(id);
+    assert!(v.copy(usb.id()).unwrap().state().is_pending());
+    assert!(matches!(
+        v.copy(fakes.this_mac()).unwrap().state(),
+        CopyState::Corrupt
+    ));
+    assert_eq!(env.events_named("VersionCorruptDetected"), 1);
+    assert!(usb_store.zips().is_empty(), "nothing damaged was delivered");
+    assert!(env.store.staging_is_empty());
+}
+
+#[test]
+fn a_damaged_primary_is_replaced_by_another_sound_copy() {
+    let (env, fakes, plan) = env_with_plan();
+    let (usb, usb_store) = fakes.seed_usb(&env, "Pendrive", "AAAA-1111");
+    let (nas, nas_store) = fakes.seed_usb(&env, "NAS", "BBBB-2222");
+    let plan = retarget(
+        &env,
+        &plan,
+        vec![
+            PlanTarget::primary(fakes.this_mac()),
+            PlanTarget::copy(usb.id()),
+            PlanTarget::copy(nas.id()),
+        ],
+    );
+    nas_store.unplug();
+    let id = run(&env, &fakes, &plan);
+    let version = env.version(id);
+    let sound = usb_store.file(version.file().as_str()).unwrap();
+    damage_primary(&env, &version);
+    nas_store.plug();
+    let sync = CopySynchronizer::new(fakes.ctx.clone(), Arc::new(NoProgress));
+    let report = block_on(sync.deliver(nas.id(), &CancellationToken::new())).unwrap();
+    assert_eq!(report.delivered, 1);
+    let v = env.version(id);
+    assert!(v.copy(nas.id()).unwrap().state().is_available());
+    assert!(matches!(
+        v.copy(fakes.this_mac()).unwrap().state(),
+        CopyState::Corrupt
+    ));
+    assert!(v.status().is_available(), "still readable from the copies");
+    assert_eq!(nas_store.file(version.file().as_str()).unwrap(), sound);
+}
+
+#[test]
+fn a_damaged_primary_is_not_sealed_for_an_encrypted_copy() {
+    let (env, fakes, plan) = env_with_plan();
+    let (usb, usb_store) = fakes.seed_usb(&env, "Pendrive", "AAAA-1111");
+    block_on(
+        fakes.commands(&env).dispatch(EnableDestinationEncryption {
+            destination_id: usb.id().to_string(),
+            password: SecretString::from("Tr3s-Tigres-Tristes".to_owned()),
+            recovery_key: SecretString::from(
+                (1..=24)
+                    .map(|i| format!("word{i:02}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+            remember: false,
+            previous_password: None,
+        }),
+    )
+    .unwrap();
+    let plan = retarget(
+        &env,
+        &plan,
+        vec![
+            PlanTarget::primary(fakes.this_mac()),
+            PlanTarget::copy(usb.id()),
+        ],
+    );
+    usb_store.unplug();
+    let id = run(&env, &fakes, &plan);
+    let version = env.version(id);
+    damage_primary(&env, &version);
+    usb_store.plug();
+    let sync = CopySynchronizer::new(fakes.ctx.clone(), Arc::new(NoProgress));
+    let report = block_on(sync.deliver(usb.id(), &CancellationToken::new())).unwrap();
+    assert_eq!(report.delivered, 0);
+    let v = env.version(id);
+    assert!(v.copy(usb.id()).unwrap().state().is_pending());
+    assert!(matches!(
+        v.copy(fakes.this_mac()).unwrap().state(),
+        CopyState::Corrupt
+    ));
+    let sealed = version.file().sealed();
+    assert!(
+        usb_store.file(sealed.as_str()).is_none(),
+        "no sealed copy of damaged data"
+    );
 }

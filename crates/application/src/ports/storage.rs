@@ -38,6 +38,10 @@ pub trait StagingArea: Send + Sync {
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError>;
     /// Deletes `staging/<run>/` recursively. Idempotent.
     async fn cleanup(&self, run: RunId) -> Result<(), StoreError>;
+    /// The SHA-256 of a file of this computer: a staged file or a version read in place from
+    /// a volume. The synchronizer checks the copy it is about to deliver against the
+    /// SHA-256 of the version (SDD §10.6).
+    async fn sha256(&self, path: &Path) -> Result<Sha256, StoreError>;
 }
 
 // --- Destinations --------------------------------------------------------------------------

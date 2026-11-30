@@ -1,10 +1,10 @@
 //! The [`StagingArea`] of this computer: `<staging>/<run>/`, private to the user.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arka_application::ports::{StagingArea, StoreError};
-use arka_domain::shared::{ByteSize, RunId};
+use arka_domain::shared::{ByteSize, RunId, Sha256};
 use async_trait::async_trait;
 use futures::io::{AsyncRead, AsyncWrite};
 
@@ -93,5 +93,11 @@ impl StagingArea for LocalStaging {
             Err(e) => Err(fs_ops::io_error(&e, &dir)),
         })
         .await
+    }
+
+    async fn sha256(&self, path: &Path) -> Result<Sha256, StoreError> {
+        let path = path.to_path_buf();
+        let hex = blocking(move || fs_ops::sha256_file(&path)).await?;
+        Sha256::new(&hex).map_err(|e| StoreError::Io(e.to_string()))
     }
 }
