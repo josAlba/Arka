@@ -42,3 +42,56 @@ CREATE TABLE warnings (at INTEGER, code TEXT NOT NULL, path TEXT, message TEXT N
 CREATE TABLE log (at INTEGER, level TEXT NOT NULL, message TEXT NOT NULL);
 CREATE TABLE ignore_files (path TEXT NOT NULL, sha256 TEXT, rules TEXT NOT NULL);
 "#;
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use rusqlite::Connection;
+
+    /// `table → [(column, declared type)]` of a schema.
+    fn columns(schema: &str) -> BTreeMap<String, Vec<(String, String)>> {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(schema).unwrap();
+        let mut tables = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        let names: Vec<String> = tables
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        names
+            .into_iter()
+            .map(|t| {
+                let mut info = conn
+                    .prepare(&format!("SELECT name, type FROM pragma_table_info('{t}')"))
+                    .unwrap();
+                let cols = info
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                (t, cols)
+            })
+            .collect()
+    }
+
+    /// A version tree (format 3, ADR-013) is this index plus columns and tables: every
+    /// table and column of the index exists in the tree, in the same order and type.
+    #[test]
+    fn version_trees_extend_this_index() {
+        let index = columns(super::SCHEMA);
+        let tree = columns(arka_dedup::tree::SCHEMA);
+        for (table, cols) in &index {
+            let tree_cols = tree
+                .get(table)
+                .unwrap_or_else(|| panic!("table {table} missing from the version tree"));
+            assert_eq!(
+                &tree_cols[..cols.len()],
+                &cols[..],
+                "table {table} of the version tree differs from the index"
+            );
+        }
+    }
+}

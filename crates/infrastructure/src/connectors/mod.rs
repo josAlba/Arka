@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use arka_application::ports::ConnectorRegistry;
+use arka_application::ports::{BandwidthGovernor, ConnectorRegistry, DatabaseDumper, FileSource};
 
 pub mod compat;
 mod docker_exec;
@@ -65,32 +65,51 @@ pub use sqlite::SqliteConnector;
 /// Every connector, ready for the pipeline and the handlers.
 #[must_use]
 pub fn default_registry() -> ConnectorRegistry {
+    limited_registry(None)
+}
+
+/// Every connector, with the bandwidth limits of the servers when `governor` is given (SDD
+/// §10.17): file reads and, when the server asks for it, the database dumps.
+#[must_use]
+pub fn limited_registry(governor: Option<Arc<dyn BandwidthGovernor>>) -> ConnectorRegistry {
+    let dumper = |d: Arc<dyn DatabaseDumper>| -> Arc<dyn DatabaseDumper> {
+        match &governor {
+            Some(g) => Arc::new(crate::bandwidth::ThrottledDumper::new(d, g.clone())),
+            None => d,
+        }
+    };
+    let source = |f: Arc<dyn FileSource>| -> Arc<dyn FileSource> {
+        match &governor {
+            Some(g) => Arc::new(crate::bandwidth::ThrottledFileSource::new(f, g.clone())),
+            None => f,
+        }
+    };
     let mysql = Arc::new(MySqlConnector::new());
     let sftp = Arc::new(SftpConnector::new());
     let local = Arc::new(LocalConnector::new());
     let postgres = Arc::new(PostgresConnector::new());
     let ftp = Arc::new(FtpConnector::new());
     ConnectorRegistry::new()
-        .with_dumper(mysql.clone())
+        .with_dumper(dumper(mysql.clone()))
         .with_tester(mysql)
-        .with_dumper(postgres.clone())
+        .with_dumper(dumper(postgres.clone()))
         .with_tester(postgres)
-        .with_file_source(sftp.clone())
+        .with_file_source(source(sftp.clone()))
         .with_tester(sftp)
-        .with_file_source(ftp.clone())
+        .with_file_source(source(ftp.clone()))
         .with_tester(ftp)
-        .with_file_source(local.clone())
+        .with_file_source(source(local.clone()))
         .with_tester(local)
         // Docker (ADR-010): the access test (the monitor uses the probe directly) and the
         // databases inside containers (RF-33, `docker exec`).
         .with_tester(Arc::new(crate::containers::DockerProbe::new()))
-        .with_dumper(Arc::new(DockerExecConnector::new()))
+        .with_dumper(dumper(Arc::new(DockerExecConnector::new())))
         // SQLite database files of this computer or of an SFTP server (ADR-007).
-        .with_dumper(Arc::new(SqliteConnector::new()))
+        .with_dumper(dumper(Arc::new(SqliteConnector::new())))
         // MongoDB, Redis and Docker volumes (RF-56, RF-57, RF-58).
-        .with_dumper(Arc::new(MongoConnector::new()))
+        .with_dumper(dumper(Arc::new(MongoConnector::new())))
         .with_tester(Arc::new(MongoConnector::new()))
-        .with_dumper(Arc::new(RedisConnector::new()))
+        .with_dumper(dumper(Arc::new(RedisConnector::new())))
         .with_tester(Arc::new(RedisConnector::new()))
         .with_docker_volumes(Arc::new(crate::containers::DockerVolumeConnector::new()))
 }
@@ -99,27 +118,64 @@ pub fn default_registry() -> ConnectorRegistry {
 /// connector instances, so its sessions never share a slot with the backups.
 #[must_use]
 pub fn default_remote_fs() -> arka_application::files::ports::RemoteFsRegistry {
+    limited_remote_fs(None)
+}
+
+/// The file explorer with the bandwidth limits of the servers when `governor` is given.
+#[must_use]
+pub fn limited_remote_fs(
+    governor: Option<Arc<dyn BandwidthGovernor>>,
+) -> arka_application::files::ports::RemoteFsRegistry {
+    use arka_application::files::ports::RemoteFs;
+    let fs = |f: Arc<dyn RemoteFs>| -> Arc<dyn RemoteFs> {
+        match &governor {
+            Some(g) => Arc::new(crate::bandwidth::ThrottledRemoteFs::new(f, g.clone())),
+            None => f,
+        }
+    };
     arka_application::files::ports::RemoteFsRegistry::new()
-        .with(Arc::new(SftpConnector::new()))
-        .with(Arc::new(FtpConnector::new()))
-        .with(Arc::new(LocalConnector::new()))
+        .with(fs(Arc::new(SftpConnector::new())))
+        .with(fs(Arc::new(FtpConnector::new())))
+        .with(fs(Arc::new(LocalConnector::new())))
 }
 
 /// The restorers and file writers (SDD §11.5): MySQL / MariaDB, PostgreSQL, SFTP, FTP and
 /// this computer.
 #[must_use]
 pub fn default_restore_registry() -> arka_application::ports::RestoreRegistry {
+    limited_restore_registry(None)
+}
+
+/// The restorers and file writers with the bandwidth limits of the servers when `governor`
+/// is given.
+#[must_use]
+pub fn limited_restore_registry(
+    governor: Option<Arc<dyn BandwidthGovernor>>,
+) -> arka_application::ports::RestoreRegistry {
+    use arka_application::ports::{DatabaseRestorer, FileWriter};
+    let restorer = |r: Arc<dyn DatabaseRestorer>| -> Arc<dyn DatabaseRestorer> {
+        match &governor {
+            Some(g) => Arc::new(crate::bandwidth::ThrottledRestorer::new(r, g.clone())),
+            None => r,
+        }
+    };
+    let writer = |w: Arc<dyn FileWriter>| -> Arc<dyn FileWriter> {
+        match &governor {
+            Some(g) => Arc::new(crate::bandwidth::ThrottledFileWriter::new(w, g.clone())),
+            None => w,
+        }
+    };
     arka_application::ports::RestoreRegistry::new()
-        .with_restorer(Arc::new(MySqlConnector::new()))
-        .with_restorer(Arc::new(PostgresConnector::new()))
-        .with_restorer(Arc::new(DockerExecConnector::new()))
-        .with_restorer(Arc::new(SqliteConnector::new()))
-        .with_writer(Arc::new(SftpConnector::new()))
-        .with_writer(Arc::new(FtpConnector::new()))
-        .with_writer(Arc::new(LocalConnector::new()))
-        .with_restorer(Arc::new(MongoConnector::new()))
-        .with_restorer(Arc::new(RedisConnector::new()))
-        .with_writer(Arc::new(DockerVolumeWriter::new()))
+        .with_restorer(restorer(Arc::new(MySqlConnector::new())))
+        .with_restorer(restorer(Arc::new(PostgresConnector::new())))
+        .with_restorer(restorer(Arc::new(DockerExecConnector::new())))
+        .with_restorer(restorer(Arc::new(SqliteConnector::new())))
+        .with_writer(writer(Arc::new(SftpConnector::new())))
+        .with_writer(writer(Arc::new(FtpConnector::new())))
+        .with_writer(writer(Arc::new(LocalConnector::new())))
+        .with_restorer(restorer(Arc::new(MongoConnector::new())))
+        .with_restorer(restorer(Arc::new(RedisConnector::new())))
+        .with_writer(writer(Arc::new(DockerVolumeWriter::new())))
 }
 
 #[cfg(test)]

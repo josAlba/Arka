@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
+use super::dedup::DedupRepositories;
 use super::ports::{
-    CopyEncryptor, DeliveryObserver, DestinationReader, DestinationRepository, DestinationStores,
-    SyncTrigger, TransferRepository, TransferRuntime, VolumeWatcher,
+    CompactionTrigger, CopyEncryptor, DeliveryObserver, DestinationReader, DestinationRepository,
+    DestinationStores, SyncTrigger, TransferRepository, TransferRuntime, VolumeWatcher,
 };
 use crate::context::FireCalendar;
 use crate::ports::{
@@ -51,4 +52,9 @@ pub struct StorageContext {
     pub transfers: Arc<dyn TransferRepository>,
     /// Runs them in the background.
     pub transfer_runtime: Arc<dyn TransferRuntime>,
+    /// The deduplicated repositories (ADR-013): the retention deletes their trees and the
+    /// maximum space counts their shared space.
+    pub repositories: Arc<dyn DedupRepositories>,
+    /// Their compactions (SDD §10.16).
+    pub compaction: Arc<dyn CompactionTrigger>,
 }

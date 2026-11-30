@@ -224,6 +224,32 @@ export function useSetDestinationQuota() {
   });
 }
 
+/** `ExportVersionAsZip` ("Exportar como zip"): an incremental version as a plain zip. */
+export function useExportVersionAsZip() {
+  return useMutation({
+    mutationFn: ({ versionId, folder }: { versionId: string; folder: string }) => getBackend().exportVersionAsZip(versionId, folder),
+  });
+}
+
+/** `CompactRepository` ("Compactar ahora"): the summary arrives in the activity. */
+export function useCompactRepository() {
+  const invalidate = useInvalidateDestinations();
+  return useMutation({ mutationFn: (id: string) => getBackend().compactRepository(id), onSettled: invalidate });
+}
+
+/** `RepairRepository` ("Reparar"): the chunks of the damaged packs, from other destinations. */
+export function useRepairRepository() {
+  const invalidate = useInvalidateDestinations();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => getBackend().repairRepository(id),
+    onSettled: async () => {
+      await invalidate();
+      await client.invalidateQueries({ queryKey: ['versions'] });
+    },
+  });
+}
+
 export function useDeliverPendingCopies() {
   const invalidate = useInvalidateDestinations();
   return useMutation({ mutationFn: (id?: string) => getBackend().deliverPendingCopies(id), onSettled: invalidate });

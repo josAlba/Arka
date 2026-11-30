@@ -894,6 +894,8 @@ ipc_struct!(
         pub eta_s: Option<u64>,
         /// The file being copied.
         pub current: Option<String>,
+        /// The bandwidth limit slowing it down now (SDD §10.17), in bytes per second.
+        pub limit_bps: Option<u64>,
     }
 );
 
@@ -1079,6 +1081,8 @@ ipc_struct!(
         /// Copies of this destination left, this one included.
         pub remaining: u32,
         pub throughput_bps: u64,
+        /// The bandwidth limit slowing it down now (SDD §10.17), in bytes per second.
+        pub limit_bps: Option<u64>,
     }
 );
 

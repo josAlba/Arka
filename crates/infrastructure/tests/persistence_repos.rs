@@ -15,19 +15,21 @@ use arka_application::ports::{
 use arka_application::testing::{FINGERPRINT, mysql_access, sftp_access};
 use arka_domain::DomainEvent;
 use arka_domain::catalog::{
-    BackupVersion, ContentsItem, ContentsSummary, DeletionReason, NewVersion, RepositoryPath,
-    RetentionRule,
+    BackupVersion, ContentsItem, ContentsSummary, DedupStats, DedupStatsParts, DeletionReason,
+    NewVersion, RepositoryPath, RetentionRule,
 };
 use arka_domain::execution::{
     BackupRun, ErrorCode, PlanSnapshot, RunError, RunPhase, RunState, RunTrigger, SkipReason,
 };
 use arka_domain::inventory::{
     Access, AccessKind, FtpSecurity, Host, HostKeyFingerprint, KeyFilePath, Port, SecretRef,
-    Server, ServerGroupName, ServerHealth, ServerName, SshAuth, SshTunnel, Tag, TlsMode, Username,
+    Server, ServerBandwidth, ServerGroupName, ServerHealth, ServerName, SshAuth, SshTunnel, Tag,
+    TlsMode, Username,
 };
 use arka_domain::shared::{
-    Appearance, ByteSize, IconKey, IconRef, IdentityColor, ImageId, PaletteColor, PlanId, RunId,
-    ServerGroupId, ServerId, Sha256, VersionId,
+    Appearance, BandwidthPolicy, BandwidthWindow, ByteSize, DaySet, DedupKeyId, IconKey, IconRef,
+    IdentityColor, ImageId, PaletteColor, PlanId, RateLimit, RunId, ServerGroupId, ServerId,
+    Sha256, VersionFormat, VersionId,
 };
 use arka_domain::tasks::{
     BackupOptions, BackupPlan, CompressionLevel, CompressionMethod, CronExpr, DbName, Gfs, Glob,
@@ -250,6 +252,7 @@ fn version(plan: &BackupPlan, run: RunId, file: &str) -> BackupVersion {
                 ],
             },
             warnings: 2,
+            dedup: None,
         },
         now(),
     )
@@ -356,6 +359,7 @@ async fn optimistic_concurrency_rejects_stale_copies() {
         appearance: Appearance::default(),
         health: ServerHealth::Unknown,
         version: 0,
+        bandwidth: None,
     });
     assert!(matches!(
         r.servers.save(&mut fresh).await,
@@ -568,6 +572,64 @@ async fn run_round_trip_with_phases_errors_and_triggers() {
 // --- Versions --------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn dedup_versions_bandwidth_and_backup_mode_round_trip() {
+    let r = repos().await;
+    let mut s = server("web-01", vec![mysql_access(), sftp_access(None)]);
+    s.set_bandwidth(Some(ServerBandwidth::new(office_hours(), true)), now());
+    r.servers.save(&mut s).await.unwrap();
+    assert_eq!(r.servers.get(s.id()).await.unwrap().unwrap(), s);
+
+    let mut plan = files_plan(&s, "www", "/var/www");
+    let dedup = BackupOptions::default()
+        .with_format(
+            VersionFormat::Dedup,
+            Some(arka_domain::tasks::FullReadInterval::new(14).unwrap()),
+        )
+        .unwrap();
+    plan.change_options(dedup, now()).unwrap();
+    r.plans.save(&mut plan).await.unwrap();
+    let loaded = r.plans.get(plan.id()).await.unwrap().unwrap();
+    assert_eq!(loaded.options().format(), VersionFormat::Dedup);
+    assert_eq!(loaded, plan);
+
+    let mut v = BackupVersion::record(
+        NewVersion {
+            id: VersionId::new(),
+            plan: plan.id(),
+            server: s.id(),
+            run: RunId::new(),
+            kind: SourceKind::Files,
+            created_at: now(),
+            file: RepositoryPath::in_subdir(plan.repo_subdir(), "2026-11-26_031500.tree.zst")
+                .unwrap(),
+            original_size: ByteSize::ZERO,
+            stored_size: ByteSize::ZERO,
+            sha256: Sha256::new("9f2c".repeat(16)).unwrap(),
+            contents: ContentsSummary::Files {
+                files: 100,
+                directories: 3,
+                breakdown: vec![],
+            },
+            warnings: 0,
+            dedup: Some(dedup_stats(VersionId::new())),
+        },
+        now(),
+    );
+    r.versions.save(&mut v).await.unwrap();
+    let loaded = r.versions.get(v.id()).await.unwrap().unwrap();
+    assert_eq!(loaded.format(), VersionFormat::Dedup);
+    assert_eq!(loaded, v);
+    let names = r.event_names().await;
+    for name in [
+        "ServerBandwidthChanged",
+        "PlanFormatChanged",
+        "VersionRecorded",
+    ] {
+        assert!(names.contains(&name), "{name} in {names:?}");
+    }
+}
+
+#[tokio::test]
 async fn version_round_trip_and_history() {
     let r = repos().await;
     let s = server("web-01", vec![mysql_access()]);
@@ -684,6 +746,35 @@ async fn a_failed_save_inside_a_transaction_only_undoes_itself() {
 }
 
 // --- Outbox ----------------------------------------------------------------------------------
+
+fn dedup_stats(parent: VersionId) -> DedupStats {
+    DedupStats::new(DedupStatsParts {
+        logical_bytes: ByteSize::new(1000),
+        new_raw_bytes: ByteSize::new(10),
+        new_stored_bytes: ByteSize::new(5),
+        reused_bytes: ByteSize::new(990),
+        files_read: 1,
+        files_reused: 99,
+        chunks_total: 12,
+        chunks_new: 1,
+        key: DedupKeyId::from_bytes([0x32; 8]),
+        parent: Some(parent),
+    })
+    .unwrap()
+}
+
+/// 2 MB/s of upload on weekdays from 9 to 18 h.
+fn office_hours() -> BandwidthPolicy {
+    let window = BandwidthWindow::new(
+        DaySet::WEEKDAYS,
+        chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
+        chrono::NaiveTime::from_hms_opt(18, 0, 0).unwrap(),
+        Some(RateLimit::new(2_000_000).unwrap()),
+        None,
+    )
+    .unwrap();
+    BandwidthPolicy::new(None, None, vec![window]).unwrap()
+}
 
 fn all_events() -> Vec<DomainEvent> {
     let (s, p, run, v) = (
@@ -898,6 +989,32 @@ fn all_events() -> Vec<DomainEvent> {
             run_id: run,
             file: RepositoryPath::new("web-01/db-shop/a.zip").unwrap(),
             stored_size: ByteSize::new(5),
+            format: VersionFormat::Zip,
+            dedup: None,
+            occurred_at: at,
+        },
+        DomainEvent::VersionRecorded {
+            version_id: v,
+            plan_id: p,
+            server_id: s,
+            run_id: run,
+            file: RepositoryPath::new("web-01/files-www/a.tree.zst").unwrap(),
+            stored_size: ByteSize::new(5),
+            format: VersionFormat::Dedup,
+            dedup: Some(dedup_stats(v)),
+            occurred_at: at,
+        },
+        DomainEvent::PlanFormatChanged {
+            plan_id: p,
+            server_id: s,
+            from: VersionFormat::Zip,
+            to: VersionFormat::Dedup,
+            occurred_at: at,
+        },
+        DomainEvent::ServerBandwidthChanged {
+            server_id: s,
+            from: None,
+            to: Some(ServerBandwidth::new(office_hours(), true)),
             occurred_at: at,
         },
         DomainEvent::VersionPinned {
@@ -940,22 +1057,23 @@ fn all_events() -> Vec<DomainEvent> {
 async fn every_event_round_trips_through_the_outbox_in_order() {
     let r = repos().await;
     let events = all_events();
-    // One of each variant, plus both directions of `ServerMovedToGroup`.
-    assert_eq!(events.len(), 38, "one of each variant");
+    // One of each variant, plus both directions of `ServerMovedToGroup` and a zip and a
+    // deduplicated `VersionRecorded`.
+    assert_eq!(events.len(), 41, "one of each variant");
     r.outbox.append(events[..10].to_vec()).await.unwrap();
     r.outbox.append(events[10..].to_vec()).await.unwrap();
     r.outbox.append(vec![]).await.unwrap();
     let stored = r.outbox.events_after(0, 1_000).await.unwrap();
-    assert_eq!(stored.events.len(), 38);
+    assert_eq!(stored.events.len(), 41);
     let ids: Vec<u64> = stored.events.iter().map(|e| e.id).collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]), "monotonic ids");
     assert_eq!(r.events().await, events);
-    let tail = r.outbox.events_after(ids[35], 10).await.unwrap();
+    let tail = r.outbox.events_after(ids[38], 10).await.unwrap();
     assert_eq!(tail.events.len(), 2);
-    assert_eq!(tail.last_id, Some(ids[37]));
+    assert_eq!(tail.last_id, Some(ids[40]));
     assert_eq!(r.outbox.pending(5).await.unwrap().events.len(), 5);
     r.outbox.mark_dispatched(ids[4]).await.unwrap();
-    assert_eq!(r.outbox.pending(100).await.unwrap().events.len(), 33);
+    assert_eq!(r.outbox.pending(100).await.unwrap().events.len(), 36);
 }
 
 // --- Settings --------------------------------------------------------------------------------

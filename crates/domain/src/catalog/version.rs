@@ -3,10 +3,12 @@
 use chrono::{DateTime, Utc};
 
 use super::{
-    ContentsSummary, CopyState, DeletionReason, RepositoryPath, VersionCopy, VersionStatus,
+    ContentsSummary, CopyState, DedupStats, DeletionReason, RepositoryPath, VersionCopy,
+    VersionStatus,
 };
 use crate::shared::{
-    ByteSize, DestinationId, DomainError, DomainEvent, PlanId, RunId, ServerId, Sha256, VersionId,
+    ByteSize, DestinationId, DomainError, DomainEvent, PlanId, RunId, ServerId, Sha256,
+    VersionFormat, VersionId,
 };
 use crate::storage::{KeyId, StorageEvent, THIS_MAC_DESTINATION};
 use crate::tasks::{SourceKind, TargetRole};
@@ -20,6 +22,10 @@ use crate::tasks::{SourceKind, TargetRole};
 /// never deleted while another copy is `Pending` (it is their source). `status` summarises
 /// the copies: `Available` if any copy is available, else `Corrupt` if any is corrupt, else
 /// `Missing`.
+///
+/// A deduplicated version (ADR-013) carries its [`DedupStats`]: its `file` is its tree, its
+/// `original_size` is the logical size and its `stored_size` what it added to the primary.
+/// Its format is [`VersionFormat::Dedup`] exactly when it has statistics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupVersion {
     id: VersionId,
@@ -38,6 +44,8 @@ pub struct BackupVersion {
     status: VersionStatus,
     last_verified_at: Option<DateTime<Utc>>,
     copies: Vec<VersionCopy>,
+    /// `Some` for a deduplicated version (its format is `Dedup`).
+    dedup: Option<DedupStats>,
     events: Vec<DomainEvent>,
 }
 
@@ -57,6 +65,9 @@ pub struct NewVersion {
     pub contents: ContentsSummary,
     /// Files that changed or vanished during the copy (version "with warnings").
     pub warnings: u32,
+    /// The statistics of a deduplicated version (`None`: a zip). With them, the
+    /// `original_size` and `stored_size` of the version are taken from them.
+    pub dedup: Option<DedupStats>,
 }
 
 /// Raw state of a [`BackupVersion`], used only by repositories to rehydrate it.
@@ -78,6 +89,7 @@ pub struct VersionParts {
     pub status: VersionStatus,
     pub last_verified_at: Option<DateTime<Utc>>,
     pub copies: Vec<VersionCopy>,
+    pub dedup: Option<DedupStats>,
 }
 
 impl BackupVersion {
@@ -140,7 +152,12 @@ impl BackupVersion {
             sha256,
             contents,
             warnings,
+            dedup,
         } = new;
+        let (original_size, stored_size) =
+            dedup.as_ref().map_or((original_size, stored_size), |d| {
+                (d.logical_bytes(), d.new_stored_bytes())
+            });
         let mut version = Self {
             id,
             plan,
@@ -158,6 +175,7 @@ impl BackupVersion {
             status: VersionStatus::Available,
             last_verified_at: Some(created_at),
             copies: Vec::new(),
+            dedup,
             events: Vec::new(),
         };
         version.events.push(DomainEvent::VersionRecorded {
@@ -167,6 +185,8 @@ impl BackupVersion {
             run_id: run,
             file: version.file.clone(),
             stored_size,
+            format: version.format(),
+            dedup,
             occurred_at: now,
         });
         version
@@ -193,6 +213,7 @@ impl BackupVersion {
             status,
             last_verified_at,
             copies,
+            dedup,
         } = parts;
         Self {
             id,
@@ -211,6 +232,7 @@ impl BackupVersion {
             status,
             last_verified_at,
             copies,
+            dedup,
             events: Vec::new(),
         }
     }
@@ -596,12 +618,52 @@ impl BackupVersion {
         if !copy.state().holds_file() {
             return Err(DomainError::CopyNotFound);
         }
+        let before = copy.state().clone();
         copy.set_state(state);
         if !matches!(copy.state(), CopyState::Missing) {
             copy.set_verified_at(now);
         }
+        let after = copy.state().clone();
+        let status = self.status;
         self.summarize(now);
+        if self.status == status && before != after {
+            // The version is still readable from another copy, but this one changed: said
+            // anyway (the registry shows each copy and the alert names the version).
+            self.copy_check_changed(&after, now);
+        }
         Ok(())
+    }
+
+    /// The event of a copy whose state changed while the version's did not.
+    fn copy_check_changed(&mut self, state: &CopyState, now: DateTime<Utc>) {
+        let (version_id, plan_id) = (self.id, self.plan);
+        let event = match state {
+            CopyState::Corrupt => DomainEvent::VersionCorruptDetected {
+                version_id,
+                plan_id,
+                occurred_at: now,
+            },
+            CopyState::Missing => DomainEvent::VersionMissingDetected {
+                version_id,
+                plan_id,
+                occurred_at: now,
+            },
+            // Healthy again: only when no other copy is damaged (it resolves the alert).
+            CopyState::Available
+                if !self
+                    .copies
+                    .iter()
+                    .any(|c| matches!(c.state(), CopyState::Corrupt | CopyState::Missing)) =>
+            {
+                DomainEvent::VersionVerified {
+                    version_id,
+                    plan_id,
+                    occurred_at: now,
+                }
+            }
+            _ => return,
+        };
+        self.events.push(event);
     }
 
     /// Recomputes `status` from the copies; emits `VersionVerified`, `VersionCorruptDetected`
@@ -841,6 +903,21 @@ impl BackupVersion {
     }
 
     #[must_use]
+    pub const fn format(&self) -> VersionFormat {
+        if self.dedup.is_some() {
+            VersionFormat::Dedup
+        } else {
+            VersionFormat::Zip
+        }
+    }
+
+    /// The statistics of a deduplicated version.
+    #[must_use]
+    pub const fn dedup(&self) -> Option<&DedupStats> {
+        self.dedup.as_ref()
+    }
+
+    #[must_use]
     pub const fn warnings(&self) -> u32 {
         self.warnings
     }
@@ -928,6 +1005,7 @@ mod tests {
                     breakdown: vec![],
                 },
                 warnings: 0,
+                dedup: None,
             },
             now(),
         );
@@ -1059,6 +1137,27 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_copy_is_said_even_when_another_one_keeps_the_version_available() {
+        let mut v = version();
+        let to = DestinationId::new();
+        v.copy_transferred(
+            THIS_MAC_DESTINATION,
+            to,
+            (ByteSize::new(212_000_000), sha('a')),
+            now(),
+        )
+        .unwrap();
+        v.pull_events();
+        v.mark_copy_corrupt(THIS_MAC_DESTINATION, now()).unwrap();
+        assert!(v.status().is_available(), "the other copy is fine");
+        v.mark_copy_corrupt(THIS_MAC_DESTINATION, now()).unwrap();
+        v.mark_copy_verified(to, now()).unwrap();
+        v.mark_copy_verified(THIS_MAC_DESTINATION, now()).unwrap();
+        let names: Vec<_> = v.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(names, vec!["VersionCorruptDetected", "VersionVerified"]);
+    }
+
+    #[test]
     fn verifying_an_intact_version_is_quiet() {
         let mut v = version();
         let later = now() + chrono::TimeDelta::days(7);
@@ -1087,6 +1186,7 @@ mod tests {
             status: VersionStatus::Available,
             last_verified_at: None,
             copies: Vec::new(),
+            dedup: None,
         });
         assert!(restored.pull_events().is_empty());
         assert!(restored.is_pinned());
@@ -1163,5 +1263,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_deduplicated_version_takes_its_sizes_from_its_statistics() {
+        use crate::catalog::{DedupStats, DedupStatsParts};
+        use crate::shared::DedupKeyId;
+        let stats = DedupStats::new(DedupStatsParts {
+            logical_bytes: ByteSize::new(4_200_000_000),
+            new_raw_bytes: ByteSize::new(150_000_000),
+            new_stored_bytes: ByteSize::new(120_000_000),
+            reused_bytes: ByteSize::new(4_050_000_000),
+            files_read: 12,
+            files_reused: 18_228,
+            chunks_total: 4_100,
+            chunks_new: 140,
+            key: DedupKeyId::from_bytes([3; 8]),
+            parent: Some(VersionId::new()),
+        })
+        .unwrap();
+        let mut v = BackupVersion::record(
+            NewVersion {
+                id: VersionId::new(),
+                plan: PlanId::new(),
+                server: ServerId::new(),
+                run: RunId::new(),
+                kind: SourceKind::Files,
+                created_at: now(),
+                file: RepositoryPath::new("web-01/files-var-www/2026-11-26_031500.tree.zst")
+                    .unwrap(),
+                original_size: ByteSize::ZERO,
+                stored_size: ByteSize::ZERO,
+                sha256: Sha256::new("a".repeat(64)).unwrap(),
+                contents: ContentsSummary::Files {
+                    files: 18_240,
+                    directories: 900,
+                    breakdown: vec![],
+                },
+                warnings: 0,
+                dedup: Some(stats),
+            },
+            now(),
+        );
+        assert_eq!(v.format(), VersionFormat::Dedup);
+        assert_eq!(v.original_size(), ByteSize::new(4_200_000_000));
+        assert_eq!(v.stored_size(), ByteSize::new(120_000_000));
+        assert_eq!(v.dedup(), Some(&stats));
+        let events = v.pull_events();
+        assert!(matches!(
+            &events[0],
+            DomainEvent::VersionRecorded { format: VersionFormat::Dedup, dedup: Some(d), stored_size, .. }
+                if *d == stats && *stored_size == ByteSize::new(120_000_000)
+        ));
+        assert_eq!(version().format(), VersionFormat::Zip);
     }
 }

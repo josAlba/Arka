@@ -12,12 +12,12 @@ use crate::persistence::codec::{
     conflict_or_backend, db_err, int, json_err, name_key, parse, ts, uint, valid,
 };
 use crate::persistence::model::appearance::{appearance_from_db, color_to_db, icon_to_db};
+use crate::persistence::model::dedup::{server_bandwidth_from_db, server_bandwidth_to_db};
 use crate::persistence::model::enums;
 use crate::persistence::model::inventory::AccessJson;
 use crate::persistence::tx::{read, write};
 
-const COLUMNS: &str =
-    "id, name, host, accesses_json, tags_json, group_id, color, icon, health, version";
+const COLUMNS: &str = "id, name, host, accesses_json, tags_json, group_id, color, icon, bandwidth_json, health, version";
 
 #[derive(sqlx::FromRow)]
 struct ServerRow {
@@ -29,6 +29,7 @@ struct ServerRow {
     group_id: Option<String>,
     color: Option<String>,
     icon: Option<String>,
+    bandwidth_json: Option<String>,
     health: String,
     version: i64,
 }
@@ -52,6 +53,7 @@ impl ServerRow {
                 .collect::<Result<_, _>>()?,
             group: self.group_id.as_deref().map(parse).transpose()?,
             appearance: appearance_from_db(self.color.as_deref(), self.icon.as_deref())?,
+            bandwidth: server_bandwidth_from_db(self.bandwidth_json.as_deref())?,
             health: enums::server_health(&self.health)?,
             version: uint(self.version)?,
         }))
@@ -69,6 +71,7 @@ struct ServerRecord {
     group_id: Option<String>,
     color: Option<String>,
     icon: Option<String>,
+    bandwidth_json: Option<String>,
     health: &'static str,
 }
 
@@ -86,6 +89,7 @@ impl ServerRecord {
             group_id: server.group().map(|g| g.to_string()),
             color: color_to_db(server.appearance().color),
             icon: icon_to_db(server.appearance().icon),
+            bandwidth_json: server_bandwidth_to_db(server.bandwidth())?,
             health: server.health().as_str(),
         })
     }
@@ -147,9 +151,9 @@ impl ServerRepository for SqliteServerRepository {
                 if current == 0 {
                     sqlx::query(
                         "INSERT INTO servers (id, name, name_key, host, accesses_json, tags_json,
-                                              group_id, color, icon, health, created_at,
-                                              updated_at, version)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                              group_id, color, icon, bandwidth_json, health,
+                                              created_at, updated_at, version)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
                     .bind(&rec.id)
                     .bind(&rec.name)
@@ -160,6 +164,7 @@ impl ServerRepository for SqliteServerRepository {
                     .bind(&rec.group_id)
                     .bind(&rec.color)
                     .bind(&rec.icon)
+                    .bind(&rec.bandwidth_json)
                     .bind(rec.health)
                     .bind(&now)
                     .bind(&now)
@@ -170,7 +175,8 @@ impl ServerRepository for SqliteServerRepository {
                 } else {
                     let done = sqlx::query(
                         "UPDATE servers SET name = ?, name_key = ?, host = ?, accesses_json = ?,
-                                tags_json = ?, group_id = ?, color = ?, icon = ?, health = ?,
+                                tags_json = ?, group_id = ?, color = ?, icon = ?,
+                                bandwidth_json = ?, health = ?,
                                 updated_at = ?, version = ?
                          WHERE id = ? AND version = ?",
                     )
@@ -182,6 +188,7 @@ impl ServerRepository for SqliteServerRepository {
                     .bind(&rec.group_id)
                     .bind(&rec.color)
                     .bind(&rec.icon)
+                    .bind(&rec.bandwidth_json)
                     .bind(rec.health)
                     .bind(&now)
                     .bind(next)

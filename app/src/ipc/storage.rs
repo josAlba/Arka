@@ -4,11 +4,12 @@
 use arka_application::commands::inputs::TargetInput;
 use arka_application::storage::commands::{
     AddDestination, CancelDestinationTransfer, ChangeDestinationPassword, ChangePlanTargets,
-    DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption, EjectDestination,
-    EjectVolume, EnableDestinationEncryption, LockDestination, MoveDestinationRoot,
-    OpenRecoverySource, RemoveDestination, ResumeDestinationTransfer, RotateDestinationKey,
-    SetDestinationQuota, TestDestination, TransferDestination, TrustDestinationHostKey,
-    UnlockDestination, UpdateDestination,
+    CompactRepository, DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption,
+    EjectDestination, EjectVolume, EnableDestinationEncryption, ExportVersionAsZip, ExportedZipDto,
+    LockDestination, MoveDestinationRoot, OpenRecoverySource, RemoveDestination, RepairOutcomeDto,
+    RepairRepository, ResumeDestinationTransfer, RotateDestinationKey, SetDestinationQuota,
+    TestDestination, TransferDestination, TrustDestinationHostKey, UnlockDestination,
+    UpdateDestination,
 };
 use arka_application::storage::dto::{
     DeliveryProgressDto, DeliveryRequestDto, DestinationDetailDto, DestinationDto,
@@ -237,6 +238,51 @@ pub async fn deliver_pending_copies(
     Ok(backend(&state)
         .await?
         .dispatch(DeliverPendingCopies { destination_id })
+        .await?)
+}
+
+/// `CompactRepository` ("Compactar ahora", SDD §10.16): the compaction runs in the
+/// background and leaves its summary in the activity.
+#[tauri::command]
+#[specta::specta]
+pub async fn compact_repository(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<(), IpcError> {
+    backend(&state)
+        .await?
+        .dispatch(CompactRepository { destination_id })
+        .await?;
+    Ok(())
+}
+
+/// `RepairRepository` ("Reparar", SDD §10.8): writes again to the deduplicated repository
+/// of a destination the chunks its damaged packs held, copied from the other connected
+/// destinations that have them, and verifies again its corrupt copies.
+#[tauri::command]
+#[specta::specta]
+pub async fn repair_repository(
+    state: State<'_, AppState>,
+    destination_id: String,
+) -> Result<RepairOutcomeDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(RepairRepository { destination_id })
+        .await?)
+}
+
+/// `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): a deduplicated version as a
+/// plain zip in a folder of this computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_version_as_zip(
+    state: State<'_, AppState>,
+    version_id: String,
+    folder: String,
+) -> Result<ExportedZipDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(ExportVersionAsZip { version_id, folder })
         .await?)
 }
 

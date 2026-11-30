@@ -46,7 +46,7 @@ use arka_domain::services::NextFireCalculator;
 use arka_domain::shared::VersionId;
 use arka_infrastructure::compression::ZipArchiver;
 use arka_infrastructure::connectors::{
-    CompositeHealthProbe, ZipArchiveReader, default_registry, default_restore_registry,
+    CompositeHealthProbe, ZipArchiveReader, limited_registry, limited_restore_registry,
 };
 use arka_infrastructure::events::{EventBus, OutboxRelay};
 use arka_infrastructure::execution::{
@@ -409,8 +409,17 @@ impl Backend {
         };
         let power = Arc::new(HostPowerGuard::new());
 
-        // 3. Connectors, archiver and live progress.
-        let connectors = Arc::new(default_registry());
+        // 3. Bandwidth limits (SDD §10.17), connectors, archiver and live progress.
+        let governor: Arc<dyn arka_application::ports::BandwidthGovernor> =
+            Arc::new(arka_infrastructure::bandwidth::TokenBucketGovernor::new(
+                clock.clone(),
+                Arc::new(arka_infrastructure::bandwidth::TokioMonotonic::new()),
+                arka_infrastructure::bandwidth::system_local_time(),
+            ));
+        let bandwidth_settings: Arc<
+            dyn arka_application::bandwidth::ports::BandwidthSettingsStore,
+        > = Arc::new(arka_infrastructure::bandwidth::SqliteBandwidthSettings::new(db.clone()));
+        let connectors = Arc::new(limited_registry(Some(governor.clone())));
         let archiver = Arc::new(ZipArchiver::new());
         let progress = Arc::new(MemoryProgressRegistry::new(clock.clone()));
 
@@ -438,6 +447,12 @@ impl Backend {
                 connectors: connectors.clone(),
                 emitter: config.emitter.clone(),
                 volumes: config.volumes.clone(),
+                dedup_owner: arka_application::storage::objects::LockOwner {
+                    install_id: install_id(&config.database).await,
+                    host: system.host_name(),
+                },
+                dedup_cache_root: config.staging_root.with_file_name("dedup"),
+                governor: governor.clone(),
             },
             &cancel,
         )
@@ -445,6 +460,9 @@ impl Backend {
         // Reads a version from whichever destination holds it.
         let read_store: Arc<dyn arka_application::ports::DestinationStore> =
             storage_parts.read_store.clone();
+        // The deduplicated repositories (ADR-013), built with the destinations.
+        let dedup: Arc<dyn arka_application::storage::dedup::DedupRepositories> =
+            storage_parts.dedup.clone();
 
         // 5. Context and buses.
         let ctx = AppContext {
@@ -483,6 +501,7 @@ impl Backend {
             destinations: p.destinations.clone(),
             stores: storage_parts.registry.clone(),
             versions: p.versions.clone(),
+            repositories: dedup.clone(),
         });
         space.measurer = Arc::new(arka_application::space::SpaceMeasurer::new(
             space.ctx.clone(),
@@ -490,12 +509,20 @@ impl Backend {
         let restore_ctx = RestoreContext {
             space: Some(space.measurer.clone()),
             executor: Arc::new(executor.clone()),
-            registry: Arc::new(default_restore_registry()),
+            registry: Arc::new(limited_restore_registry(Some(governor.clone()))),
             archives: Arc::new(ZipArchiveReader::new()),
             reader: p.restore_history.clone(),
             // The index of each version (SDD §12.3).
             index: Arc::new(SqliteIndexReader::new(read_store.clone())),
         };
+        // One reader for both formats of a version (ADR-013 §7).
+        let version_reader: Arc<dyn arka_application::ports::VersionReader> =
+            Arc::new(arka_infrastructure::dedup::FormatVersionReader::new(
+                restore_ctx.archives.clone(),
+                dedup.clone(),
+                storage_parts.ctx.destinations.clone(),
+                storage_parts.registry.clone(),
+            ));
         let scope: Arc<dyn TransactionScope> = p.scope.clone();
         // The daily operations (SDD §10.12–§10.14): their store and e-mail first (an alert channel).
         let daily_early = crate::daily_runtime::early(&p, secrets.clone(), ctx.system.clone());
@@ -513,6 +540,7 @@ impl Backend {
                 scope: scope.clone(),
                 email: Some(daily_early.channel.clone()),
                 daily: daily_early.store.clone(),
+                dedup: dedup.clone(),
             },
         );
         // The data explorer of a dump (SDD §14.13): sandbox, workspace and conversions.
@@ -557,8 +585,26 @@ impl Backend {
                 destination: read_store.clone(),
                 archives: restore_ctx.archives.clone(),
                 index: restore_ctx.index.clone(),
+                governor: governor.clone(),
             },
         );
+        // Bandwidth limits (SDD §10.17): the stored ones go to the governor now.
+        let bandwidth = arka_application::bandwidth::BandwidthContext {
+            governor: governor.clone(),
+            settings: bandwidth_settings.clone(),
+            destinations: storage_parts.ctx.destinations.clone(),
+            activity: p.activity_log.clone(),
+        };
+        if let Err(e) = arka_application::bandwidth::load_limits(
+            &*governor,
+            &*bandwidth_settings,
+            &*p.servers,
+            &*storage_parts.ctx.destinations,
+        )
+        .await
+        {
+            tracing::warn!(error = %e, "bandwidth limits not loaded");
+        }
         // Arka in the background (SDD §14.15): the pause of the scheduled copies.
         let background_store =
             Arc::new(arka_infrastructure::persistence::SqliteBackgroundStore::new(db.clone()));
@@ -599,6 +645,7 @@ impl Backend {
                 clock: clock.clone(),
                 storage: Some(storage_parts.ctx.clone()),
                 emitter: config.emitter.clone(),
+                reader: Some(version_reader.clone()),
             },
         );
         let command_bus = Arc::new(arka_application::drill::register_commands(
@@ -617,7 +664,11 @@ impl Backend {
                                                             commands::register_restore(
                                                                 commands::register_all(
                                                                     arka_application::ui_prefs::register_commands(
-                                                                        CommandBus::builder(scope),
+                                                                        arka_application::bandwidth::register_commands(
+                                                                            CommandBus::builder(scope),
+                                                                            &ctx,
+                                                                            &bandwidth,
+                                                                        ),
                                                                         &ctx,
                                                                         &ui_prefs,
                                                                     ),
@@ -690,7 +741,11 @@ impl Backend {
                                                             queries::register_restore(
                                                                 queries::register_all(
                                                                     arka_application::ui_prefs::register_queries(
-                                                                        QueryBus::builder(),
+                                                                        arka_application::bandwidth::register_queries(
+                                                                            QueryBus::builder(),
+                                                                            &ctx,
+                                                                            &bandwidth,
+                                                                        ),
                                                                         &ui_prefs,
                                                                     ),
                                                                     &ctx,
@@ -760,6 +815,7 @@ impl Backend {
             run_executor: Arc::new(executor.clone()),
             progress: restore_progress.clone(),
             power: power.clone(),
+            reader: Some(version_reader.clone()),
         }));
         let pipeline = BackupPipeline::new(PipelineDeps {
             runs: p.runs.clone(),
@@ -779,6 +835,8 @@ impl Backend {
         })
         .with_index(Arc::new(SqliteIndexWriter::new()), index_host(&*ctx.system))
         .with_storage(storage_parts.ctx.clone())
+        // Files plans in incremental mode (ADR-013).
+        .with_dedup(dedup.clone())
         // Scripts before and after the copy (SDD §10.12) and VSS on Windows (SDD §11.7).
         .with_hooks(daily.hooks.clone())
         .with_snapshots(daily_early.snapshots.clone())
@@ -787,11 +845,10 @@ impl Backend {
             arka_infrastructure::containers::SqliteContainerInventoryRepository::new(p.db.clone()),
         ));
         executor.bind(Arc::new(pipeline))?;
-        executor.set_adopter(Arc::new(ZipVersionAdopter::new(
-            destination.clone(),
-            p.versions.clone(),
-            clock.clone(),
-        )));
+        executor.set_adopter(Arc::new(
+            ZipVersionAdopter::new(destination.clone(), p.versions.clone(), clock.clone())
+                .with_dedup(dedup.clone(), storage_parts.ctx.destinations.clone()),
+        ));
         let recovery = executor.recover_interrupted().await?;
         executor.bind_restore(restore_pipeline.clone())?;
         for restore in restore_pipeline.recover_interrupted().await? {
@@ -805,6 +862,7 @@ impl Backend {
         let ops_rx = events.subscribe();
         let daily_rx = events.subscribe();
         let snapshot_rx = events.subscribe();
+        let bandwidth_rx = events.subscribe();
         let relay =
             OutboxRelay::new(db.clone(), events.clone()).with_projections(p.projections.clone());
         let relay_task = relay.clone().spawn(relay_cancel.clone());
@@ -944,6 +1002,12 @@ impl Backend {
             command_bus.clone(),
             power,
             Some(ops.notifier.clone()),
+            &cancel,
+        ));
+        // The limits changed by anything but their commands (an import, a removal).
+        tasks.push(crate::bandwidth_runtime::start(
+            governor.clone(),
+            bandwidth_rx,
             &cancel,
         ));
         // The snapshots of the configuration and the catalog in every destination (§16.2).
@@ -1402,6 +1466,28 @@ async fn join_all(tasks: Vec<JoinHandle<()>>) {
             Err(_) => tracing::warn!("background task did not stop in time"),
         }
     }
+}
+
+/// The id of this installation (ADR-013 §3: the lock of a deduplicated repository says who
+/// writes): a UUID kept next to `arka.db`, created the first time.
+async fn install_id(database: &Path) -> String {
+    let file = database.with_file_name("install-id");
+    if let Ok(text) = tokio::fs::read_to_string(&file).await {
+        let id = text.trim();
+        if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return id.to_owned();
+        }
+    }
+    let id = uuid_v7();
+    if let Err(e) = tokio::fs::write(&file, &id).await {
+        tracing::warn!(error = %e, "the id of this installation was not saved");
+    }
+    id
+}
+
+/// A fresh UUID v7 (through the domain ids: the app has no `uuid` dependency of its own).
+fn uuid_v7() -> String {
+    arka_domain::shared::RunId::new().to_string()
 }
 
 #[cfg(test)]

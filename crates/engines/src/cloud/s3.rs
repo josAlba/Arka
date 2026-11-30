@@ -64,6 +64,8 @@ pub struct ObjectInfo {
 pub struct ListedObject {
     pub key: String,
     pub size: u64,
+    /// `LastModified` as the service wrote it (ISO 8601), when present.
+    pub last_modified: Option<String>,
 }
 
 /// A listing: the objects and, with a delimiter, the "folders".
@@ -159,6 +161,8 @@ fn base64_of_hex(hex: &str) -> Option<String> {
 struct Payload {
     bytes: Bytes,
     sha256: String,
+    /// Lets each chunk of the body go (a bandwidth limit).
+    pace: Option<crate::pace::Pace>,
 }
 
 impl Payload {
@@ -166,12 +170,17 @@ impl Payload {
         Self {
             bytes: Bytes::new(),
             sha256: EMPTY_SHA256.to_owned(),
+            pace: None,
         }
     }
 
     fn of(bytes: Bytes) -> Self {
         let sha256 = super::encode::sha256_hex(&bytes);
-        Self { bytes, sha256 }
+        Self {
+            bytes,
+            sha256,
+            pace: None,
+        }
     }
 }
 
@@ -232,6 +241,10 @@ impl S3Client {
             ("x-amz-content-sha256".to_owned(), payload.sha256.clone()),
         ];
         headers.extend(extra.iter().cloned());
+        // A paced body is a stream: its length has to be said.
+        if payload.pace.is_some() {
+            headers.push(("content-length".to_owned(), payload.bytes.len().to_string()));
+        }
         let (authorization, mut signed) = sign(
             &self.config.credentials,
             method,
@@ -256,7 +269,10 @@ impl S3Client {
                     method,
                     path,
                     headers: signed,
-                    body: bytes_body(payload.bytes),
+                    body: match payload.pace {
+                        Some(pace) => super::http::paced_bytes_body(payload.bytes, pace),
+                        None => bytes_body(payload.bytes),
+                    },
                     timeout,
                 },
                 cancel,
@@ -388,7 +404,8 @@ impl S3Client {
         cancel: &CancellationToken,
     ) -> Result<()> {
         let payload_sha = super::encode::sha256_hex(&bytes);
-        self.put_part_of(key, bytes, payload_sha, cancel).await
+        self.put_part_of(key, bytes, payload_sha, None, cancel)
+            .await
     }
 
     async fn put_part_of(
@@ -396,9 +413,14 @@ impl S3Client {
         key: &str,
         bytes: Bytes,
         sha256: String,
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let payload = Payload { bytes, sha256 };
+        let payload = Payload {
+            bytes,
+            sha256,
+            pace,
+        };
         let headers = |with_checksum: bool| {
             let mut extra = vec![(
                 "content-type".to_owned(),
@@ -475,13 +497,14 @@ impl S3Client {
 
     /// Uploads the file at `path` (`size` bytes) as `key`: one `PutObject` up to one part,
     /// a multipart upload above (aborted on any failure or cancellation). `progress` gets the
-    /// bytes uploaded so far.
+    /// bytes uploaded so far; `pace`, when given, lets each chunk go (a bandwidth limit).
     pub async fn upload_file(
         &self,
         key: &str,
         path: &Path,
         size: u64,
         progress: &(dyn Fn(u64) + Send + Sync),
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<()> {
         let part = part_size(size);
@@ -490,13 +513,13 @@ impl S3Client {
             if cancel.is_cancelled() {
                 return Err(EngineError::Cancelled);
             }
-            self.put_part_of(key, bytes, sha, cancel).await?;
+            self.put_part_of(key, bytes, sha, pace, cancel).await?;
             progress(size);
             return Ok(());
         }
         let upload_id = self.create_upload(key, cancel).await?;
         let result = self
-            .upload_parts(key, &upload_id, path, size, part, progress, cancel)
+            .upload_parts(key, &upload_id, path, size, part, progress, pace, cancel)
             .await;
         match result {
             Ok(parts) => match self.complete_upload(key, &upload_id, &parts, cancel).await {
@@ -552,6 +575,7 @@ impl S3Client {
         size: u64,
         part: u64,
         progress: &(dyn Fn(u64) + Send + Sync),
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<Vec<(u32, String)>> {
         let count = size.div_ceil(part);
@@ -560,6 +584,7 @@ impl S3Client {
         let mut parts: Vec<(u32, String)> = futures_util::stream::iter(numbers)
             .map(|index| {
                 let done = &done;
+                let pace = pace.clone();
                 async move {
                     if cancel.is_cancelled() {
                         return Err(EngineError::Cancelled);
@@ -573,7 +598,11 @@ impl S3Client {
                         ("partNumber".to_owned(), number.to_string()),
                         ("uploadId".to_owned(), upload_id.to_owned()),
                     ];
-                    let payload = Payload { bytes, sha256: sha };
+                    let payload = Payload {
+                        bytes,
+                        sha256: sha,
+                        pace,
+                    };
                     let response = self
                         .call(
                             "upload part",
@@ -705,6 +734,34 @@ impl S3Client {
             .into_reader())
     }
 
+    /// Downloads `[offset, offset + len)` of an object as a stream (`len > 0`; `NotFound` if
+    /// it does not exist). The flag says whether the service honoured the range (`206`); on
+    /// `false` the stream is the whole object and the caller skips to `offset`.
+    pub async fn get_range(
+        &self,
+        key: &str,
+        offset: u64,
+        len: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(BodyReader, bool)> {
+        let last = offset.saturating_add(len.max(1)).saturating_sub(1);
+        let response = self
+            .call(
+                "get",
+                "GET",
+                Some(key),
+                &[],
+                &[("range".to_owned(), format!("bytes={offset}-{last}"))],
+                &Payload::empty(),
+                HEAD_TIMEOUT,
+                &[],
+                cancel,
+            )
+            .await?;
+        let partial = response.status == 206;
+        Ok((response.into_reader(), partial))
+    }
+
     /// A small object in memory (`None`: it does not exist).
     pub async fn get_bytes(
         &self,
@@ -792,6 +849,7 @@ impl S3Client {
                     out.objects.push(ListedObject {
                         key: key.to_owned(),
                         size: c.text_of("Size").and_then(|s| s.parse().ok()).unwrap_or(0),
+                        last_modified: c.text_of("LastModified").map(str::to_owned),
                     });
                 }
             }

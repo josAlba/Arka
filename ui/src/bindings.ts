@@ -208,6 +208,22 @@ export const commands = {
 	ejectVolume: (volumeUuid: string | null, planId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<EjectReportDto>("eject_volume", { volumeUuid, planId }, options),
 	/**  `DeliverPendingCopies` ("Entregar ahora"). */
 	deliverPendingCopies: (destinationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<DeliveryRequestDto>("deliver_pending_copies", { destinationId }, options),
+	/**
+	 *  `CompactRepository` ("Compactar ahora", SDD §10.16): the compaction runs in the
+	 *  background and leaves its summary in the activity.
+	 */
+	compactRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("compact_repository", { destinationId }, options),
+	/**
+	 *  `RepairRepository` ("Reparar", SDD §10.8): writes again to the deduplicated repository
+	 *  of a destination the chunks its damaged packs held, copied from the other connected
+	 *  destinations that have them, and verifies again its corrupt copies.
+	 */
+	repairRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RepairOutcomeDto>("repair_repository", { destinationId }, options),
+	/**
+	 *  `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): a deduplicated version as a
+	 *  plain zip in a folder of this computer.
+	 */
+	exportVersionAsZip: (versionId: string, folder: string, options?: InvokeOptions) => __TAURI_INVOKE<ExportedZipDto>("export_version_as_zip", { versionId, folder }, options),
 	/**  `ChangePlanTargets`: the primary destination and the copies of a task. */
 	changePlanTargets: (planId: string, targets: TargetInput[], options?: InvokeOptions) => __TAURI_INVOKE<null>("change_plan_targets", { planId, targets }, options),
 	/**  `TransferDestination` ("Transferir a otro destino…", SDD §6.11.2) → the id of the transfer. */
@@ -461,6 +477,17 @@ export const commands = {
 	resizeTrayPanel: (height: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resize_tray_panel", { height }, options),
 	/**  Closes the quick panel (Escape). */
 	hideTrayPanel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("hide_tray_panel", undefined, options),
+	/**  `GetBandwidth`: every limit, and the ones in force now. */
+	getBandwidth: (options?: InvokeOptions) => __TAURI_INVOKE<BandwidthDto>("get_bandwidth", undefined, options),
+	/**  `SetGlobalBandwidth`: the general limit (`null`: none). */
+	setGlobalBandwidth: (policy: BandwidthPolicyDto | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_global_bandwidth", { policy }, options),
+	/**  `SetDestinationBandwidth`: the limit of a network destination (`null`: none). */
+	setDestinationBandwidth: (destinationId: string, policy: BandwidthPolicyDto | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_destination_bandwidth", { destinationId, policy }, options),
+	/**
+	 *  `SetServerBandwidth`: the limit of a server (`null`: none) and whether it also applies
+	 *  to its databases.
+	 */
+	setServerBandwidth: (serverId: string, policy: BandwidthPolicyDto | null, applyToDatabases: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_server_bandwidth", { serverId, policy, applyToDatabases }, options),
 	/**  `GetUiPreferences`: the stored JSON of `key` (`null`: never saved). */
 	getUiPreferences: (key: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_ui_preferences", { key }, options),
 	/**  `SetUiPreferences`: replaces the JSON of `key` (`null`: forgets it). */
@@ -828,6 +855,39 @@ export type AppNotificationPayload = AppNotificationDto;
 export type AppearanceDto = {
 	color?: IdentityColorDto | null,
 	icon?: IconRefDto | null,
+};
+
+/**  `GetBandwidth`: every limit, and the ones in force now. */
+export type BandwidthDto = {
+	general: BandwidthPolicyDto | null,
+	generalNow: BandwidthNowDto,
+	destinations: DestinationBandwidthDto[],
+	servers: ServerBandwidthDto[],
+};
+
+/**  The limits in force now (bytes per second; `None` = none). */
+export type BandwidthNowDto = {
+	upload: number | null,
+	download: number | null,
+};
+
+/**  A bandwidth policy: base limits and windows (the first window that covers a moment wins). */
+export type BandwidthPolicyDto = {
+	upload?: number | null,
+	download?: number | null,
+	windows?: BandwidthWindowDto[],
+};
+
+/**  A time window of a policy. */
+export type BandwidthWindowDto = {
+	/**  Bit 0 = Monday … bit 6 = Sunday. */
+	days: number,
+	/**  `HH:MM`, local time. */
+	from: string,
+	/**  `HH:MM`; earlier than `from` crosses midnight. */
+	to: string,
+	upload?: number | null,
+	download?: number | null,
 };
 
 /**  One slice of the resource breakdown (tables of a DB, file types of a tree). */
@@ -1315,6 +1375,8 @@ export type DeliveryProgressDto = {
 	/**  Copies of this destination left, this one included. */
 	remaining: number,
 	throughputBps: number,
+	/**  The bandwidth limit slowing it down now (SDD §10.17), in bytes per second. */
+	limitBps: number | null,
 };
 
 /**  What `DeliverPendingCopies` started. */
@@ -1331,6 +1393,16 @@ export type DestinationAdviceDto = {
 	recommendedPrimary: string | null,
 	recommendedOffsite: string | null,
 	destinations: DestinationEstimateDto[],
+};
+
+/**  The limit of a destination. */
+export type DestinationBandwidthDto = {
+	destinationId: string,
+	name: string,
+	/**  The destination goes through the network (local disks are never limited). */
+	limitable: boolean,
+	policy: BandwidthPolicyDto | null,
+	now: BandwidthNowDto,
 };
 
 /**  The side panel of a destination (`GetDestinationDetail`). */
@@ -2093,6 +2165,14 @@ export type ExportedReportDto = {
 	/**  `informe-shop-2026-11-26_031500.html`. */
 	fileName: string,
 	html: string,
+};
+
+/**  The zip written. */
+export type ExportedZipDto = {
+	path: string,
+	sizeBytes: number,
+	sha256: string,
+	files: number,
 };
 
 /**  How a file or a table differs between two versions. */
@@ -3076,6 +3156,13 @@ export type OptionsInput = {
 	hooks?: HooksInput | null,
 	/**  Run conditions of this task (SDD §10.13); absent: the general ones. */
 	conditions?: RunConditionsInput | null,
+	/**
+	 *  Backup mode of a files plan (ADR-013); absent: a copy per zip (on `UpdatePlan`: the
+	 *  mode it had).
+	 */
+	format?: VersionFormatInput | null,
+	/**  Incremental mode only: days between full reads of every file (1–365; absent: 30). */
+	fullReadEveryDays?: number | null,
 };
 
 /**  A page of results. */
@@ -3474,6 +3561,26 @@ export type RenameRemotePath = {
 	access: FsAccessDto | null,
 	path: string,
 	newName: string,
+};
+
+/**  What the repair did. */
+export type RepairOutcomeDto = {
+	/**  Chunks the trees name that the repository could not read. */
+	lostChunks: number,
+	/**  Of those, copied from other destinations. */
+	repairedChunks: number,
+	/**
+	 *  Still lost: no connected destination has them (the next copy of each plan stores
+	 *  again the ones its source still has).
+	 */
+	stillLost: number,
+	bytesWritten: number,
+	/**  The names of the destinations the chunks came from. */
+	sources: string[],
+	/**  The names of the destinations that may have them but are encrypted and locked. */
+	lockedSources: string[],
+	/**  Copies in this destination that are available again. */
+	restoredCopies: number,
 };
 
 export type ReportAlertDto = {
@@ -4152,6 +4259,8 @@ export type RunProgressDto = {
 	throughputBps: number,
 	etaS?: number | null,
 	currentItem?: string | null,
+	/**  The bandwidth limit slowing the run down now (SDD §10.17), in bytes per second. */
+	limitBps?: number | null,
 };
 
 /**  `run://progress`: every active run, ≤ 10 Hz. */
@@ -4328,6 +4437,17 @@ export type SecretsModeInput = { mode: "exclude" } | { mode: "encrypt"; password
 
 /**  A rule of a group (also what the UI sends). Never a Docker id. */
 export type SelectorDto = { kind: "container"; serverId: string; name: string } | { kind: "composeService"; serverId: string; project: string; service: string } | { kind: "composeProject"; serverId: string; project: string } | { kind: "pattern"; serverId?: string | null; name?: string | null; image?: string | null };
+
+/**  The limit of a server. */
+export type ServerBandwidthDto = {
+	serverId: string,
+	name: string,
+	/**  It is not this computer (which is never limited). */
+	limitable: boolean,
+	policy: BandwidthPolicyDto | null,
+	applyToDatabases: boolean,
+	now: BandwidthNowDto,
+};
 
 /**  Output of `GetServer`. */
 export type ServerDetailDto = {
@@ -4893,6 +5013,8 @@ export type TransferProgressDto = {
 	etaS: number | null,
 	/**  The file being copied. */
 	current: string | null,
+	/**  The bandwidth limit slowing it down now (SDD §10.17), in bytes per second. */
+	limitBps: number | null,
 };
 
 /**  `transfer://progress`: the transfers between destinations in flight (≤ 10 Hz). */
@@ -5261,6 +5383,13 @@ export type VersionFilterInput = {
 	pinnedOnly?: boolean,
 	search?: string | null,
 };
+
+/**  How a plan stores its versions (ADR-013). */
+export type VersionFormatInput = 
+/**  A self-contained zip per version. */
+"zip" | 
+/**  Incremental and deduplicated. */
+"dedup";
 
 /**  Result of `VerifyVersion`. */
 export type VersionIntegrityDto = {

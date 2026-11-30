@@ -240,6 +240,57 @@ pub(crate) fn describe(
         ),
         // A measure is statistics, not activity.
         S::DestinationSpeedMeasured { .. } => return None,
+        S::DestinationBandwidthChanged { name, to, .. } => entry(
+            ActivityCategory::Config,
+            ActivityLevel::Info,
+            "activity.destination.bandwidthChanged",
+            json!({ "destination": name.as_str(), "limited": to.is_some() }),
+            if to.is_some() {
+                format!("Límite de velocidad de {name} cambiado")
+            } else {
+                format!("Límite de velocidad de {name} quitado")
+            },
+        ),
+        S::DedupRepositoryInitialized { name, .. } => entry(
+            ActivityCategory::System,
+            ActivityLevel::Info,
+            "activity.dedup.initialized",
+            json!({ "destination": name.as_str() }),
+            format!("Repositorio de copias incrementales creado en {name}"),
+        ),
+        S::DedupRepositoryPruned {
+            name,
+            packs_deleted,
+            packs_repacked,
+            bytes_freed,
+            ..
+        } => entry(
+            ActivityCategory::System,
+            ActivityLevel::Info,
+            "activity.dedup.pruned",
+            json!({
+                "destination": name.as_str(),
+                "freed": bytes_freed.bytes(),
+                "deleted": packs_deleted,
+                "repacked": packs_repacked,
+            }),
+            format!(
+                "Compactado {name}: liberados {} · {packs_deleted} paquetes borrados · \
+                 {packs_repacked} rehechos",
+                format::bytes(*bytes_freed)
+            ),
+        ),
+        S::DedupRepositoryDamaged { name, packs, .. } => entry(
+            ActivityCategory::System,
+            ActivityLevel::Error,
+            "activity.dedup.damaged",
+            json!({ "destination": name.as_str(), "packs": packs.len() }),
+            format!(
+                "Repositorio de copias incrementales dañado en {name}: {} paquetes ausentes o \
+                 distintos",
+                packs.len()
+            ),
+        ),
         S::VersionCopyDeleted { reason, .. } => match reason {
             DeletionReason::Retention {
                 rule: arka_domain::catalog::RetentionRule::DestinationQuota,

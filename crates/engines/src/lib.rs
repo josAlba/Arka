@@ -19,6 +19,7 @@ pub mod local_write;
 pub mod mongo;
 pub mod mysql_dump;
 pub mod mysql_restore;
+pub mod pace;
 pub mod postgres;
 pub mod redis;
 pub mod sftp;

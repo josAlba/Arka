@@ -1,0 +1,37 @@
+[package]
+name = "arka-dedup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Format of Arka's deduplicated repositories (ADR-013, docs/format/arka-dedup-1.md): chunking, packs, index segments, version trees and the local index cache. Synchronous and network-free."
+
+[lints]
+workspace = true
+
+# Every dependency below is already in Cargo.lock (ADR-013 §12): no new crate.
+[dependencies]
+# Chunk ids (HMAC-SHA256), key derivation (HKDF-SHA256), pack names and file fingerprints.
+sha2 = "0.11.2"
+hmac = "0.13"
+hkdf = "0.13"
+# Blobs and trees (already in the tree through `zip`'s `zstd` feature).
+zstd = { version = "0.14", default-features = false }
+# Version trees and the local index cache (same libsqlite3-sys as sqlx).
+rusqlite = { version = "0.32", features = ["bundled"] }
+# repo.json, key.age (plaintext) and the lock file.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# The objects of a destination that encrypts (format §1): `age` files for its public keys.
+age = { version = "0.11", default-features = false }
+# A fresh deduplication key.
+getrandom = "0.3"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3.27.0"

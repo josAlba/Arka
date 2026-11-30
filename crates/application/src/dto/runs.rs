@@ -47,6 +47,13 @@ pub struct RunProgressDto {
         specta(optional)
     )]
     pub current_item: Option<String>,
+    /// The bandwidth limit slowing the run down now (SDD §10.17), in bytes per second.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub limit_bps: Option<u64>,
 }
 
 /// `run://state` payload, emitted on every run transition.

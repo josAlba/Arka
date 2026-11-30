@@ -82,6 +82,21 @@ pub fn bytes_body(bytes: Bytes) -> Body {
         .boxed_unsync()
 }
 
+/// A body from memory cut into chunks of [`crate::pace::PACE_CHUNK`], each sent once `pace`
+/// lets it go (a limited upload, SDD §10.17).
+#[must_use]
+pub fn paced_bytes_body(bytes: Bytes, pace: crate::pace::Pace) -> Body {
+    let stream = futures_util::stream::unfold((bytes, pace), |(mut rest, pace)| async move {
+        if rest.is_empty() {
+            return None;
+        }
+        let chunk = rest.split_to(rest.len().min(crate::pace::PACE_CHUNK));
+        pace(chunk.len() as u64).await;
+        Some((Ok::<_, io::Error>(Frame::data(chunk)), (rest, pace)))
+    });
+    BodyExt::boxed_unsync(StreamBody::new(stream.boxed()))
+}
+
 /// No body.
 #[must_use]
 pub fn empty_body() -> Body {
@@ -92,15 +107,23 @@ pub fn empty_body() -> Body {
 
 /// The bytes of `file` streamed in chunks; `sent` is called with the bytes sent so far.
 #[must_use]
-pub fn file_body(file: tokio::fs::File, sent: Arc<dyn Fn(u64) + Send + Sync>) -> Body {
+pub fn file_body(
+    file: tokio::fs::File,
+    sent: Arc<dyn Fn(u64) + Send + Sync>,
+    pace: Option<crate::pace::Pace>,
+) -> Body {
     let stream = futures_util::stream::unfold((file, 0u64), move |(mut file, total)| {
         let sent = sent.clone();
+        let pace = pace.clone();
         async move {
             let mut buf = vec![0u8; CHUNK];
             match file.read(&mut buf).await {
                 Ok(0) => None,
                 Ok(n) => {
                     buf.truncate(n);
+                    if let Some(pace) = &pace {
+                        pace(n as u64).await;
+                    }
                     let total = total + n as u64;
                     sent(total);
                     Some((Ok(Frame::data(Bytes::from(buf))), (file, total)))

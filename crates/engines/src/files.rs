@@ -53,6 +53,10 @@ pub struct FileStat {
     pub gid: Option<u32>,
     pub owner: Option<String>,
     pub group: Option<String>,
+    /// Inode and device (local sources on Unix): the change detection of the incremental
+    /// copies (ADR-013).
+    pub ino: Option<u64>,
+    pub dev: Option<u64>,
 }
 
 /// Opciones de listado.

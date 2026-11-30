@@ -97,6 +97,7 @@ mod tests {
                     breakdown: vec![],
                 },
                 warnings: 0,
+                dedup: None,
             },
             primary,
             (ByteSize::new(10), Sha256::new("a".repeat(64)).unwrap()),

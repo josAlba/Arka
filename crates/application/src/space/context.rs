@@ -16,6 +16,8 @@ pub struct SpaceDestinations {
     pub stores: Arc<dyn crate::storage::ports::DestinationStores>,
     /// The copies of each destination: its maximum space (SDD §6.11.3).
     pub versions: Arc<dyn crate::ports::VersionRepository>,
+    /// The deduplicated repositories: their shared space counts once (ADR-013 §5).
+    pub repositories: Arc<dyn crate::storage::dedup::DedupRepositories>,
 }
 
 /// The ports of the space watch (SDD §10.9).

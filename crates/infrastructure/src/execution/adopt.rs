@@ -17,6 +17,11 @@
 //!   of this very run, never a cataloged version, and Cleanup would have removed it. The app
 //!   records the discard in the activity log.
 //!
+//! A deduplicated version (ADR-013) is adopted the same way through its repository: its
+//! **tree** in the primary destination, if its `.sha256` matches and every chunk it names is
+//! indexed ([`DedupRepositories::adopt`]); otherwise the tree is deleted (its packs are
+//! garbage for the compaction).
+//!
 //! Adopting is the safer choice: the file was verified before the commit and is verified
 //! again here, so recording it loses nothing, while deleting a good copy would throw away the
 //! only result of a finished backup. Zips that name another run are never touched.
@@ -28,6 +33,8 @@ use std::sync::Arc;
 use arka_application::AppError;
 use arka_application::execution::breakdown::file_type_breakdown;
 use arka_application::ports::{Clock, DestinationStore, StoreError, VersionRepository};
+use arka_application::storage::dedup::{DedupRepositories, TreeAdoption};
+use arka_application::storage::ports::DestinationRepository;
 use arka_domain::catalog::{BackupVersion, ContentsSummary, NewVersion, RepositoryPath};
 use arka_domain::execution::{BackupRun, RunPhase, RunState};
 use arka_domain::shared::{ByteSize, Sha256, VersionId};
@@ -74,6 +81,8 @@ pub struct ZipVersionAdopter {
     store: Arc<VolumeDestination>,
     versions: Arc<dyn VersionRepository>,
     clock: Arc<dyn Clock>,
+    /// The repositories of the deduplicated plans and their destinations.
+    dedup: Option<(Arc<dyn DedupRepositories>, Arc<dyn DestinationRepository>)>,
 }
 
 impl ZipVersionAdopter {
@@ -87,6 +96,89 @@ impl ZipVersionAdopter {
             store,
             versions,
             clock,
+            dedup: None,
+        }
+    }
+
+    /// Also adopts the trees of the deduplicated plans (in their primary destination).
+    #[must_use]
+    pub fn with_dedup(
+        mut self,
+        dedup: Arc<dyn DedupRepositories>,
+        destinations: Arc<dyn DestinationRepository>,
+    ) -> Self {
+        self.dedup = Some((dedup, destinations));
+        self
+    }
+
+    /// The tree of an interrupted deduplicated run.
+    async fn adopt_tree(
+        &self,
+        run: &BackupRun,
+        known: &HashSet<String>,
+    ) -> Result<AdoptOutcome, AppError> {
+        let Some((dedup, destinations)) = &self.dedup else {
+            return Ok(AdoptOutcome::Nothing);
+        };
+        let plan = run.plan();
+        let primary = plan.targets().primary().destination();
+        let Some(destination) = destinations.get(primary).await?.filter(|d| !d.is_removed()) else {
+            return Ok(AdoptOutcome::Nothing);
+        };
+        let found = match dedup
+            .adopt(&destination, plan.repo_subdir().as_str(), run.id(), known)
+            .await
+        {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!(run_id = %run.id(), error = %e, "the tree of the run was not looked for");
+                return Ok(AdoptOutcome::Nothing);
+            }
+        };
+        match found {
+            TreeAdoption::Nothing => Ok(AdoptOutcome::Nothing),
+            TreeAdoption::Discarded { file, reason } => {
+                tracing::warn!(run_id = %run.id(), file = %file, reason, "uncataloged tree discarded");
+                Ok(AdoptOutcome::Discarded { file, reason })
+            }
+            TreeAdoption::Coherent(tree) => {
+                let now = self.clock.now();
+                let stats = tree.stats;
+                let mut version = BackupVersion::record_delivered(
+                    NewVersion {
+                        id: VersionId::new(),
+                        plan: plan.plan_id(),
+                        server: plan.server_id(),
+                        run: run.id(),
+                        kind: plan.source().kind(),
+                        created_at: tree.created_at.unwrap_or(now),
+                        file: tree.file.clone(),
+                        original_size: stats.logical_bytes(),
+                        stored_size: stats.new_stored_bytes(),
+                        sha256: tree.sha256.clone(),
+                        contents: ContentsSummary::Files {
+                            files: tree.files,
+                            directories: tree.directories,
+                            breakdown: Vec::new(),
+                        },
+                        warnings: tree.warnings,
+                        dedup: Some(stats),
+                    },
+                    destination.id(),
+                    (stats.new_stored_bytes(), tree.stored_sha256),
+                    now,
+                );
+                if let Some(key) = tree.key {
+                    version.seal_copy(destination.id(), Some(key))?;
+                }
+                self.versions.save(&mut version).await?;
+                tracing::info!(run_id = %run.id(), file = %tree.file, version_id = %version.id(), "uncataloged tree adopted");
+                Ok(AdoptOutcome::Adopted {
+                    version: version.id(),
+                    file: tree.file,
+                    size: stats.new_stored_bytes(),
+                })
+            }
         }
     }
 }
@@ -212,6 +304,9 @@ impl VersionAdopter for ZipVersionAdopter {
             .iter()
             .map(|v| v.file().file_name().to_owned())
             .collect();
+        if plan.options().format().is_dedup() {
+            return self.adopt_tree(run, &known).await;
+        }
         let dir = native_join(&self.store.config().root, plan.repo_subdir().as_str());
         let run_id = run.id().to_string();
         let found = tokio::task::spawn_blocking(move || {
@@ -257,6 +352,7 @@ impl VersionAdopter for ZipVersionAdopter {
                 sha256: Sha256::new(&hex)?,
                 contents,
                 warnings,
+                dedup: None,
             },
             self.clock.now(),
         );
@@ -512,5 +608,147 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// A deduplicated run that died after its tree was committed: the tree is adopted
+    /// through its repository (ADR-013 §3).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_committed_tree_of_an_incremental_plan_is_adopted() {
+        use arka_application::ports::{
+            IndexBackup, IndexFile, IndexFileKind, IndexFileStatus, IndexMeta, PlanRepository,
+        };
+        use arka_application::storage::dedup::{DedupRepositories, DedupWriteRequest};
+        use arka_application::storage::objects::LockOwner;
+        use arka_application::storage::testing::MemoryDestinations;
+        use arka_domain::shared::VersionFormat;
+        use arka_domain::storage::{Destination, DestinationName};
+        use arka_domain::tasks::FullReadInterval;
+
+        let env = TestEnv::new();
+        let server = env.seed_server(
+            "web-01",
+            vec![arka_application::testing::sftp_access(Some(
+                arka_application::testing::FINGERPRINT,
+            ))],
+        );
+        let plan = env.seed_files_plan(&server, "/var/www");
+        let mut stored = env.plan(plan.id());
+        let options = stored
+            .options()
+            .clone()
+            .with_format(VersionFormat::Dedup, Some(FullReadInterval::DEFAULT))
+            .unwrap();
+        stored.change_options(options, env.clock.now()).unwrap();
+        PlanRepository::save(&*env.plans, &mut stored)
+            .await
+            .unwrap();
+        let plan = env.plan(plan.id());
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Arc::new(LocalStorage::new(
+            StoreConfig::new(dir.path().join("ArkaBackups"))
+                .with_staging(dir.path().join("staging")),
+        ));
+        let store = Arc::new(VolumeDestination::new(storage.clone()));
+        let registry = Arc::new(crate::destinations::DestinationRegistry::new(
+            store.clone(),
+            Arc::new(crate::destinations::StaticVolumeWatcher::new()),
+            env.secrets.clone(),
+        ));
+        let dedup: Arc<dyn DedupRepositories> = Arc::new(crate::dedup::DedupService::new(
+            crate::dedup::DedupServiceDeps {
+                stores: registry,
+                destination_locks: Arc::new(crate::scheduling::DestinationLocks::default()),
+                repository_locks: Arc::new(crate::destinations::ObjectLocks),
+                owner: LockOwner {
+                    install_id: "test".into(),
+                    host: "Mac".into(),
+                },
+                cache_root: dir.path().join("dedup"),
+                destination_keys: None,
+                keys: Arc::new(crate::dedup::KeychainDedupKeys::new(env.secrets.clone())),
+                clock: env.clock.clone(),
+            },
+        ));
+        let executor = TokioRunExecutor::new(
+            ExecutorDeps {
+                runs: env.runs.clone(),
+                staging: Arc::new(LocalStaging::new(storage)),
+                destination: store.clone(),
+                clock: env.clock.clone(),
+            },
+            ExecutorLimits::default(),
+        );
+        executor.set_adopter(Arc::new(
+            ZipVersionAdopter::new(store.clone(), env.versions.clone(), env.clock.clone())
+                .with_dedup(
+                    dedup.clone(),
+                    Arc::new(MemoryDestinations::new(env.outbox.clone())),
+                ),
+        ));
+
+        // The run, left in Cataloging, and the tree it committed.
+        let f = Fixture {
+            env,
+            _dir: dir,
+            store,
+            plan,
+            executor,
+        };
+        let run = interrupted_run(&f).await;
+        let this_mac = Destination::this_mac(
+            DestinationName::new("Este Mac").unwrap(),
+            chrono::Utc::now(),
+        );
+        let mut writer = dedup
+            .begin_write(
+                &this_mac,
+                DedupWriteRequest {
+                    run,
+                    plan: f.plan.id(),
+                    previous: None,
+                    staging: f._dir.path().join("staging").join("w"),
+                    cancel: CancellationToken::new(),
+                },
+            )
+            .await
+            .unwrap();
+        let mut row = IndexFile::new("index.php", IndexFileKind::File, IndexFileStatus::Stored);
+        row.size = 4;
+        let ctx = TransferContext::detached(CancellationToken::new());
+        writer
+            .add_file(
+                row,
+                None,
+                Box::new(futures::io::Cursor::new(b"hola".to_vec())),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        writer.finish_packs(&ctx).await.unwrap();
+        let target =
+            RepositoryPath::in_subdir(f.plan.repo_subdir(), "2026-11-26_031500.tree.zst").unwrap();
+        let meta = IndexMeta {
+            backup: IndexBackup {
+                version_id: VersionId::new().to_string(),
+                run_id: run.to_string(),
+                created_at: Some(f.env.clock.now()),
+                kind: "files".into(),
+                format_version: 3,
+                ..IndexBackup::default()
+            },
+            ..IndexMeta::default()
+        };
+        writer.commit(meta, &target, &ctx).await.unwrap();
+
+        let recovery = f.executor.recover_interrupted().await.unwrap();
+        assert_eq!(recovery.adopted.len(), 1, "{recovery:?}");
+        let stored = f.env.run(run);
+        assert_eq!(stored.state(), RunState::Succeeded);
+        let version = f.env.version(stored.produced_version().unwrap());
+        assert_eq!(version.format(), VersionFormat::Dedup);
+        assert_eq!(version.file(), &target);
+        assert_eq!(version.dedup().unwrap().files_read(), 1);
+        assert!(f.executor.shutdown(Duration::from_secs(1)).await);
     }
 }

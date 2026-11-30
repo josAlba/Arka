@@ -113,7 +113,7 @@ fn origin_of(url: &HttpsUrl) -> Origin {
 }
 
 /// Removes a key from the uploads in flight when dropped.
-struct Busy<'a> {
+pub(crate) struct Busy<'a> {
     set: &'a Mutex<HashSet<String>>,
     key: String,
 }
@@ -224,7 +224,12 @@ impl CloudDestinationStore {
         self
     }
 
-    async fn backend(&self) -> Result<Box<dyn ObjectBackend>, StoreError> {
+    /// How long an unfinished upload is left by `remove_orphans`.
+    pub(crate) const fn abort_grace(&self) -> Duration {
+        self.abort_grace
+    }
+
+    pub(crate) async fn backend(&self) -> Result<Box<dyn ObjectBackend>, StoreError> {
         let secret = |r: &SecretRef| {
             let r = r.clone();
             let secrets = self.secrets.clone();
@@ -283,7 +288,7 @@ impl CloudDestinationStore {
         })
     }
 
-    fn mark_busy(&self, key: &str) -> Busy<'_> {
+    pub(crate) fn mark_busy(&self, key: &str) -> Busy<'_> {
         self.busy
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -294,7 +299,7 @@ impl CloudDestinationStore {
         }
     }
 
-    fn busy_now(&self) -> HashSet<String> {
+    pub(crate) fn busy_now(&self) -> HashSet<String> {
         self.busy
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -302,7 +307,10 @@ impl CloudDestinationStore {
     }
 
     /// The repository marker (`.arka-repository.json`), written once.
-    async fn ensure_marker(&self, backend: &dyn ObjectBackend) -> Result<(), StoreError> {
+    pub(crate) async fn ensure_marker(
+        &self,
+        backend: &dyn ObjectBackend,
+    ) -> Result<(), StoreError> {
         if backend
             .size(MARKER_FILE)
             .await
@@ -424,7 +432,15 @@ impl DestinationStore for CloudDestinationStore {
             });
         });
         if let Err(e) = backend
-            .put_file(rel, file, size, false, progress, &ctx.cancel)
+            .put_file(
+                rel,
+                file,
+                size,
+                false,
+                progress,
+                crate::bandwidth::ctx_pace(ctx),
+                &ctx.cancel,
+            )
             .await
         {
             Self::remove_quiet(&*backend, &sidecar).await;
@@ -489,6 +505,7 @@ impl DestinationStore for CloudDestinationStore {
                 size,
                 true,
                 Arc::new(|_| {}),
+                None,
                 &tokio_util::sync::CancellationToken::new(),
             )
             .await
@@ -591,6 +608,9 @@ impl DestinationStore for CloudDestinationStore {
         let mut out = RepositoryScan::default();
         let mut described = HashSet::new();
         for entry in entries.values() {
+            if crate::storage::catalog_json::is_tree(entry) {
+                continue;
+            }
             let file = if entry.key.is_some() {
                 entry.file.sealed()
             } else {

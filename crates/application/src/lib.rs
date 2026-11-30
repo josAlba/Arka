@@ -12,6 +12,7 @@
 //! The crate has no runtime: no tokio, no sqlx, no tauri.
 
 pub mod background;
+pub mod bandwidth;
 pub mod bus;
 pub mod commands;
 pub mod containers;

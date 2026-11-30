@@ -436,6 +436,7 @@ export const en: Translation = {
       copyNotTransferred: 'The copy is not checked in the new destination yet.',
       weakPassword: 'The password is too weak.',
       encryptionState: 'The destination already encrypts its copies, or does not.',
+      formatNotSupportedBySource: 'Incremental copies are only available for file tasks.',
     },
     crypto: {
       wrongPassword: 'The password is not correct.',

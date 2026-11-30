@@ -90,6 +90,28 @@ impl VerifyVersionHandler {
             // An encrypted copy is checked by the SHA-256 of the encrypted file: no password
             // is needed (SDD §16.1.6); its index stays inside the encrypted zip.
             let file = version.copy_file(id);
+            // A deduplicated copy is its tree: checked against its SHA-256, and every chunk
+            // it names must be in a present pack (SDD §10.8).
+            if version.format().is_dedup() {
+                if !destination.is_default() && !is_connected(storage, &destination).await {
+                    continue;
+                }
+                match storage
+                    .repositories
+                    .verify_tree(&destination, &file, &expected, ctx)
+                    .await
+                {
+                    Ok(Some(health)) => {
+                        outcomes.push((id, tree_outcome(health, &expected)));
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!(destination = %id, error = %e, "deduplicated copy not verified");
+                        continue;
+                    }
+                }
+            }
             let report = if destination.is_default() && !copy.is_sealed() {
                 Some(self.verifier.verify(version.file(), &expected, ctx).await?)
             } else if destination.is_default() {
@@ -200,6 +222,36 @@ impl CommandHandler<VerifyVersion> for VerifyVersionHandler {
             index,
             checked_at: timestamp(now),
         })
+    }
+}
+
+/// The outcome of a deduplicated copy: a tree whose chunks cannot all be read is corrupt.
+fn tree_outcome(
+    health: crate::storage::dedup::TreeHealth,
+    expected: &arka_domain::shared::Sha256,
+) -> IntegrityOutcome {
+    use crate::storage::dedup::TreeHealth;
+    match health {
+        TreeHealth::Intact => IntegrityOutcome::Intact,
+        TreeHealth::Missing => IntegrityOutcome::Missing,
+        TreeHealth::Corrupt { actual } => IntegrityOutcome::Corrupt { actual },
+        TreeHealth::Damaged { lost_chunks } => {
+            tracing::warn!(lost_chunks, "the tree names chunks no pack holds");
+            IntegrityOutcome::Corrupt {
+                actual: expected.clone(),
+            }
+        }
+    }
+}
+
+/// The destination answers now.
+async fn is_connected(
+    storage: &crate::storage::StorageContext,
+    destination: &arka_domain::storage::Destination,
+) -> bool {
+    match storage.stores.store(destination).await {
+        Ok(store) => store.status().await.is_ok_and(|s| s.mounted),
+        Err(_) => false,
     }
 }
 

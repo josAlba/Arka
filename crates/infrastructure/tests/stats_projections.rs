@@ -136,6 +136,7 @@ async fn run(
                 breakdown: vec![],
             },
             warnings: 0,
+            dedup: None,
         },
         clock,
     );

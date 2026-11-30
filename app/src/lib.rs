@@ -7,6 +7,7 @@
 //! - [`tray`] and [`power`]: menu bar, login item, background life.
 
 pub mod app;
+pub mod bandwidth_runtime;
 pub mod daily_runtime;
 pub mod drill_runtime;
 pub mod events;

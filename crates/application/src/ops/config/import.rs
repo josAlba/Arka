@@ -89,6 +89,7 @@ struct ServerDraft {
     appearance: AppearanceDraft,
     accesses: Vec<AccessNode>,
     kinds: Vec<AccessKind>,
+    bandwidth: Option<arka_domain::inventory::ServerBandwidth>,
 }
 
 /// A destination of a task: the id of a `<destination>` of the file, its role and its own
@@ -575,6 +576,7 @@ fn server_draft(node: &ServerNode, now: DateTime<Utc>) -> Result<ServerDraft, Do
         appearance: appearance(node.appearance.as_ref())?,
         accesses: node.accesses.clone(),
         kinds,
+        bandwidth: super::bandwidth::server(node.bandwidth.as_ref())?,
     })
 }
 
@@ -1589,6 +1591,9 @@ impl Apply<'_> {
                 server.move_to_group(group, self.now);
                 let appearance = self.appearance(&draft.appearance).await?;
                 server.set_appearance(appearance, self.now);
+                if crate::bandwidth::server_is_limitable(&server) {
+                    server.set_bandwidth(draft.bandwidth.clone(), self.now);
+                }
                 self.w.servers.save(&mut server).await?;
                 self.servers
                     .insert(item.xml_id.clone(), (e.id, Fate::Replaced));
@@ -1618,6 +1623,9 @@ impl Apply<'_> {
                 let appearance = self.appearance(&draft.appearance).await?;
                 if appearance != Appearance::default() {
                     server.set_appearance(appearance, self.now);
+                }
+                if crate::bandwidth::server_is_limitable(&server) {
+                    server.set_bandwidth(draft.bandwidth.clone(), self.now);
                 }
                 self.w.servers.save(&mut server).await?;
                 self.servers.insert(item.xml_id.clone(), (id, Fate::New));
@@ -1676,6 +1684,9 @@ impl Apply<'_> {
     ) -> Result<(), AppError> {
         destination.set_quota(draft.quota, self.now)?;
         destination.set_enabled(draft.enabled, self.now)?;
+        if crate::bandwidth::destination_is_limitable(destination) {
+            destination.set_bandwidth(draft.bandwidth.clone(), self.now)?;
+        }
         if destination.encryption().is_none()
             && let Some(e) = &draft.encryption
         {

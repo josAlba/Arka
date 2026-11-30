@@ -24,6 +24,7 @@ import { createRandom } from './random';
 import { buildBaseWorld, buildEmptyWorld, buildStressWorld } from './scenario';
 import { addNewSources, mockDockerVolumes } from './new-sources';
 import { createMockUiPrefs } from './uiPrefs';
+import { createMockBandwidth } from './bandwidth';
 import { createMockStats } from './stats';
 
 export interface MockBackendOptions {
@@ -272,6 +273,14 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
 
   const latency = engine.latencyMs;
   const uiPrefs = createMockUiPrefs((value) => delay(latency / 2, value));
+  const NETWORK_KINDS = new Set(['sftp', 'ftp', 's3Compatible', 'webDav']);
+  const bandwidth = createMockBandwidth((value) => delay(latency / 2, value), {
+    destinations: async () =>
+      destinations
+        .list(allVersions(), engine.listPlans(Date.now()), engine.schematic(Date.now()).localNode)
+        .map((d) => ({ id: d.id, name: d.name, network: NETWORK_KINDS.has(d.kind) })),
+    servers: async () => engine.listServers().map((s) => ({ id: s.id, name: s.name, local: s.accesses.every((a) => a === 'local') })),
+  });
   return {
     engine,
     restores,
@@ -510,6 +519,8 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     // Arka in the background (SDD §14.15): in the browser the "windows" are the same page.
     // Interface preferences (SDD §14.3 "Disposición personal").
     ...uiPrefs,
+    // Bandwidth limits (SDD §10.17).
+    ...bandwidth,
     ...createMockStats((value) => delay(latency, value), world, destinations, () => engine.schematic(Date.now()).localNode, () => engine.listPlans(Date.now())),
     getTrayStatus: () => delay(latency / 2, () => tray.status(Date.now())),
     pauseSchedule: (until) => delay(latency, () => engine.pauseSchedule(until, Date.now())),
@@ -561,6 +572,25 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     ejectDestination: (id) => delay(latency * 3, () => destinations.eject(id)),
     ejectVolume: (target) => delay(latency * 3, () => destinations.ejectVolume(target)),
     deliverPendingCopies: (id) => delay(latency, () => destinations.deliver(id, allVersions(), engine.listPlans(Date.now()))),
+    // The mock has no deduplicated repositories: nothing to compact.
+    compactRepository: () => delay(latency, () => undefined),
+    repairRepository: () =>
+      delay(latency * 2, () => ({
+        lostChunks: 0,
+        repairedChunks: 0,
+        stillLost: 0,
+        bytesWritten: 0,
+        sources: [],
+        lockedSources: [],
+        restoredCopies: 0,
+      })),
+    exportVersionAsZip: (versionId, folder) =>
+      delay(latency * 3, () => ({
+        path: `${folder}/${versionId}.zip`,
+        sizeBytes: 1_048_576,
+        sha256: '0'.repeat(64),
+        files: 3,
+      })),
     onDestinationProgress: (listener) => destinations.progress.on(listener),
     previewDestinationTransfer: (r) => delay(latency * 2, () => destinations.previewTransfer(r, allVersions(), engine.listPlans(Date.now()))),
     transferDestination: (r) => delay(latency * 2, () => destinations.transfer(r, allVersions(), engine.listPlans(Date.now()))),

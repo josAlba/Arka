@@ -206,7 +206,7 @@ pub(crate) fn remove_orphans(dir: &Path) -> Result<u32, StoreError> {
 
 /// Flushes a directory entry after a rename (Unix). Windows cannot open a directory as a
 /// file without `FILE_FLAG_BACKUP_SEMANTICS`, and NTFS journals the rename itself.
-fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     if let Err(e) = fs::File::open(dir).and_then(|d| d.sync_all()) {
         tracing::debug!(dir = %dir.display(), error = %e, "directory not synced");
@@ -240,7 +240,7 @@ pub fn move_file(src: &Path, dst: &Path) -> Result<(), StoreError> {
 /// `fs::rename`. On Windows a file that was just closed may still be held for a moment by
 /// another process (Defender, the search indexer): `ERROR_SHARING_VIOLATION` (32) and
 /// `ERROR_ACCESS_DENIED` (5) are retried up to 5 times, 200 ms apart (blocking thread).
-fn rename(src: &Path, dst: &Path) -> io::Result<()> {
+pub(crate) fn rename(src: &Path, dst: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         let mut attempt = 0;

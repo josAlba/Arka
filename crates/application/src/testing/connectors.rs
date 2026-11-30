@@ -217,6 +217,8 @@ struct FilesState {
     listing_errors: Vec<ConnectorError>,
     /// Content served when opened, different from the listed one (changed while copied).
     changed: BTreeMap<String, Vec<u8>>,
+    /// The date the listing gives (none by default).
+    modified: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
 }
 
 /// A file tree in memory (absolute paths).
@@ -247,6 +249,11 @@ impl FakeFileSource {
         lock(&self.state)
             .changed
             .insert(path.to_owned(), bytes.to_vec());
+    }
+
+    /// The modification date the listing gives for `path`.
+    pub fn set_modified(&self, path: &str, at: chrono::DateTime<chrono::Utc>) {
+        lock(&self.state).modified.insert(path.to_owned(), at);
     }
 
     pub fn fail_next_open(&self, error: ConnectorError) {
@@ -388,7 +395,9 @@ impl FileSource for FakeFileSource {
             if tracker.check(relative, false, size) {
                 continue;
             }
-            entries.push(entry(root.as_str(), path, EntryKind::File, size));
+            let mut file = entry(root.as_str(), path, EntryKind::File, size);
+            file.modified = state.modified.get(path).copied();
+            entries.push(file);
         }
         let errors = state.listing_errors.clone();
         Ok(FileListing {

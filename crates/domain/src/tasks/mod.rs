@@ -31,8 +31,10 @@ pub use ignore::{
     IgnoreMatch, IgnoreRule, IgnoreRules, IgnoreTree,
 };
 pub use misfire::MisfirePolicy;
-pub use options::{BackupOptions, CompressionLevel, CompressionMethod};
-pub use plan::{BackupPlan, NewPlan, PlanParts, check_source_on_server, check_targets};
+pub use options::{BackupOptions, CompressionLevel, CompressionMethod, FullReadInterval};
+pub use plan::{
+    BackupPlan, NewPlan, PlanParts, check_format, check_source_on_server, check_targets,
+};
 pub use plan_name::PlanName;
 pub use remote_path::RemotePath;
 pub use repo_subdir::RepoSubdir;

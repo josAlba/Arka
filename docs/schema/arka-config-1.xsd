@@ -136,6 +136,38 @@
 
   <!-- Shared elements ===================================================================== -->
 
+  <xs:simpleType name="Rate">
+    <xs:annotation><xs:documentation>Bytes per second, at least 64 KiB/s (SDD §10.17).</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:unsignedLong"><xs:minInclusive value="65536"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="LocalTime">
+    <xs:restriction base="xs:string"><xs:pattern value="([01][0-9]|2[0-3]):[0-5][0-9]"/></xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="Bandwidth">
+    <xs:annotation><xs:documentation>A speed limit (SDD §10.17): base rates and up to 16 time windows in local
+      time (the first one that covers a moment wins; `to` before `from` crosses midnight). `days`: a comma-separated
+      list of mon, tue, wed, thu, fri, sat and sun. `apply-to-databases` only for servers. Added after version 1
+      was published: optional, so files without it are still valid.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="window" minOccurs="0" maxOccurs="16">
+        <xs:complexType>
+          <xs:attribute name="days" use="required">
+            <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun))*"/></xs:restriction></xs:simpleType>
+          </xs:attribute>
+          <xs:attribute name="from" type="LocalTime" use="required"/>
+          <xs:attribute name="to" type="LocalTime" use="required"/>
+          <xs:attribute name="upload" type="Rate"/>
+          <xs:attribute name="download" type="Rate"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="upload" type="Rate"/>
+    <xs:attribute name="download" type="Rate"/>
+    <xs:attribute name="apply-to-databases" type="xs:boolean"/>
+  </xs:complexType>
+
   <xs:complexType name="Appearance">
     <xs:attribute name="color" type="Color"/>
     <xs:attribute name="icon" type="Icon"/>
@@ -232,6 +264,7 @@
         </xs:sequence></xs:complexType>
       </xs:element>
       <xs:element name="access" type="Access" maxOccurs="6"/>
+      <xs:element name="bandwidth" type="Bandwidth" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="id" type="Id" use="required"/>
     <xs:attribute name="name" use="required">
@@ -492,6 +525,7 @@
           </xs:attribute>
         </xs:complexType>
       </xs:element>
+      <xs:element name="bandwidth" type="Bandwidth" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="id" type="Id" use="required"/>
     <xs:attribute name="name" use="required">

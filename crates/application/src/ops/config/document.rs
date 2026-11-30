@@ -117,6 +117,8 @@ pub struct ServerNode {
     pub appearance: Option<AppearanceNode>,
     pub tags: Vec<String>,
     pub accesses: Vec<AccessNode>,
+    /// Its speed limit (SDD §10.17).
+    pub bandwidth: Option<BandwidthNode>,
 }
 
 /// The resource of a task.
@@ -265,6 +267,8 @@ pub struct DestinationNode {
     pub webdav: Option<WebDavNode>,
     pub encryption: Option<EncryptionNode>,
     pub quota: Option<QuotaNode>,
+    /// Its speed limit (SDD §10.17; network destinations only).
+    pub bandwidth: Option<BandwidthNode>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -312,6 +316,27 @@ pub struct EncryptionNode {
     pub key: String,
     /// Older keys, newest first: `(key id, recipient)`.
     pub previous: Vec<(String, String)>,
+}
+
+/// A speed limit (SDD §10.17): rates in bytes per second and time windows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BandwidthNode {
+    pub upload: Option<String>,
+    pub download: Option<String>,
+    /// Servers: also the database dumps and restores.
+    pub apply_to_databases: Option<String>,
+    pub windows: Vec<BandwidthWindowNode>,
+}
+
+/// A time window of a speed limit (local time; `to` before `from` crosses midnight).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BandwidthWindowNode {
+    /// `mon,tue,wed,thu,fri,sat,sun` (any of them).
+    pub days: String,
+    pub from: String,
+    pub to: String,
+    pub upload: Option<String>,
+    pub download: Option<String>,
 }
 
 /// The maximum space Arka may use in a destination (SDD §6.11.3).

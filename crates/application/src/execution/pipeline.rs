@@ -78,6 +78,8 @@ use crate::storage::support::{
 use crate::storage::sync::copy_failure_message;
 use crate::support::{load_run, resolve_access};
 
+mod dedup;
+
 /// Name of the tracing span that wraps the execution of a run (field `run_id`): the app
 /// writes the events inside it to the run log.
 pub const RUN_LOG_SPAN: &str = "backup_run";
@@ -168,6 +170,9 @@ struct Scratch {
     committed: Vec<(Arc<dyn DestinationStore>, RepositoryPath)>,
     /// The index written in the staging area, still to be delivered.
     index: Option<std::path::PathBuf>,
+    /// The write of a deduplicated version (ADR-013): what `Cleanup` undoes if it did not
+    /// commit.
+    dedup: Option<Arc<dyn crate::storage::dedup::DedupCleanup>>,
 }
 
 /// Pipeline-wide byte progress (`RunProgressDto.bytes_*` cover the whole run).
@@ -283,6 +288,8 @@ pub struct BackupPipeline {
     snapshots: Option<Arc<dyn SourceSnapshots>>,
     /// Where pausing and resuming containers for a volume copy is audited (RF-58).
     container_audit: Option<Arc<dyn crate::containers::ports::ContainerInventoryRepository>>,
+    /// The deduplicated repositories (ADR-013): the plans in incremental mode.
+    dedup: Option<Arc<dyn crate::storage::dedup::DedupRepositories>>,
 }
 
 impl BackupPipeline {
@@ -295,7 +302,20 @@ impl BackupPipeline {
             hooks: None,
             snapshots: None,
             container_audit: None,
+            dedup: None,
         }
+    }
+
+    /// Files plans in incremental mode write their versions to the deduplicated repository
+    /// of their primary destination (ADR-013, SDD §10.15). Without it (or without
+    /// destinations) they fail with a clear message.
+    #[must_use]
+    pub fn with_dedup(
+        mut self,
+        repositories: Arc<dyn crate::storage::dedup::DedupRepositories>,
+    ) -> Self {
+        self.dedup = Some(repositories);
+        self
     }
 
     /// Pausing and resuming the containers of a copied Docker volume stays in the activity
@@ -586,7 +606,12 @@ impl BackupPipeline {
             Some(guard) => conn.reading_through(guard),
             None => conn,
         };
+        let listed_at = self.now();
         let work = self.prepare(exec, &conn, snapshot.source()).await?;
+        // An incremental plan (ADR-013): the rest of the attempt is another content.
+        if snapshot.options().format().is_dedup() && matches!(work, Work::Files { .. }) {
+            return self.attempt_dedup(exec, &conn, work, listed_at).await;
+        }
         let (needed, items) = match &work {
             Work::Database { estimate, .. } => (*estimate, 0),
             Work::Files { files, total, .. } => (
@@ -832,6 +857,7 @@ impl BackupPipeline {
             sha256: verified.sha256,
             contents: packed.contents,
             warnings: packed.warnings.saturating_add(exec.run_warnings),
+            dedup: None,
         };
         let mut version = match primary_id {
             Some(primary) => {
@@ -1673,6 +1699,7 @@ impl BackupPipeline {
             stored.size,
             stored.elapsed_ms,
             None,
+            ctx.trace().was_throttled(),
             self.now(),
         )
         .await;
@@ -1766,6 +1793,7 @@ impl BackupPipeline {
                         stored.size,
                         stored.elapsed_ms,
                         None,
+                        ctx.trace().was_throttled(),
                         self.now(),
                     )
                     .await;
@@ -2135,6 +2163,10 @@ impl BackupPipeline {
     /// plan folder and the staging folder. Returns how many things were removed.
     async fn cleanup_files(&self, exec: &mut Exec) -> u64 {
         let mut removed = 0;
+        // An unfinished deduplicated write: its packs without a segment and its locks.
+        if let Some(dedup) = exec.scratch.dedup.take() {
+            removed += u64::from(dedup.cleanup().await);
+        }
         for (store, path) in std::mem::take(&mut exec.scratch.committed) {
             match store.delete(&path).await {
                 Ok(()) => removed += 1,
@@ -2264,6 +2296,8 @@ impl BackupPipeline {
         let sink = exec.sink.clone();
         let base = exec.meter.base.saturating_add(bytes_offset);
         let total = exec.meter.total;
+        let trace = Arc::new(crate::ports::BandwidthTrace::default());
+        let limit = trace.clone();
         TransferContext::new(exec.cancel.clone(), move |t: Transfer| {
             sink.publish(ProgressUpdate {
                 phase,
@@ -2273,7 +2307,9 @@ impl BackupPipeline {
                 items_total,
                 current_item: t.current_item,
             });
+            sink.limit(limit.limit_bps());
         })
+        .with_trace(trace)
     }
 }
 
@@ -2383,7 +2419,7 @@ fn hook_summary_es(run: &HookRun) -> String {
 fn with_item(ctx: TransferContext, index: u64, name: &str) -> TransferContext {
     let inner = ctx.clone();
     let name = name.to_owned();
-    TransferContext::new(ctx.cancel, move |t: Transfer| {
+    ctx.with_progress(move |t: Transfer| {
         inner.report(Transfer {
             bytes: t.bytes,
             items: index,

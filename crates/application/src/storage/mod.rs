@@ -3,9 +3,12 @@
 //! computer, and the encryption of the copies with `age` ([`crypto`]).
 
 pub mod commands;
+pub mod compaction;
 mod context;
 pub mod crypto;
+pub mod dedup;
 pub mod dto;
+pub mod objects;
 pub mod ports;
 pub mod queries;
 pub mod snapshot;
@@ -28,6 +31,7 @@ use std::sync::Arc;
 
 use arka_domain::storage::StorageEvent;
 
+pub use compaction::RepositoryCompactor;
 pub use context::StorageContext;
 pub use support::{QuotaOutcome, RetentionOutcome};
 pub use sync::{CopySynchronizer, DeliveryProgressSink, NoProgress, SyncReport};
@@ -36,10 +40,11 @@ pub use transfer::{DestinationTransferService, NoTransferProgress, TransferProgr
 use self::commands::{
     AddDestination, AddDestinationHandler, CancelDestinationTransfer,
     CancelDestinationTransferHandler, ChangeDestinationPassword, ChangeDestinationPasswordHandler,
-    ChangePlanTargets, ChangePlanTargetsHandler, DeliverPendingCopies, DeliverPendingCopiesHandler,
-    DisableDestinationEncryption, DisableDestinationEncryptionHandler, EjectDestination,
-    EjectDestinationHandler, EjectVolume, EjectVolumeHandler, EnableDestinationEncryption,
-    EnableDestinationEncryptionHandler, LockDestination, LockDestinationHandler,
+    ChangePlanTargets, ChangePlanTargetsHandler, CompactRepository, CompactRepositoryHandler,
+    DeliverPendingCopies, DeliverPendingCopiesHandler, DisableDestinationEncryption,
+    DisableDestinationEncryptionHandler, EjectDestination, EjectDestinationHandler, EjectVolume,
+    EjectVolumeHandler, EnableDestinationEncryption, EnableDestinationEncryptionHandler,
+    ExportVersionAsZip, ExportVersionAsZipHandler, LockDestination, LockDestinationHandler,
     MoveDestinationRoot, MoveDestinationRootHandler, ObserveDestination, ObserveDestinationHandler,
     OpenRecoverySource, OpenRecoverySourceHandler, RemoveDestination, RemoveDestinationHandler,
     ResumeDestinationTransfer, ResumeDestinationTransferHandler, RotateDestinationKey,
@@ -78,6 +83,8 @@ pub fn register_commands(
         .handler::<EjectDestination>(Arc::new(EjectDestinationHandler::new(ctx)))
         .handler::<EjectVolume>(Arc::new(EjectVolumeHandler::new(ctx)))
         .handler::<DeliverPendingCopies>(Arc::new(DeliverPendingCopiesHandler::new(ctx)))
+        .handler::<CompactRepository>(Arc::new(CompactRepositoryHandler::new(ctx)))
+        .handler::<ExportVersionAsZip>(Arc::new(ExportVersionAsZipHandler::new(ctx)))
         .handler::<ObserveDestination>(Arc::new(ObserveDestinationHandler::new(ctx)))
         .handler::<ChangePlanTargets>(Arc::new(ChangePlanTargetsHandler::new(ctx, settings)))
         .handler::<TransferDestination>(Arc::new(TransferDestinationHandler::new(ctx)))
@@ -108,6 +115,9 @@ pub fn register_catalog_overrides(
 ) -> CommandBusBuilder {
     use crate::commands::{DeleteVersion, DeleteVersionHandler};
     use crate::ops::commands::{VerifyVersion, VerifyVersionHandler};
+    use commands::{
+        CheckRepositories, CheckRepositoriesHandler, RepairRepository, RepairRepositoryHandler,
+    };
     builder
         .handler::<DeleteVersion>(Arc::new(
             DeleteVersionHandler::new(app).with_storage(ctx.clone()),
@@ -115,6 +125,11 @@ pub fn register_catalog_overrides(
         .handler::<VerifyVersion>(Arc::new(
             VerifyVersionHandler::new(app, ops).with_storage(ctx.clone()),
         ))
+        .handler::<RepairRepository>(Arc::new(RepairRepositoryHandler::new(
+            ctx,
+            Arc::new(VerifyVersionHandler::new(app, ops).with_storage(ctx.clone())),
+        )))
+        .handler::<CheckRepositories>(Arc::new(CheckRepositoriesHandler::new(ctx)))
 }
 
 /// `StartRestore` and `OpenDataExplorer` refuse an encrypted version whose destinations are
@@ -207,7 +222,11 @@ pub fn invalidated_keys(event: &StorageEvent) -> Vec<Vec<String>> {
         | StorageEvent::DestinationEncryptionEnabled { .. }
         | StorageEvent::DestinationEncryptionDisabled { .. }
         | StorageEvent::DestinationPasswordChanged { .. }
-        | StorageEvent::DestinationKeyRotated { .. } => vec![
+        | StorageEvent::DestinationKeyRotated { .. }
+        | StorageEvent::DestinationBandwidthChanged { .. }
+        | StorageEvent::DedupRepositoryInitialized { .. }
+        | StorageEvent::DedupRepositoryPruned { .. }
+        | StorageEvent::DedupRepositoryDamaged { .. } => vec![
             key("destinations"),
             destination,
             key("schematic"),

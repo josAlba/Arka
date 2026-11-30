@@ -8,7 +8,10 @@ use super::{
     TransferMode,
 };
 use crate::catalog::DeletionReason;
-use crate::shared::{ByteSize, DestinationId, PlanId, TransferId, VersionId};
+use crate::shared::{
+    BandwidthPolicy, ByteSize, DedupKeyId, DedupRepoId, DestinationId, PackId, PlanId, TransferId,
+    VersionId,
+};
 
 /// Something that happened to a destination or to a copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +167,42 @@ pub enum StorageEvent {
         to_name: DestinationName,
         occurred_at: DateTime<Utc>,
     },
+    /// The bandwidth limit of the destination changed (SDD §10.17, audit; `None` = no
+    /// limit).
+    DestinationBandwidthChanged {
+        destination_id: DestinationId,
+        name: DestinationName,
+        from: Option<BandwidthPolicy>,
+        to: Option<BandwidthPolicy>,
+        occurred_at: DateTime<Utc>,
+    },
+    /// The first incremental write created the deduplicated repository of the destination
+    /// (ADR-013): `repo.json` and, if it encrypts, `key.age` with the epoch `key`.
+    DedupRepositoryInitialized {
+        destination_id: DestinationId,
+        name: DestinationName,
+        repo_id: DedupRepoId,
+        key: DedupKeyId,
+        occurred_at: DateTime<Utc>,
+    },
+    /// A compaction freed the space of deleted versions (SDD §10.16, activity).
+    DedupRepositoryPruned {
+        destination_id: DestinationId,
+        name: DestinationName,
+        packs_deleted: u32,
+        packs_repacked: u32,
+        bytes_freed: ByteSize,
+        bytes_rewritten: ByteSize,
+        occurred_at: DateTime<Utc>,
+    },
+    /// Packs are missing or do not match their name (SDD §10.8, alert): the copies whose
+    /// trees use their chunks are corrupt until repaired.
+    DedupRepositoryDamaged {
+        destination_id: DestinationId,
+        name: DestinationName,
+        packs: Vec<PackId>,
+        occurred_at: DateTime<Utc>,
+    },
     /// A copy of a version was written and checked in a destination.
     VersionCopyStored {
         version_id: VersionId,
@@ -220,6 +259,10 @@ impl StorageEvent {
             | Self::DestinationTransferCompleted { occurred_at, .. }
             | Self::DestinationTransferFailed { occurred_at, .. }
             | Self::DestinationTransferCancelled { occurred_at, .. }
+            | Self::DestinationBandwidthChanged { occurred_at, .. }
+            | Self::DedupRepositoryInitialized { occurred_at, .. }
+            | Self::DedupRepositoryPruned { occurred_at, .. }
+            | Self::DedupRepositoryDamaged { occurred_at, .. }
             | Self::VersionCopyStored { occurred_at, .. }
             | Self::VersionCopyPending { occurred_at, .. }
             | Self::VersionCopyFailed { occurred_at, .. }
@@ -248,6 +291,10 @@ impl StorageEvent {
             Self::DestinationTransferCompleted { .. } => "DestinationTransferCompleted",
             Self::DestinationTransferFailed { .. } => "DestinationTransferFailed",
             Self::DestinationTransferCancelled { .. } => "DestinationTransferCancelled",
+            Self::DestinationBandwidthChanged { .. } => "DestinationBandwidthChanged",
+            Self::DedupRepositoryInitialized { .. } => "DedupRepositoryInitialized",
+            Self::DedupRepositoryPruned { .. } => "DedupRepositoryPruned",
+            Self::DedupRepositoryDamaged { .. } => "DedupRepositoryDamaged",
             Self::VersionCopyStored { .. } => "VersionCopyStored",
             Self::VersionCopyPending { .. } => "VersionCopyPending",
             Self::VersionCopyFailed { .. } => "VersionCopyFailed",
@@ -278,6 +325,10 @@ impl StorageEvent {
             | Self::DestinationPasswordChanged { destination_id, .. }
             | Self::DestinationKeyRotated { destination_id, .. }
             | Self::DestinationSpeedMeasured { destination_id, .. }
+            | Self::DestinationBandwidthChanged { destination_id, .. }
+            | Self::DedupRepositoryInitialized { destination_id, .. }
+            | Self::DedupRepositoryPruned { destination_id, .. }
+            | Self::DedupRepositoryDamaged { destination_id, .. }
             | Self::VersionCopyStored { destination_id, .. }
             | Self::VersionCopyPending { destination_id, .. }
             | Self::VersionCopyFailed { destination_id, .. }

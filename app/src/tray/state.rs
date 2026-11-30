@@ -269,6 +269,7 @@ pub(crate) mod tests {
             throughput_bps: 0,
             eta_s: None,
             current_item: None,
+            limit_bps: None,
         }
     }
 

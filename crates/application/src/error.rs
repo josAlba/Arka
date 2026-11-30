@@ -265,6 +265,9 @@ const fn domain_message_key(error: &DomainError) -> &'static str {
         DomainError::CopyNotTransferred => "errors.validation.copyNotTransferred",
         DomainError::EncryptionState(_) => "errors.validation.encryptionState",
         DomainError::WeakPassword => "errors.validation.weakPassword",
+        DomainError::FormatNotSupportedBySource { .. } => {
+            "errors.validation.formatNotSupportedBySource"
+        }
     }
 }
 
@@ -343,6 +346,7 @@ impl From<ArchiveError> for AppError {
     fn from(error: ArchiveError) -> Self {
         match error {
             ArchiveError::Source(e) => e.into(),
+            ArchiveError::Locked(id) => Self::Crypto(CryptoProblem::Locked(id)),
             other => Self::Internal(other.to_string()),
         }
     }

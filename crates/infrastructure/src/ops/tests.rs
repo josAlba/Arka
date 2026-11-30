@@ -188,6 +188,8 @@ struct CountingDispatcher {
     calls: AtomicU32,
     corrupt: std::sync::Mutex<Vec<VersionId>>,
     unavailable: std::sync::atomic::AtomicBool,
+    /// Checks of the packs of the deduplicated repositories.
+    checks: AtomicU32,
 }
 
 #[async_trait]
@@ -207,6 +209,22 @@ impl VerifyDispatcher for CountingDispatcher {
             },
             index: IndexIntegrityDto::Absent,
             checked_at: String::new(),
+        })
+    }
+
+    async fn check_repositories(
+        &self,
+    ) -> Result<arka_application::storage::commands::RepositoriesCheckDto, AppError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        if self.unavailable.load(Ordering::SeqCst) {
+            return Err(AppError::Unavailable("disk".into()));
+        }
+        Ok(arka_application::storage::commands::RepositoriesCheckDto {
+            repositories: 1,
+            packs_checked: 3,
+            damaged_packs: 1,
+            lost_chunks: 2,
+            corrupt_copies: 1,
         })
     }
 }
@@ -285,10 +303,17 @@ async fn a_pass_waits_for_the_runs_and_summarises() {
         .unwrap();
     eventually("the pass to end", || !svc.progress().running).await;
     assert_eq!(dispatcher.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        dispatcher.checks.load(Ordering::SeqCst),
+        1,
+        "the packs once per pass, before the versions"
+    );
     assert!(svc.progress().last_pass_at.is_some());
     assert_eq!(activity.keys(), vec!["verification.pass"]);
     assert!(
-        activity.messages()[0].contains("1 corruptas"),
+        activity.messages()[0].contains("1 corruptas")
+            && activity.messages()[0]
+                .contains("3 paquetes de copias incrementales leídos, 1 dañados"),
         "{:?}",
         activity.messages()
     );

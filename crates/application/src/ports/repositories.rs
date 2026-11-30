@@ -56,6 +56,7 @@ impl Versioned for Server {
             tags: self.tags().to_vec(),
             group: self.group(),
             appearance: self.appearance(),
+            bandwidth: self.bandwidth().cloned(),
             health: self.health(),
             version,
         })
@@ -138,6 +139,7 @@ impl Versioned for BackupVersion {
             status: self.status(),
             last_verified_at: self.last_verified_at(),
             copies: self.copies().to_vec(),
+            dedup: self.dedup().copied(),
         })
     }
 }

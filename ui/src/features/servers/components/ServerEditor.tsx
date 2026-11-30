@@ -7,6 +7,7 @@
  * with unsaved changes the button is "Guardar y probar", which registers (or
  * updates) the server, keeps the dialog open and then tests the access.
  */
+import { ServerLimitFields } from '@/features/settings/components/bandwidth/LimitButton';
 import { SpaceWatchFields } from '@/features/alerts/space/SpaceWatchFields';
 import { AnimatePresence } from 'motion/react';
 import { ChevronDown, Plus, ServerCog, ShieldAlert } from 'lucide-react';
@@ -328,6 +329,8 @@ export function ServerEditor({ open, onClose, server, onCreated, showAppearance 
         </section>
         {/* The space watch of the server (SDD §10.9). */}
         {mode === 'edit' && <SpaceWatchFields serverId={savedId ?? null} />}
+        {/* The speed limit of the server (SDD §10.17). */}
+        {mode === 'edit' && <ServerLimitFields serverId={savedId ?? null} name={server?.name ?? form.name} />}
         <button type="submit" hidden aria-hidden tabIndex={-1} />
       </form>
     </Dialog>

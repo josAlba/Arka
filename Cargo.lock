@@ -208,6 +208,7 @@ name = "arka-app"
 version = "0.2.1"
 dependencies = [
  "arka-application",
+ "arka-dedup",
  "arka-domain",
  "arka-engines",
  "arka-infrastructure",
@@ -219,9 +220,11 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "png",
+ "rusqlite",
  "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
  "specta",
  "specta-typescript",
  "tauri",
@@ -258,6 +261,26 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "arka-dedup"
+version = "0.2.1"
+dependencies = [
+ "age",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.3.4",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zstd",
 ]
 
 [[package]]
@@ -328,6 +351,7 @@ version = "0.2.1"
 dependencies = [
  "age",
  "arka-application",
+ "arka-dedup",
  "arka-domain",
  "arka-engines",
  "arka-platform",
@@ -347,6 +371,7 @@ dependencies = [
  "nix 0.31.4",
  "plist",
  "pretty_assertions",
+ "proptest",
  "quick-xml",
  "rusqlite",
  "rustls",

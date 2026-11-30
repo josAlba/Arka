@@ -68,6 +68,11 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSAppearance", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder"] }
 
 [dev-dependencies]
+# The incremental e2e reads the trees of the versions it makes and hashes the restores.
+arka-dedup = { path = "../crates/dedup" }
+# The recovery e2e reads the statistics of a version from `arka.db` (already in the tree).
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.11"
 # The PNG renders of the tray icon for the docs (`export_tray_icon_renders`).
 png = "0.18"
 arka-application = { path = "../crates/application", features = ["ipc", "testing"] }

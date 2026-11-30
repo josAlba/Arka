@@ -19,6 +19,7 @@ use arka_application::ops::ports::{
     VersionCatalog,
 };
 use arka_application::ports::{Clock, RepoError, RunRepository, SettingsRepository};
+use arka_application::storage::commands::{CheckRepositories, RepositoriesCheckDto};
 use arka_domain::catalog::BackupVersion;
 use arka_domain::shared::VersionId;
 use async_trait::async_trait;
@@ -33,6 +34,12 @@ use crate::persistence::SqliteSettingsRepository;
 #[async_trait]
 pub trait VerifyDispatcher: Send + Sync {
     async fn verify(&self, version: VersionId) -> Result<VersionIntegrityDto, AppError>;
+
+    /// Checks the packs of the deduplicated repositories (`CheckRepositories`, ADR-013 §7):
+    /// before the versions, so the copies whose chunks are lost are already corrupt.
+    async fn check_repositories(&self) -> Result<RepositoriesCheckDto, AppError> {
+        Ok(RepositoriesCheckDto::default())
+    }
 }
 
 #[async_trait]
@@ -42,6 +49,10 @@ impl VerifyDispatcher for CommandBus {
             version_id: version.to_string(),
         })
         .await
+    }
+
+    async fn check_repositories(&self) -> Result<RepositoriesCheckDto, AppError> {
+        self.dispatch(CheckRepositories::default()).await
     }
 }
 
@@ -148,6 +159,10 @@ pub struct PassSummary {
     pub checked: u32,
     pub corrupt: u32,
     pub missing: u32,
+    /// Packs of deduplicated repositories read back.
+    pub packs_checked: u64,
+    /// Packs found damaged or absent.
+    pub damaged_packs: u32,
     /// The pass ended (it was not interrupted by the window, the cancellation or an
     /// unavailable repository).
     pub complete: bool,
@@ -293,7 +308,22 @@ impl VerificationService {
         self.notify_progress();
         let mut summary = PassSummary::default();
         let mut interrupted = false;
+        // The packs of the deduplicated repositories first (a rotating sample of each).
+        if self.wait_for_idle_repository(cancel).await {
+            match self.deps.dispatcher.check_repositories().await {
+                Ok(check) => {
+                    summary.damaged_packs = check.damaged_packs;
+                    summary.packs_checked = check.packs_checked;
+                }
+                Err(e) => tracing::warn!(error = %e, "repositories not checked"),
+            }
+        } else {
+            interrupted = true;
+        }
         for version in versions {
+            if interrupted {
+                break;
+            }
             // Never at the same time as a backup to the same destination.
             if !self.wait_for_idle_repository(cancel).await {
                 interrupted = true;
@@ -344,9 +374,9 @@ impl VerificationService {
             }
             lock(&self.state).last_pass = Some(now);
         }
-        if summary.checked > 0 {
+        if summary.checked > 0 || summary.packs_checked > 0 {
             let problems = summary.corrupt + summary.missing;
-            let message = format!(
+            let mut message = format!(
                 "Verificación {}: {} versiones comprobadas, {} correctas, {} corruptas y {} desaparecidas",
                 if summary.complete {
                     "completada"
@@ -358,7 +388,13 @@ impl VerificationService {
                 summary.corrupt,
                 summary.missing,
             );
-            let level = if problems > 0 {
+            if summary.packs_checked > 0 {
+                message.push_str(&format!(
+                    "; {} paquetes de copias incrementales leídos, {} dañados",
+                    summary.packs_checked, summary.damaged_packs
+                ));
+            }
+            let level = if problems > 0 || summary.damaged_packs > 0 {
                 ActivityLevel::Warn
             } else {
                 ActivityLevel::Info

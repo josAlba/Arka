@@ -13,6 +13,7 @@ use crate::persistence::codec::{
     corrupt, db_err, from_json, int, opt_ts, parse, parse_opt_ts, parse_ts, to_json, ts, u32_of,
     uint, valid,
 };
+use crate::persistence::model::dedup::{dedup_from_db, dedup_to_db};
 use crate::persistence::model::enums;
 use crate::persistence::model::execution::ContentsJson;
 use crate::persistence::tx::{read, write};
@@ -20,7 +21,7 @@ use crate::storage::model::CopyRecord;
 
 const COLUMNS: &str = "id, plan_id, server_id, run_id, kind, created_at, file, original_size,
                        stored_size, sha256, contents_json, warnings, pinned, status,
-                       deleted_reason, deleted_at, last_verified_at";
+                       deleted_reason, deleted_at, last_verified_at, dedup_json";
 
 #[derive(sqlx::FromRow)]
 struct VersionRow {
@@ -41,6 +42,7 @@ struct VersionRow {
     deleted_reason: Option<String>,
     deleted_at: Option<String>,
     last_verified_at: Option<String>,
+    dedup_json: Option<String>,
 }
 
 impl VersionRow {
@@ -84,6 +86,7 @@ impl VersionRow {
             status,
             last_verified_at: parse_opt_ts(self.last_verified_at.as_deref())?,
             copies: Vec::new(),
+            dedup: dedup_from_db(self.dedup_json.as_deref())?,
         }))
     }
 }
@@ -153,6 +156,7 @@ fn parts_with(v: &BackupVersion, copies: Vec<VersionCopy>) -> VersionParts {
         status: v.status(),
         last_verified_at: v.last_verified_at(),
         copies,
+        dedup: v.dedup().copied(),
     }
 }
 
@@ -174,6 +178,8 @@ struct VersionRecord {
     deleted_reason: Option<String>,
     deleted_at: Option<String>,
     last_verified_at: Option<String>,
+    format: &'static str,
+    dedup_json: Option<String>,
 }
 
 impl VersionRecord {
@@ -200,6 +206,8 @@ impl VersionRecord {
             deleted_reason,
             deleted_at,
             last_verified_at: opt_ts(v.last_verified_at()),
+            format: v.format().as_str(),
+            dedup_json: dedup_to_db(v.dedup())?,
         })
     }
 }
@@ -262,8 +270,8 @@ impl VersionRepository for SqliteVersionRepository {
                     "INSERT INTO versions (id, plan_id, server_id, run_id, kind, created_at, file,
                                            original_size, stored_size, sha256, contents_json,
                                            warnings, pinned, status, deleted_reason, deleted_at,
-                                           last_verified_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                           last_verified_at, format, dedup_json)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT (id) DO UPDATE SET
                         plan_id = excluded.plan_id, server_id = excluded.server_id,
                         run_id = excluded.run_id, kind = excluded.kind,
@@ -274,7 +282,8 @@ impl VersionRepository for SqliteVersionRepository {
                         pinned = excluded.pinned, status = excluded.status,
                         deleted_reason = excluded.deleted_reason,
                         deleted_at = excluded.deleted_at,
-                        last_verified_at = excluded.last_verified_at",
+                        last_verified_at = excluded.last_verified_at,
+                        format = excluded.format, dedup_json = excluded.dedup_json",
                 )
                 .bind(&rec.id)
                 .bind(&rec.plan_id)
@@ -293,6 +302,8 @@ impl VersionRepository for SqliteVersionRepository {
                 .bind(rec.deleted_reason)
                 .bind(&rec.deleted_at)
                 .bind(&rec.last_verified_at)
+                .bind(rec.format)
+                .bind(&rec.dedup_json)
                 .execute(&mut *c)
                 .await
                 .map_err(db_err)?;
@@ -352,5 +363,58 @@ impl arka_application::ops::ports::VersionCatalog for SqliteVersionRepository {
             .map(VersionRow::into_domain)
             .collect::<Result<Vec<_>, _>>()?;
         with_copies(&self.db, versions).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arka_application::ports::{ServerRepository, VersionRepository};
+    use arka_domain::shared::VersionFormat;
+
+    use crate::persistence::{Database, SqliteServerRepository, SqliteVersionRepository};
+
+    /// Rows written before the incremental copies and the bandwidth limits (migration
+    /// 0020) load with the defaults: a zip version, a server without limits.
+    #[tokio::test]
+    async fn rows_from_before_the_migration_load_with_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().join("arka.db")).await.unwrap();
+        let version = arka_domain::shared::VersionId::new();
+        let server = arka_domain::shared::ServerId::new();
+        let statements = [
+            format!(
+                "INSERT INTO versions (id, plan_id, server_id, run_id, kind, created_at, file,
+                     original_size, stored_size, sha256, contents_json, warnings, pinned, status)
+                 VALUES ('{version}', '{}', '{server}', '{}', 'files',
+                     '2026-11-26T03:15:00.000000000Z', 'web-01/files-www/a.zip', 100, 40,
+                     '{}', '{{\"kind\":\"files\",\"files\":1,\"directories\":0}}', 0, 0, 'available')",
+                arka_domain::shared::PlanId::new(),
+                arka_domain::shared::RunId::new(),
+                "a".repeat(64)
+            ),
+            format!(
+                "INSERT INTO servers (id, name, name_key, host, accesses_json, tags_json, health,
+                     created_at, updated_at, version)
+                 VALUES ('{server}', 'web-01', 'web-01', '10.0.0.12', '[{{\"kind\":\"local\"}}]',
+                     '[]', 'unknown', '2026-11-26T03:15:00.000000000Z',
+                     '2026-11-26T03:15:00.000000000Z', 1)"
+            ),
+        ];
+        for sql in statements {
+            sqlx::query(&sql).execute(&db.write).await.unwrap();
+        }
+        let loaded = SqliteVersionRepository::new(db.clone())
+            .get(version)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.format(), VersionFormat::Zip);
+        assert_eq!(loaded.dedup(), None);
+        let server = SqliteServerRepository::new(db)
+            .get(server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(server.bandwidth(), None);
     }
 }

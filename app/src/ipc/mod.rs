@@ -6,6 +6,7 @@
 pub(crate) mod alerts;
 pub(crate) mod appearance;
 mod background;
+mod bandwidth;
 mod catalog;
 mod containers;
 pub(crate) mod containers_runtime;
@@ -222,6 +223,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             storage::eject_destination,
             storage::eject_volume,
             storage::deliver_pending_copies,
+            storage::compact_repository,
+            storage::repair_repository,
+            storage::export_version_as_zip,
             storage::change_plan_targets,
             storage::transfer_destination,
             storage::resume_destination_transfer,
@@ -338,6 +342,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             background::resize_tray_panel,
             background::hide_tray_panel,
             // Interface preferences (SDD §14.3 "Disposición personal").
+            bandwidth::get_bandwidth,
+            bandwidth::set_global_bandwidth,
+            bandwidth::set_destination_bandwidth,
+            bandwidth::set_server_bandwidth,
             ui_prefs::get_ui_preferences,
             ui_prefs::set_ui_preferences,
             // Daily operations (SDD §10.12–§10.14): scripts, conditions, report, e-mail, calendar, SSH.

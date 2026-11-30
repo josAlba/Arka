@@ -825,6 +825,45 @@ async fn describe(
         }
         // The scripts run code on a server: audited with what they run (no secrets: the
         // domain refuses them in the arguments).
+        E::PlanFormatChanged {
+            plan_id,
+            server_id,
+            to,
+            ..
+        } => {
+            let plan = plan_name(c, *plan_id).await?;
+            let mode = if to.is_dedup() {
+                "incremental deduplicada"
+            } else {
+                "copia completa (zip)"
+            };
+            Entry::new(
+                at,
+                Cat::Config,
+                Lvl::Info,
+                "plan.format_changed",
+                json!({ "plan": plan, "format": to.as_str() }),
+                format!("Modo de copia de la tarea {plan}: {mode}"),
+            )
+            .server(*server_id)
+            .plan(*plan_id)
+        }
+        E::ServerBandwidthChanged { server_id, to, .. } => {
+            let server = server_name(c, *server_id).await?;
+            Entry::new(
+                at,
+                Cat::Config,
+                Lvl::Info,
+                "server.bandwidth_changed",
+                json!({ "server": server, "limited": to.is_some() }),
+                if to.is_some() {
+                    format!("Límite de velocidad del servidor {server} cambiado")
+                } else {
+                    format!("Límite de velocidad del servidor {server} quitado")
+                },
+            )
+            .server(*server_id)
+        }
         E::PlanHooksChanged {
             plan_id,
             server_id,

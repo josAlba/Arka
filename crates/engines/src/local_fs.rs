@@ -152,6 +152,8 @@ fn file_stat(md: &std::fs::Metadata, names: &mut Names) -> FileStat {
             gid: Some(gid),
             owner: names.user(uid),
             group: names.group(gid),
+            ino: Some(md.ino()),
+            dev: Some(md.dev()),
         }
     }
     #[cfg(not(unix))]

@@ -133,6 +133,14 @@ export interface DestinationsBackend {
   ejectVolume(target: { planId: string } | { volumeUuid: string }): Promise<EjectReportDto>;
   /** `DeliverPendingCopies` ("Entregar ahora"); `undefined` = every destination. */
   deliverPendingCopies(destinationId?: string): Promise<DeliveryRequestDto>;
+  /** `CompactRepository` ("Compactar ahora", SDD §10.16): runs in the background. */
+  compactRepository(destinationId: string): Promise<void>;
+  /** `RepairRepository` ("Reparar", SDD §10.8): writes again the chunks of the damaged packs,
+   *  copied from the other connected destinations, and verifies the corrupt copies again. */
+  repairRepository(destinationId: string): Promise<B.RepairOutcomeDto>;
+  /** `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): an incremental version as a
+   *  plain zip in a folder of this computer. */
+  exportVersionAsZip(versionId: string, folder: string): Promise<B.ExportedZipDto>;
   /** `destination://progress`: the deliveries of the synchronizer in flight. */
   onDestinationProgress(listener: (progress: DeliveryProgressDto[]) => void): () => void;
   /** `PreviewDestinationTransfer`: the summary of the transfer wizard. */

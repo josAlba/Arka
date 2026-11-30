@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 
 use super::{
-    Access, AccessKind, DockerTransport, Host, MonitoringMode, RedisCopy, ServerHealth, ServerName,
-    SshTunnel, Tag, TunnelHost,
+    Access, AccessKind, DockerTransport, Host, MonitoringMode, RedisCopy, ServerBandwidth,
+    ServerHealth, ServerName, SshTunnel, Tag, TunnelHost,
 };
 use crate::containers::ContainerEvent;
 use crate::shared::{Appearance, DomainError, DomainEvent, ServerGroupId, ServerId};
@@ -25,6 +25,8 @@ pub struct Server {
     group: Option<ServerGroupId>,
     /// Colour and icon (SDD §6.10.1); empty = inherited / default.
     appearance: Appearance,
+    /// The bandwidth limit of the server (SDD §10.17); `None` = no limit.
+    bandwidth: Option<ServerBandwidth>,
     health: ServerHealth,
     version: u64,
     events: Vec<DomainEvent>,
@@ -40,6 +42,7 @@ pub struct ServerParts {
     pub tags: Vec<Tag>,
     pub group: Option<ServerGroupId>,
     pub appearance: Appearance,
+    pub bandwidth: Option<ServerBandwidth>,
     pub health: ServerHealth,
     pub version: u64,
 }
@@ -63,6 +66,7 @@ impl Server {
             tags: dedup_tags(tags),
             group: None,
             appearance: Appearance::default(),
+            bandwidth: None,
             health: ServerHealth::Unknown,
             version: 0,
             events: Vec::new(),
@@ -89,6 +93,7 @@ impl Server {
             tags,
             group,
             appearance,
+            bandwidth,
             health,
             version,
         } = parts;
@@ -100,6 +105,7 @@ impl Server {
             tags,
             group,
             appearance,
+            bandwidth,
             health,
             version,
             events: Vec::new(),
@@ -525,6 +531,34 @@ impl Server {
             current: health,
             occurred_at: now,
         });
+    }
+
+    /// Sets (or removes, with `None`) the bandwidth limit of the server (SDD §10.17). A
+    /// limit without any rate is the same as none. Emits `ServerBandwidthChanged` when it
+    /// changes; returns whether it changed.
+    pub fn set_bandwidth(
+        &mut self,
+        bandwidth: Option<ServerBandwidth>,
+        now: DateTime<Utc>,
+    ) -> bool {
+        let bandwidth = bandwidth.filter(|b| !b.policy().is_unlimited());
+        if self.bandwidth == bandwidth {
+            return false;
+        }
+        let from = std::mem::replace(&mut self.bandwidth, bandwidth.clone());
+        self.events.push(DomainEvent::ServerBandwidthChanged {
+            server_id: self.id,
+            from,
+            to: bandwidth,
+            occurred_at: now,
+        });
+        true
+    }
+
+    /// The bandwidth limit of the server (`None` = no limit).
+    #[must_use]
+    pub const fn bandwidth(&self) -> Option<&ServerBandwidth> {
+        self.bandwidth.as_ref()
     }
 
     /// Marks the server as removed. `plan_count` is the number of plans that still reference
@@ -1098,6 +1132,7 @@ mod tests {
             appearance: Appearance::default(),
             health: ServerHealth::Offline,
             version: 7,
+            bandwidth: None,
         });
         assert!(s.pull_events().is_empty());
         assert_eq!(s.version(), 7);
@@ -1127,5 +1162,31 @@ mod tests {
         // Back to inheriting.
         s.set_appearance(Appearance::default(), now());
         assert_eq!(s.pull_events().len(), 1);
+    }
+
+    #[test]
+    fn bandwidth_changes_are_audited() {
+        use crate::shared::{BandwidthPolicy, RateLimit};
+        let mut s = server(vec![mysql()]).unwrap();
+        s.pull_events();
+        let policy =
+            BandwidthPolicy::new(None, Some(RateLimit::new(1_000_000).unwrap()), vec![]).unwrap();
+        let limit = ServerBandwidth::new(policy, false);
+        assert!(s.set_bandwidth(Some(limit.clone()), now()));
+        assert!(!s.set_bandwidth(Some(limit.clone()), now()));
+        assert_eq!(s.bandwidth(), Some(&limit));
+        assert!(!s.bandwidth().unwrap().applies_to_databases());
+        assert!(s.set_bandwidth(Some(ServerBandwidth::default()), now()));
+        assert_eq!(s.bandwidth(), None);
+        let events = s.pull_events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[0],
+            DomainEvent::ServerBandwidthChanged {
+                from: None,
+                to: Some(_),
+                ..
+            }
+        ));
     }
 }

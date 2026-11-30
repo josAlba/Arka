@@ -86,6 +86,8 @@ pub struct DrillDeps {
     pub storage: Option<crate::storage::StorageContext>,
     /// How often it looks again while a copy writes to the destination.
     pub busy_poll: Duration,
+    /// Reads deduplicated versions from their repository (ADR-013 §7).
+    pub reader: Option<Arc<dyn crate::ports::VersionReader>>,
 }
 
 /// Why a drill did not pass.
@@ -127,6 +129,9 @@ impl From<ArchiveError> for Stop {
         match e {
             ArchiveError::Cancelled => Self::Cancelled,
             ArchiveError::Source(c) => c.into(),
+            ArchiveError::Locked(id) => {
+                AppError::Crypto(crate::error::CryptoProblem::Locked(id)).into()
+            }
             other => Self::Failed(format!("La copia está dañada: {other}")),
         }
     }
@@ -399,13 +404,19 @@ impl DrillPipeline {
         } else {
             None
         };
-        let local = self.d.destination.local_file(version.file());
+        // A deduplicated version is read from its repository, chunk by chunk.
+        let dedup = version.format().is_dedup();
+        let local = if dedup {
+            None
+        } else {
+            self.d.destination.local_file(version.file())
+        };
         let mut needed = match (&sample, version.kind(), test) {
             (Some((files, _)), _, _) => files.iter().map(|f| f.size).sum(),
             (None, SourceKind::Database, None) => sqlite_bytes(report.as_ref(), version),
             _ => 0,
         };
-        if local.is_none() {
+        if local.is_none() && !dedup {
             needed = needed.saturating_add(version.stored_size().bytes());
         }
         let free = self.d.staging.free_space().await?.bytes();
@@ -420,35 +431,43 @@ impl DrillPipeline {
             ));
         }
 
-        // Fetching.
-        self.d.progress.phase(
-            id,
-            DrillPhase::Fetching,
-            Some(version.stored_size().bytes()),
-        );
-        let file = if let Some(local) = local {
-            local
+        let archive = if dedup {
+            let reader = self.d.reader.clone().ok_or_else(|| {
+                Stop::Failed("Esta instalación no puede leer copias incrementales".into())
+            })?;
+            let ctx = crate::ports::TransferContext::detached(cancel.clone());
+            reader.open(version, None, &ctx).await?
         } else {
-            let mut reader = self.d.destination.open(version.file()).await?;
-            let mut out = self.d.staging.writer(run, VERSION_COPY).await?;
-            let mut buf = vec![0u8; 256 * 1024];
-            let mut done = 0u64;
-            loop {
-                check(cancel)?;
-                let n = reader.read(&mut buf).await?;
-                if n == 0 {
-                    break;
+            // Fetching.
+            self.d.progress.phase(
+                id,
+                DrillPhase::Fetching,
+                Some(version.stored_size().bytes()),
+            );
+            let file = if let Some(local) = local {
+                local
+            } else {
+                let mut reader = self.d.destination.open(version.file()).await?;
+                let mut out = self.d.staging.writer(run, VERSION_COPY).await?;
+                let mut buf = vec![0u8; 256 * 1024];
+                let mut done = 0u64;
+                loop {
+                    check(cancel)?;
+                    let n = reader.read(&mut buf).await?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.write_all(&buf[..n]).await?;
+                    done += n as u64;
+                    self.d.progress.advance(id, done);
                 }
-                out.write_all(&buf[..n]).await?;
-                done += n as u64;
-                self.d.progress.advance(id, done);
-            }
-            out.close().await?;
-            drop(out);
-            self.d.staging.path(run, VERSION_COPY).await?
+                out.close().await?;
+                drop(out);
+                self.d.staging.path(run, VERSION_COPY).await?
+            };
+            check(cancel)?;
+            self.d.archives.open(&file).await?
         };
-        check(cancel)?;
-        let archive = self.d.archives.open(&file).await?;
 
         match (version.kind(), sample) {
             (SourceKind::Database, _) => {
@@ -534,12 +553,20 @@ impl DrillPipeline {
                 return Ok(None);
             }
         };
+        // The tree of a deduplicated version has no zip entries: its reader serves each
+        // file as `files/<path>`, like a zip version.
+        let dedup = version.format().is_dedup();
         let files: Vec<SampleFile> = all
             .into_iter()
             .filter(|f| f.kind == IndexFileKind::File && f.status.is_in_zip())
             .filter_map(|f| {
+                let zip_entry = match f.zip_entry {
+                    Some(entry) => entry,
+                    None if dedup => format!("files/{}", f.path),
+                    None => return None,
+                };
                 Some(SampleFile {
-                    zip_entry: f.zip_entry?,
+                    zip_entry,
                     sha256: f.sha256?,
                     size: f.size,
                     path: f.path,

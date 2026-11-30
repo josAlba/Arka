@@ -210,6 +210,7 @@ async fn from_index(found: &Found, sidecar: &Path, sha256: Sha256) -> Option<Sca
         origin: ScanOrigin::Index,
         destination: None,
         sealed: None,
+        dedup: None,
     })
 }
 
@@ -251,6 +252,7 @@ fn from_manifest(found: &Found, sha256: Sha256) -> Result<ScannedVersion, String
         origin: ScanOrigin::Manifest,
         destination: None,
         sealed: None,
+        dedup: None,
     })
 }
 

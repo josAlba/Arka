@@ -77,6 +77,7 @@ fn version(kind: SourceKind) -> BackupVersion {
                 breakdown: vec![],
             },
             warnings: 0,
+            dedup: None,
         },
         now(),
     );

@@ -38,3 +38,8 @@ export function savings(original: number, stored: number): number {
 export function shortHash(sha: string, head = 4, tail = 4): string {
   return sha.length <= head + tail + 1 ? sha : `${sha.slice(0, head)}…${sha.slice(-tail)}`;
 }
+
+/** An incremental (deduplicated) version: its file is its tree (`….tree.zst`, ADR-013). */
+export function isIncremental(v: { file: string }): boolean {
+  return v.file.endsWith('.tree.zst') || v.file.endsWith('.tree.zst.age');
+}

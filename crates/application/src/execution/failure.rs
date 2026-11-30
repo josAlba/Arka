@@ -117,6 +117,7 @@ impl From<ArchiveError> for Failure {
                 format!("Sin espacio en el repositorio ({m}) → Revisar retención"),
             ),
             ArchiveError::Io(m) => permanent("ArchiveIo", format!("Error al escribir el zip: {m}")),
+            ArchiveError::Locked(id) => StoreError::Locked(id).into(),
         }
     }
 }

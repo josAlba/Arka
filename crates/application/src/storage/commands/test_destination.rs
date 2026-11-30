@@ -262,6 +262,7 @@ impl TestDestinationHandler {
                 m.bytes,
                 m.write_ms,
                 None,
+                false,
                 now,
             )
             .await;
@@ -274,6 +275,7 @@ impl TestDestinationHandler {
                     m.bytes,
                     read_ms,
                     None,
+                    false,
                     now,
                 )
                 .await;

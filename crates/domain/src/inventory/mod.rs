@@ -2,6 +2,7 @@
 //! their appearance and uploaded images (§6.10.1) and the identity colour (§6.13).
 
 mod access;
+mod bandwidth;
 mod docker;
 mod ftp_security;
 mod host;
@@ -20,6 +21,7 @@ mod ssh_tunnel;
 mod tls_mode;
 
 pub use access::{Access, AccessKind, RedisCopy, TransitChannel, Username};
+pub use bandwidth::ServerBandwidth;
 pub use docker::{DockerTransport, MonitoringMode, SocketPath};
 pub use ftp_security::FtpSecurity;
 pub use host::Host;

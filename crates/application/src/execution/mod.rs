@@ -21,6 +21,8 @@ pub use restore_pipeline::{RESTORE_CONNECT_TIMEOUT, RestoreDeps, RestorePipeline
 pub use restore_progress::{RestoreProgress, RestoreSample, RestoreSink};
 
 #[cfg(test)]
+mod dedup_pipeline_tests;
+#[cfg(test)]
 mod pipeline_tests;
 #[cfg(test)]
 mod restore_pipeline_tests;

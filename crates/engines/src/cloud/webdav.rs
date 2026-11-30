@@ -351,13 +351,15 @@ impl WebDavClient {
     }
 
     /// `PUT` of the file at `path` (`size` bytes) streamed; restarted from the beginning on
-    /// a transient failure. `progress` gets the bytes sent so far.
+    /// a transient failure. `progress` gets the bytes sent so far; `pace`, when given, lets each
+    /// chunk go (a bandwidth limit).
     pub async fn put_file(
         &self,
         relative: &str,
         path: &Path,
         size: u64,
         progress: Arc<dyn Fn(u64) + Send + Sync>,
+        pace: Option<crate::pace::Pace>,
         cancel: &CancellationToken,
     ) -> Result<()> {
         retry(cancel, || async {
@@ -376,7 +378,7 @@ impl WebDavClient {
                     "PUT",
                     relative,
                     headers,
-                    file_body(file, progress.clone()),
+                    file_body(file, progress.clone(), pace.clone()),
                     UPLOAD_TIMEOUT,
                     cancel,
                 )
@@ -397,6 +399,32 @@ impl WebDavClient {
             .call("get", "GET", relative, &[], &Bytes::new(), &[], cancel)
             .await?
             .into_reader())
+    }
+
+    /// `GET` of `[offset, offset + len)` streamed (`len > 0`; `NotFound` if it does not
+    /// exist). The flag says whether the server honoured the range (`206`); on `false` the
+    /// stream is the whole file and the caller skips to `offset`.
+    pub async fn get_range(
+        &self,
+        relative: &str,
+        offset: u64,
+        len: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(BodyReader, bool)> {
+        let last = offset.saturating_add(len.max(1)).saturating_sub(1);
+        let response = self
+            .call(
+                "get",
+                "GET",
+                relative,
+                &[("range".to_owned(), format!("bytes={offset}-{last}"))],
+                &Bytes::new(),
+                &[],
+                cancel,
+            )
+            .await?;
+        let partial = response.status == 206;
+        Ok((response.into_reader(), partial))
     }
 
     /// A small file in memory (`None`: it does not exist).

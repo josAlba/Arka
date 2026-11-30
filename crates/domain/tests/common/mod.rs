@@ -98,6 +98,7 @@ pub fn version(created_at: DateTime<Utc>, size: u64, pinned: bool) -> BackupVers
                 breakdown: vec![],
             },
             warnings: 0,
+            dedup: None,
         },
         created_at,
     );

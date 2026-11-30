@@ -5,11 +5,12 @@ use arka_application::ports::RepoError;
 use arka_domain::DomainEvent;
 use arka_domain::catalog::RepositoryPath;
 use arka_domain::inventory::{Host, ServerGroupName, ServerName};
-use arka_domain::shared::{Appearance, ByteSize};
+use arka_domain::shared::{Appearance, ByteSize, VersionFormat};
 use arka_domain::tasks::PlanName;
 use serde::{Deserialize, Serialize};
 
 use super::appearance::{AppearanceJson, color_to_db, event_color};
+use super::dedup::{DedupStatsJson, ServerBandwidthJson};
 use super::enums;
 use super::execution::{RunErrorJson, TriggerJson};
 use super::restore::RestoreEventJson;
@@ -225,6 +226,11 @@ enum EventJson {
         run_id: String,
         file: String,
         stored_size: u64,
+        /// Absent in events stored before the incremental copies: `zip`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dedup: Option<DedupStatsJson>,
         occurred_at: String,
     },
     VersionPinned {
@@ -277,6 +283,21 @@ enum EventJson {
         server_id: String,
         primary: String,
         copies: Vec<String>,
+        occurred_at: String,
+    },
+    /// The backup mode of a task changed (audit).
+    PlanFormatChanged {
+        plan_id: String,
+        server_id: String,
+        from: String,
+        to: String,
+        occurred_at: String,
+    },
+    /// The bandwidth limit of a server changed (audit; `None` = no limit).
+    ServerBandwidthChanged {
+        server_id: String,
+        from: Option<ServerBandwidthJson>,
+        to: Option<ServerBandwidthJson>,
         occurred_at: String,
     },
     /// The scripts of a task changed (audit).
@@ -656,6 +677,8 @@ fn to_json(event: &DomainEvent) -> EventJson {
             run_id,
             file,
             stored_size,
+            format,
+            dedup,
             occurred_at,
         } => EventJson::VersionRecorded {
             version_id: version_id.to_string(),
@@ -664,6 +687,32 @@ fn to_json(event: &DomainEvent) -> EventJson {
             run_id: run_id.to_string(),
             file: file.as_str().to_owned(),
             stored_size: stored_size.bytes(),
+            format: format.is_dedup().then(|| format.as_str().to_owned()),
+            dedup: dedup.as_ref().map(DedupStatsJson::from),
+            occurred_at: ts(*occurred_at),
+        },
+        E::PlanFormatChanged {
+            plan_id,
+            server_id,
+            from,
+            to,
+            occurred_at,
+        } => EventJson::PlanFormatChanged {
+            plan_id: plan_id.to_string(),
+            server_id: server_id.to_string(),
+            from: from.as_str().to_owned(),
+            to: to.as_str().to_owned(),
+            occurred_at: ts(*occurred_at),
+        },
+        E::ServerBandwidthChanged {
+            server_id,
+            from,
+            to,
+            occurred_at,
+        } => EventJson::ServerBandwidthChanged {
+            server_id: server_id.to_string(),
+            from: from.as_ref().map(ServerBandwidthJson::from),
+            to: to.as_ref().map(ServerBandwidthJson::from),
             occurred_at: ts(*occurred_at),
         },
         E::VersionPinned {
@@ -1165,14 +1214,49 @@ fn from_json(json: EventJson) -> Result<DomainEvent, RepoError> {
             run_id,
             file,
             stored_size,
+            format,
+            dedup,
             occurred_at,
-        } => E::VersionRecorded {
-            version_id: parse(&version_id)?,
+        } => {
+            let dedup = dedup.map(DedupStatsJson::into_domain).transpose()?;
+            E::VersionRecorded {
+                version_id: parse(&version_id)?,
+                plan_id: parse(&plan_id)?,
+                server_id: parse(&server_id)?,
+                run_id: parse(&run_id)?,
+                file: valid(RepositoryPath::new(file))?,
+                stored_size: ByteSize::new(stored_size),
+                format: match format {
+                    Some(f) => parse(&f)?,
+                    None if dedup.is_some() => VersionFormat::Dedup,
+                    None => VersionFormat::Zip,
+                },
+                dedup,
+                occurred_at: at(&occurred_at)?,
+            }
+        }
+        J::PlanFormatChanged {
+            plan_id,
+            server_id,
+            from,
+            to,
+            occurred_at,
+        } => E::PlanFormatChanged {
             plan_id: parse(&plan_id)?,
             server_id: parse(&server_id)?,
-            run_id: parse(&run_id)?,
-            file: valid(RepositoryPath::new(file))?,
-            stored_size: ByteSize::new(stored_size),
+            from: parse(&from)?,
+            to: parse(&to)?,
+            occurred_at: at(&occurred_at)?,
+        },
+        J::ServerBandwidthChanged {
+            server_id,
+            from,
+            to,
+            occurred_at,
+        } => E::ServerBandwidthChanged {
+            server_id: parse(&server_id)?,
+            from: from.map(ServerBandwidthJson::into_domain).transpose()?,
+            to: to.map(ServerBandwidthJson::into_domain).transpose()?,
             occurred_at: at(&occurred_at)?,
         },
         J::VersionPinned {
@@ -1350,5 +1434,68 @@ mod appearance_tests {
         let back = decode(&encode(&event).unwrap()).unwrap();
         // Timestamps keep nanoseconds: the whole event roundtrips.
         assert_eq!(back, event);
+    }
+
+    /// A `VersionRecorded` stored before the incremental copies decodes as a zip version.
+    #[test]
+    fn old_version_recorded_events_decode_as_zip() {
+        let old = r#"{"type":"VersionRecorded","version_id":"0193f1f2-0000-7000-8000-000000000001","plan_id":"0193f1f2-0000-7000-8000-000000000002","server_id":"0193f1f2-0000-7000-8000-000000000003","run_id":"0193f1f2-0000-7000-8000-000000000004","file":"web-01/db-shop/a.zip","stored_size":5,"occurred_at":"2026-11-26T03:15:00.000000000Z"}"#;
+        let DomainEvent::VersionRecorded { format, dedup, .. } = decode(old).unwrap() else {
+            panic!("VersionRecorded expected")
+        };
+        assert_eq!(format, VersionFormat::Zip);
+        assert_eq!(dedup, None);
+        // A zip version writes no new field: older Arka versions read it as before.
+        let event = decode(old).unwrap();
+        let json = encode(&event).unwrap();
+        assert!(!json.contains("format") && !json.contains("dedup"));
+    }
+
+    /// The storage events of the incremental copies and of the bandwidth limits round trip.
+    #[test]
+    fn storage_events_of_dedup_and_bandwidth_roundtrip() {
+        use arka_domain::shared::{
+            BandwidthPolicy, DedupKeyId, DedupRepoId, DestinationId, PackId, RateLimit,
+        };
+        use arka_domain::storage::{DestinationName, StorageEvent};
+        let name = DestinationName::new("R2 offsite").unwrap();
+        let destination_id = DestinationId::new();
+        let policy =
+            BandwidthPolicy::new(Some(RateLimit::new(1_000_000).unwrap()), None, vec![]).unwrap();
+        let events = [
+            StorageEvent::DestinationBandwidthChanged {
+                destination_id,
+                name: name.clone(),
+                from: None,
+                to: Some(policy),
+                occurred_at: Utc::now(),
+            },
+            StorageEvent::DedupRepositoryInitialized {
+                destination_id,
+                name: name.clone(),
+                repo_id: DedupRepoId::new(),
+                key: DedupKeyId::from_bytes([1; 8]),
+                occurred_at: Utc::now(),
+            },
+            StorageEvent::DedupRepositoryPruned {
+                destination_id,
+                name: name.clone(),
+                packs_deleted: 3,
+                packs_repacked: 1,
+                bytes_freed: ByteSize::new(1_000),
+                bytes_rewritten: ByteSize::new(10),
+                occurred_at: Utc::now(),
+            },
+            StorageEvent::DedupRepositoryDamaged {
+                destination_id,
+                name,
+                packs: vec![PackId::from_bytes([7; 32])],
+                occurred_at: Utc::now(),
+            },
+        ];
+        for event in events {
+            let event = DomainEvent::Storage(event);
+            assert_eq!(decode(&encode(&event).unwrap()).unwrap(), event);
+        }
     }
 }

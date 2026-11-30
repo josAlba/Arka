@@ -4,7 +4,38 @@ use std::time::Duration;
 
 use super::conditions::RunConditions;
 use super::hooks::PlanHooks;
-use crate::shared::DomainError;
+use crate::shared::{DomainError, VersionFormat};
+
+/// How often an incremental plan reads every file again, even the unchanged ones
+/// (`full_read_every`, SDD §6.3.3): 1–365 days, 30 by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FullReadInterval(u16);
+
+impl FullReadInterval {
+    pub const DEFAULT: Self = Self(30);
+    pub const MAX_DAYS: u16 = 365;
+
+    pub fn new(days: u16) -> Result<Self, DomainError> {
+        if !(1..=Self::MAX_DAYS).contains(&days) {
+            return Err(DomainError::invalid(
+                "full_read_every",
+                "must be between 1 and 365 days",
+            ));
+        }
+        Ok(Self(days))
+    }
+
+    #[must_use]
+    pub const fn days(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for FullReadInterval {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 /// Zip compression method.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -70,6 +101,10 @@ pub struct BackupOptions {
     hooks: PlanHooks,
     /// Run conditions of this task (SDD §10.13); `None`: the general ones of Ajustes.
     conditions: Option<RunConditions>,
+    /// Backup mode (SDD §6.3.3): a zip per version or incremental deduplicated.
+    format: VersionFormat,
+    /// Only with `Dedup`: periodic full read (`None` = never).
+    full_read_every: Option<FullReadInterval>,
 }
 
 impl BackupOptions {
@@ -110,7 +145,41 @@ impl BackupOptions {
             max_retries,
             hooks: PlanHooks::NONE,
             conditions: None,
+            format: VersionFormat::Zip,
+            full_read_every: None,
         })
+    }
+
+    /// The same options with this backup mode. `full_read_every` only goes with `Dedup`;
+    /// with `Zip` it must be `None`. Whether the source accepts the mode is a rule of the
+    /// plan (`DomainError::FormatNotSupportedBySource`).
+    pub fn with_format(
+        mut self,
+        format: VersionFormat,
+        full_read_every: Option<FullReadInterval>,
+    ) -> Result<Self, DomainError> {
+        if format == VersionFormat::Zip && full_read_every.is_some() {
+            return Err(DomainError::invalid(
+                "full_read_every",
+                "only incremental plans read everything periodically",
+            ));
+        }
+        self.format = format;
+        self.full_read_every = full_read_every;
+        Ok(self)
+    }
+
+    /// The backup mode (`Zip` by default).
+    #[must_use]
+    pub const fn format(&self) -> VersionFormat {
+        self.format
+    }
+
+    /// How often an incremental plan reads every file again (`None` = never, or a zip
+    /// plan).
+    #[must_use]
+    pub const fn full_read_every(&self) -> Option<FullReadInterval> {
+        self.full_read_every
     }
 
     /// The same options with these scripts before and after the copy.
@@ -178,6 +247,8 @@ impl Default for BackupOptions {
             max_retries: 2,
             hooks: PlanHooks::NONE,
             conditions: None,
+            format: VersionFormat::Zip,
+            full_read_every: None,
         }
     }
 }
@@ -216,5 +287,29 @@ mod tests {
             .is_err()
         );
         assert!(BackupOptions::new(m, lvl, Duration::from_secs(10), None, 11).is_err());
+    }
+
+    #[test]
+    fn format_defaults_to_zip_and_full_read_goes_with_dedup() {
+        let options = BackupOptions::default();
+        assert_eq!(options.format(), VersionFormat::Zip);
+        assert_eq!(options.full_read_every(), None);
+        let every = FullReadInterval::DEFAULT;
+        assert!(
+            options
+                .clone()
+                .with_format(VersionFormat::Zip, Some(every))
+                .is_err()
+        );
+        let dedup = options
+            .with_format(VersionFormat::Dedup, Some(every))
+            .unwrap();
+        assert_eq!(dedup.format(), VersionFormat::Dedup);
+        assert_eq!(
+            dedup.full_read_every().map(FullReadInterval::days),
+            Some(30)
+        );
+        assert!(FullReadInterval::new(0).is_err());
+        assert!(FullReadInterval::new(366).is_err());
     }
 }

@@ -37,6 +37,18 @@ pub trait DestinationStores: Send + Sync {
     fn forget(&self, destination: DestinationId);
     /// Waits until no write to `destination` is in flight (`EjectDestination`).
     async fn wait_idle(&self, destination: DestinationId);
+    /// The objects of the deduplicated repository of `destination` (ADR-013 §3): built and
+    /// cached with its store. `Unavailable` when the destination family does not hold
+    /// deduplicated repositories.
+    async fn objects(
+        &self,
+        destination: &Destination,
+    ) -> Result<Arc<dyn super::objects::RepositoryObjects>, StoreError> {
+        Err(StoreError::Unavailable(format!(
+            "{} cannot hold a deduplicated repository",
+            destination.name()
+        )))
+    }
 }
 
 /// What the OS reports a volume is (DiskArbitration, `GetDriveType`, `/sys/block`). The user
@@ -426,4 +438,38 @@ impl RepositoryFinder for NoFinder {
     async fn find(&self, _mount_point: &Path) -> Vec<FoundRepository> {
         Vec::new()
     }
+}
+
+/// Why a compaction of a deduplicated repository is asked for (SDD §10.16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactionReason {
+    /// After a retention deleted versions: only if its garbage and its last compaction
+    /// make it due.
+    AfterRetention,
+    /// The maximum space of the destination freed versions: right away.
+    Quota,
+    /// "Compactar ahora".
+    Manual,
+}
+
+impl CompactionReason {
+    /// Whether it runs whatever the garbage and the last compaction.
+    #[must_use]
+    pub const fn is_forced(self) -> bool {
+        !matches!(self, Self::AfterRetention)
+    }
+}
+
+/// Starts compactions in the background (the runtime holds the destination, the power
+/// assertion and the cancellation).
+pub trait CompactionTrigger: Send + Sync {
+    fn compact(&self, destination: DestinationId, reason: CompactionReason);
+}
+
+/// No compactions (tests).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoCompaction;
+
+impl CompactionTrigger for NoCompaction {
+    fn compact(&self, _destination: DestinationId, _reason: CompactionReason) {}
 }

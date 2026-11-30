@@ -4,10 +4,10 @@ use chrono::{DateTime, Utc};
 
 use super::{
     BackupOptions, MisfirePolicy, PlanName, PlanTargets, RepoSubdir, RetentionPolicy, Schedule,
-    Source,
+    Source, SourceKind,
 };
 use crate::inventory::Server;
-use crate::shared::{DomainError, DomainEvent, PlanId, ServerId};
+use crate::shared::{DomainError, DomainEvent, PlanId, ServerId, VersionFormat};
 use crate::storage::Destination;
 
 /// A backup task: one source of one server, plus schedule, retention and options.
@@ -85,6 +85,18 @@ fn check_schedule(schedule: &Schedule, source: &Source) -> Result<(), DomainErro
     Ok(())
 }
 
+/// The backup mode fits the source (SDD §6.3.3): `Dedup` only for file sources (database
+/// dumps stay zip, ADR-013).
+pub fn check_format(options: &BackupOptions, source: &Source) -> Result<(), DomainError> {
+    if options.format() == VersionFormat::Dedup && source.kind() != SourceKind::Files {
+        return Err(DomainError::FormatNotSupportedBySource {
+            source_kind: source.kind().as_str(),
+            format: options.format().as_str(),
+        });
+    }
+    Ok(())
+}
+
 /// Checks the destinations of a plan against what exists (SDD §6.3, §6.3.1): every target
 /// is a live destination in `destinations`, and the source volume is not the volume of one
 /// of them (it would copy the destination into itself).
@@ -121,6 +133,7 @@ impl BackupPlan {
     ) -> Result<Self, DomainError> {
         check_source_on_server(&new.source, server)?;
         check_schedule(&new.schedule, &new.source)?;
+        check_format(&new.options, &new.source)?;
         super::check_hooks_on_server(new.options.hooks(), server)?;
         let repo_subdir =
             RepoSubdir::derive_unique(server.name().as_str(), &new.source, taken_subdirs.iter())?;
@@ -270,22 +283,40 @@ impl BackupPlan {
         Ok(())
     }
 
-    /// Changes compression, timeouts and retries. Emits `PlanUpdated`.
+    /// Changes compression, timeouts, retries, scripts and the backup mode. Emits
+    /// `PlanUpdated`, plus `PlanHooksChanged` and `PlanFormatChanged` when those change (the
+    /// versions already made keep their format).
     pub fn change_options(
         &mut self,
         options: BackupOptions,
         now: DateTime<Utc>,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
+        check_format(&options, &self.source)?;
         if self.options != options {
             let hooks_changed = self.options.hooks() != options.hooks();
+            let previous_format = self.options.format();
             self.options = options;
             self.push_updated(now);
             if hooks_changed {
                 self.push_hooks_changed(now);
             }
+            if previous_format != self.options.format() {
+                self.push_format_changed(previous_format, now);
+            }
         }
         Ok(())
+    }
+
+    /// `PlanFormatChanged` from `from` to the current mode (SDD §6.3.3, audit).
+    fn push_format_changed(&mut self, from: VersionFormat, now: DateTime<Utc>) {
+        self.events.push(DomainEvent::PlanFormatChanged {
+            plan_id: self.id,
+            server_id: self.server,
+            from,
+            to: self.options.format(),
+            occurred_at: now,
+        });
     }
 
     /// `PlanHooksChanged` with the current scripts (SDD §10.12, audit).
@@ -754,5 +785,90 @@ mod tests {
         });
         assert!(restored.pull_events().is_empty());
         assert_eq!(restored.version(), 4);
+    }
+
+    fn files_source() -> Source {
+        Source::Files {
+            access: AccessKind::Sftp,
+            root: RemotePath::new("/var/www").unwrap(),
+            include: vec![],
+            exclude: vec![],
+            follow_symlinks: false,
+            preserve_metadata: true,
+            volume: None,
+            selection: crate::tasks::FileSelectionOptions::default(),
+            docker_volume: None,
+        }
+    }
+
+    fn dedup_options() -> BackupOptions {
+        BackupOptions::default()
+            .with_format(
+                VersionFormat::Dedup,
+                Some(crate::tasks::FullReadInterval::DEFAULT),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn dedup_is_only_for_file_sources() {
+        let server = server();
+        let mut new = new_plan(db_source("shop"));
+        new.options = dedup_options();
+        assert_eq!(
+            BackupPlan::create(new, &server, &[], now()).unwrap_err(),
+            DomainError::FormatNotSupportedBySource {
+                source_kind: "database",
+                format: "dedup"
+            }
+        );
+        let (mut plan, _) = plan();
+        assert!(plan.change_options(dedup_options(), now()).is_err());
+        assert_eq!(plan.options().format(), VersionFormat::Zip);
+        assert!(plan.pull_events().is_empty());
+
+        let mut new = new_plan(files_source());
+        new.options = dedup_options();
+        let mut plan = BackupPlan::create(new, &server, &[], now()).unwrap();
+        assert_eq!(plan.options().format(), VersionFormat::Dedup);
+        let names: Vec<_> = plan.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(names, vec!["PlanCreated"]);
+    }
+
+    #[test]
+    fn changing_the_mode_is_audited() {
+        let server = server();
+        let mut plan = BackupPlan::create(new_plan(files_source()), &server, &[], now()).unwrap();
+        plan.pull_events();
+        plan.change_options(dedup_options(), now()).unwrap();
+        let events = plan.pull_events();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            DomainEvent::PlanFormatChanged {
+                from: VersionFormat::Zip,
+                to: VersionFormat::Dedup,
+                ..
+            }
+        )));
+        // Only the full read period changes: no format event.
+        let longer = BackupOptions::default()
+            .with_format(
+                VersionFormat::Dedup,
+                Some(crate::tasks::FullReadInterval::new(60).unwrap()),
+            )
+            .unwrap();
+        plan.change_options(longer, now()).unwrap();
+        let names: Vec<_> = plan.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(names, vec!["PlanUpdated"]);
+        plan.change_options(BackupOptions::default(), now())
+            .unwrap();
+        assert!(plan.pull_events().iter().any(|e| matches!(
+            e,
+            DomainEvent::PlanFormatChanged {
+                from: VersionFormat::Dedup,
+                to: VersionFormat::Zip,
+                ..
+            }
+        )));
     }
 }

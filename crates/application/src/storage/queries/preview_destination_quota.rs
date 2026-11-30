@@ -51,7 +51,15 @@ impl QueryHandler<PreviewDestinationQuota> for PreviewDestinationQuotaHandler {
         let destination = load_destination(&*self.ctx.destinations, id).await?;
         let quota = q.quota.parse()?;
         let (versions, min_keep) = quota_inputs(&self.ctx, id).await?;
-        let decision = DestinationQuotaEvaluator::evaluate(&quota, &versions, id, &min_keep);
+        // A deduplicated repository counts once (ADR-013 §5).
+        let shared =
+            crate::storage::support::shared_space(&self.ctx, &destination, &versions).await;
+        let decision = match &shared {
+            Some(space) => {
+                DestinationQuotaEvaluator::evaluate_shared(&quota, &versions, id, &min_keep, space)
+            }
+            None => DestinationQuotaEvaluator::evaluate(&quota, &versions, id, &min_keep),
+        };
         let names: BTreeMap<PlanId, String> = self
             .ctx
             .plans
@@ -95,7 +103,12 @@ impl QueryHandler<PreviewDestinationQuota> for PreviewDestinationQuotaHandler {
                 .sum();
             let average = total / u64::try_from(own.len()).unwrap_or(1).max(1);
             let next = next_version_estimate(own, ByteSize::new(average));
-            let fit = DestinationQuotaEvaluator::fits(&quota, &versions, id, &min_keep, next);
+            let fit = match &shared {
+                Some(space) => DestinationQuotaEvaluator::fits_shared(
+                    &quota, &versions, id, &min_keep, next, space,
+                ),
+                None => DestinationQuotaEvaluator::fits(&quota, &versions, id, &min_keep, next),
+            };
             let dto = QuotaPlanDto {
                 plan_id: plan.to_string(),
                 plan_name: name(*plan),

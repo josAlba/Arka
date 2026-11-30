@@ -172,6 +172,7 @@ fn new_version(plan: &BackupPlan, run: RunId, at: DateTime<Utc>, file: &str) -> 
                 ],
             },
             warnings: 0,
+            dedup: None,
         },
         at,
     )

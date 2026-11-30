@@ -97,6 +97,7 @@ import { createTauriAlerts } from './alerts';
 import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
 import { createTauriUiPrefs } from './uiPrefs';
+import { createTauriBandwidth } from './bandwidth';
 import { createTauriStats } from './stats';
 import { createTauriDaily } from './daily';
 import { createTauriDrill } from './drill';
@@ -203,6 +204,8 @@ export function createTauriBackend(): Backend {
     ...createTauriDrill(),
     // Interface preferences (SDD §14.3 "Disposición personal").
     ...createTauriUiPrefs(),
+    // Bandwidth limits (SDD §10.17).
+    ...createTauriBandwidth(),
     // Charts (SDD §9.3).
     ...createTauriStats(),
 

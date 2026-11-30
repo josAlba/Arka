@@ -19,6 +19,7 @@ use futures::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use super::StorageContext;
+use super::dedup::{DedupOpenError, ReplicateError, ReplicateRequest, TargetLock};
 use super::dto::DeliveryProgressDto;
 use super::support::{
     PlanRef, apply_retention, deliver, enforce_quota, load_destination, observe_quota, quota_fit,
@@ -252,6 +253,12 @@ impl CopySynchronizer {
             observe_quota(&self.ctx, destination.id(), None, true).await;
             return Ok(Delivered::Failed);
         }
+        // A deduplicated version: the chunks the destination lacks, then its tree.
+        if version.format().is_dedup() {
+            return self
+                .deliver_dedup(destination, plan, &version, remaining, cancel)
+                .await;
+        }
         let Some(origin) = self.origin(&version, plan).await else {
             return Ok(Delivered::Later);
         };
@@ -266,6 +273,8 @@ impl CopySynchronizer {
         );
         let (version_str, total) = (version_id.to_string(), version.stored_size().bytes());
         let clock = self.ctx.clock.clone();
+        let trace = Arc::new(crate::ports::BandwidthTrace::default());
+        let limit = trace.clone();
         let ctx = TransferContext::new(cancel.clone(), move |t: Transfer| {
             let secs = (clock.now() - started).num_milliseconds().max(1);
             progress.publish(DeliveryProgressDto {
@@ -279,8 +288,10 @@ impl CopySynchronizer {
                     i64::try_from(t.bytes).unwrap_or(i64::MAX) * 1000 / secs,
                 )
                 .unwrap_or(0),
+                limit_bps: limit.limit_bps(),
             });
-        });
+        })
+        .with_trace(trace);
         let result = deliver(
             &*self.ctx.encryptor,
             destination,
@@ -316,6 +327,7 @@ impl CopySynchronizer {
                     stored.size,
                     stored.elapsed_ms,
                     None,
+                    ctx.trace().was_throttled(),
                     now,
                 )
                 .await;
@@ -346,6 +358,146 @@ impl CopySynchronizer {
             }
         };
         Ok(outcome)
+    }
+
+    /// Delivers the copy of a deduplicated version (ADR-013 §6): from the primary (or,
+    /// when it cannot be read now, another destination with the version available), only
+    /// the chunks the destination lacks, its segment and the tree. The destination is held
+    /// by the runtime of the synchronizer.
+    async fn deliver_dedup(
+        &self,
+        destination: &Destination,
+        plan: &BackupPlan,
+        version: &BackupVersion,
+        remaining: u32,
+        cancel: &CancellationToken,
+    ) -> Result<Delivered, AppError> {
+        let primary_id = plan.targets().primary().destination();
+        let mut sources: Vec<DestinationId> = version
+            .copies()
+            .iter()
+            .filter(|c| c.destination() != destination.id() && c.state().is_available())
+            .map(arka_domain::catalog::VersionCopy::destination)
+            .collect();
+        sources.sort_by_key(|id| *id != primary_id);
+        let started = self.ctx.clock.now();
+        let (progress, dest, plan_id, version_str) = (
+            self.progress.clone(),
+            destination.id().to_string(),
+            plan.id().to_string(),
+            version.id().to_string(),
+        );
+        let clock = self.ctx.clock.clone();
+        let trace = Arc::new(crate::ports::BandwidthTrace::default());
+        let limit = trace.clone();
+        let ctx = TransferContext::new(cancel.clone(), move |t: Transfer| {
+            let secs = (clock.now() - started).num_milliseconds().max(1);
+            progress.publish(DeliveryProgressDto {
+                destination_id: dest.clone(),
+                version_id: version_str.clone(),
+                plan_id: plan_id.clone(),
+                bytes_done: t.bytes,
+                bytes_total: None,
+                remaining,
+                throughput_bps: u64::try_from(
+                    i64::try_from(t.bytes).unwrap_or(i64::MAX) * 1000 / secs,
+                )
+                .unwrap_or(0),
+                limit_bps: limit.limit_bps(),
+            });
+        })
+        .with_trace(trace);
+        for source_id in sources {
+            if cancel.is_cancelled() {
+                return Ok(Delivered::Later);
+            }
+            let Ok(Some(source)) = self.ctx.destinations.get(source_id).await else {
+                continue;
+            };
+            if source.is_removed() {
+                continue;
+            }
+            let Ok(store) = self.ctx.stores.store(&source).await else {
+                continue;
+            };
+            if !store.status().await.is_ok_and(|s| s.mounted) {
+                continue;
+            }
+            let request = ReplicateRequest {
+                plan: plan.id(),
+                tree: version.file().clone(),
+                sha256: version.sha256().clone(),
+                lock: TargetLock::Held,
+            };
+            let write_started = std::time::Instant::now();
+            match self
+                .ctx
+                .repositories
+                .replicate(&source, destination, request, &ctx)
+                .await
+            {
+                Ok(copy) => {
+                    let now = self.ctx.clock.now();
+                    self.update(version.id(), |v| {
+                        v.copy_stored(
+                            destination.id(),
+                            TargetRole::Copy,
+                            (copy.stored_size, copy.stored_sha256.clone()),
+                            now,
+                        )?;
+                        if copy.key.is_some() {
+                            v.seal_copy(destination.id(), copy.key.clone())?;
+                        }
+                        Ok(())
+                    })
+                    .await?;
+                    super::support::record_speed(
+                        &*self.ctx.outbox,
+                        destination.id(),
+                        arka_domain::storage::SpeedDirection::Write,
+                        arka_domain::storage::SpeedOrigin::Sync,
+                        copy.stored_size,
+                        super::support::elapsed_ms(write_started),
+                        None,
+                        ctx.trace().was_throttled(),
+                        now,
+                    )
+                    .await;
+                    return Ok(Delivered::Yes);
+                }
+                // Another source may have it, or be readable now.
+                Err(ReplicateError::Source(e)) => {
+                    tracing::info!(version_id = %version.id(), source = %source_id, error = %e, "synchronizer: source not usable for a deduplicated copy");
+                }
+                Err(e) if e.is_transient() => {
+                    tracing::info!(version_id = %version.id(), error = %e, "synchronizer: copy still pending");
+                    return Ok(match e {
+                        ReplicateError::Target(DedupOpenError::Store(StoreError::Unavailable(
+                            _,
+                        ))) => Delivered::DestinationGone,
+                        _ => Delivered::Later,
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!(version_id = %version.id(), error = %e, "synchronizer: copy failed");
+                    let error = e.as_store_error();
+                    let message = copy_failure_message(destination, &error);
+                    let now = self.ctx.clock.now();
+                    self.update(version.id(), |v| {
+                        v.copy_failed(
+                            destination.id(),
+                            TargetRole::Copy,
+                            error.code(),
+                            message.clone(),
+                            now,
+                        )
+                    })
+                    .await?;
+                    return Ok(Delivered::Failed);
+                }
+            }
+        }
+        Ok(Delivered::Later)
     }
 
     /// The copy of the primary, read in place or downloaded. `None`: not readable now.
@@ -493,8 +645,18 @@ impl CopySynchronizer {
             if !deleted || !seen.insert(file.clone()) {
                 continue;
             }
-            if matches!(store.exists(&file).await, Ok(true)) && store.delete(&file).await.is_ok() {
+            if !matches!(store.exists(&file).await, Ok(true)) {
+                continue;
+            }
+            if let Ok(tree) =
+                super::support::delete_copy_file(&self.ctx, destination, store, &v, &file).await
+            {
                 purged += 1;
+                if tree {
+                    self.ctx
+                        .compaction
+                        .compact(destination, super::ports::CompactionReason::AfterRetention);
+                }
             }
         }
         purged

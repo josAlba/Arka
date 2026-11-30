@@ -22,6 +22,8 @@ crates/domain/          Entidades, agregados, VOs, eventos y servicios de domini
 crates/application/     Commands, Queries, Handlers, Buses, Puertos (traits) y Proyectores.
 crates/infrastructure/  Adaptadores: SQLite, conectores, destinos, cifrado, zip, scheduler, executor, keychain y outbox.
 app/                    Binario Tauri: composition root (wiring.rs), comandos IPC, eventos y bandeja.
+crates/engines/         Protocolos de bajo nivel (SSH, SFTP, FTP, clientes de BD, zip, S3, WebDAV…). Sin dominio.
+crates/dedup/           Formato de los repositorios deduplicados (ADR-013): troceado, paquetes, índice, árbol y caché. Síncrono, sin red ni dominio.
 crates/platform/        FFI con el sistema (energía, red, despertar, VSS): el único crate con `unsafe` (ADR-012).
 ui/                     Frontend React. ui/src/bindings.ts está GENERADO: no se edita a mano.
 docs/                   SDD.md, adr/ y ui/ (tokens y catálogo de animaciones).
@@ -62,6 +64,8 @@ cargo run -p arka-app --example export-bindings
 
 ```
 app ──► infrastructure ──► application ──► domain
+            ├──► engines (protocolos)
+            ├──► dedup (formato deduplicado, ADR-013)
             └──► platform (FFI)
   └──────────────────────► application
 ```
@@ -69,6 +73,7 @@ app ──► infrastructure ──► application ──► domain
 - `domain` **no** depende de `tokio`, `sqlx`, `serde`, `tauri` ni de ningún crate de I/O. Solo se permiten: `thiserror`, `chrono`, `uuid`, y utilidades puras (`nonempty`, `globset` si hace falta para VOs).
 - `application` depende solo de `domain` (más `async-trait`, `futures`, `tokio-util` para `CancellationToken` y `tracing`). Define los **puertos** como traits y nunca importa infraestructura.
 - `infrastructure` implementa puertos. No contiene reglas de negocio.
+- `engines` y `dedup` son bibliotecas de bajo nivel que en producción solo usa `infrastructure` (y, en el caso de `dedup`, la CLI `arka-restore`): **no** dependen de `domain` ni de `application`. `dedup` además es síncrono y no usa la red (`tokio`, `hyper`, `russh` y `sqlx` le están prohibidos); quien lo llama lo hace desde `spawn_blocking`.
 - `app` es el **único** lugar donde se instancian implementaciones concretas y se conectan (`wiring.rs`).
 - **La comprobación es automática**: `app/tests/architecture.rs` (incluido en `cargo test --workspace` y en la CI) falla si se rompe la regla de dependencias, si el dominio hace I/O, usa async, el reloj o serde, si la aplicación salta sus puertos (`Utc::now()`, `std::fs`, procesos o SQL) o si una consulta escribe (CQRS). Si necesitas algo que el test prohíbe, la respuesta es un puerto nuevo, no una excepción en el test.
 

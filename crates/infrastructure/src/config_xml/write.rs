@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use arka_application::ops::config::{
-    AccessNode, AppearanceNode, CONFIG_NAMESPACE, ConditionsNode, ConfigDocument, DestinationNode,
-    HookNode, RetentionNode, SEAL_SCHEME, SecretNode, SettingsNode, TaskNode,
+    AccessNode, AppearanceNode, BandwidthNode, CONFIG_NAMESPACE, ConditionsNode, ConfigDocument,
+    DestinationNode, HookNode, RetentionNode, SEAL_SCHEME, SecretNode, SettingsNode, TaskNode,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -96,6 +96,33 @@ impl Out {
                 &[("color", a.color.as_deref()), ("icon", a.icon.as_deref())],
             );
         }
+    }
+
+    fn bandwidth(&mut self, bandwidth: Option<&BandwidthNode>) {
+        let Some(b) = bandwidth else { return };
+        let attrs = [
+            ("upload", b.upload.as_deref()),
+            ("download", b.download.as_deref()),
+            ("apply-to-databases", b.apply_to_databases.as_deref()),
+        ];
+        if b.windows.is_empty() {
+            self.empty("bandwidth", &attrs);
+            return;
+        }
+        self.open("bandwidth", &attrs);
+        for w in &b.windows {
+            self.empty(
+                "window",
+                &[
+                    ("days", Some(&w.days)),
+                    ("from", Some(&w.from)),
+                    ("to", Some(&w.to)),
+                    ("upload", w.upload.as_deref()),
+                    ("download", w.download.as_deref()),
+                ],
+            );
+        }
+        self.close("bandwidth");
     }
 
     fn secret(&mut self, secret: &SecretNode) {
@@ -258,6 +285,7 @@ impl Out {
                 ],
             );
         }
+        self.bandwidth(d.bandwidth.as_ref());
         self.close("destination");
     }
 
@@ -552,6 +580,7 @@ pub(crate) fn write(doc: &ConfigDocument) -> String {
         for access in &s.accesses {
             out.access(access);
         }
+        out.bandwidth(s.bandwidth.as_ref());
         out.close("server");
     }
     out.close("servers");

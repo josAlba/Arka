@@ -88,7 +88,7 @@ pub fn store_error(e: &ConnectorError) -> StoreError {
 }
 
 /// `/a/b` + `c/d` → `/a/b/c/d`.
-fn join(root: &RemotePath, relative: &str) -> Result<RemotePath, StoreError> {
+pub(crate) fn join(root: &RemotePath, relative: &str) -> Result<RemotePath, StoreError> {
     let joined = if relative.is_empty() {
         root.as_str().to_owned()
     } else {
@@ -131,7 +131,7 @@ impl RemoteDestinationStore {
         }
     }
 
-    async fn conn(&self) -> Result<ResolvedAccess, StoreError> {
+    pub(crate) async fn conn(&self) -> Result<ResolvedAccess, StoreError> {
         resolve_access(
             &*self.secrets,
             ServerId::from_uuid(*self.id.as_uuid()),
@@ -143,12 +143,22 @@ impl RemoteDestinationStore {
         .map_err(|e| StoreError::Denied(e.to_string()))
     }
 
+    /// The connector of the protocol.
+    pub(crate) fn fs(&self) -> &Arc<dyn RemoteFs> {
+        &self.fs
+    }
+
+    /// The folder of the repository on the server.
+    pub(crate) const fn root(&self) -> &RemotePath {
+        &self.root
+    }
+
     fn path(&self, relative: &RepositoryPath) -> Result<RemotePath, StoreError> {
         join(&self.root, relative.as_str())
     }
 
     /// `mkdir -p` (one folder at a time; existing ones are fine).
-    async fn create_dir_all(
+    pub(crate) async fn create_dir_all(
         &self,
         conn: &ResolvedAccess,
         dir: &RemotePath,
@@ -396,7 +406,7 @@ impl RemoteDestinationStore {
         result
     }
 
-    async fn remove_quiet(&self, conn: &ResolvedAccess, path: &RemotePath) {
+    pub(crate) async fn remove_quiet(&self, conn: &ResolvedAccess, path: &RemotePath) {
         let ctx = TransferContext::detached(CancellationToken::new());
         match self.fs.remove(conn, path, false, &ctx).await {
             Ok(_) => {}
@@ -406,7 +416,7 @@ impl RemoteDestinationStore {
     }
 
     /// The repository marker (`.arka-repository.json`), written once.
-    async fn ensure_marker(&self, conn: &ResolvedAccess) -> Result<(), StoreError> {
+    pub(crate) async fn ensure_marker(&self, conn: &ResolvedAccess) -> Result<(), StoreError> {
         let marker = join(&self.root, MARKER_FILE)?;
         if matches!(self.fs.stat(conn, &marker).await, Ok(Some(_))) {
             return Ok(());
@@ -522,7 +532,7 @@ impl DestinationStore for RemoteDestinationStore {
                 &conn,
                 &path,
                 &meta,
-                Box::new(TokioRead(handle)),
+                crate::bandwidth::throttled_reader(Box::new(TokioRead(handle)), ctx),
                 Precondition::NotExists,
                 ctx,
             )
@@ -717,6 +727,9 @@ impl DestinationStore for RemoteDestinationStore {
         };
         let mut out = arka_application::ops::ports::RepositoryScan::default();
         for entry in catalog.values() {
+            if crate::storage::catalog_json::is_tree(entry) {
+                continue;
+            }
             let file = if entry.key.is_some() {
                 entry.file.sealed()
             } else {

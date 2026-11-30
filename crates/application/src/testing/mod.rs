@@ -625,6 +625,7 @@ impl TestEnv {
                     breakdown: vec![],
                 },
                 warnings: 0,
+                dedup: None,
             },
             created_at,
         );

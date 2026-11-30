@@ -4,6 +4,7 @@
 //! that no longer validates surfaces as a `RepoError::Backend("corrupt data …")`.
 
 pub(crate) mod appearance;
+pub(crate) mod dedup;
 pub(crate) mod enums;
 pub(crate) mod events;
 pub(crate) mod execution;

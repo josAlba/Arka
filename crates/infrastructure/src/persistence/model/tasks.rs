@@ -7,12 +7,12 @@ use std::time::Duration;
 use arka_application::ports::RepoError;
 use arka_domain::containers::ContainerName;
 use arka_domain::inventory::{SecretRef, Username};
-use arka_domain::shared::ByteSize;
+use arka_domain::shared::{ByteSize, VersionFormat};
 use arka_domain::storage::{RelativePath, VolumeUuid};
 use arka_domain::tasks::{
     BackupOptions, CompressionLevel, ContainerDbEngine, CronExpr, DbContainer, DbName,
-    FileSelectionOptions, Gfs, Glob, HookCommand, HookFailurePolicy, HookStage, PlanHooks,
-    PlanTarget, PlanTargets, RemotePath, RetentionPolicy, RunConditions, Schedule,
+    FileSelectionOptions, FullReadInterval, Gfs, Glob, HookCommand, HookFailurePolicy, HookStage,
+    PlanHooks, PlanTarget, PlanTargets, RemotePath, RetentionPolicy, RunConditions, Schedule,
     ScheduleInterval, Source, SqliteFile, TableFilter, TableName, TableSelection, TargetRole,
     VolumeRef,
 };
@@ -406,6 +406,12 @@ pub(crate) struct OptionsJson {
     hook_after: Option<HookJson>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conditions: Option<ConditionsJson>,
+    /// Backup mode (SDD §6.3.3); absent in older rows: `zip`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
+    /// Days of the periodic full read of an incremental plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    full_read_every: Option<u16>,
 }
 
 /// A script before or after the copy (SDD §10.12).
@@ -467,6 +473,11 @@ impl From<&BackupOptions> for OptionsJson {
                 avoid_metered: c.avoid_metered(),
                 ssids: c.ssids().to_vec(),
             }),
+            format: o
+                .format()
+                .is_dedup()
+                .then(|| o.format().as_str().to_owned()),
+            full_read_every: o.full_read_every().map(FullReadInterval::days),
         }
     }
 }
@@ -493,7 +504,16 @@ impl OptionsJson {
                 ))
             })
             .transpose()?;
-        Ok(valid(BackupOptions::new(
+        let format = self
+            .format
+            .as_deref()
+            .map_or(Ok(VersionFormat::Zip), str::parse)
+            .map_err(|e| corrupt(format!("backup mode: {e}")))?;
+        let full_read_every = self
+            .full_read_every
+            .map(|d| valid(FullReadInterval::new(d)))
+            .transpose()?;
+        let options = valid(BackupOptions::new(
             enums::compression(&self.compression)?,
             valid(CompressionLevel::new(self.level))?,
             Duration::from_nanos(self.connect_timeout_ns),
@@ -501,7 +521,8 @@ impl OptionsJson {
             self.max_retries,
         ))?
         .with_hooks(hooks)
-        .with_conditions(conditions))
+        .with_conditions(conditions);
+        valid(options.with_format(format, full_read_every))
     }
 }
 

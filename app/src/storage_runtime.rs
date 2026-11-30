@@ -28,8 +28,8 @@ use arka_infrastructure::encryption::AgeEncryptor;
 use arka_infrastructure::persistence::Persistence;
 use arka_infrastructure::repository::VolumeDestination;
 use arka_infrastructure::scheduling::{
-    DestinationLocks, DestinationMonitor, DestinationMonitorDeps, SyncHandle, SyncRuntime,
-    TransferHandle, TransferRunner,
+    CompactionHandle, CompactionRuntime, DestinationLocks, DestinationMonitor,
+    DestinationMonitorDeps, SyncHandle, SyncRuntime, TransferHandle, TransferRunner,
 };
 use arka_infrastructure::space::SqliteSpaceRepository;
 use tokio::sync::mpsc;
@@ -186,6 +186,20 @@ pub struct StorageParts {
     /// Reads a version from whichever destination holds it (restore, explorer, files…).
     pub read_store: Arc<CatalogReadStore>,
     pub observer: Arc<SpaceAfterDelivery>,
+    /// One writer per destination: the deliveries, the transfers and the runs that write a
+    /// deduplicated repository (ADR-013 §3) share them.
+    pub locks: Arc<DestinationLocks>,
+    /// The deduplicated repositories (ADR-013): writes, reads, retention and compaction.
+    pub dedup: Arc<arka_infrastructure::dedup::DedupService>,
+    compaction: CompactionHandle,
+    compaction_requests: Mutex<
+        Option<
+            mpsc::UnboundedReceiver<(
+                DestinationId,
+                arka_application::storage::ports::CompactionReason,
+            )>,
+        >,
+    >,
     sync: Arc<SyncHandle>,
     requests: Mutex<Option<mpsc::UnboundedReceiver<Option<DestinationId>>>>,
     transfers: Arc<TransferHandle>,
@@ -205,6 +219,12 @@ pub struct StorageInputs {
     pub emitter: Arc<dyn UiEmitter>,
     /// `None`: the volumes of this computer (polled); tests inject a `StaticVolumeWatcher`.
     pub volumes: Option<Arc<dyn VolumeWatcher>>,
+    /// This installation as the holder of the lock of a deduplicated repository.
+    pub dedup_owner: arka_application::storage::objects::LockOwner,
+    /// Where the index caches of the deduplicated repositories live.
+    pub dedup_cache_root: std::path::PathBuf,
+    /// The bandwidth limits of the network destinations (SDD §10.17).
+    pub governor: Arc<dyn arka_application::ports::BandwidthGovernor>,
 }
 
 /// Builds the ports of the Storage context.
@@ -217,11 +237,14 @@ pub async fn prepare(
         Some(v) => v,
         None => SystemVolumeWatcher::start(cancel.clone()).await,
     };
-    let registry = Arc::new(DestinationRegistry::new(
-        inputs.this_mac.clone(),
-        volumes.clone(),
-        inputs.secrets.clone(),
-    ));
+    let registry = Arc::new(
+        DestinationRegistry::new(
+            inputs.this_mac.clone(),
+            volumes.clone(),
+            inputs.secrets.clone(),
+        )
+        .with_governor(inputs.governor.clone()),
+    );
     // `age` per destination: copies sealed with the public key; the identities the
     // user unlocks are kept for a while (SDD §16.1).
     let staging_root = inputs.this_mac.config().staging_root.clone();
@@ -242,6 +265,26 @@ pub async fn prepare(
     let (transfers, transfer_requests) = TransferHandle::channel();
     let transfers = Arc::new(transfers);
     let observer = Arc::new(SpaceAfterDelivery::default());
+    // One writer per destination: the deliveries, the transfers, the incremental writes and
+    // the compactions share the locks.
+    let locks = Arc::new(DestinationLocks::default());
+    // The deduplicated repositories (ADR-013): the lock of each repository for this
+    // installation, and the index caches next to the staging.
+    let dedup = Arc::new(arka_infrastructure::dedup::DedupService::new(
+        arka_infrastructure::dedup::DedupServiceDeps {
+            stores: registry.clone(),
+            destination_locks: locks.clone(),
+            repository_locks: Arc::new(arka_infrastructure::destinations::ObjectLocks),
+            owner: inputs.dedup_owner,
+            cache_root: inputs.dedup_cache_root,
+            keys: Arc::new(arka_infrastructure::dedup::KeychainDedupKeys::new(
+                inputs.secrets.clone(),
+            )),
+            destination_keys: Some(keys.clone()),
+            clock: inputs.clock.clone(),
+        },
+    ));
+    let (compaction, compaction_requests) = CompactionHandle::channel();
     let ctx = StorageContext {
         destinations: p.destinations.clone(),
         stores: registry.clone(),
@@ -268,6 +311,8 @@ pub async fn prepare(
         calendar: inputs.calendar,
         transfers: p.transfers.clone(),
         transfer_runtime: transfers.clone(),
+        repositories: dedup.clone(),
+        compaction: Arc::new(compaction.clone()),
     };
     StorageParts {
         ctx,
@@ -275,6 +320,10 @@ pub async fn prepare(
         registry,
         read_store,
         observer,
+        locks,
+        dedup,
+        compaction,
+        compaction_requests: Mutex::new(Some(compaction_requests)),
         sync,
         requests: Mutex::new(Some(requests)),
         transfers,
@@ -297,8 +346,9 @@ impl StorageParts {
         let mut tasks = Vec::new();
         let lines: Arc<ProgressHub> = Arc::new(ProgressHub::new(self.emitter.clone()));
         let synchronizer = Arc::new(CopySynchronizer::new(self.ctx.clone(), lines.clone()));
-        // One writer per destination: the deliveries and the transfers share the locks.
-        let locks = Arc::new(DestinationLocks::default());
+        // One writer per destination: the deliveries, the transfers and the deduplicated
+        // writes of the runs share the locks.
+        let locks = self.locks.clone();
         let runtime = Arc::new(
             SyncRuntime::new(synchronizer, power.clone(), self.ctx.clock.clone())
                 .with_locks(locks.clone()),
@@ -315,12 +365,24 @@ impl StorageParts {
             service,
             p.transfers.clone(),
             locks,
-            power,
+            power.clone(),
             self.ctx.clock.clone(),
             &self.transfers,
         ));
         if let Some(requests) = lock(&self.transfer_requests).take() {
             tasks.push(tokio::spawn(runner.run(requests, cancel.clone())));
+        }
+        // The compactions of the deduplicated repositories (SDD §10.16).
+        let compactor = Arc::new(arka_application::storage::RepositoryCompactor::new(
+            self.ctx.clone(),
+        ));
+        let compactions = Arc::new(CompactionRuntime::new(
+            compactor,
+            power.clone(),
+            self.compaction.clone(),
+        ));
+        if let Some(requests) = lock(&self.compaction_requests).take() {
+            tasks.push(tokio::spawn(compactions.run(requests, cancel.clone())));
         }
         let monitor = Arc::new(DestinationMonitor::new(DestinationMonitorDeps {
             bus,
