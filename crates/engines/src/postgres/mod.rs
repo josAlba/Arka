@@ -40,6 +40,10 @@ pub enum PgTls {
     /// Certificate chain verified (not the host name: used through an SSH tunnel).
     VerifyCa,
     VerifyFull,
+    /// To the TLS pinning proxy of `tls_pin` on `127.0.0.1`: TLS (`require`) with its
+    /// throwaway certificate and without channel binding, which would bind to that certificate
+    /// (the proxy already verified the server). Plain SCRAM-SHA-256 is then used.
+    Loopback,
 }
 
 impl PgTls {
@@ -49,7 +53,7 @@ impl PgTls {
         match self {
             Self::Disable => "disable",
             Self::Prefer => "prefer",
-            Self::Require => "require",
+            Self::Require | Self::Loopback => "require",
             Self::VerifyCa => "verify-ca",
             Self::VerifyFull => "verify-full",
         }
@@ -59,7 +63,7 @@ impl PgTls {
         match self {
             Self::Disable => PgSslMode::Disable,
             Self::Prefer => PgSslMode::Prefer,
-            Self::Require => PgSslMode::Require,
+            Self::Require | Self::Loopback => PgSslMode::Require,
             Self::VerifyCa => PgSslMode::VerifyCa,
             Self::VerifyFull => PgSslMode::VerifyFull,
         }
@@ -113,6 +117,9 @@ impl PgConnInfo {
         ];
         if self.tls.verifies() && tool_major >= 16 {
             env.push(("PGSSLROOTCERT", "system".to_owned()));
+        }
+        if self.tls == PgTls::Loopback {
+            env.push(("PGCHANNELBINDING", "disable".to_owned()));
         }
         env
     }

@@ -105,8 +105,9 @@ pub(crate) async fn session(
         info.tls = PgTls::VerifyCa;
     }
     if endpoint.pin.is_some() {
-        // The proxy sent the `SSLRequest` and verified the server: the loopback hop is plain.
-        info.tls = PgTls::Disable;
+        // The proxy verified the server; the loopback hop is TLS with its throwaway certificate
+        // (libpq refuses SCRAM-SHA-256-PLUS over a connection it thinks is in clear).
+        info.tls = PgTls::Loopback;
     }
     Ok((info, endpoint))
 }

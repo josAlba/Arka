@@ -11,8 +11,13 @@
 //! [`EngineError::HostKeyMismatch`]), before any credential is sent.
 //!
 //! - MongoDB speaks TLS from the first byte: the driver talks plain TCP to the proxy.
-//! - PostgreSQL asks for TLS with an `SSLRequest`: the proxy sends it and the driver talks
-//!   plain TCP to the proxy (`sslmode=disable` on the loopback hop).
+//! - PostgreSQL asks for TLS with an `SSLRequest`: the proxy sends it to the server and
+//!   also answers the driver's own `SSLRequest`, terminating its TLS with the throwaway
+//!   certificate (`sslmode=require`, `channel_binding=disable` on the loopback hop). A server
+//!   that sees TLS offers `SCRAM-SHA-256-PLUS`, which libpq refuses over a connection it
+//!   believes is in clear; with TLS on both hops (and no channel binding, which would bind to
+//!   the proxy's certificate) it picks plain `SCRAM-SHA-256`. A first message that is not an
+//!   `SSLRequest` (an old libpq's cancel request) is carried as is.
 //! - MySQL negotiates TLS inside its handshake (`CLIENT_SSL`): the proxy forwards the
 //!   greeting and the driver's `SSLRequest`, then terminates the driver's TLS with a
 //!   throwaway certificate (so the driver still sees a secure connection: `caching_sha2`
@@ -39,6 +44,8 @@ use crate::sftp::fingerprints_match;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// MySQL: `CLIENT_SSL` in the capability flags.
 const CLIENT_SSL: u32 = 0x0800;
+/// PostgreSQL `SSLRequest`: length 8, code 80877103.
+const POSTGRES_SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];
 /// The biggest MySQL greeting or `SSLRequest` the proxy reads before TLS.
 const MAX_PREAMBLE_PACKET: usize = 64 * 1024;
 
@@ -334,10 +341,7 @@ async fn handshake(
 
 /// PostgreSQL: `SSLRequest` and its one-byte answer.
 async fn postgres_ssl_request(tcp: &mut TcpStream) -> Result<()> {
-    // Length 8, code 80877103.
-    tcp.write_all(&[0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f])
-        .await
-        .map_err(io)?;
+    tcp.write_all(&POSTGRES_SSL_REQUEST).await.map_err(io)?;
     let mut answer = [0u8; 1];
     tcp.read_exact(&mut answer).await.map_err(io)?;
     match answer[0] {
@@ -463,9 +467,19 @@ async fn relay(
             pump(&mut client, &mut server).await
         }
         StartTls::Postgres => {
+            let mut first = [0u8; 8];
+            client.read_exact(&mut first).await.map_err(io)?;
             postgres_ssl_request(&mut upstream).await?;
             let mut server = handshake(config, target, upstream, &seen).await?;
-            pump(&mut client, &mut server).await
+            if first == POSTGRES_SSL_REQUEST {
+                client.write_all(b"S").await.map_err(io)?;
+                let acceptor = tokio_rustls::TlsAcceptor::from(loopback_server_config()?);
+                let mut local = acceptor.accept(client).await.map_err(io)?;
+                pump(&mut local, &mut server).await
+            } else {
+                server.write_all(&first).await.map_err(io)?;
+                pump(&mut client, &mut server).await
+            }
         }
         StartTls::MySql => {
             let greeting = read_mysql_packet(&mut upstream).await?;
@@ -506,7 +520,8 @@ where
     Ok(())
 }
 
-/// The throwaway certificate of the loopback hop of MySQL (generated once per process).
+/// The throwaway certificate of the loopback hop of MySQL and PostgreSQL (generated once per
+/// process).
 fn loopback_server_config() -> Result<Arc<rustls::ServerConfig>> {
     static CONFIG: OnceLock<std::result::Result<Arc<rustls::ServerConfig>, String>> =
         OnceLock::new();
@@ -659,14 +674,93 @@ mod tests {
         }
     }
 
+    /// Sends 8 bytes in clear through the proxy and reads them back (for PostgreSQL, a first
+    /// message that is not an `SSLRequest` is carried as is).
     async fn ping(proxy: &TlsPinProxy) -> Vec<u8> {
         let mut local = TcpStream::connect(("127.0.0.1", proxy.local_port()))
             .await
             .unwrap();
-        local.write_all(b"ping").await.unwrap();
-        let mut back = [0u8; 4];
+        local.write_all(b"pingpong").await.unwrap();
+        let mut back = [0u8; 8];
         local.read_exact(&mut back).await.unwrap();
         back.to_vec()
+    }
+
+    /// A TLS client that accepts any certificate (like libpq with `sslmode=require`).
+    #[derive(Debug)]
+    struct AnyCert(Arc<rustls::crypto::CryptoProvider>);
+
+    impl ServerCertVerifier for AnyCert {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            m: &[u8],
+            c: &CertificateDer<'_>,
+            d: &DigitallySignedStruct,
+        ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls12_signature(
+                m,
+                c,
+                d,
+                &self.0.signature_verification_algorithms,
+            )
+        }
+        fn verify_tls13_signature(
+            &self,
+            m: &[u8],
+            c: &CertificateDer<'_>,
+            d: &DigitallySignedStruct,
+        ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(
+                m,
+                c,
+                d,
+                &self.0.signature_verification_algorithms,
+            )
+        }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    #[tokio::test]
+    async fn postgres_drivers_get_tls_on_the_loopback_hop() {
+        let (port, fingerprint) = echo_server(true, true).await;
+        let proxy = open(&target(port, StartTls::Postgres, Some(fingerprint)))
+            .await
+            .unwrap();
+        let mut local = TcpStream::connect(("127.0.0.1", proxy.local_port()))
+            .await
+            .unwrap();
+        local.write_all(&POSTGRES_SSL_REQUEST).await.unwrap();
+        let mut answer = [0u8; 1];
+        local.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, b"S");
+        let config = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AnyCert(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))))
+            .with_no_client_auth();
+        let mut tls = tokio_rustls::TlsConnector::from(Arc::new(config))
+            .connect(server_name("127.0.0.1"), local)
+            .await
+            .unwrap();
+        tls.write_all(b"ping").await.unwrap();
+        tls.flush().await.unwrap();
+        let mut back = [0u8; 4];
+        tls.read_exact(&mut back).await.unwrap();
+        assert_eq!(&back, b"ping");
+        proxy.close().await;
     }
 
     #[tokio::test]
@@ -689,8 +783,12 @@ mod tests {
                 .unwrap();
             assert_eq!(proxy.certificate().fingerprint, fingerprint);
             assert!(!proxy.certificate().ca_valid);
-            assert_eq!(ping(&proxy).await, b"ping");
-            assert_eq!(ping(&proxy).await, b"ping", "every connection is carried");
+            assert_eq!(ping(&proxy).await, b"pingpong");
+            assert_eq!(
+                ping(&proxy).await,
+                b"pingpong",
+                "every connection is carried"
+            );
             proxy.close().await;
             let other = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned();
             assert!(matches!(
