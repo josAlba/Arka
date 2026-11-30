@@ -37,9 +37,7 @@ use super::repo::{
     Repo, RepoCrypto, Temp, Unlocker, blocking, check_format, dedup_error, initialise, key, lock,
     open_cache, read_all, read_config, sync_cache,
 };
-use super::writer::{
-    DedupFileWriter, Held, PreviousRow, PreviousTree, WriterParts, spawn_refresher,
-};
+use super::writer::{DedupFileWriter, Held, PreviousRow, PreviousTree, WriterParts};
 use crate::scheduling::DestinationLocks;
 use crate::version_index::{close_index, file_counts, open_index, read_dedup, read_index_meta};
 
@@ -577,19 +575,13 @@ impl DedupRepositories for DedupService {
         if let Some(prune) = lock(&self.pruning).get(&id) {
             prune.cancel();
         }
-        if !self
-            .d
-            .destination_locks
-            .acquire(&[id], &request.cancel)
-            .await
-        {
+        // Armed as soon as the destination is taken: a cancelled run or a `run_timeout`
+        // abandons this future anywhere below, and the drop gives everything back.
+        let Some(lease) = self.d.destination_locks.lease(&[id], &request.cancel).await else {
             return Err(DedupOpenError::Cancelled);
-        }
-        let opened = self.open_for_write(destination, request).await;
-        if opened.is_err() {
-            self.d.destination_locks.release(&[id]);
-        }
-        opened
+        };
+        self.open_for_write(destination, request, Held::new(Some(lease)))
+            .await
     }
 
     async fn open_version(
@@ -920,111 +912,102 @@ impl DedupRepositories for DedupService {
 }
 
 impl DedupService {
+    /// Opens the write holding `held` (the destination); every error path releases it.
     async fn open_for_write(
         &self,
         destination: &Destination,
         request: DedupWriteRequest,
+        mut held: Held,
     ) -> Result<Box<dyn DedupWriter>, DedupOpenError> {
-        let objects = self.d.stores.objects(destination).await?;
-        match self
-            .d
-            .repository_locks
-            .acquire(
-                &*objects,
-                &self.d.owner,
-                RepositoryLockKind::Write,
-                self.d.clock.now(),
-            )
-            .await?
-        {
-            LockOutcome::Acquired => {}
-            LockOutcome::Held(holder) => return Err(DedupOpenError::InUse(holder.host)),
-        }
-        let refresher = CancellationToken::new();
-        let held = Held {
-            destination_locks: self.d.destination_locks.clone(),
-            destination: destination.id(),
-            repository_locks: self.d.repository_locks.clone(),
-            owner: self.d.owner.clone(),
-            objects: objects.clone(),
-            refresher: refresher.clone(),
+        let objects = match self.d.stores.objects(destination).await {
+            Ok(objects) => objects,
+            Err(e) => {
+                held.release().await;
+                return Err(e.into());
+            }
         };
-        let started: Result<Box<dyn DedupWriter>, DedupOpenError> = async {
-            let repo = self
-                .open(destination, true)
-                .await?
-                .ok_or_else(|| DedupOpenError::Format("repository not created".into()))?;
-            // A repository is encrypted or not as a whole (format §1).
-            let encrypts = destination.encryption().is_some();
-            if repo.crypto.encrypted != encrypts {
-                return Err(DedupOpenError::EncryptionChanged(repo.crypto.encrypted));
-            }
-            let key = self.write_key(&repo, destination).await?;
-            match repo.objects.remove_orphans().await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(removed = n, "leftovers of interrupted writes removed"),
-                Err(e) => tracing::warn!(error = %e, "leftovers not removed"),
-            }
-            if request.cancel.is_cancelled() {
-                return Err(DedupOpenError::Cancelled);
-            }
-            let previous = match &request.previous {
-                Some((version, tree)) => {
-                    self.previous(
-                        &repo,
-                        destination.id(),
-                        request.plan,
-                        *version,
-                        tree,
-                        &request.staging,
-                    )
-                    .await?
-                }
-                None => None,
-            };
-            let writer = DedupFileWriter::start(WriterParts {
-                repo,
-                keys: key.derive(),
-                plan: request.plan,
-                staging: request.staging.clone(),
-                previous,
-                tree_cache: self.tree_cache_dir(destination.id(), &request.plan.to_string()),
-                held: Held {
-                    destination_locks: held.destination_locks.clone(),
-                    destination: held.destination,
-                    repository_locks: held.repository_locks.clone(),
-                    owner: held.owner.clone(),
-                    objects: held.objects.clone(),
-                    refresher: held.refresher.clone(),
-                },
-                clock: self.d.clock.clone(),
-            })
-            .await?;
-            Ok(Box::new(writer) as Box<dyn DedupWriter>)
-        }
-        .await;
-        match started {
-            Ok(writer) => {
-                spawn_refresher(
-                    self.d.repository_locks.clone(),
-                    objects,
-                    self.d.owner.clone(),
-                    self.d.clock.clone(),
-                    RepositoryLockKind::Write,
-                    refresher,
-                );
-                Ok(writer)
+        match held
+            .take_repository(
+                &self.d.repository_locks,
+                &objects,
+                &self.d.owner,
+                &self.d.clock,
+                RepositoryLockKind::Write,
+            )
+            .await
+        {
+            Ok(LockOutcome::Acquired) => {}
+            Ok(LockOutcome::Held(holder)) => {
+                held.release().await;
+                return Err(DedupOpenError::InUse(holder.host));
             }
             Err(e) => {
-                // The destination lock is released by `begin_write`.
-                held.refresher.cancel();
-                let _ = self
-                    .d
-                    .repository_locks
-                    .release(&*held.objects, &held.owner)
-                    .await;
-                Err(e)
+                held.release().await;
+                return Err(e.into());
             }
         }
+        let prepared = self.prepare_write(destination, &request).await;
+        let (repo, key, previous) = match prepared {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                held.release().await;
+                return Err(e);
+            }
+        };
+        // A failed start drops `held` with its parts, which releases it.
+        let writer = DedupFileWriter::start(WriterParts {
+            repo,
+            keys: key.derive(),
+            plan: request.plan,
+            staging: request.staging.clone(),
+            previous,
+            tree_cache: self.tree_cache_dir(destination.id(), &request.plan.to_string()),
+            held,
+            clock: self.d.clock.clone(),
+        })
+        .await?;
+        Ok(Box::new(writer) as Box<dyn DedupWriter>)
+    }
+
+    /// What a write needs once the locks are held: the repository, its key and the previous
+    /// tree of the plan.
+    async fn prepare_write(
+        &self,
+        destination: &Destination,
+        request: &DedupWriteRequest,
+    ) -> Result<(Repo, arka_dedup::DedupKey, Option<PreviousTree>), DedupOpenError> {
+        let repo = self
+            .open(destination, true)
+            .await?
+            .ok_or_else(|| DedupOpenError::Format("repository not created".into()))?;
+        // A repository is encrypted or not as a whole (format §1).
+        let encrypts = destination.encryption().is_some();
+        if repo.crypto.encrypted != encrypts {
+            return Err(DedupOpenError::EncryptionChanged(repo.crypto.encrypted));
+        }
+        let key = self.write_key(&repo, destination).await?;
+        match repo.objects.remove_orphans().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(removed = n, "leftovers of interrupted writes removed"),
+            Err(e) => tracing::warn!(error = %e, "leftovers not removed"),
+        }
+        if request.cancel.is_cancelled() {
+            return Err(DedupOpenError::Cancelled);
+        }
+        let previous = match &request.previous {
+            Some((version, tree)) => {
+                self.previous(
+                    &repo,
+                    destination.id(),
+                    request.plan,
+                    *version,
+                    tree,
+                    &request.staging,
+                )
+                .await?
+            }
+            None => None,
+        };
+        Ok((repo, key, previous))
     }
 }

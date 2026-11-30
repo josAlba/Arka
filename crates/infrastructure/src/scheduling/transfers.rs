@@ -193,7 +193,7 @@ impl TransferRunner {
             }
         };
         let sides = [transfer.from(), transfer.to()];
-        if !self.locks.acquire(&sides, cancel).await {
+        let Some(lease) = self.locks.lease(&sides, cancel).await else {
             // Cancelled while waiting for its destinations.
             if !shutdown.is_cancelled()
                 && let Err(e) = self.service.run(id, cancel, shutdown).await
@@ -201,11 +201,11 @@ impl TransferRunner {
                 tracing::warn!(transfer_id = %id, error = %e, "transfer not cancelled");
             }
             return;
-        }
+        };
         let _power = self.power.hold("Arka: transfiriendo copias entre destinos");
         if let Err(e) = self.service.run(id, cancel, shutdown).await {
             tracing::error!(transfer_id = %id, error = %e, "transfer failed internally");
         }
-        self.locks.release(&sides);
+        drop(lease);
     }
 }

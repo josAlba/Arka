@@ -28,7 +28,8 @@ use arka_application::storage::dedup::{
     AddedFile, CommittedVersion, DedupCleanup, DedupWriter, TreeCheck, WriteStats,
 };
 use arka_application::storage::objects::{
-    LockOwner, ObjectKey, ObjectPrefix, RepositoryLocks, RepositoryObjects,
+    LockOutcome, LockOwner, ObjectKey, ObjectPrefix, RepositoryLockKind, RepositoryLocks,
+    RepositoryObjects,
 };
 use arka_dedup::cache::IndexCache;
 use arka_dedup::chunker::{ChunkRef, Chunker, chunk_file};
@@ -39,7 +40,7 @@ use arka_dedup::tree::{TreeDedup, chunker_text, parse_chunks};
 use arka_dedup::{ChunkId, DedupError, Keys, PackId};
 use arka_domain::catalog::{DedupStats, DedupStatsParts, RepositoryPath};
 use arka_domain::services::{LocalIdentity, PreviousFile};
-use arka_domain::shared::{ByteSize, DedupKeyId, DestinationId, PlanId, Sha256, VersionId};
+use arka_domain::shared::{ByteSize, DedupKeyId, PlanId, Sha256, VersionId};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncReadExt};
@@ -50,7 +51,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::repo::{Repo, blocking, dedup_error, key, lock};
 use crate::connectors::map_io_error;
-use crate::scheduling::DestinationLocks;
+use crate::scheduling::DestinationLease;
 use crate::version_index::{TreeColumns, create_tree, finish_tree, insert_tree_files};
 
 /// Bytes read from the source per message to the chunking thread.
@@ -363,28 +364,148 @@ async fn keep_last_tree(dir: &std::path::Path, tree: &std::path::Path, stored: &
 
 // --- Cleanup ----------------------------------------------------------------------------------
 
-/// What the locks of a write are.
+/// The locks of an operation on a repository: the destination in [`crate::scheduling::DestinationLocks`] and the
+/// repository lock of this installation. Both are released on drop (RAII) — also when the
+/// future holding them is abandoned (a cancelled run, `run_timeout`) or panics — and the
+/// destination only after the repository lock is gone, so the next holder never sees its
+/// fresh lock deleted. [`Self::release`] does the same, awaited.
 pub(crate) struct Held {
-    pub destination_locks: Arc<DestinationLocks>,
-    pub destination: DestinationId,
-    pub repository_locks: Arc<dyn RepositoryLocks>,
-    pub owner: LockOwner,
-    pub objects: Arc<dyn RepositoryObjects>,
+    destination: Option<DestinationLease>,
+    repository: Option<RepoLock>,
+}
+
+/// The repository lock of this installation, while it may exist. Released on drop too
+/// (also when its own release is abandoned half way), and only then is `then` — the
+/// destination — given back.
+struct RepoLock {
+    locks: Arc<dyn RepositoryLocks>,
+    objects: Arc<dyn RepositoryObjects>,
+    owner: LockOwner,
     /// Stops the renewal of the repository lock.
-    pub refresher: CancellationToken,
+    refresher: CancellationToken,
+    /// Released after the lock.
+    then: Option<DestinationLease>,
+    done: bool,
+}
+
+impl RepoLock {
+    async fn delete(
+        locks: &dyn RepositoryLocks,
+        objects: &dyn RepositoryObjects,
+        owner: &LockOwner,
+    ) {
+        if let Err(e) = locks.release(objects, owner).await {
+            tracing::warn!(error = %e, "repository lock not released (it expires in 30 min)");
+        }
+    }
+
+    async fn release(mut self) {
+        self.refresher.cancel();
+        Self::delete(&*self.locks, &*self.objects, &self.owner).await;
+        self.done = true;
+        drop(self.then.take());
+    }
+}
+
+impl Drop for RepoLock {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        self.refresher.cancel();
+        let then = self.then.take();
+        let (locks, objects, owner) =
+            (self.locks.clone(), self.objects.clone(), self.owner.clone());
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                Self::delete(&*locks, &*objects, &owner).await;
+                drop(then);
+            });
+        } else {
+            tracing::warn!("repository lock not released (it expires in 30 min)");
+            drop(then);
+        }
+    }
 }
 
 impl Held {
-    pub(crate) async fn release(self) {
-        self.refresher.cancel();
-        if let Err(e) = self
-            .repository_locks
-            .release(&*self.objects, &self.owner)
-            .await
-        {
-            tracing::warn!(error = %e, "repository lock not released (it expires in 30 min)");
+    /// The locks of an operation that holds `destination` (or none: the caller holds it).
+    pub(crate) const fn new(destination: Option<DestinationLease>) -> Self {
+        Self {
+            destination,
+            repository: None,
         }
-        self.destination_locks.release(&[self.destination]);
+    }
+
+    /// Takes the repository lock of this installation and keeps renewing it. It is armed
+    /// before the request: abandoned while taking it, the drop still removes the lock file.
+    pub(crate) async fn take_repository(
+        &mut self,
+        locks: &Arc<dyn RepositoryLocks>,
+        objects: &Arc<dyn RepositoryObjects>,
+        owner: &LockOwner,
+        clock: &Arc<dyn Clock>,
+        kind: RepositoryLockKind,
+    ) -> Result<LockOutcome, StoreError> {
+        if let Some(previous) = self.repository.take() {
+            previous.release().await;
+        }
+        let refresher = CancellationToken::new();
+        self.repository = Some(RepoLock {
+            locks: locks.clone(),
+            objects: objects.clone(),
+            owner: owner.clone(),
+            refresher: refresher.clone(),
+            then: None,
+            done: false,
+        });
+        let outcome = locks.acquire(&**objects, owner, kind, clock.now()).await;
+        match &outcome {
+            Ok(LockOutcome::Acquired) => spawn_refresher(
+                locks.clone(),
+                objects.clone(),
+                owner.clone(),
+                clock.clone(),
+                kind,
+                refresher,
+            ),
+            // Another installation holds it: this one wrote nothing (or removed its own).
+            Ok(LockOutcome::Held(_)) => {
+                if let Some(mut repository) = self.repository.take() {
+                    repository.done = true;
+                }
+            }
+            // It may have written its own before failing.
+            Err(_) => {
+                if let Some(repository) = self.repository.take() {
+                    repository.release().await;
+                }
+            }
+        }
+        outcome
+    }
+
+    /// Releases the repository lock and then the destination.
+    pub(crate) async fn release(mut self) {
+        let destination = self.destination.take();
+        match self.repository.take() {
+            Some(mut repository) => {
+                repository.then = destination;
+                repository.release().await;
+            }
+            None => drop(destination),
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let destination = self.destination.take();
+        match self.repository.take() {
+            // Its own drop deletes the lock and then gives the destination back.
+            Some(mut repository) => repository.then = destination,
+            None => drop(destination),
+        }
     }
 }
 
@@ -440,6 +561,14 @@ impl CleanupState {
         if let Some(handle) = handle {
             let _ = handle.await;
         }
+    }
+}
+
+/// A write abandoned without its cleanup (its future dropped, a panic): the uploads stop and
+/// [`Held`] releases the locks on its own drop.
+impl Drop for CleanupState {
+    fn drop(&mut self) {
+        self.stop.cancel();
     }
 }
 

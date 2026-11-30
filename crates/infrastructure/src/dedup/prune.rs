@@ -35,14 +35,14 @@ use arka_dedup::tree::TreeReader;
 use arka_dedup::{ChunkId, KeyId, Keys, PackId};
 use arka_domain::catalog::RepositoryPath;
 use arka_domain::services::{PackInfo, PrunePlan, PrunePlanner, PruneSettings, RepositorySpace};
-use arka_domain::shared::{ByteSize, PlanId, VersionId};
+use arka_domain::shared::{ByteSize, DestinationId, PlanId, VersionId};
 use arka_domain::storage::Destination;
 use chrono::{DateTime, TimeDelta, Utc};
 use tokio_util::sync::CancellationToken;
 
 use super::repo::{Repo, Temp, blocking, dedup_error, key, lock};
 use super::service::DedupService;
-use super::writer::spawn_refresher;
+use super::writer::Held;
 
 /// The key of the cache's metadata with the end of the last compaction (RFC 3339).
 const LAST_PRUNE: &str = "last_prune_at";
@@ -340,18 +340,20 @@ impl DedupService {
         let id = destination.id();
         let token = cancel.child_token();
         lock(&self.pruning).insert(id, token.clone());
+        // Leaves the map when this ends, also if the future is abandoned.
+        let _registered = Unregister {
+            pruning: &self.pruning,
+            id,
+        };
         let interrupted = CompactionOutcome {
             interrupted: true,
             ..CompactionOutcome::default()
         };
-        if !self.d.destination_locks.acquire(&[id], &token).await {
-            lock(&self.pruning).remove(&id);
+        let Some(lease) = self.d.destination_locks.lease(&[id], &token).await else {
             return Ok(interrupted);
-        }
-        let result = self.compact_holding(destination, &token, settings).await;
-        lock(&self.pruning).remove(&id);
-        self.d.destination_locks.release(&[id]);
-        result
+        };
+        self.compact_holding(destination, &token, settings, Held::new(Some(lease)))
+            .await
     }
 
     async fn compact_holding(
@@ -359,44 +361,27 @@ impl DedupService {
         destination: &Destination,
         cancel: &CancellationToken,
         settings: Option<PruneSettings>,
+        mut held: Held,
     ) -> Result<CompactionOutcome, DedupOpenError> {
         let objects = self.d.stores.objects(destination).await?;
         if super::repo::read_config(&*objects).await?.is_none() {
             return Ok(CompactionOutcome::default());
         }
-        match self
-            .d
-            .repository_locks
-            .acquire(
-                &*objects,
+        match held
+            .take_repository(
+                &self.d.repository_locks,
+                &objects,
                 &self.d.owner,
+                &self.d.clock,
                 RepositoryLockKind::Prune,
-                self.d.clock.now(),
             )
             .await?
         {
             LockOutcome::Acquired => {}
             LockOutcome::Held(holder) => return Err(DedupOpenError::InUse(holder.host)),
         }
-        let refresher = CancellationToken::new();
-        spawn_refresher(
-            self.d.repository_locks.clone(),
-            objects.clone(),
-            self.d.owner.clone(),
-            self.d.clock.clone(),
-            RepositoryLockKind::Prune,
-            refresher.clone(),
-        );
         let result = self.compact_locked(destination, cancel, settings).await;
-        refresher.cancel();
-        if let Err(e) = self
-            .d
-            .repository_locks
-            .release(&*objects, &self.d.owner)
-            .await
-        {
-            tracing::warn!(error = %e, "repository lock not released (it expires in 30 min)");
-        }
+        held.release().await;
         result
     }
 
@@ -978,4 +963,16 @@ fn duplicate_id(pack: &PackId, chunk: &ChunkId) -> arka_domain::shared::ChunkId 
     let mut out = [0u8; 32];
     out.copy_from_slice(&hasher.finalize());
     arka_domain::shared::ChunkId::from_bytes(out)
+}
+
+/// Removes a compaction from `DedupService::pruning` when it ends, also if it is abandoned.
+struct Unregister<'a> {
+    pruning: &'a std::sync::Mutex<HashMap<DestinationId, CancellationToken>>,
+    id: DestinationId,
+}
+
+impl Drop for Unregister<'_> {
+    fn drop(&mut self) {
+        lock(self.pruning).remove(&self.id);
+    }
 }
