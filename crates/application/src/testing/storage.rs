@@ -275,6 +275,12 @@ impl StagingArea for MemoryStorage {
         state.staged.retain(|path, _| !path.starts_with(&dir));
         Ok(())
     }
+
+    async fn sha256(&self, path: &Path) -> Result<Sha256, StoreError> {
+        self.read_staged(path)
+            .map(|bytes| fake_sha256(&bytes))
+            .ok_or_else(|| StoreError::NotFound(path.display().to_string()))
+    }
 }
 
 #[async_trait]

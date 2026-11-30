@@ -1743,10 +1743,17 @@ impl BackupPipeline {
         let mut outcomes = Vec::with_capacity(copies.len());
         for (i, copy) in copies.iter().enumerate() {
             let id = copy.destination();
-            let destination = match storage.ctx.destinations.get(id).await? {
-                Some(d) if !d.is_removed() => d,
-                _ => {
+            // The primary is already stored: an error of the registry of Arka only leaves
+            // this copy pending for the synchronizer, it never fails the run (AGENTS.md §9).
+            let destination = match storage.ctx.destinations.get(id).await {
+                Ok(Some(d)) if !d.is_removed() => d,
+                Ok(_) => {
                     tracing::warn!(destination = %id, "copy skipped: the destination no longer exists");
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(destination = %id, error = %e, "Copia pendiente: no se pudo leer el destino en la base de datos de Arka");
+                    outcomes.push(CopyOutcome::Pending(id));
                     continue;
                 }
             };
@@ -1775,10 +1782,22 @@ impl BackupPipeline {
                 continue;
             }
             // `StopAndWarn`: a copy that does not fit in the maximum space fails (SDD §6.11.3).
-            if destination
+            let stop_and_warn = destination
                 .quota()
-                .is_some_and(|q| q.when_full() == arka_domain::storage::QuotaPolicy::StopAndWarn)
-                && let Some(fit) = quota_fit(&storage.ctx, &destination, stored.size).await?
+                .is_some_and(|q| q.when_full() == arka_domain::storage::QuotaPolicy::StopAndWarn);
+            let fit = if stop_and_warn {
+                match quota_fit(&storage.ctx, &destination, stored.size).await {
+                    Ok(fit) => fit,
+                    Err(e) => {
+                        tracing::warn!(destination = %id, error = %e, "Copia pendiente: no se pudo calcular el espacio máximo del destino");
+                        outcomes.push(CopyOutcome::Pending(id));
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(fit) = fit
                 && !fit.fits()
             {
                 observe_quota(&storage.ctx, id, None, true).await;
@@ -2079,30 +2098,34 @@ impl BackupPipeline {
                         if *id == created.id() {
                             continue;
                         }
-                        // Re-read: the listing may be stale (e.g. `PinVersion` landed after
-                        // it), and saving a stale copy would also drop the pin.
-                        let mut version = match self.d.versions.get(*id).await {
-                            Ok(Some(version)) => version,
+                        // The registry first, re-reading on a concurrent change: the
+                        // listing may be stale (e.g. `PinVersion` landed after it) and a
+                        // version pinned meanwhile is never deleted (SDD §6.5). Then the file.
+                        let marked = crate::catalog_update::update_version(
+                            &*self.d.versions,
+                            *id,
+                            |version| match version.delete(*reason, now) {
+                                Ok(()) => Ok(Some(())),
+                                Err(e) => {
+                                    tracing::warn!(version_id = %id, error = %e, "retention cannot delete");
+                                    Ok(None)
+                                }
+                            },
+                        )
+                        .await;
+                        let version = match marked {
+                            Ok(Some((version, ()))) => version,
                             Ok(None) => continue,
                             Err(e) => {
-                                tracing::warn!(version_id = %id, error = %e, "retention: version not re-read");
+                                tracing::error!(version_id = %id, error = %e, "retention: not recorded");
                                 continue;
                             }
                         };
-                        if let Err(e) = version.delete(*reason, now) {
-                            tracing::warn!(version_id = %id, error = %e, "retention cannot delete");
-                            continue;
-                        }
                         match self.d.destination.delete(version.file()).await {
                             Ok(()) | Err(StoreError::NotFound(_)) => {}
                             Err(e) => {
-                                tracing::warn!(version_id = %id, error = %e, "retention: file not deleted");
-                                continue;
+                                tracing::warn!(version_id = %id, error = %e, "retention: file of a deleted version not deleted");
                             }
-                        }
-                        if let Err(e) = self.d.versions.save(&mut version).await {
-                            tracing::error!(version_id = %id, error = %e, "retention: not recorded");
-                            continue;
                         }
                         deleted += 1;
                         freed = freed + version.stored_size();

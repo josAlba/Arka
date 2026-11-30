@@ -441,13 +441,14 @@ impl VersionRepository for MemoryVersionRepository {
 
     async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
         let events = version.pull_events();
-        {
-            let mut items = lock(&self.items);
-            match items.iter().position(|v| v.id() == version.id()) {
-                Some(i) => items[i] = version.clone(),
-                None => items.push(version.clone()),
-            }
-        }
+        let id = version.id();
+        save_versioned(
+            &mut lock(&self.items),
+            version,
+            |v| v.id() == id,
+            "version",
+            id.to_string(),
+        )?;
         self.outbox.push(events);
         Ok(())
     }

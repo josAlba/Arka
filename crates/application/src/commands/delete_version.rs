@@ -65,46 +65,64 @@ impl DeleteVersionHandler {
 #[async_trait]
 impl CommandHandler<DeleteVersion> for DeleteVersionHandler {
     async fn handle(&self, cmd: DeleteVersion) -> Result<(), AppError> {
-        let mut version = load_version(&*self.versions, parse_id(&cmd.version_id)?).await?;
-        // The domain decides first (pinned / already deleted), then the file goes.
-        let holding: Vec<_> = version
-            .copies()
-            .iter()
-            .filter(|c| c.state().holds_file())
-            .map(arka_domain::catalog::VersionCopy::destination)
-            .collect();
-        version.delete(DeletionReason::Manual, self.clock.now())?;
+        let id = parse_id(&cmd.version_id)?;
+        load_version(&*self.versions, id).await?;
+        // The domain decides first (pinned / already deleted) and the registry records it,
+        // re-reading on a concurrent change; then the files go (SDD §6.5). A file that
+        // cannot be deleted stays for the synchronizer, which purges deleted copies.
+        let now = self.clock.now();
+        let mut holding = Vec::new();
+        let Some((version, ())) =
+            crate::catalog_update::update_version(&*self.versions, id, |version| {
+                holding = version
+                    .copies()
+                    .iter()
+                    .filter(|c| c.state().holds_file())
+                    .map(arka_domain::catalog::VersionCopy::destination)
+                    .collect();
+                version.delete(DeletionReason::Manual, now)?;
+                Ok(Some(()))
+            })
+            .await?
+        else {
+            return Ok(());
+        };
         let Some(storage) = &self.storage else {
             match self.destination.delete(version.file()).await {
                 Ok(()) | Err(StoreError::NotFound(_)) => {}
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    tracing::warn!(version_id = %id, error = %e, "deleted version: file not deleted");
+                }
             }
-            self.versions.save(&mut version).await?;
             return Ok(());
         };
-        for id in holding {
-            let Some(destination) = storage.destinations.get(id).await? else {
+        for dest in holding {
+            let Some(destination) = storage.destinations.get(dest).await? else {
                 continue;
             };
             let Ok(store) = storage.stores.store(&destination).await else {
                 continue;
             };
             if !store.status().await.is_ok_and(|s| s.mounted) {
-                tracing::info!(destination = %id, "copy deleted while its destination is away");
+                tracing::info!(destination = %dest, "copy deleted while its destination is away");
                 continue;
             }
-            let file = version.copy_file(id);
-            let tree =
-                crate::storage::support::delete_copy_file(storage, id, &*store, &version, &file)
-                    .await?;
-            if tree {
+            let file = version.copy_file(dest);
+            match crate::storage::support::delete_copy_file(storage, dest, &*store, &version, &file)
+                .await
+            {
                 // The chunks only it used are freed by the compaction (SDD §7.5).
-                storage
-                    .compaction
-                    .compact(id, crate::storage::ports::CompactionReason::AfterRetention);
+                Ok(true) => storage.compaction.compact(
+                    dest,
+                    crate::storage::ports::CompactionReason::AfterRetention,
+                ),
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(version_id = %id, destination = %dest, error = %e, "deleted version: file not deleted, the synchronizer purges it");
+                    storage.sync.deliver_now(Some(dest));
+                }
             }
         }
-        self.versions.save(&mut version).await?;
         Ok(())
     }
 }

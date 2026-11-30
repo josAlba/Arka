@@ -23,6 +23,8 @@ pub mod testing;
 #[cfg(test)]
 mod crypto_tests;
 #[cfg(test)]
+mod integrity_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod transfer_tests;

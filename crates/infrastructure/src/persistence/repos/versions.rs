@@ -1,6 +1,6 @@
 //! `VersionRepository` over the `versions` table (rows are never deleted).
 
-use arka_application::ports::{RepoError, VersionRepository};
+use arka_application::ports::{RepoError, VersionRepository, Versioned};
 use arka_domain::catalog::{
     BackupVersion, RepositoryPath, VersionCopy, VersionParts, VersionStatus,
 };
@@ -21,7 +21,7 @@ use crate::storage::model::CopyRecord;
 
 const COLUMNS: &str = "id, plan_id, server_id, run_id, kind, created_at, file, original_size,
                        stored_size, sha256, contents_json, warnings, pinned, status,
-                       deleted_reason, deleted_at, last_verified_at, dedup_json";
+                       deleted_reason, deleted_at, last_verified_at, dedup_json, version";
 
 #[derive(sqlx::FromRow)]
 struct VersionRow {
@@ -43,6 +43,7 @@ struct VersionRow {
     deleted_at: Option<String>,
     last_verified_at: Option<String>,
     dedup_json: Option<String>,
+    version: i64,
 }
 
 impl VersionRow {
@@ -87,6 +88,7 @@ impl VersionRow {
             last_verified_at: parse_opt_ts(self.last_verified_at.as_deref())?,
             copies: Vec::new(),
             dedup: dedup_from_db(self.dedup_json.as_deref())?,
+            version: uint(self.version)?,
         }))
     }
 }
@@ -157,6 +159,7 @@ fn parts_with(v: &BackupVersion, copies: Vec<VersionCopy>) -> VersionParts {
         last_verified_at: v.last_verified_at(),
         copies,
         dedup: v.dedup().copied(),
+        version: v.version(),
     }
 }
 
@@ -257,6 +260,7 @@ impl VersionRepository for SqliteVersionRepository {
     }
 
     async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
+        let expected = version.version();
         let events = encode_all(&version.pull_events())?;
         let rec = VersionRecord::of(version)?;
         let copies = version
@@ -264,49 +268,86 @@ impl VersionRepository for SqliteVersionRepository {
             .iter()
             .map(|c| CopyRecord::of(&rec.id, c))
             .collect::<Result<Vec<_>, _>>()?;
+        let next = int(expected + 1)?;
+        let expected_db = int(expected)?;
+        let conflict = RepoError::Conflict {
+            entity: "version",
+            id: rec.id.clone(),
+        };
         write(&self.db, move |c| {
             Box::pin(async move {
-                sqlx::query(
-                    "INSERT INTO versions (id, plan_id, server_id, run_id, kind, created_at, file,
-                                           original_size, stored_size, sha256, contents_json,
-                                           warnings, pinned, status, deleted_reason, deleted_at,
-                                           last_verified_at, format, dedup_json)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                     ON CONFLICT (id) DO UPDATE SET
-                        plan_id = excluded.plan_id, server_id = excluded.server_id,
-                        run_id = excluded.run_id, kind = excluded.kind,
-                        created_at = excluded.created_at, file = excluded.file,
-                        original_size = excluded.original_size,
-                        stored_size = excluded.stored_size, sha256 = excluded.sha256,
-                        contents_json = excluded.contents_json, warnings = excluded.warnings,
-                        pinned = excluded.pinned, status = excluded.status,
-                        deleted_reason = excluded.deleted_reason,
-                        deleted_at = excluded.deleted_at,
-                        last_verified_at = excluded.last_verified_at,
-                        format = excluded.format, dedup_json = excluded.dedup_json",
-                )
-                .bind(&rec.id)
-                .bind(&rec.plan_id)
-                .bind(&rec.server_id)
-                .bind(&rec.run_id)
-                .bind(rec.kind)
-                .bind(&rec.created_at)
-                .bind(&rec.file)
-                .bind(rec.original_size)
-                .bind(rec.stored_size)
-                .bind(&rec.sha256)
-                .bind(&rec.contents_json)
-                .bind(rec.warnings)
-                .bind(rec.pinned)
-                .bind(rec.status)
-                .bind(rec.deleted_reason)
-                .bind(&rec.deleted_at)
-                .bind(&rec.last_verified_at)
-                .bind(rec.format)
-                .bind(&rec.dedup_json)
-                .execute(&mut *c)
-                .await
-                .map_err(db_err)?;
+                let written = if expected == 0 {
+                    sqlx::query(
+                        "INSERT INTO versions (id, plan_id, server_id, run_id, kind, created_at,
+                                               file, original_size, stored_size, sha256,
+                                               contents_json, warnings, pinned, status,
+                                               deleted_reason, deleted_at, last_verified_at,
+                                               format, dedup_json, version)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         ON CONFLICT (id) DO NOTHING",
+                    )
+                    .bind(&rec.id)
+                    .bind(&rec.plan_id)
+                    .bind(&rec.server_id)
+                    .bind(&rec.run_id)
+                    .bind(rec.kind)
+                    .bind(&rec.created_at)
+                    .bind(&rec.file)
+                    .bind(rec.original_size)
+                    .bind(rec.stored_size)
+                    .bind(&rec.sha256)
+                    .bind(&rec.contents_json)
+                    .bind(rec.warnings)
+                    .bind(rec.pinned)
+                    .bind(rec.status)
+                    .bind(&rec.deleted_reason)
+                    .bind(&rec.deleted_at)
+                    .bind(&rec.last_verified_at)
+                    .bind(rec.format)
+                    .bind(&rec.dedup_json)
+                    .bind(next)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(db_err)?
+                    .rows_affected()
+                } else {
+                    sqlx::query(
+                        "UPDATE versions SET plan_id = ?, server_id = ?, run_id = ?, kind = ?,
+                            created_at = ?, file = ?, original_size = ?, stored_size = ?,
+                            sha256 = ?, contents_json = ?, warnings = ?, pinned = ?, status = ?,
+                            deleted_reason = ?, deleted_at = ?, last_verified_at = ?,
+                            format = ?, dedup_json = ?, version = ?
+                         WHERE id = ? AND version = ?",
+                    )
+                    .bind(&rec.plan_id)
+                    .bind(&rec.server_id)
+                    .bind(&rec.run_id)
+                    .bind(rec.kind)
+                    .bind(&rec.created_at)
+                    .bind(&rec.file)
+                    .bind(rec.original_size)
+                    .bind(rec.stored_size)
+                    .bind(&rec.sha256)
+                    .bind(&rec.contents_json)
+                    .bind(rec.warnings)
+                    .bind(rec.pinned)
+                    .bind(rec.status)
+                    .bind(&rec.deleted_reason)
+                    .bind(&rec.deleted_at)
+                    .bind(&rec.last_verified_at)
+                    .bind(rec.format)
+                    .bind(&rec.dedup_json)
+                    .bind(next)
+                    .bind(&rec.id)
+                    .bind(expected_db)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(db_err)?
+                    .rows_affected()
+                };
+                if written != 1 {
+                    return Err(conflict);
+                }
                 sqlx::query("DELETE FROM version_copies WHERE version_id = ?")
                     .bind(&rec.id)
                     .execute(&mut *c)
@@ -341,7 +382,9 @@ impl VersionRepository for SqliteVersionRepository {
                 insert_events(c, &events).await
             })
         })
-        .await
+        .await?;
+        *version = version.clone().with_version(expected + 1);
+        Ok(())
     }
 }
 /// Every version of the registry (`RebuildCatalog`, the verification pass).
@@ -368,7 +411,7 @@ impl arka_application::ops::ports::VersionCatalog for SqliteVersionRepository {
 
 #[cfg(test)]
 mod tests {
-    use arka_application::ports::{ServerRepository, VersionRepository};
+    use arka_application::ports::{ServerRepository, VersionRepository, Versioned};
     use arka_domain::shared::VersionFormat;
 
     use crate::persistence::{Database, SqliteServerRepository, SqliteVersionRepository};
@@ -410,11 +453,78 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.format(), VersionFormat::Zip);
         assert_eq!(loaded.dedup(), None);
+        assert_eq!(
+            loaded.version(),
+            1,
+            "rows saved before migration 0021 were saved once"
+        );
         let server = SqliteServerRepository::new(db)
             .get(server)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(server.bandwidth(), None);
+    }
+
+    /// Optimistic concurrency (migration 0021): a save made with a stale read is refused, so
+    /// a pin made meanwhile is never overwritten.
+    #[tokio::test]
+    async fn a_stale_save_is_a_conflict_and_keeps_the_pin() {
+        use arka_application::ports::RepoError;
+        use arka_domain::catalog::{
+            BackupVersion, ContentsSummary, DeletionReason, NewVersion, RepositoryPath,
+        };
+        use arka_domain::shared::{ByteSize, PlanId, RunId, ServerId, Sha256, VersionId};
+        use arka_domain::tasks::SourceKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().join("arka.db")).await.unwrap();
+        let repo = SqliteVersionRepository::new(db);
+        let now = chrono::Utc::now();
+        let mut v = BackupVersion::record(
+            NewVersion {
+                id: VersionId::new(),
+                plan: PlanId::new(),
+                server: ServerId::new(),
+                run: RunId::new(),
+                kind: SourceKind::Files,
+                created_at: now,
+                file: RepositoryPath::new("web-01/files-www/a.zip").unwrap(),
+                original_size: ByteSize::new(10),
+                stored_size: ByteSize::new(5),
+                sha256: Sha256::new("a".repeat(64)).unwrap(),
+                contents: ContentsSummary::Files {
+                    files: 1,
+                    directories: 0,
+                    breakdown: vec![],
+                },
+                warnings: 0,
+                dedup: None,
+            },
+            now,
+        );
+        repo.save(&mut v).await.unwrap();
+        assert_eq!(v.version(), 1);
+        // A second insert of the same id is a conflict, not an overwrite.
+        let mut again = v.clone().with_version(0);
+        assert!(matches!(
+            repo.save(&mut again).await,
+            Err(RepoError::Conflict { .. })
+        ));
+        // Two readers: the pin lands first, the retention's stale delete is refused.
+        let mut pinning = repo.get(v.id()).await.unwrap().unwrap();
+        let mut retention = repo.get(v.id()).await.unwrap().unwrap();
+        pinning.pin(now).unwrap();
+        repo.save(&mut pinning).await.unwrap();
+        assert_eq!(pinning.version(), 2);
+        retention.delete(DeletionReason::Manual, now).unwrap();
+        assert!(matches!(
+            repo.save(&mut retention).await,
+            Err(RepoError::Conflict { .. })
+        ));
+        let stored = repo.get(v.id()).await.unwrap().unwrap();
+        assert!(stored.is_pinned());
+        assert!(stored.status().is_available());
+        assert_eq!(stored.version(), 2);
     }
 }

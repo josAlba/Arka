@@ -1,6 +1,7 @@
 //! The copy synchronizer (SDD §10.6): delivers the `Pending` copies of a destination once it
-//! is back, always reading the version from the copy of the **primary** (a remote primary is
-//! downloaded to a private staging folder first), then applies the retention that waited for
+//! is back, reading the version from the copy of the **primary** (a remote primary is
+//! downloaded to a private staging folder first; another sound copy if the primary cannot be
+//! read or is damaged) and checking its SHA-256 before delivering it, then applies the retention that waited for
 //! the destination, deletes the files of copies deleted while it was away and the leftovers
 //! of interrupted deliveries.
 //!
@@ -259,7 +260,7 @@ impl CopySynchronizer {
                 .deliver_dedup(destination, plan, &version, remaining, cancel)
                 .await;
         }
-        let Some(origin) = self.origin(&version, plan).await else {
+        let Some(origin) = self.origin(&version, plan, destination.id()).await? else {
             return Ok(Delivered::Later);
         };
         let file = match &origin {
@@ -500,33 +501,93 @@ impl CopySynchronizer {
         Ok(Delivered::Later)
     }
 
-    /// The copy of the primary, read in place or downloaded. `None`: not readable now.
-    async fn origin(&self, version: &BackupVersion, plan: &BackupPlan) -> Option<Origin> {
+    /// The version to deliver to `destination`, read from the copy of the primary or, when
+    /// it is not readable now or turns out damaged, from another destination that has it
+    /// (SDD §10.6). Every candidate is checked against the SHA-256 of the version before it
+    /// is used: a damaged copy is marked `Corrupt` (its event opens the alert) and never
+    /// spreads to the other destinations. `None`: no sound copy is readable now.
+    async fn origin(
+        &self,
+        version: &BackupVersion,
+        plan: &BackupPlan,
+        destination: DestinationId,
+    ) -> Result<Option<Origin>, AppError> {
         let primary_id = plan.targets().primary().destination();
-        let primary_copy = version
+        let primary = version
             .copy(primary_id)
-            .or_else(|| version.primary_copy())?;
-        if !matches!(primary_copy.state(), CopyState::Available) {
-            return None;
+            .or_else(|| version.primary_copy())
+            .map(arka_domain::catalog::VersionCopy::destination);
+        let mut sources: Vec<DestinationId> = primary.into_iter().collect();
+        sources.extend(
+            version
+                .copies()
+                .iter()
+                .map(arka_domain::catalog::VersionCopy::destination)
+                .filter(|id| *id != destination && Some(*id) != primary),
+        );
+        for source in sources {
+            match self.read_copy(version, source).await {
+                Read::Sound(origin) => return Ok(Some(origin)),
+                Read::Unreadable => {}
+                Read::Damaged => {
+                    tracing::warn!(version_id = %version.id(), %source, "synchronizer: the copy does not match the SHA-256 of the version: marked corrupt");
+                    let now = self.ctx.clock.now();
+                    self.update(version.id(), |v| v.mark_copy_corrupt(source, now))
+                        .await?;
+                }
+            }
         }
-        let primary = self
-            .ctx
-            .destinations
-            .get(primary_copy.destination())
-            .await
-            .ok()??;
-        let store = self.ctx.stores.store(&primary).await.ok()?;
-        if primary_copy.is_sealed() {
-            return self.decrypted_origin(version, &primary, &*store).await;
+        Ok(None)
+    }
+
+    /// The copy of `source`, read in place or downloaded (decrypted if sealed), and checked
+    /// against the SHA-256 of the version.
+    async fn read_copy(&self, version: &BackupVersion, source: DestinationId) -> Read {
+        let Some(copy) = version.copy(source) else {
+            return Read::Unreadable;
+        };
+        if !matches!(copy.state(), CopyState::Available) {
+            return Read::Unreadable;
         }
-        if let Some(local) = store.local_file(version.file()) {
-            return Some(Origin::Local(local));
+        let Ok(Some(destination)) = self.ctx.destinations.get(source).await else {
+            return Read::Unreadable;
+        };
+        if destination.is_removed() {
+            return Read::Unreadable;
         }
-        let run = RunId::new();
-        let path = self
-            .download(&*store, version.file(), run, version.file().file_name())
-            .await?;
-        Some(Origin::Downloaded(run, path))
+        let Ok(store) = self.ctx.stores.store(&destination).await else {
+            return Read::Unreadable;
+        };
+        if copy.is_sealed() {
+            return self.decrypted_origin(version, &destination, &*store).await;
+        }
+        let origin = if let Some(local) = store.local_file(version.file()) {
+            Origin::Local(local)
+        } else {
+            let run = RunId::new();
+            let Some(path) = self
+                .download(&*store, version.file(), run, version.file().file_name())
+                .await
+            else {
+                return Read::Unreadable;
+            };
+            Origin::Downloaded(run, path)
+        };
+        let path = match &origin {
+            Origin::Local(p) | Origin::Downloaded(_, p) => p.clone(),
+        };
+        let read = match self.ctx.staging.sha256(&path).await {
+            Ok(sha) if sha == *version.sha256() => return Read::Sound(origin),
+            Ok(_) => Read::Damaged,
+            Err(e) => {
+                tracing::info!(version_id = %version.id(), %source, error = %e, "synchronizer: copy not read");
+                Read::Unreadable
+            }
+        };
+        if let Origin::Downloaded(run, _) = origin {
+            let _ = self.ctx.staging.cleanup(run).await;
+        }
+        read
     }
 
     /// Copies a file of `store` to `staging/<run>/<name>`.
@@ -556,16 +617,16 @@ impl CopySynchronizer {
         version: &BackupVersion,
         primary: &arka_domain::storage::Destination,
         store: &dyn DestinationStore,
-    ) -> Option<Origin> {
+    ) -> Read {
         let identity = match self.ctx.keys.identity(primary, store).await {
             Ok(Some(identity)) => identity,
             Ok(None) => {
-                tracing::info!(version_id = %version.id(), destination = %primary.id(), "synchronizer: the primary is encrypted and locked; the copy keeps waiting");
-                return None;
+                tracing::info!(version_id = %version.id(), destination = %primary.id(), "synchronizer: the copy is encrypted and locked; the copy keeps waiting");
+                return Read::Unreadable;
             }
             Err(e) => {
                 tracing::warn!(version_id = %version.id(), error = %e, "synchronizer: keys not read");
-                return None;
+                return Read::Unreadable;
             }
         };
         let run = RunId::new();
@@ -573,16 +634,19 @@ impl CopySynchronizer {
         let sealed = match store.local_file(&sealed_file) {
             Some(local) => local,
             None => {
-                self.download(store, &sealed_file, run, sealed_file.file_name())
-                    .await?
+                let Some(path) = self
+                    .download(store, &sealed_file, run, sealed_file.file_name())
+                    .await
+                else {
+                    return Read::Unreadable;
+                };
+                path
             }
         };
-        let clear = self
-            .ctx
-            .staging
-            .path(run, version.file().file_name())
-            .await
-            .ok()?;
+        let Ok(clear) = self.ctx.staging.path(run, version.file().file_name()).await else {
+            let _ = self.ctx.staging.cleanup(run).await;
+            return Read::Unreadable;
+        };
         let decrypted = self
             .ctx
             .keys
@@ -590,40 +654,36 @@ impl CopySynchronizer {
             .decrypt_file(&identity, &sealed, &clear)
             .await;
         match decrypted {
-            Ok(sha) if sha == *version.sha256() => Some(Origin::Downloaded(run, clear)),
+            Ok(sha) if sha == *version.sha256() => Read::Sound(Origin::Downloaded(run, clear)),
             Ok(_) => {
                 tracing::warn!(version_id = %version.id(), "synchronizer: the decrypted copy does not match its SHA-256");
                 let _ = self.ctx.staging.cleanup(run).await;
-                None
+                Read::Damaged
             }
             Err(e) => {
                 tracing::warn!(version_id = %version.id(), error = %e, "synchronizer: copy not decrypted");
                 let _ = self.ctx.staging.cleanup(run).await;
-                None
+                Read::Unreadable
             }
         }
     }
 
-    /// Re-reads, mutates and saves a version (one retry on a concurrent change).
+    /// Re-reads, mutates and saves a version, retrying on a concurrent change (SDD §6.5):
+    /// a copy delivered here is never undone by a retention or a verification saving an
+    /// older read of the version.
     async fn update(
         &self,
         id: VersionId,
         mut change: impl FnMut(&mut BackupVersion) -> Result<(), arka_domain::DomainError>,
     ) -> Result<(), AppError> {
-        for attempt in 0..2 {
-            let Some(mut version) = self.ctx.versions.get(id).await? else {
-                return Ok(());
-            };
+        crate::catalog_update::update_version(&*self.ctx.versions, id, |version| {
             if version.status().is_deleted() {
-                return Ok(());
+                return Ok(None);
             }
-            change(&mut version)?;
-            match self.ctx.versions.save(&mut version).await {
-                Ok(()) => return Ok(()),
-                Err(e) if attempt == 0 => tracing::debug!(error = %e, "synchronizer: retrying"),
-                Err(e) => return Err(e.into()),
-            }
-        }
+            change(version)?;
+            Ok(Some(()))
+        })
+        .await?;
         Ok(())
     }
 
@@ -665,6 +725,16 @@ impl CopySynchronizer {
 
 /// The code of a copy refused by the maximum space of its destination (SDD §6.11.3).
 pub const QUOTA_REACHED: &str = "quota_reached";
+
+/// A copy read as the origin of a delivery.
+enum Read {
+    /// It has the SHA-256 of the version.
+    Sound(Origin),
+    /// Not readable now (away, locked, not available): it keeps waiting.
+    Unreadable,
+    /// Read, but its content is not the version.
+    Damaged,
+}
 
 enum Delivered {
     Yes,

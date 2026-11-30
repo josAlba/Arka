@@ -757,9 +757,14 @@ impl RestorePipeline {
         }
         // Protect them: they undo the restore.
         for id in &versions {
-            if let Some(mut version) = self.d.versions.get(*id).await? {
-                version.pin(self.now())?;
-                self.d.versions.save(&mut version).await?;
+            let now = self.now();
+            if let Some((version, ())) =
+                crate::catalog_update::update_version(&*self.d.versions, *id, |version| {
+                    version.pin(now)?;
+                    Ok(Some(()))
+                })
+                .await?
+            {
                 tracing::info!(version_id = %id, file = %version.file().file_name(), "Copia previa: protegida (antes de restaurar)");
             }
         }

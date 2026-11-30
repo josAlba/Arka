@@ -740,6 +740,8 @@ pub enum DeletionReason { Retention{rule: String}, Manual, MissingOnDisk, Transf
 
 **Detalle de lo implementado**: cada copia guarda además su papel (`Primary` o `Copy`) y desde cuándo está pendiente (`pending_since`, la regla de 3 días de §10.10). `status` resume las copias: `Available` si alguna lo está, si no `Corrupt` si alguna lo está, si no `Missing`; sus cambios siguen emitiendo `VersionVerified`, `VersionCorruptDetected` y `VersionMissingDetected`. `delete_copy` aplica la retención de un destino (y falla si la versión está protegida o si es la copia del principal con copias pendientes); `delete` borra todas. Las versiones anteriores a la migración 0010 tienen una copia en *Este Mac* con el estado que tenían. El `RetentionEvaluator` se aplica a la "vista" de cada destino (`BackupVersion::as_seen_in`) desde `DestinationRetention`.
 
+**Concurrencia** (migración 0021): `BackupVersion` lleva `version` y el repositorio guarda con `WHERE version = ?` (`0` = nueva: inserta), devolviendo `Conflict` si otro la cambió entretanto, como `Server` y `BackupPlan`. Muchos componentes cambian la misma versión a la vez (retención, cuota, sincronizador, verificación, transferencias, `PinVersion`, `UnpinVersion`, `DeleteVersion`, la copia previa): todos pasan por `catalog_update::update_version`, que vuelve a leer, vuelve a decidir sobre lo leído y reintenta (5 intentos). La retención, la cuota, `DeleteVersion` y la limpieza de una transferencia **registran primero** el borrado de la copia (con la versión leída) y **después** borran el fichero: una versión protegida entretanto nunca se borra, y un fichero que no se pudo borrar queda para el sincronizador, que borra los ficheros de las copias borradas (§10.6) y al que se avisa en ese momento. `RebuildCatalog` no reintenta: un conflicto deshace su transacción y basta con repetirlo.
+
 **Versiones deduplicadas** (ADR-013): `BackupVersion` gana `format: VersionFormat` (`Zip` en todas las anteriores) y, con `Dedup`, `dedup: Option<DedupStats>`:
 
 ```rust
@@ -1603,7 +1605,7 @@ Una tarea en modo **incremental deduplicada** (§6.3.3) recorre las mismas fases
   - `Transient`: red, timeout o *lock* de BD. Se reintenta con backoff `base·2ⁿ` y *jitter*.
   - `Permanent`: credenciales, permisos, recurso inexistente o disco lleno. No se reintenta.
 - Los mensajes son accionables y en español: "Sin espacio en *Backup SSD*: faltan ~3,1 GB → Revisar retención".
-- **Un fallo en una copia** (no en el principal) no hace fallar la ejecución: la copia queda `Pending` si el error es transitorio o `Failed` si es permanente, la ejecución termina `Succeeded` con aviso y el sincronizador se encarga del resto (§10.6).
+- **Un fallo en una copia** (no en el principal) no hace fallar la ejecución: la copia queda `Pending` si el error es transitorio o `Failed` si es permanente, la ejecución termina `Succeeded` con aviso y el sincronizador se encarga del resto (§10.6). Tampoco un error de la base de datos de Arka al preparar una copia (leer su destino o su espacio máximo): la copia queda `Pending` con un aviso en el log.
 - **Fichero que cambia, desaparece o no se puede leer** (sin permiso, o bloqueado por otro proceso en Windows) **y carpeta que el listado no puede leer** (ficheros): se registra un *warning*, se continúa y la versión se marca "con avisos" (ámbar en el registro). Solo un error que no sea de una ruta concreta (red, protocolo, disco lleno) hace fallar el intento.
 
 ### 10.4 Progreso en tiempo real
@@ -1645,7 +1647,7 @@ El `ContainerMonitor` (infraestructura) es un componente aparte del motor de cop
 Entrega las copias `Pending` a sus destinos fuera de las ejecuciones (ADR-011):
 
 - **Cuándo**: al montarse un volumen conocido (`VolumeWatcher`), cuando un destino remoto vuelve a responder, con reintentos con *backoff* (1 min → 1 h) y con el botón "Entregar ahora".
-- **De dónde**: lee la versión de la copia del **principal** (si el principal es remoto, la descarga en *streaming*), la cifra si el destino lo pide y la escribe con la misma escritura atómica que `Storing`. Nunca usa el staging de una ejecución.
+- **De dónde**: lee la versión de la copia del **principal** (si el principal es remoto, la descarga en *streaming*), comprueba su SHA-256 contra el de la versión, la cifra si el destino lo pide y la escribe con la misma escritura atómica que `Storing`. Si la copia leída no coincide, se marca `Corrupt` (`VersionCorruptDetected` y su alerta), la copia pendiente sigue pendiente y se prueba con otro destino que tenga la versión `Available` (descifrándola si está cifrada); así el daño de un destino nunca pasa a los demás. Nunca usa el staging de una ejecución.
 - **Concurrencia**: semáforo propio (2 entregas a la vez y 1 por destino), independiente del de las ejecuciones. Mantiene la *power assertion* mientras entrega.
 - **Después** de entregar, aplica la retención pendiente de ese destino (§7.4).
 - **Progreso**: `destination://progress` (§15), dibujado como partículas en la línea Mac → destino.
@@ -2625,7 +2627,8 @@ runs(id PK, plan_id, plan_snapshot_json, trigger, state, attempt, version_id, er
      queued_at, started_at, finished_at)
 run_phases(run_id, idx, phase, started_at, finished_at, bytes, items, outcome, PRIMARY KEY(run_id, idx))
 versions(id PK, plan_id, server_id, run_id, kind, created_at, file, original_size, stored_size,
-         sha256, contents_json, pinned, status, deleted_reason, deleted_at, last_verified_at)
+         sha256, contents_json, pinned, status, deleted_reason, deleted_at, last_verified_at,
+         version)                                    -- concurrencia optimista (migración 0021)
 destinations(id PK, name UNIQUE, kind, location_json, encryption_json, status_json, enabled,
              created_at, updated_at, version,                -- sin secretos: solo SecretRef y claves públicas
              quota_json NULL, quota_exceeded)                -- espacio máximo (§6.11.3, migración 0013)

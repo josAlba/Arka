@@ -10,9 +10,11 @@
 //! 4. Replaces the in-memory aggregate with its copy at `version + 1`
 //!    ([`Versioned::with_version`]) so the caller can keep mutating and saving it.
 //!
-//! `Server` and `BackupPlan` carry a version; `BackupRun` (mutated only by its pipeline, or by
-//! `CancelRun` while queued) and `BackupVersion` do not, so their repositories may simply
-//! overwrite (last write wins).
+//! `Server`, `BackupPlan` and `BackupVersion` carry a version; `BackupRun` (mutated only by its
+//! pipeline, or by `CancelRun` while queued) does not, so its repository may simply overwrite
+//! (last write wins). A `BackupVersion` is written by many components at once (retention, the
+//! synchronizer, the verification, transfers, the commands): they re-read and retry on a
+//! conflict (`catalog_update::update_version`).
 //!
 //! Name uniqueness is checked by the handlers with the finders; a unique index in the
 //! backend may still reject a race with `RepoError::Conflict`.
@@ -118,10 +120,10 @@ impl Versioned for BackupRun {
 
 impl Versioned for BackupVersion {
     fn version(&self) -> u64 {
-        0
+        Self::version(self)
     }
 
-    fn with_version(self, _version: u64) -> Self {
+    fn with_version(self, version: u64) -> Self {
         Self::restore(VersionParts {
             id: self.id(),
             plan: self.plan_id(),
@@ -140,6 +142,7 @@ impl Versioned for BackupVersion {
             last_verified_at: self.last_verified_at(),
             copies: self.copies().to_vec(),
             dedup: self.dedup().copied(),
+            version,
         })
     }
 }
