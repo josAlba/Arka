@@ -69,6 +69,7 @@ const KNOWN = [
   'decrypt_not_confirmed',
   // Restores (SDD §6.12).
   'restore_target_busy',
+  'metadata_tampered',
 ] as const;
 
 type Known = (typeof KNOWN)[number];

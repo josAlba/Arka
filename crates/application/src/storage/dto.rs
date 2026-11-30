@@ -648,6 +648,10 @@ ipc_struct!(
         /// Versions described by `.arka/catalog.json`.
         pub versions: u32,
         pub last_copy_at: Option<String>,
+        /// The sealed snapshot has no MAC (written by an Arka before 0.3.2, or before this
+        /// installation had the identity): it is accepted, but nothing proves it was not
+        /// replaced. Always `false` for a destination in clear.
+        pub unauthenticated: bool,
     }
 );
 

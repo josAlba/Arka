@@ -16,6 +16,10 @@ pub const DEDUP_DIR: &str = ".arka/dedup";
 pub const REPO_FILE: &str = ".arka/dedup/repo.json";
 /// `key.age` (only in destinations that encrypt).
 pub const KEY_FILE: &str = ".arka/dedup/key.age";
+/// Its MAC (format §3.1, [`crate::meta_mac`]): only in destinations that encrypt.
+pub const KEY_MAC_FILE: &str = ".arka/dedup/key.age.mac";
+/// The name `key.age` is authenticated under (its path inside `.arka/`).
+pub const KEY_MAC_NAME: &str = "dedup/key.age";
 /// `RECOVERY.md`.
 pub const RECOVERY_FILE: &str = ".arka/dedup/RECOVERY.md";
 /// Folder of the packs.

@@ -90,7 +90,7 @@ impl CommandHandler<ChangeDestinationPassword> for ChangeDestinationPasswordHand
         .await?;
         destination.password_changed(credential.is_recovery_key(), self.ctx.clock.now())?;
         self.ctx.destinations.save(&mut destination).await?;
-        self.ctx.keys.put(id, identity);
+        self.ctx.keys.keep(id, identity).await;
         self.ctx
             .keys
             .remember(id, &cmd.new_password, cmd.remember)

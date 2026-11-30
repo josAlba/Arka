@@ -142,7 +142,7 @@ fn roundtrip_into_an_empty_arka_with_secrets() {
         &a,
         &ops,
         SecretsModeInput::Encrypt {
-            password: pw("correct horse"),
+            password: pw("correct horse battery staple"),
         },
     );
     let original = ops.codec.last().unwrap();
@@ -173,7 +173,7 @@ fn roundtrip_into_an_empty_arka_with_secrets() {
         &b,
         &ops,
         &xml,
-        Some("correct horse"),
+        Some("correct horse battery staple"),
         ImportActionDto::Replace,
     )
     .unwrap();
@@ -209,7 +209,7 @@ fn roundtrip_into_an_empty_arka_with_secrets() {
         &b,
         &ops,
         SecretsModeInput::Encrypt {
-            password: pw("correct horse"),
+            password: pw("correct horse battery staple"),
         },
     );
     let again = ops.codec.last().unwrap();
@@ -404,6 +404,28 @@ fn a_selection_brings_what_it_needs() {
     }))
     .unwrap_err();
     assert_eq!(err.code(), "validation");
+    // The policy of the destinations: 12 characters and strength 3.
+    for weak in ["correct horse", "abcdefghijkl", "aaaaaaaaaaaaaaaa"] {
+        let err = block_on(ops.queries(&env).ask(ExportConfig {
+            selection: ConfigSelectionInput::everything(),
+            secrets: SecretsModeInput::Encrypt { password: pw(weak) },
+        }))
+        .unwrap_err();
+        assert_eq!(
+            err.message_key(),
+            "errors.validation.weakPassword",
+            "{weak}"
+        );
+    }
+    assert!(
+        block_on(ops.queries(&env).ask(ExportConfig {
+            selection: ConfigSelectionInput::everything(),
+            secrets: SecretsModeInput::Encrypt {
+                password: pw("Tr0mbón-azul-42")
+            },
+        }))
+        .is_ok()
+    );
 }
 
 #[test]
@@ -490,7 +512,7 @@ mod storage {
 
     fn encrypt() -> SecretsModeInput {
         SecretsModeInput::Encrypt {
-            password: pw("correct horse"),
+            password: pw("correct horse battery staple"),
         }
     }
 
@@ -779,7 +801,7 @@ mod storage {
             &b,
             &ops_b,
             &xml,
-            Some("correct horse"),
+            Some("correct horse battery staple"),
             ImportActionDto::Replace,
         )
         .unwrap();
@@ -985,7 +1007,7 @@ fn a_shared_login_is_exported_as_a_reference_and_imported_as_one() {
         &a,
         &ops,
         SecretsModeInput::Encrypt {
-            password: pw("una contraseña"),
+            password: pw("una contraseña muy larga"),
         },
     );
     let doc = ops.codec.last().unwrap();
@@ -1000,7 +1022,7 @@ fn a_shared_login_is_exported_as_a_reference_and_imported_as_one() {
         &b,
         &ops,
         &xml,
-        Some("una contraseña"),
+        Some("una contraseña muy larga"),
         ImportActionDto::Replace,
     )
     .unwrap();

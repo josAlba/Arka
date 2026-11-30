@@ -19,6 +19,7 @@
 //! - [`crypto`]: the `age` encryption of the objects of a destination that encrypts, with
 //!   reads of a range of a pack that only decrypt the chunks that hold it.
 //! - [`repo`]: `repo.json`, the plaintext of `key.age`, the lock file and object names.
+//! - [`meta_mac`]: the MAC of `key.age` and of the configuration snapshots.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
@@ -28,6 +29,7 @@ pub mod crypto;
 mod error;
 pub mod hex;
 pub mod keys;
+pub mod meta_mac;
 pub mod pack;
 pub mod repo;
 pub mod segment;

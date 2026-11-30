@@ -78,7 +78,7 @@ impl CommandHandler<RotateDestinationKey> for RotateDestinationKeyHandler {
         .await?;
         destination.rotate_key(new.recipient, new.key, self.ctx.clock.now())?;
         self.ctx.destinations.save(&mut destination).await?;
-        self.ctx.keys.put(id, identity);
+        self.ctx.keys.keep(id, identity).await;
         Ok(())
     }
 }

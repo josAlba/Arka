@@ -33,6 +33,10 @@ pub const RECOVERY_FILE: &str = "keys/identity.recovery.age";
 /// The public keys, as an `age` recipients file (`age -R`).
 pub const RECIPIENTS_FILE: &str = "keys/recipients.txt";
 
+/// The suffix of the MAC next to a metadata file sealed to the public key
+/// (`config/arka-config.xml.age.mac`, `key.age.mac`; format §3.1).
+pub const MAC_SUFFIX: &str = ".mac";
+
 /// How long an identity stays unlocked after its last use.
 pub const UNLOCK_TTL_MINUTES: i64 = 30;
 
@@ -57,6 +61,40 @@ impl std::fmt::Debug for UnlockedIdentity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("UnlockedIdentity(…)")
     }
+}
+
+/// A key that authenticates the metadata of a destination (derived from one key of its
+/// identity): its hex form. Never logged.
+#[derive(Clone)]
+pub struct MetaMacKey(SecretString);
+
+impl MetaMacKey {
+    #[must_use]
+    pub const fn new(hex: SecretString) -> Self {
+        Self(hex)
+    }
+
+    #[must_use]
+    pub const fn secret(&self) -> &SecretString {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for MetaMacKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MetaMacKey(…)")
+    }
+}
+
+/// What the MAC of a metadata file says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacCheck {
+    /// It matches: the file was written by someone with the identity (or its MAC key).
+    Valid,
+    /// There is none: written by an Arka before the MACs (accepted, with a warning).
+    Missing,
+    /// It does not match: the file was replaced.
+    Invalid,
 }
 
 /// A key just generated.
@@ -163,6 +201,67 @@ pub trait Encryptor: Send + Sync {
         with: &UnlockedIdentity,
         bytes: Vec<u8>,
     ) -> Result<Vec<u8>, CryptoError>;
+    /// The MAC keys of an identity, one per key, the newest first (format §3.1).
+    fn meta_mac_keys(&self, identity: &UnlockedIdentity) -> Vec<MetaMacKey>;
+    /// The text of `<name>.mac` for `bytes`.
+    fn meta_mac(&self, key: &MetaMacKey, name: &str, bytes: &[u8]) -> String;
+    /// Whether `mac` (the content of `<name>.mac`) authenticates `bytes` with a key of
+    /// `identity`.
+    fn verify_meta_mac(
+        &self,
+        identity: &UnlockedIdentity,
+        name: &str,
+        bytes: &[u8],
+        mac: &[u8],
+    ) -> bool;
+}
+
+/// Checks the MAC of a metadata file (`mac`: the content of `<name>.mac`, if any).
+#[must_use]
+pub fn check_meta_mac(
+    encryptor: &dyn Encryptor,
+    identity: &UnlockedIdentity,
+    name: &str,
+    bytes: &[u8],
+    mac: Option<&[u8]>,
+) -> MacCheck {
+    match mac {
+        None => MacCheck::Missing,
+        Some(mac) if encryptor.verify_meta_mac(identity, name, bytes, mac) => MacCheck::Valid,
+        Some(_) => MacCheck::Invalid,
+    }
+}
+
+/// The keychain entry of the MAC key of a destination: the scheduled snapshots are written
+/// without the password, so the key of the newest identity is kept here whenever the
+/// identity is at hand.
+pub fn mac_key_ref(destination: DestinationId) -> Result<SecretRef, AppError> {
+    Ok(SecretRef::new(format!(
+        "arka/destination/{destination}/meta-mac"
+    ))?)
+}
+
+/// Writes a metadata file and its MAC (`key`: `None` when this installation has no MAC key
+/// yet; then a stale MAC is removed so the file reads as "without MAC", not "replaced").
+pub async fn write_authenticated(
+    store: &dyn DestinationStore,
+    encryptor: &dyn Encryptor,
+    key: Option<&MetaMacKey>,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<(), StoreError> {
+    let mac_name = format!("{name}{MAC_SUFFIX}");
+    match key {
+        Some(key) => {
+            let mac = encryptor.meta_mac(key, name, &bytes);
+            store.write_meta(name, bytes).await?;
+            store.write_meta(&mac_name, mac.into_bytes()).await
+        }
+        None => {
+            store.write_meta(name, bytes).await?;
+            store.remove_meta(&mac_name).await
+        }
+    }
 }
 
 /// What the user typed to open the identity of a destination.
@@ -245,6 +344,41 @@ impl DestinationKeys {
         self.map().insert(destination, (identity, until));
     }
 
+    /// [`Self::put`] and keeps the MAC key of its newest key in the keychain (best effort),
+    /// so the metadata written later without the password is authenticated too.
+    pub async fn keep(&self, destination: DestinationId, identity: UnlockedIdentity) {
+        self.keep_mac_key(destination, &identity).await;
+        self.put(destination, identity);
+    }
+
+    async fn keep_mac_key(&self, destination: DestinationId, identity: &UnlockedIdentity) {
+        let Some(key) = self.encryptor.meta_mac_keys(identity).into_iter().next() else {
+            return;
+        };
+        let Ok(reference) = mac_key_ref(destination) else {
+            return;
+        };
+        if let Ok(kept) = self.secrets.get(&reference).await
+            && kept.expose_secret() == key.secret().expose_secret()
+        {
+            return;
+        }
+        if let Err(e) = self.secrets.put(&reference, key.secret()).await {
+            tracing::warn!(destination = %destination, error = %e, "MAC key not kept in the keychain");
+        }
+    }
+
+    /// The MAC key to authenticate what is written to `destination` now: from the identity
+    /// if it is unlocked, otherwise the one kept in the keychain (`None`: never unlocked on
+    /// this installation).
+    pub async fn mac_key(&self, destination: DestinationId) -> Option<MetaMacKey> {
+        if let Some(identity) = self.cached(destination) {
+            return self.encryptor.meta_mac_keys(&identity).into_iter().next();
+        }
+        let reference = mac_key_ref(destination).ok()?;
+        self.secrets.get(&reference).await.ok().map(MetaMacKey::new)
+    }
+
     /// Locks it again ("Bloquear").
     pub fn forget(&self, destination: DestinationId) {
         self.map().remove(&destination);
@@ -301,7 +435,7 @@ impl DestinationKeys {
         };
         match self.open(store, &Credential::Password(password)).await {
             Ok(identity) => {
-                self.put(destination.id(), identity.clone());
+                self.keep(destination.id(), identity.clone()).await;
                 Ok(Some(identity))
             }
             Err(AppError::Crypto(CryptoProblem::WrongPassword)) => {
@@ -352,7 +486,7 @@ impl DestinationKeys {
         remember: bool,
     ) -> Result<UnlockedIdentity, AppError> {
         let identity = self.open(store, credential).await?;
-        self.put(destination.id(), identity.clone());
+        self.keep(destination.id(), identity.clone()).await;
         if let Credential::Password(password) = credential {
             self.remember(destination.id(), password, remember).await?;
         }

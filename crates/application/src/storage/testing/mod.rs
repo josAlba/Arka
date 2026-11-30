@@ -1145,4 +1145,49 @@ impl super::crypto::Encryptor for FakeEncryptor {
     ) -> Result<Vec<u8>, super::crypto::CryptoError> {
         Self::open(with, &bytes)
     }
+
+    fn meta_mac_keys(
+        &self,
+        identity: &super::crypto::UnlockedIdentity,
+    ) -> Vec<super::crypto::MetaMacKey> {
+        use secrecy::ExposeSecret;
+        identity
+            .secret()
+            .expose_secret()
+            .lines()
+            .filter_map(|l| l.strip_prefix("FAKE"))
+            .map(|n| super::crypto::MetaMacKey::new(secrecy::SecretString::from(format!("mac{n}"))))
+            .collect()
+    }
+
+    fn meta_mac(&self, key: &super::crypto::MetaMacKey, name: &str, bytes: &[u8]) -> String {
+        use secrecy::ExposeSecret;
+        // Not a MAC, but it changes with the key, the name and every byte.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in key
+            .secret()
+            .expose_secret()
+            .bytes()
+            .chain([0])
+            .chain(name.bytes())
+            .chain([0])
+            .chain(bytes.iter().copied())
+        {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{h:016x}")
+    }
+
+    fn verify_meta_mac(
+        &self,
+        identity: &super::crypto::UnlockedIdentity,
+        name: &str,
+        bytes: &[u8],
+        mac: &[u8],
+    ) -> bool {
+        let mac = String::from_utf8_lossy(mac);
+        self.meta_mac_keys(identity)
+            .iter()
+            .any(|k| self.meta_mac(k, name, bytes) == mac.trim())
+    }
 }

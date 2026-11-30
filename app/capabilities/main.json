@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Ventana principal: escuchar los eventos del backend y arrastrar la ventana por la barra superior. Los comandos de Arka son de la propia app y no necesitan permisos.",
+  "description": "Ventana principal: todos los comandos de Arka (el conjunto `main-window`, que app/build.rs genera desde los comandos registrados), escuchar los eventos del backend y arrastrar la ventana por la barra superior.",
   "windows": ["main"],
   "permissions": [
+    "main-window",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging"

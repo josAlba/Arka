@@ -6,7 +6,9 @@
 //! - `.arka/config/arka-config.xml.age` + `.arka/config/config-password.age` in a destination
 //!   that encrypts: the configuration **with** the passwords of the servers, sealed with a
 //!   random password, and that password; both encrypted with the **public** key of the
-//!   destination (no password needed to write them; its identity opens them).
+//!   destination (no password needed to write them; its identity opens them). Each one has
+//!   a `.mac` next to it (format §3.1), with a key derived from the identity and kept in the
+//!   keychain, so a recovery can tell them from files someone else sealed to the public key.
 //! - `.arka/catalog.json`: ids, sizes and hashes of the versions kept there (an encrypted copy
 //!   cannot be described from its manifest without the password).
 //!
@@ -18,6 +20,7 @@ use std::sync::Arc;
 use arka_domain::storage::Destination;
 
 use super::StorageContext;
+use super::crypto::write_authenticated;
 use super::ports::{CatalogSnapshotCodec, SnapshotEntry};
 use crate::context::AppContext;
 use crate::error::AppError;
@@ -148,8 +151,28 @@ impl ConfigSnapshots {
                         password.expose_secret().as_bytes().to_vec(),
                     )
                     .await?;
-                store.write_meta(SEALED_PASSWORD_FILE, key).await?;
-                store.write_meta(SEALED_CONFIG_FILE, config).await?;
+                // Authenticated with a key of the identity (§16.2): the public key is in
+                // clear in the destination, so anyone could seal other files to it.
+                let mac_key = self.storage.keys.mac_key(destination.id()).await;
+                if mac_key.is_none() {
+                    tracing::info!(destination = %destination.id(), "snapshot written without MAC: unlock the destination once");
+                }
+                write_authenticated(
+                    store,
+                    &**encryptor,
+                    mac_key.as_ref(),
+                    SEALED_PASSWORD_FILE,
+                    key,
+                )
+                .await?;
+                write_authenticated(
+                    store,
+                    &**encryptor,
+                    mac_key.as_ref(),
+                    SEALED_CONFIG_FILE,
+                    config,
+                )
+                .await?;
                 // A snapshot in clear from before the encryption would show the names.
                 store.remove_meta(CONFIG_FILE).await?;
             }

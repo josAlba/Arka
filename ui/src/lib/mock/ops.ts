@@ -22,6 +22,7 @@ import type {
   WebhookTestDto,
 } from '../contracts-ops';
 import { ICON_LIBRARY } from '@/design-system/iconLibrary';
+import { passwordAccepted } from '@/features/destinations/model/crypto';
 import { validateRetention } from '../retention-format';
 import { validateSchedule } from '../schedule';
 import {
@@ -329,7 +330,7 @@ export class MockOps {
   // =========================================================================
 
   exportConfig(req: ExportConfigRequestDto, now: number): ExportConfigResultDto {
-    if (req.secrets.mode === 'encrypt' && req.secrets.password.length < 8) throw new EngineError('invalid_input');
+    if (req.secrets.mode === 'encrypt' && !passwordAccepted(req.secrets.password)) throw new EngineError('invalid_input');
     const { xml, counts } = buildConfigXml(this.world, req.selection, req.secrets, now);
     // E2E seam: the mock cannot write files; the test reads what would be saved.
     // `as`: a test seam on the global object (no type declares it).

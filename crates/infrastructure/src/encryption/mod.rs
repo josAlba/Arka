@@ -15,7 +15,9 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use arka_application::storage::crypto::{CryptoError, Encryptor, NewKey, UnlockedIdentity};
+use arka_application::storage::crypto::{
+    CryptoError, Encryptor, MetaMacKey, NewKey, UnlockedIdentity,
+};
 use arka_domain::shared::Sha256;
 use arka_domain::storage::{AgeRecipient, KeyId};
 use async_trait::async_trait;
@@ -382,6 +384,32 @@ impl Encryptor for AgeEncryptor {
             Ok(out)
         })
         .await
+    }
+
+    fn meta_mac_keys(&self, identity: &UnlockedIdentity) -> Vec<MetaMacKey> {
+        arka_dedup::meta_mac::mac_keys(identity.secret().expose_secret())
+            .iter()
+            .map(|k| MetaMacKey::new(SecretString::from(k.to_hex())))
+            .collect()
+    }
+
+    fn meta_mac(&self, key: &MetaMacKey, name: &str, bytes: &[u8]) -> String {
+        arka_dedup::meta_mac::MetaMacKey::from_hex(key.secret().expose_secret())
+            .map(|k| arka_dedup::meta_mac::mac(&k, name, bytes))
+            // A key that is not hex (a damaged keychain entry) authenticates nothing: the
+            // MAC will not check and the recovery says so.
+            .unwrap_or_default()
+    }
+
+    fn verify_meta_mac(
+        &self,
+        identity: &UnlockedIdentity,
+        name: &str,
+        bytes: &[u8],
+        mac: &[u8],
+    ) -> bool {
+        let keys = arka_dedup::meta_mac::mac_keys(identity.secret().expose_secret());
+        arka_dedup::meta_mac::verify(&keys, name, bytes, mac)
     }
 }
 

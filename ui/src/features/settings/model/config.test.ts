@@ -102,9 +102,14 @@ describe('export selection', () => {
   });
 
   it('validates the export password', () => {
-    expect(passwordIssue('short', 'short')).toBe('tooShort');
-    expect(passwordIssue('long enough', 'different')).toBe('mismatch');
-    expect(passwordIssue('long enough', 'long enough')).toBeNull();
+    // The policy of the destinations: 12 characters and strength 3.
+    expect(passwordIssue('short', 'short')).toBe('weak');
+    expect(passwordIssue('long enough', 'long enough')).toBe('weak');
+    expect(passwordIssue('correct horse', 'correct horse')).toBe('weak');
+    expect(passwordIssue('abababababababab', 'abababababababab')).toBe('weak');
+    expect(passwordIssue('Tr0mbón-azul-42', 'different')).toBe('mismatch');
+    expect(passwordIssue('Tr0mbón-azul-42', 'Tr0mbón-azul-42')).toBeNull();
+    expect(passwordIssue('correct horse battery', 'correct horse battery')).toBeNull();
   });
 });
 

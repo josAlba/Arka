@@ -7,7 +7,7 @@ mod list_alerts;
 mod preview_import;
 mod preview_rebuild_catalog;
 
-pub use export_config::{ExportConfig, ExportConfigHandler, MIN_PASSWORD_CHARS, SecretsModeInput};
+pub use export_config::{ExportConfig, ExportConfigHandler, SecretsModeInput};
 pub use get_alert_summary::{GetAlertSummary, GetAlertSummaryHandler};
 pub use get_verification_status::{GetVerificationStatus, GetVerificationStatusHandler};
 pub use list_alerts::{AlertFilterInput, ListAlerts, ListAlertsHandler};
