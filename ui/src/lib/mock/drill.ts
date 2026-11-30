@@ -99,13 +99,18 @@ export class MockDrill {
     return plan.resource.kind === 'files' ? Math.max(1, plan.resource.itemCount ?? 120) : Math.max(1, Math.min(60, plan.resource.itemCount ?? 12));
   }
 
-  /** The story: tested 3 days ago (most tasks), one failure and one reduced check. */
+  /**
+   * The story: the last version of every enabled task tested a few days ago, one failure and
+   * one reduced check; the disabled task was never tested. Every enabled task is tested so the
+   * newest rows of the Registro carry a drill at any time of day: an hourly task fills its
+   * first page between two daily copies.
+   */
   private seed(now: number): void {
     const plans = this.plans().filter((p) => p.versions.some((v) => v.status === 'available'));
     plans.forEach((plan, i) => {
       const available = plan.versions.filter((v) => v.status === 'available');
       const latest = available[0];
-      if (!latest || i % 4 === 3) return;
+      if (!latest || !plan.resource.enabled) return;
       const at = now - (3 + i) * DAY + 2 * 3_600_000;
       const failed = i === 2;
       const total = this.totalOf(plan);
