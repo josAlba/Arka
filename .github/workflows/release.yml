@@ -137,7 +137,11 @@ jobs:
               lipo -create -output dist-tools/arka-restore-macos-universal \
                 target/aarch64-apple-darwin/release/arka-restore \
                 target/x86_64-apple-darwin/release/arka-restore
+              # A universal build compiles each architecture on its own, and each one looks
+              # for its own sidecar (`-aarch64-…`, `-x86_64-…`) before the universal one.
               cp dist-tools/arka-restore-macos-universal app/binaries/arka-restore-universal-apple-darwin
+              cp target/aarch64-apple-darwin/release/arka-restore app/binaries/arka-restore-aarch64-apple-darwin
+              cp target/x86_64-apple-darwin/release/arka-restore app/binaries/arka-restore-x86_64-apple-darwin
               # La copia suelta, con la misma firma que la app si hay certificado.
               if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
                 codesign --force --timestamp=none --options runtime \
