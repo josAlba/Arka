@@ -225,6 +225,8 @@ pub struct StorageInputs {
     pub dedup_cache_root: std::path::PathBuf,
     /// The bandwidth limits of the network destinations (SDD §10.17).
     pub governor: Arc<dyn arka_application::ports::BandwidthGovernor>,
+    /// `arka-restore` of this system, for the repositories of the volumes (SDD §16.4).
+    pub restore_tool: Option<std::path::PathBuf>,
 }
 
 /// Builds the ports of the Storage context.
@@ -270,20 +272,23 @@ pub async fn prepare(
     let locks = Arc::new(DestinationLocks::default());
     // The deduplicated repositories (ADR-013): the lock of each repository for this
     // installation, and the index caches next to the staging.
-    let dedup = Arc::new(arka_infrastructure::dedup::DedupService::new(
-        arka_infrastructure::dedup::DedupServiceDeps {
-            stores: registry.clone(),
-            destination_locks: locks.clone(),
-            repository_locks: Arc::new(arka_infrastructure::destinations::ObjectLocks),
-            owner: inputs.dedup_owner,
-            cache_root: inputs.dedup_cache_root,
-            keys: Arc::new(arka_infrastructure::dedup::KeychainDedupKeys::new(
-                inputs.secrets.clone(),
-            )),
-            destination_keys: Some(keys.clone()),
-            clock: inputs.clock.clone(),
-        },
-    ));
+    let dedup = Arc::new(
+        arka_infrastructure::dedup::DedupService::new(
+            arka_infrastructure::dedup::DedupServiceDeps {
+                stores: registry.clone(),
+                destination_locks: locks.clone(),
+                repository_locks: Arc::new(arka_infrastructure::destinations::ObjectLocks),
+                owner: inputs.dedup_owner,
+                cache_root: inputs.dedup_cache_root,
+                keys: Arc::new(arka_infrastructure::dedup::KeychainDedupKeys::new(
+                    inputs.secrets.clone(),
+                )),
+                destination_keys: Some(keys.clone()),
+                clock: inputs.clock.clone(),
+            },
+        )
+        .with_restore_tool(inputs.restore_tool),
+    );
     let (compaction, compaction_requests) = CompactionHandle::channel();
     let ctx = StorageContext {
         destinations: p.destinations.clone(),

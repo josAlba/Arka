@@ -38,3 +38,7 @@ desktop.ini
 .idea/
 *.swp
 *.log
+
+# --- arka-restore empaquetado con la app (lo compila la CI, ver release.yml) ---
+/app/binaries
+/dist-tools

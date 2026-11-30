@@ -198,6 +198,27 @@ pub struct BackendConfig {
     pub volumes: Option<Arc<dyn arka_application::storage::ports::VolumeWatcher>>,
     /// When the snapshots of the destinations are written (SDD §16.2; tests shorten it).
     pub snapshots: crate::snapshot_runtime::SnapshotTiming,
+    /// `arka-restore` of this system, copied next to `RECOVERY.md` in the deduplicated
+    /// repositories of the volume destinations (SDD §16.4; `None`: not bundled).
+    pub restore_tool: Option<PathBuf>,
+}
+
+/// Overrides where `arka-restore` is (development, tests).
+pub const RESTORE_TOOL_ENV: &str = "ARKA_RESTORE_BIN";
+
+/// `arka-restore` bundled with the app: next to the executable (where Tauri puts its
+/// `externalBin` sidecars: `Contents/MacOS/` in macOS, the install folder in Windows and
+/// Linux), or [`RESTORE_TOOL_ENV`].
+#[must_use]
+pub fn locate_restore_tool() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(RESTORE_TOOL_ENV) {
+        return Some(PathBuf::from(path)).filter(|p| p.is_file());
+    }
+    let exe = std::env::current_exe().ok()?;
+    let tool = exe
+        .parent()?
+        .join(format!("arka-restore{}", std::env::consts::EXE_SUFFIX));
+    tool.is_file().then_some(tool)
 }
 
 impl BackendConfig {
@@ -230,6 +251,7 @@ impl BackendConfig {
             space_monitor: arka_infrastructure::space::SpaceMonitorConfig::default(),
             volumes: None,
             snapshots: crate::snapshot_runtime::SnapshotTiming::default(),
+            restore_tool: locate_restore_tool(),
         }
     }
 
@@ -259,6 +281,7 @@ impl BackendConfig {
                 arka_infrastructure::destinations::StaticVolumeWatcher::new(),
             )),
             snapshots: crate::snapshot_runtime::SnapshotTiming::default(),
+            restore_tool: None,
         }
     }
 }
@@ -453,6 +476,7 @@ impl Backend {
                 },
                 dedup_cache_root: config.staging_root.with_file_name("dedup"),
                 governor: governor.clone(),
+                restore_tool: config.restore_tool.clone(),
             },
             &cancel,
         )

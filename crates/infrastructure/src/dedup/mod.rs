@@ -22,4 +22,4 @@ mod writer;
 
 pub use keys::{DEDUP_KEY_SECRET, KeychainDedupKeys};
 pub use reader::FormatVersionReader;
-pub use service::{DedupService, DedupServiceDeps};
+pub use service::{DedupService, DedupServiceDeps, restore_tool_name};

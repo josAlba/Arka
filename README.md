@@ -103,6 +103,7 @@ Los instaladores de cada versión están en [Releases](https://github.com/josAlb
 | Windows 10/11 (x64) | `Arka_<versión>_x64-setup.exe` |
 | Linux x64 (cualquier distribución) | `Arka_<versión>_amd64.AppImage` |
 | Linux x64 (Debian, Ubuntu y derivadas) | `Arka_<versión>_amd64.deb` |
+| Recuperar copias sin Arka (línea de órdenes) | `arka-restore-*` (ver más abajo) |
 
 Los instaladores de Windows y Linux **no están firmados**, y el de macOS está firmado con el certificado propio de Arka (no con uno de Apple), así que el sistema avisa la primera vez:
 
@@ -129,6 +130,20 @@ Los instaladores de Windows y Linux **no están firmados**, y el de macOS está 
   ```
 
   En Linux, Arka guarda las contraseñas en el llavero del escritorio (Secret Service: GNOME Keyring o KWallet), que debe estar instalado y desbloqueado. El icono de la bandeja necesita AppIndicator (en GNOME, la extensión *AppIndicator*).
+
+### Recuperar copias incrementales sin Arka
+
+Las versiones zip se abren con cualquier descompresor (las cifradas, antes, con la CLI [`age`](https://age-encryption.org)). Las **incrementales** (deduplicadas) se guardan en fragmentos y necesitan `arka-restore`, una herramienta de línea de órdenes que se publica en cada release (`arka-restore-macos-universal`, `arka-restore-windows-x86_64.exe` y `arka-restore-linux-x86_64`, con su `.sha256`) y que Arka copia también en `.arka/dedup/tools/` de cada disco o pendrive de destino. No necesita Arka ni red; un destino remoto se descarga antes entero (por ejemplo con `rclone`).
+
+```bash
+arka-restore list /Volumes/Backup                                    # tareas y versiones
+arka-restore ls /Volumes/Backup 2026-11-26_031500                    # ficheros de una versión
+arka-restore restore /Volumes/Backup web-01/files-www/2026-11-26_031500 ~/Recuperado
+arka-restore restore /Volumes/Backup 2026-11-26_031500 ~/Recuperado --include 'docs/**'
+arka-restore check /Volumes/Backup --read-data                       # comprobar el repositorio
+```
+
+Si el destino está cifrado, pide la contraseña (o las 24 palabras de la clave de recuperación); para scripts acepta `--password-file`, `--recovery-key-file`, `--identity` y las variables `ARKA_RESTORE_PASSWORD` y `ARKA_RESTORE_RECOVERY_KEY`. Comprueba cada fragmento y el SHA-256 de cada fichero restaurado. `arka-restore --help` lo explica todo, y el formato está documentado en [`docs/format/arka-dedup-1.md`](docs/format/arka-dedup-1.md).
 
 Para copiar bases de datos PostgreSQL hace falta `pg_dump` (y `psql` para restaurar) en este equipo: por ejemplo, `brew install libpq` en macOS o `sudo apt install postgresql-client` en Linux.
 
