@@ -38,12 +38,11 @@ use arka_domain::catalog::RepositoryPath;
 use arka_domain::shared::Sha256;
 use arka_domain::storage::Destination;
 use sha2::Digest;
-use tokio_util::sync::CancellationToken;
 
 use super::prune::Listing;
 use super::repo::{Repo, Temp, blocking, dedup_error, key, lock, read_all, sync_cache};
 use super::service::DedupService;
-use super::writer::spawn_refresher;
+use super::writer::Held;
 
 /// The cache's metadata with the last pack read by the rotation (hex).
 const CURSOR: &str = "pack_check_cursor";
@@ -203,10 +202,11 @@ impl DedupService {
         ctx: &TransferContext,
     ) -> Result<Verdict, StoreError> {
         let id = destination.id();
-        if !self.d.destination_locks.acquire(&[id], &ctx.cancel).await {
+        // Released when this ends, also if the future is abandoned.
+        let Some(_lease) = self.d.destination_locks.lease(&[id], &ctx.cancel).await else {
             return Ok(Verdict::Cancelled);
-        }
-        let result = async {
+        };
+        async {
             let object = repo.pack_key(&pack.pack_id)?;
             let (path, temp) = match Self::stored_file(repo, &object, scratch).await {
                 Ok(found) => found,
@@ -235,9 +235,7 @@ impl DedupService {
             })
             .await
         }
-        .await;
-        self.d.destination_locks.release(&[id]);
-        result
+        .await
     }
 
     /// See [`arka_application::storage::dedup::DedupRepositories::check_packs`].
@@ -565,11 +563,12 @@ impl DedupService {
         if let Some(prune) = lock(&self.pruning).get(&target.id()) {
             prune.cancel();
         }
-        if !self.d.destination_locks.acquire(&ids, &ctx.cancel).await {
+        let Some(lease) = self.d.destination_locks.lease(&ids, &ctx.cancel).await else {
             return Err(ReplicateError::Cancelled);
-        }
-        let result = self.repair_holding(target, sources, ctx).await;
-        self.d.destination_locks.release(&ids);
+        };
+        let result = self
+            .repair_holding(target, sources, ctx, Held::new(Some(lease)))
+            .await;
         match &result {
             Ok(outcome) => tracing::info!(
                 destination = %target.id(),
@@ -590,6 +589,7 @@ impl DedupService {
         target: &Destination,
         sources: &[Destination],
         ctx: &TransferContext,
+        mut held: Held,
     ) -> Result<RepairOutcome, ReplicateError> {
         let repo = match self.open(target, false).await {
             Ok(Some(repo)) => repo,
@@ -602,14 +602,13 @@ impl DedupService {
             )));
         }
         let objects = repo.objects.clone();
-        match self
-            .d
-            .repository_locks
-            .acquire(
-                &*objects,
+        match held
+            .take_repository(
+                &self.d.repository_locks,
+                &objects,
                 &self.d.owner,
+                &self.d.clock,
                 RepositoryLockKind::Write,
-                self.d.clock.now(),
             )
             .await
             .map_err(|e| ReplicateError::Target(e.into()))?
@@ -619,25 +618,8 @@ impl DedupService {
                 return Err(ReplicateError::Target(DedupOpenError::InUse(holder.host)));
             }
         }
-        let refresher = CancellationToken::new();
-        spawn_refresher(
-            self.d.repository_locks.clone(),
-            objects.clone(),
-            self.d.owner.clone(),
-            self.d.clock.clone(),
-            RepositoryLockKind::Write,
-            refresher.clone(),
-        );
         let result = self.repair_locked(&repo, target, sources, ctx).await;
-        refresher.cancel();
-        if let Err(e) = self
-            .d
-            .repository_locks
-            .release(&*objects, &self.d.owner)
-            .await
-        {
-            tracing::warn!(error = %e, "repository lock not released (it expires in 30 min)");
-        }
+        held.release().await;
         result
     }
 

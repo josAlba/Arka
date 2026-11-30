@@ -15,6 +15,7 @@ mod keyring;
 mod keys;
 mod prune;
 mod reader;
+mod readers;
 mod replicate;
 mod repo;
 mod service;

@@ -48,16 +48,52 @@ enum Step {
     Presence,
 }
 
-/// Objects that fail at one step.
+/// What happens at the n-th call to the objects (counted from 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// The call never returns (a stuck connection: the caller's future is abandoned).
+    Stall(usize),
+    /// The call panics.
+    Panic(usize),
+}
+
+/// Objects that fail at one step, or stop at the n-th call.
 struct Failing {
     inner: Arc<dyn RepositoryObjects>,
     step: Mutex<Option<Step>>,
     puts: AtomicUsize,
+    stop: Mutex<Option<Stop>>,
+    calls: AtomicUsize,
+    /// Whether the armed stop was reached.
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 impl Failing {
     fn hits(&self, step: Step) -> bool {
         *self.step.lock().unwrap() == Some(step)
+    }
+
+    /// Counts the call and stops at the armed one.
+    async fn gate(&self) {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let stop = *self.stop.lock().unwrap();
+        match stop {
+            Some(Stop::Stall(at)) if at == n => {
+                self.stopped.store(true, Ordering::SeqCst);
+                futures::future::pending::<()>().await;
+            }
+            Some(Stop::Panic(at)) if at == n => {
+                self.stopped.store(true, Ordering::SeqCst);
+                panic!("injected panic at call {n}");
+            }
+            _ => {}
+        }
+    }
+
+    fn arm(&self, stop: Option<Stop>) {
+        *self.stop.lock().unwrap() = stop;
+        self.calls.store(0, Ordering::SeqCst);
+        self.stopped.store(false, Ordering::SeqCst);
     }
 }
 
@@ -84,6 +120,7 @@ impl RepositoryObjects for Failing {
         file: &Path,
         ctx: &TransferContext,
     ) -> Result<StoredObject, StoreError> {
+        self.gate().await;
         self.puts.fetch_add(1, Ordering::SeqCst);
         if step_of(key).is_some_and(|s| self.hits(s)) {
             return Err(StoreError::Io(format!("injected failure: {key}")));
@@ -91,6 +128,7 @@ impl RepositoryObjects for Failing {
         self.inner.put(key, file, ctx).await
     }
     async fn put_bytes(&self, key: &ObjectKey, bytes: Vec<u8>) -> Result<StoredObject, StoreError> {
+        self.gate().await;
         if step_of(key).is_some_and(|s| self.hits(s)) {
             return Err(StoreError::Io(format!("injected failure: {key}")));
         }
@@ -101,6 +139,7 @@ impl RepositoryObjects for Failing {
         key: &ObjectKey,
         ctx: &TransferContext,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
+        self.gate().await;
         self.inner.get(key, ctx).await
     }
     async fn get_range(
@@ -110,21 +149,26 @@ impl RepositoryObjects for Failing {
         len: u64,
         ctx: &TransferContext,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
+        self.gate().await;
         self.inner.get_range(key, offset, len, ctx).await
     }
     async fn stat(&self, key: &ObjectKey) -> Result<Option<StoredObject>, StoreError> {
+        self.gate().await;
         if self.hits(Step::Presence) && step_of(key) == Some(Step::Pack) {
             return Ok(None);
         }
         self.inner.stat(key).await
     }
     async fn list(&self, prefix: &ObjectPrefix) -> Result<Vec<StoredObject>, StoreError> {
+        self.gate().await;
         self.inner.list(prefix).await
     }
     async fn delete(&self, key: &ObjectKey) -> Result<(), StoreError> {
+        self.gate().await;
         self.inner.delete(key).await
     }
     async fn remove_orphans(&self) -> Result<u32, StoreError> {
+        self.gate().await;
         self.inner.remove_orphans().await
     }
     // No `local_path`: everything is read through `get_range`, as from a remote destination.
@@ -192,6 +236,9 @@ fn fixture_over(remote: Option<Arc<dyn RepositoryObjects>>) -> Fixture {
         inner,
         step: Mutex::new(None),
         puts: AtomicUsize::new(0),
+        stop: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+        stopped: std::sync::atomic::AtomicBool::new(false),
     });
     let locks = Arc::new(DestinationLocks::default());
     let service = DedupService::new(DedupServiceDeps {
@@ -867,4 +914,85 @@ async fn an_s3_repository_writes_reuses_and_reads_back() {
     let f = fixture_over(Some(Arc::new(CloudObjects::new(store))));
     remote_round_trip(&f).await;
     drop(container);
+}
+
+/// Waits (2 s at most) until the destination and the repository lock are free.
+async fn wait_free(f: &Fixture) -> bool {
+    let lock_file = f.root.join(".arka/dedup/locks/test-install.json");
+    for _ in 0..200 {
+        if !f.locks.is_busy(f.destination.id()) && !lock_file.exists() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// A write abandoned (a cancelled run, `run_timeout`) or panicking at any call while it opens
+/// the repository gives the destination and the repository lock back: the next write starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
+    let f = Arc::new(fixture());
+    // A first version, so the next writes also read the previous tree.
+    let small: Files = [("a.txt".to_owned(), b"hola".to_vec())]
+        .into_iter()
+        .chain([("dir/b.bin".to_owned(), noise(9, 300_000))])
+        .collect();
+    let (tree, _, _) = write(&f, &small, None, &HashSet::new(), "v1")
+        .await
+        .unwrap();
+    let previous = Some((VersionId::new(), tree));
+    for panics in [false, true] {
+        let mut at = 1;
+        loop {
+            let stop = if panics {
+                Stop::Panic(at)
+            } else {
+                Stop::Stall(at)
+            };
+            f.failing.arm(Some(stop));
+            let mut opening = {
+                let (f, previous) = (f.clone(), previous.clone());
+                tokio::spawn(async move {
+                    let writer = begin(&f, previous).await;
+                    if let Ok(writer) = &writer {
+                        writer.cleanup().cleanup().await;
+                    }
+                    writer.is_ok()
+                })
+            };
+            let ended =
+                tokio::time::timeout(std::time::Duration::from_millis(500), &mut opening).await;
+            if ended.is_err() {
+                // Dropped where it is, as `attempt_guarded` drops the attempt.
+                opening.abort();
+                let _ = opening.await;
+            }
+            let reached = f.failing.stopped.load(Ordering::SeqCst);
+            match ended {
+                // Stalled: the future is abandoned (dropped), as `attempt_guarded` does.
+                Err(_) => assert!(reached && !panics, "{stop:?}: stuck without a stall"),
+                Ok(Err(join)) => assert!(join.is_panic() && reached, "{stop:?}: {join}"),
+                Ok(Ok(opened)) => {
+                    assert!(!reached, "{stop:?}: reached but ended");
+                    assert!(opened, "{stop:?}: the write opened");
+                    break;
+                }
+            }
+            f.failing.arm(None);
+            assert!(
+                wait_free(&f).await,
+                "{stop:?}: the destination or the repository lock stayed taken"
+            );
+            // The next write starts (and ends).
+            let next = tokio::time::timeout(std::time::Duration::from_secs(10), begin(&f, None))
+                .await
+                .unwrap_or_else(|_| panic!("{stop:?}: the next write waits forever"))
+                .unwrap_or_else(|e| panic!("{stop:?}: {e}"));
+            next.cleanup().cleanup().await;
+            assert!(wait_free(&f).await, "{stop:?}: released after the cleanup");
+            at += 1;
+        }
+        assert!(at > 3, "the opening makes several calls ({at})");
+    }
 }

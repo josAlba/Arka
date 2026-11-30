@@ -104,6 +104,58 @@ impl DestinationLocks {
     pub fn is_busy(&self, id: DestinationId) -> bool {
         lock(&self.busy).contains(&id)
     }
+
+    /// [`Self::try_acquire`] as a [`DestinationLease`]: the destinations are released when it
+    /// is dropped, also when the future holding it is abandoned or panics.
+    #[must_use]
+    pub fn try_lease(self: &Arc<Self>, ids: &[DestinationId]) -> Option<DestinationLease> {
+        self.try_acquire(ids).then(|| DestinationLease {
+            locks: self.clone(),
+            ids: ids.to_vec(),
+        })
+    }
+
+    /// [`Self::acquire`] as a [`DestinationLease`]; `None` if `cancel` fired first. The lease
+    /// is armed as soon as the destinations are taken, so dropping the future right after
+    /// never leaves them taken.
+    pub async fn lease(
+        self: &Arc<Self>,
+        ids: &[DestinationId],
+        cancel: &CancellationToken,
+    ) -> Option<DestinationLease> {
+        loop {
+            if let Some(lease) = self.try_lease(ids) {
+                return Some(lease);
+            }
+            tokio::select! {
+                () = cancel.cancelled() => return None,
+                () = self.released.notified() => {}
+                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+        }
+    }
+}
+
+/// Destinations taken in [`DestinationLocks`], released on drop (RAII).
+#[derive(Debug)]
+#[must_use = "the destinations are released as soon as the lease is dropped"]
+pub struct DestinationLease {
+    locks: Arc<DestinationLocks>,
+    ids: Vec<DestinationId>,
+}
+
+impl DestinationLease {
+    /// The destinations it holds.
+    #[must_use]
+    pub fn ids(&self) -> &[DestinationId] {
+        &self.ids
+    }
+}
+
+impl Drop for DestinationLease {
+    fn drop(&mut self) {
+        self.locks.release(&self.ids);
+    }
 }
 
 /// Retry schedule of a destination that is not reachable.
@@ -220,14 +272,14 @@ impl SyncRuntime {
         id: DestinationId,
         shutdown: &CancellationToken,
     ) {
-        if !self.locks.try_acquire(&[id]) {
+        let Some(lease) = self.locks.try_lease(&[id]) else {
             return; // Already delivering to it, or a transfer holds it.
-        }
+        };
         let me = self.clone();
         let cancel = shutdown.child_token();
         tasks.spawn(async move {
             let report = me.deliver(id, &cancel).await;
-            me.locks.release(&[id]);
+            drop(lease);
             me.after(id, report.as_ref());
         });
     }

@@ -32,12 +32,11 @@ use arka_domain::catalog::RepositoryPath;
 use arka_domain::shared::{ByteSize, Sha256};
 use arka_domain::storage::Destination;
 use sha2::Digest;
-use tokio_util::sync::CancellationToken;
 
 use super::prune::{OpenPack, discard};
 use super::repo::{Repo, blocking, dedup_error, key, lock, read_all};
 use super::service::DedupService;
-use super::writer::spawn_refresher;
+use super::writer::Held;
 
 /// A pack is read whole when at least this share of it is needed (or it is on a volume in
 /// clear); otherwise only the byte ranges of its blobs.
@@ -76,23 +75,23 @@ impl DedupService {
             TargetLock::Held => None,
             TargetLock::Wait(max) => Some(max),
         };
+        let mut lease = None;
         if let Some(max) = wait {
             // A compaction of the destination gives it up (it goes on later).
             if let Some(prune) = lock(&self.pruning).get(&id) {
                 prune.cancel();
             }
-            match tokio::time::timeout(max, self.d.destination_locks.acquire(&[id], &ctx.cancel))
+            match tokio::time::timeout(max, self.d.destination_locks.lease(&[id], &ctx.cancel))
                 .await
             {
-                Ok(true) => {}
-                Ok(false) => return Err(ReplicateError::Cancelled),
+                Ok(Some(taken)) => lease = Some(taken),
+                Ok(None) => return Err(ReplicateError::Cancelled),
                 Err(_) => return Err(ReplicateError::Busy),
             }
         }
-        let result = self.replicate_holding(from, to, &request, ctx).await;
-        if wait.is_some() {
-            self.d.destination_locks.release(&[id]);
-        }
+        // Released when it ends, or by the drop if this future is abandoned.
+        let held = Held::new(lease);
+        let result = self.replicate_holding(from, to, &request, ctx, held).await;
         match &result {
             Ok(copy) => tracing::info!(
                 from = %from.id(),
@@ -118,7 +117,10 @@ impl DedupService {
         to: &Destination,
         request: &ReplicateRequest,
         ctx: &TransferContext,
+        mut held: Held,
     ) -> Result<ReplicatedCopy, ReplicateError> {
+        // The chunks are read from the source packs: no compaction of the source meanwhile.
+        let _reading = self.read_lease(from.id()).await;
         let source = match self.open(from, false).await {
             Ok(Some(repo)) => repo,
             Ok(None) => {
@@ -171,14 +173,13 @@ impl DedupService {
             .objects(to)
             .await
             .map_err(|e| ReplicateError::Target(e.into()))?;
-        match self
-            .d
-            .repository_locks
-            .acquire(
-                &*objects,
+        match held
+            .take_repository(
+                &self.d.repository_locks,
+                &objects,
                 &self.d.owner,
+                &self.d.clock,
                 RepositoryLockKind::Write,
-                self.d.clock.now(),
             )
             .await
             .map_err(dst)?
@@ -188,15 +189,6 @@ impl DedupService {
                 return Err(ReplicateError::Target(DedupOpenError::InUse(holder.host)));
             }
         }
-        let refresher = CancellationToken::new();
-        spawn_refresher(
-            self.d.repository_locks.clone(),
-            objects.clone(),
-            self.d.owner.clone(),
-            self.d.clock.clone(),
-            RepositoryLockKind::Write,
-            refresher.clone(),
-        );
         let result = self
             .replicate_locked(
                 (&source, from),
@@ -207,15 +199,7 @@ impl DedupService {
                 ctx,
             )
             .await;
-        refresher.cancel();
-        if let Err(e) = self
-            .d
-            .repository_locks
-            .release(&*objects, &self.d.owner)
-            .await
-        {
-            tracing::warn!(error = %e, "repository lock not released (it expires in 30 min)");
-        }
+        held.release().await;
         drop(tree);
         result
     }

@@ -236,6 +236,59 @@ async fn orphans_are_removed_and_versions_kept() {
     assert_eq!(f.destination.remove_orphans(&other).await.unwrap(), 0);
 }
 
+/// The cleanup of leftovers (the synchronizer, the end of another run) running while a
+/// delivery goes on never takes its files: not the index delivered before the version, not
+/// the temporary copy, not the sidecar written first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_cleanup_never_takes_the_files_of_a_delivery_going_on() {
+    let f = fixture();
+    let subdir = RepoSubdir::parse("web-01/db-shop").unwrap();
+    let dir = under(&f.root, "web-01/db-shop");
+    let t = target("2026-11-26_031500.zip");
+
+    // The index goes first; until its version is delivered it is not a leftover.
+    let index = staged(&f, RunId::new(), "index.sqlite", b"SQLite").await;
+    f.destination
+        .store_index(&index, &t, Delivery::Move)
+        .await
+        .unwrap();
+    assert_eq!(f.destination.remove_orphans(&subdir).await.unwrap(), 0);
+    assert!(dir.join("2026-11-26_031500.index.sqlite").exists());
+
+    // A big copy while the cleanup runs over and over.
+    let big = vec![7u8; 64 * 1024 * 1024];
+    let file = staged(&f, RunId::new(), "v.zip", &big).await;
+    let destination = Arc::new(f.destination.clone());
+    let cleaner = {
+        let (destination, subdir) = (destination.clone(), subdir.clone());
+        tokio::spawn(async move {
+            let mut removed = 0;
+            for _ in 0..400 {
+                removed += destination.remove_orphans(&subdir).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+            removed
+        })
+    };
+    let (ctx, _) = recording();
+    let stored = destination
+        .store(&file, &t, &sha('a'), Delivery::Copy, &ctx)
+        .await;
+    assert_eq!(cleaner.await.unwrap(), 0, "nothing of the delivery removed");
+    stored.unwrap();
+    for name in [
+        "2026-11-26_031500.zip",
+        "2026-11-26_031500.zip.sha256",
+        "2026-11-26_031500.index.sqlite",
+    ] {
+        assert!(dir.join(name).exists(), "{name}");
+    }
+
+    // A real leftover still goes, at once.
+    std::fs::write(dir.join("crash.zip.partial"), b"x").unwrap();
+    assert_eq!(f.destination.remove_orphans(&subdir).await.unwrap(), 1);
+}
+
 #[tokio::test]
 async fn unmounted_volume_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();

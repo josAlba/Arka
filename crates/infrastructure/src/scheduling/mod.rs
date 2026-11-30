@@ -9,7 +9,7 @@ mod scheduler;
 mod transfers;
 
 pub use compaction::{COMPACTION_RETRY, CompactionHandle, CompactionRuntime};
-pub use copy_sync::{DestinationLocks, MAX_PARALLEL, SyncHandle, SyncRuntime};
+pub use copy_sync::{DestinationLease, DestinationLocks, MAX_PARALLEL, SyncHandle, SyncRuntime};
 pub use destination_monitor::{DestinationMonitor, DestinationMonitorDeps, REMOTE_EVERY, SETTLE};
 pub use health_monitor::{HealthMonitor, ReportObserver};
 pub use scheduler::{

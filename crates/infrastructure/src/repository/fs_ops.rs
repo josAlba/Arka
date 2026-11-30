@@ -168,9 +168,31 @@ pub(crate) fn remove_if_exists(path: &Path) -> Result<(), StoreError> {
     }
 }
 
+/// Whether `name` (a file of `dir`) is a leftover: `*.partial`, a temporary sidecar or copy,
+/// or a sidecar whose version file does not exist.
+fn is_orphan(dir: &Path, name: &str) -> bool {
+    name.ends_with(".partial")
+        || name.ends_with(".sha256.tmp")
+        || name.ends_with(".index.sqlite.tmp")
+        || name.ends_with(COPY_SUFFIX)
+        || name
+            .strip_suffix(".sha256")
+            .is_some_and(|zip| !dir.join(zip).exists())
+        // An index whose version is gone (or was never delivered).
+        || name.strip_suffix(".index.sqlite").is_some_and(|stem| {
+            !dir.join(format!("{stem}.zip")).exists()
+                && !dir.join(format!("{stem}.zip.age")).exists()
+        })
+}
+
 /// Removes leftovers of crashed runs in a plan folder: `*.partial`, temporary sidecars and
-/// copies, and sidecars whose version file does not exist. Returns how many.
-pub(crate) fn remove_orphans(dir: &Path) -> Result<u32, StoreError> {
+/// copies, and sidecars whose version file does not exist. A file `in_flight` protects
+/// belongs to a delivery going on and stays; a leftover is judged again after asking, so a
+/// delivery that ended in between (its version placed) keeps its sidecars. Returns how many.
+pub(crate) fn remove_orphans(
+    dir: &Path,
+    in_flight: &dyn Fn(&str) -> bool,
+) -> Result<u32, StoreError> {
     let read = match fs::read_dir(dir) {
         Ok(read) => read,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
@@ -183,19 +205,10 @@ pub(crate) fn remove_orphans(dir: &Path) -> Result<u32, StoreError> {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let orphan = name.ends_with(".partial")
-            || name.ends_with(".sha256.tmp")
-            || name.ends_with(".index.sqlite.tmp")
-            || name.ends_with(COPY_SUFFIX)
-            || name
-                .strip_suffix(".sha256")
-                .is_some_and(|zip| !dir.join(zip).exists())
-            // An index whose version is gone (or was never delivered).
-            || name.strip_suffix(".index.sqlite").is_some_and(|stem| {
-                !dir.join(format!("{stem}.zip")).exists()
-                    && !dir.join(format!("{stem}.zip.age")).exists()
-            });
-        if orphan && path.is_file() {
+        if !is_orphan(dir, name) || in_flight(name) || !is_orphan(dir, name) {
+            continue;
+        }
+        if path.is_file() {
             remove_if_exists(&path)?;
             tracing::info!(path = %path.display(), "orphan file removed");
             removed += 1;

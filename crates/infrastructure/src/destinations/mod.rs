@@ -9,6 +9,7 @@
 mod cloud_backends;
 mod cloud_store;
 mod finder;
+mod in_flight;
 mod objects;
 mod probe;
 mod registry;
@@ -19,6 +20,7 @@ mod volumes;
 
 pub use cloud_store::{ABORT_GRACE, CloudDestinationStore, cloud_error};
 pub use finder::FsRepositoryFinder;
+pub(crate) use in_flight::WritesInFlight;
 pub use objects::{CloudObjects, ObjectLocks, RemoteObjects, VolumeObjects};
 pub use probe::FileSpeedProbe;
 pub use registry::{
