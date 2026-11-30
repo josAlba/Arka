@@ -143,10 +143,22 @@ impl Server {
                 | Access::Postgres {
                     tunnel: Some(tunnel),
                     ..
+                }
+                | Access::Mongo {
+                    tunnel: Some(tunnel),
+                    ..
                 } = access
                     && *tunnel.via() == TunnelHost::SameServer
                 {
                     *tunnel = tunnel.with_host_key(None);
+                }
+                // And the pinned TLS certificates (FTPS and the databases).
+                if let Access::Ftp { certificate, .. }
+                | Access::MySql { certificate, .. }
+                | Access::Postgres { certificate, .. }
+                | Access::Mongo { certificate, .. } = access
+                {
+                    *certificate = None;
                 }
             }
         }
@@ -400,12 +412,14 @@ impl Server {
                 secret,
                 tls,
                 tunnel,
+                certificate,
             } => Some(Access::MySql {
                 port: *port,
                 user: user.clone(),
                 secret: secret.clone(),
                 tls: *tls,
                 tunnel: resolve_tunnel(tunnel.as_ref(), &self.host, sftp)?,
+                certificate: certificate.clone(),
             }),
             Access::Postgres {
                 port,
@@ -413,12 +427,14 @@ impl Server {
                 secret,
                 tls,
                 tunnel,
+                certificate,
             } => Some(Access::Postgres {
                 port: *port,
                 user: user.clone(),
                 secret: secret.clone(),
                 tls: *tls,
                 tunnel: resolve_tunnel(tunnel.as_ref(), &self.host, sftp)?,
+                certificate: certificate.clone(),
             }),
             Access::Mongo {
                 port,
@@ -427,6 +443,7 @@ impl Server {
                 tls,
                 tunnel,
                 auth_source,
+                certificate,
             } => Some(Access::Mongo {
                 port: *port,
                 user: user.clone(),
@@ -434,6 +451,7 @@ impl Server {
                 tls: *tls,
                 tunnel: resolve_tunnel(tunnel.as_ref(), &self.host, sftp)?,
                 auth_source: auth_source.clone(),
+                certificate: certificate.clone(),
             }),
             Access::Redis {
                 port,
@@ -741,6 +759,7 @@ mod tests {
             secret: SecretRef::new("arka/web-01/mysql").unwrap(),
             tls: TlsMode::Preferred,
             tunnel: None,
+            certificate: None,
         }
     }
 
@@ -771,6 +790,7 @@ mod tests {
             secret: SecretRef::new("arka/web-01/mysql").unwrap(),
             tls: TlsMode::Preferred,
             tunnel: Some(tunnel),
+            certificate: None,
         }
     }
 
@@ -917,6 +937,7 @@ mod tests {
             secret: SecretRef::new("arka/web-01/pg").unwrap(),
             tls: TlsMode::Preferred,
             tunnel: Some(bastion),
+            certificate: None,
         };
         let mut s = server(vec![mysql_through(same), pg]).unwrap();
         s.update_details(
@@ -1048,6 +1069,7 @@ mod tests {
             secret: SecretRef::new("arka/web-01/mysql").unwrap(),
             tls: TlsMode::Required,
             tunnel: None,
+            certificate: None,
         };
         s.update_access(changed.clone(), now()).unwrap();
         assert_eq!(s.access(AccessKind::MySql), Some(&changed));

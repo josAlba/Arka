@@ -67,7 +67,14 @@ export interface ResourceNodeDto {
 }
 /** How the data travels from the server to this Mac. */
 export type TransitChannel = 'ssh' | 'sshTunnel' | 'tls' | 'tlsIfOffered' | 'ftps' | 'plainFtp' | 'plainDatabase';
-export interface TransitDto { encrypted: boolean; channel: TransitChannel }
+/**
+ * How safe that is (SDD §14.3): `verified` (encrypted to a checked server: closed lock),
+ * `unverified` (encrypted, certificate never checked: closed lock with a warning) or `open`
+ * (in clear, or it may be: open lock).
+ */
+export type TransitSecurity = 'verified' | 'unverified' | 'open';
+/** `encrypted` is `security !== 'open'`. */
+export interface TransitDto { encrypted: boolean; security: TransitSecurity; channel: TransitChannel }
 export interface SchematicDto {
   localNode: LocalNodeDto; servers: ServerNodeDto[]; resources: ResourceNodeDto[];
   /** Server groups by position. Absent or empty: the schematic has no containers. */
@@ -435,6 +442,8 @@ export interface DbAccessConfigDto<K extends 'mysql' | 'postgres' = 'mysql' | 'p
   kind: K; port: number; user: string; tls: TlsMode; hasSecret: boolean;
   /** Reached through this SSH bastion. */
   tunnel?: TunnelConfigDto;
+  /** Trusted TLS certificate of the database (TOFU, reached directly). */
+  certificate?: string;
   loginFrom?: LoginLender;
 }
 /** A database access as sent by the form. */
@@ -526,12 +535,20 @@ export interface AccessTestResultDto {
   latencyMs?: number;
   serverVersion?: string;      // "MySQL 8.4.3" | "OpenSSH_9.6"
   hostKey?: HostKeyDto;
+  /**
+   * `false`: the key was never confirmed, so the test stopped right after the handshake
+   * without sending the password (TOFU, SDD §16). Trusting `hostKey` runs it again.
+   */
+  authenticated?: boolean;
   error?: { code: 'timeout' | 'refused' | 'auth' | 'dns' | 'tls' | 'unknown'; message: string };
 }
 
 export interface TrustHostKeyInputDto {
   serverId?: string; host: string; port: number; fingerprint: string;
-  /** Whose key: `sftp` (default), the tunnel of `mysql`/`postgres`, or `ftp` (certificate). */
+  /**
+   * Whose key: `sftp` (default), the tunnel of `mysql`/`postgres`/`mongo` (or, without one,
+   * the certificate of the database), or `ftp` (certificate).
+   */
   access?: AccessKind;
 }
 

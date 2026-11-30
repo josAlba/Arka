@@ -2,23 +2,31 @@
  * How each access of a server travels (SDD §14.3 "Seguridad a la vista"), for the access
  * list of the server panel. The same rules as `Access::transit` in the domain. Pure.
  */
-import type { AccessConfigDto, AccessKind, TransitDto } from '@/lib/contracts';
+import type { AccessConfigDto, AccessKind, TransitChannel, TransitDto, TransitSecurity } from '@/lib/contracts';
+
+const lock = (channel: TransitChannel, security: TransitSecurity): TransitDto => ({ encrypted: security !== 'open', security, channel });
 
 /** `undefined`: the access is this same computer (nothing travels). */
 export function accessTransit(config: AccessConfigDto): TransitDto | undefined {
   switch (config.kind) {
     case 'sftp':
-      return { encrypted: true, channel: 'ssh' };
+      return lock('ssh', 'verified');
     case 'ftp':
-      return config.security === 'plain' ? { encrypted: false, channel: 'plainFtp' } : { encrypted: true, channel: 'ftps' };
+      return config.security === 'plain' ? lock('plainFtp', 'open') : lock('ftps', 'verified');
     case 'mysql':
     case 'postgres':
-      if (config.tunnel) return { encrypted: true, channel: 'sshTunnel' };
-      if (config.tls === 'disabled') return { encrypted: false, channel: 'plainDatabase' };
-      if (config.tls === 'preferred') return { encrypted: true, channel: 'tlsIfOffered' };
-      return { encrypted: true, channel: 'tls' };
+    case 'mongo': {
+      if (config.tunnel) return lock('sshTunnel', 'verified');
+      if (config.tls === 'disabled') return lock('plainDatabase', 'open');
+      // A confirmed certificate is verified, and `preferred` then never falls back to clear text.
+      const pinned = config.certificate !== undefined;
+      if (config.tls === 'preferred') return lock('tlsIfOffered', pinned ? 'verified' : 'open');
+      return lock('tls', config.tls === 'required' && !pinned ? 'unverified' : 'verified');
+    }
+    case 'redis':
+      return config.copy === 'ssh' ? lock('ssh', 'verified') : lock('plainDatabase', 'open');
     case 'docker':
-      return config.via === 'local' ? undefined : { encrypted: true, channel: 'ssh' };
+      return config.via === 'local' ? undefined : lock('ssh', 'verified');
     case 'local':
       return undefined;
   }

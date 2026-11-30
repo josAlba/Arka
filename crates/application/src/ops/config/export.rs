@@ -261,6 +261,7 @@ impl Writer<'_> {
                 }
                 node.user = Some(user.as_str().to_owned());
                 node.tls = Some(tls(*mode).to_owned());
+                node.certificate = access.database_certificate().map(|c| c.as_str().to_owned());
                 node.secrets.push(self.secret("password", secret).await?);
                 if let Some(t) = tunnel {
                     let mut out = TunnelNode {

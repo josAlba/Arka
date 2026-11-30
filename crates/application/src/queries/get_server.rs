@@ -70,6 +70,8 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
             }
             dto.user = Some(user.to_string());
             dto.tls = Some(tls.as_str().to_owned());
+            // The pinned TLS certificate of the database (TOFU, SDD §16).
+            dto.host_key = access.database_certificate().map(ToString::to_string);
             // The resolved tunnel says where SSH goes and with which login (also the SFTP one
             // it borrows); the stored one says how it was chosen.
             dto.tunnel = tunnel.as_ref().and_then(|t| {

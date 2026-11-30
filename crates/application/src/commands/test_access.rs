@@ -73,9 +73,9 @@ impl CommandHandler<TestAccess> for TestAccessHandler {
             BackupOptions::default().connect_timeout(),
         )
         .await?;
-        let report = tester.test(&conn).await?;
+        let report = crate::ports::AccessTestReport::settle(tester.test(&conn).await)?;
         // The key the access already trusts: SFTP, the tunnel of a database, or the
-        // certificate of FTPS.
+        // certificate of FTPS or of a database reached directly.
         let stored = match access {
             Access::Sftp { host_key, .. } => host_key.as_ref(),
             Access::Ftp { certificate, .. } => certificate.as_ref(),
@@ -83,10 +83,10 @@ impl CommandHandler<TestAccess> for TestAccessHandler {
                 transport: arka_domain::inventory::DockerTransport::Ssh { host_key, .. },
                 ..
             } => host_key.as_ref(),
-            other => other
-                .tunnel()
-                .and_then(|t| t.endpoint())
-                .and_then(|e| e.host_key),
+            other => match other.tunnel() {
+                Some(t) => t.endpoint().and_then(|e| e.host_key),
+                None => other.database_certificate(),
+            },
         };
         let trusted = report
             .host_key
@@ -98,6 +98,7 @@ impl CommandHandler<TestAccess> for TestAccessHandler {
             server_version: report.server_version,
             host_key: report.host_key.map(|k| k.to_string()),
             host_key_trusted: trusted,
+            authenticated: report.authenticated,
         })
     }
 }
@@ -120,6 +121,7 @@ mod tests {
             latency_ms: 4,
             server_version: Some("OpenSSH_9.6".into()),
             host_key: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
+            authenticated: true,
         }));
         let out = block_on(env.commands().dispatch(TestAccess {
             server_id: server.id().to_string(),

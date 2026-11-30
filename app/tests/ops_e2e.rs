@@ -151,6 +151,7 @@ async fn seed_servers(a: &Arka, group: Option<arka_domain::shared::ServerGroupId
                     SshAuth::Password(r("k/web/tunnel")),
                     fp(),
                 )),
+                certificate: None,
             },
             Access::Sftp {
                 port: Port::SSH,
@@ -195,6 +196,7 @@ async fn seed_servers(a: &Arka, group: Option<arka_domain::shared::ServerGroupId
                     },
                     None,
                 )),
+                certificate: None,
             },
             Access::Ftp {
                 port: Port::new(990).unwrap(),

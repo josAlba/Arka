@@ -228,10 +228,10 @@ export class MockFiles {
     const access = this.access(server);
     this.tree(serverId);
     const transit = (kind: FileAccessKind): TransitDto | undefined => {
-      if (kind === 'sftp') return { encrypted: true, channel: 'ssh' };
+      if (kind === 'sftp') return { encrypted: true, security: 'verified', channel: 'ssh' };
       if (kind === 'ftp') {
         const c = server.accessConfigs.find((a) => a.kind === 'ftp');
-        return c?.kind === 'ftp' && c.security === 'plain' ? { encrypted: false, channel: 'plainFtp' } : { encrypted: true, channel: 'ftps' };
+        return c?.kind === 'ftp' && c.security === 'plain' ? { encrypted: false, security: 'open', channel: 'plainFtp' } : { encrypted: true, security: 'verified', channel: 'ftps' };
       }
       return undefined;
     };

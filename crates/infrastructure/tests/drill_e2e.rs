@@ -79,6 +79,7 @@ fn mysql_access(port: u16) -> Access {
         secret: SecretRef::new("arka/test/mysql").unwrap(),
         tls: TlsMode::Preferred,
         tunnel: None,
+        certificate: None,
     }
 }
 

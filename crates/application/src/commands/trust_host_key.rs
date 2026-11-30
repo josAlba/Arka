@@ -1,6 +1,6 @@
 //! `TrustHostKey`: the user confirms the fingerprint shown by `TestAccess` (TOFU): the SSH
 //! host key of an SFTP access or of the tunnel of a database, or the TLS certificate of an
-//! FTPS access.
+//! FTPS access or of a database reached directly.
 
 use std::sync::Arc;
 
@@ -28,8 +28,8 @@ pub struct TrustHostKey {
     pub server_id: String,
     /// `SHA256:…` as reported by `TestAccess`.
     pub fingerprint: String,
-    /// The access whose key it is: `mysql`/`postgres` (its SSH tunnel), `ftp` (its TLS
-    /// certificate). `None`: SFTP.
+    /// The access whose key it is: `mysql`/`postgres`/`mongo` (its SSH tunnel or, without
+    /// one, the TLS certificate of the database), `ftp` (its TLS certificate). `None`: SFTP.
     #[cfg_attr(feature = "ipc", serde(default))]
     pub kind: Option<crate::dto::AccessKindDto>,
 }
@@ -46,6 +46,60 @@ impl Command for TrustHostKey {
 
 fn trusted_tunnel(t: &SshTunnel, key: HostKeyFingerprint) -> SshTunnel {
     t.with_host_key(Some(key))
+}
+
+/// The database access with its TLS certificate pinned.
+fn with_certificate(access: Access, key: HostKeyFingerprint) -> Access {
+    match access {
+        Access::MySql {
+            port,
+            user,
+            secret,
+            tls,
+            tunnel,
+            ..
+        } => Access::MySql {
+            port,
+            user,
+            secret,
+            tls,
+            tunnel,
+            certificate: Some(key),
+        },
+        Access::Postgres {
+            port,
+            user,
+            secret,
+            tls,
+            tunnel,
+            ..
+        } => Access::Postgres {
+            port,
+            user,
+            secret,
+            tls,
+            tunnel,
+            certificate: Some(key),
+        },
+        Access::Mongo {
+            port,
+            user,
+            secret,
+            tls,
+            tunnel,
+            auth_source,
+            ..
+        } => Access::Mongo {
+            port,
+            user,
+            secret,
+            tls,
+            tunnel,
+            auth_source,
+            certificate: Some(key),
+        },
+        other => other,
+    }
 }
 
 pub struct TrustHostKeyHandler {
@@ -115,12 +169,14 @@ impl CommandHandler<TrustHostKey> for TrustHostKeyHandler {
                 secret,
                 tls,
                 tunnel: Some(t),
+                certificate,
             } => Access::MySql {
                 port,
                 user,
                 secret,
                 tls,
                 tunnel: Some(trusted_tunnel(&t, key)),
+                certificate,
             },
             Access::Postgres {
                 port,
@@ -128,13 +184,34 @@ impl CommandHandler<TrustHostKey> for TrustHostKeyHandler {
                 secret,
                 tls,
                 tunnel: Some(t),
+                certificate,
             } => Access::Postgres {
                 port,
                 user,
                 secret,
                 tls,
                 tunnel: Some(trusted_tunnel(&t, key)),
+                certificate,
             },
+            Access::Mongo {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel: Some(t),
+                auth_source,
+                certificate,
+            } => Access::Mongo {
+                port,
+                user,
+                secret,
+                tls,
+                tunnel: Some(trusted_tunnel(&t, key)),
+                auth_source,
+                certificate,
+            },
+            // The TLS certificate of a database reached directly (SDD §16).
+            access if access.pins_database_certificate() => with_certificate(access, key),
             Access::Docker {
                 transport:
                     DockerTransport::Ssh {
@@ -155,7 +232,8 @@ impl CommandHandler<TrustHostKey> for TrustHostKeyHandler {
                 },
                 monitoring,
             },
-            // Nothing to trust (a database without tunnel, plain FTP, this Mac).
+            // Nothing to trust (a database without TLS or that checks a CA, plain FTP, this
+            // Mac).
             _ => return Err(missing().into()),
         };
         server.update_access(updated, self.clock.now())?;
@@ -188,6 +266,7 @@ mod tests {
             secret: SecretRef::new("arka/db/pg").unwrap(),
             tls: TlsMode::Disabled,
             tunnel: Some(tunnel),
+            certificate: None,
         };
         let ftp = Access::Ftp {
             port: Port::FTP,
@@ -241,6 +320,7 @@ mod tests {
             secret: SecretRef::new("arka/web/mysql").unwrap(),
             tls: TlsMode::Disabled,
             tunnel: Some(tunnel),
+            certificate: None,
         };
         let server = env.seed_server("web-01", vec![mysql, sftp_access(None)]);
         block_on(env.commands().dispatch(TrustHostKey {
@@ -283,9 +363,28 @@ mod tests {
         }))
         .unwrap_err();
         assert_eq!(err.message_key(), "errors.validation.accessNotFound");
-        // A database without tunnel has no host key either.
-        let err = block_on(env.commands().dispatch(TrustHostKey {
+        // A database without tunnel and with `Preferred` TLS pins its certificate (SDD §16).
+        block_on(env.commands().dispatch(TrustHostKey {
             server_id: server.id().to_string(),
+            fingerprint: FINGERPRINT.into(),
+            kind: Some(crate::dto::AccessKindDto::Mysql),
+        }))
+        .unwrap();
+        assert_eq!(
+            env.server(server.id())
+                .access(AccessKind::MySql)
+                .and_then(Access::database_certificate)
+                .map(HostKeyFingerprint::as_str),
+            Some(FINGERPRINT)
+        );
+        // One without TLS has nothing to trust.
+        let mut plain = mysql_access();
+        if let Access::MySql { tls, .. } = &mut plain {
+            *tls = arka_domain::inventory::TlsMode::Disabled;
+        }
+        let other = env.seed_server("db-02", vec![plain]);
+        let err = block_on(env.commands().dispatch(TrustHostKey {
+            server_id: other.id().to_string(),
             fingerprint: FINGERPRINT.into(),
             kind: Some(crate::dto::AccessKindDto::Mysql),
         }))

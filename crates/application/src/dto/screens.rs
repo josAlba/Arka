@@ -93,7 +93,8 @@ pub struct AccessDetailDto {
         specta(optional)
     )]
     pub key_path: Option<String>,
-    /// Trusted fingerprint: the SSH host key (SFTP) or the TLS certificate (FTPS).
+    /// Trusted fingerprint: the SSH host key (SFTP, Docker) or the TLS certificate (FTPS, or a
+    /// database reached directly).
     #[cfg_attr(
         feature = "ipc",
         serde(default, skip_serializing_if = "Option::is_none"),
@@ -226,7 +227,8 @@ pub struct AccessTestDto {
     )]
     pub server_version: Option<String>,
     /// Key presented by the server, to confirm with `TrustHostKey`: SSH host key (SFTP, or the
-    /// bastion of a database tunnel) or TLS certificate (FTPS without a public CA).
+    /// bastion of a database tunnel) or TLS certificate (FTPS or a database without a public
+    /// CA).
     #[cfg_attr(
         feature = "ipc",
         serde(default, skip_serializing_if = "Option::is_none"),
@@ -235,6 +237,9 @@ pub struct AccessTestDto {
     pub host_key: Option<String>,
     /// The presented host key equals the trusted one.
     pub host_key_trusted: bool,
+    /// Whether the test logged in. `false`: the key was never confirmed, so nothing was sent
+    /// to the server (TOFU, SDD §16); trust `host_key` and the test runs again.
+    pub authenticated: bool,
 }
 
 // --- Tasks ---------------------------------------------------------------------------------

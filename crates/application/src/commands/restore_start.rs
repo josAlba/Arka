@@ -165,6 +165,7 @@ mod tests {
             secret: SecretRef::new("arka/pg-01/pg").unwrap(),
             tls: TlsMode::Preferred,
             tunnel: None,
+            certificate: None,
         };
         let server = env.seed_server("pg-01", vec![pg]);
         let plan = env.seed_source_plan(

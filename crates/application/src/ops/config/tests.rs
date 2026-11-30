@@ -62,6 +62,7 @@ fn seed(env: &TestEnv) {
             },
             Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
         )),
+        certificate: None,
     };
     let ftp = Access::Ftp {
         port: Port::new(990).unwrap(),
@@ -422,6 +423,7 @@ fn a_tunnel_through_the_server_with_the_sftp_login_survives_the_roundtrip() {
         secret: SecretRef::new("k/mysql").unwrap(),
         tls: TlsMode::Preferred,
         tunnel: Some(tunnel.clone()),
+        certificate: None,
     };
     a.seed_server("web-01", vec![mysql, crate::testing::sftp_access(None)]);
     let xml = export(&a, &ops, SecretsModeInput::Exclude);

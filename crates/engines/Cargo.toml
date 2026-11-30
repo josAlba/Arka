@@ -30,6 +30,9 @@ sha2 = "0.11.2"
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki"] }
 suppaftp = { version = "13", default-features = false, features = ["tokio-rustls-ring", "deprecated"] }
 tokio-rustls = { version = "0.26", default-features = false }
+# The loopback hop of the TLS pinning proxy of MySQL (SDD §16): a throwaway self-signed
+# certificate generated in memory, so the driver keeps a secure connection end to end.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
 webpki-roots = "1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "net", "process"] }

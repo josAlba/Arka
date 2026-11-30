@@ -122,7 +122,7 @@ test('servers · FTP without TLS warns, FTPS confirms its certificate', async ({
   await expect(ftp.getByText(/Certificado de confianza/)).toBeVisible();
 });
 
-test('schematic · transit locks (closed and open with an amber dot)', async ({ page }) => {
+test('schematic · transit locks (closed, and open with an amber dot also when TLS is only preferred)', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('arka.theme', 'dark');
     localStorage.removeItem('arka.schematic.positions');
@@ -138,7 +138,8 @@ test('schematic · transit locks (closed and open with an amber dot)', async ({ 
   await page.screenshot({ path: `${OUT}/7x-schematic-transit.png` });
 
   await open.first().locator('[role="img"]').hover();
-  await expect(page.getByRole('tooltip')).toContainText('Los datos viajan sin cifrar por la red');
+  // Clear text, or a database that may fall back to it (`preferred` without a pinned certificate).
+  await expect(page.getByRole('tooltip')).toContainText(/Los datos (viajan|pueden viajar) sin cifrar/);
   await page.waitForTimeout(400);
   const box = await open.first().boundingBox();
   if (box) {

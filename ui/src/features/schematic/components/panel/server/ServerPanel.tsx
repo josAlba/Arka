@@ -18,7 +18,7 @@ import { useServer } from '@/lib/ipc';
 import { IdentityMark } from '@/shell/IdentityMark';
 import { useServerEditor } from '@/features/servers/store';
 import { aggregateLineState } from '../../../model/lineStates';
-import { transitKey } from '../../../model/transit';
+import { hintKey, securityKey, transitAttr, transitKey } from '../../../model/transit';
 import { useSchematicUi } from '../../../store';
 import { HealthDot } from '../../HealthDot';
 import { StateBadge } from '../../StateBadge';
@@ -136,11 +136,18 @@ export function AccessesSection({
 function AccessLock({ transit }: { transit: TransitDto }) {
   const { t } = useTranslation();
   const channel = t(transitKey(transit.channel));
-  const label = `${t(transit.encrypted ? 'schematic.transit.encrypted' : 'schematic.transit.plain')} · ${channel}`;
+  const label = `${t(securityKey(transit))} · ${channel}`;
+  const hint = hintKey(transit);
   return (
-    <Tooltip content={transit.encrypted ? label : `${label}. ${t('schematic.transit.howTo')}`}>
-      <span role="img" tabIndex={0} aria-label={label} data-transit={transit.encrypted ? 'encrypted' : 'plain'} className="flex shrink-0 items-center gap-1 text-xs text-fg-2 outline-none focus-visible:ring-2 focus-visible:ring-accent">
-        {transit.encrypted ? <Lock size={12} aria-hidden /> : <LockOpen size={12} aria-hidden className="text-warn" />}
+    <Tooltip content={hint === undefined ? label : `${label}. ${t(hint)}`}>
+      <span role="img" tabIndex={0} aria-label={label} data-transit={transitAttr(transit)} className="flex shrink-0 items-center gap-1 text-xs text-fg-2 outline-none focus-visible:ring-2 focus-visible:ring-accent">
+        {transit.security === 'verified' ? (
+          <Lock size={12} aria-hidden />
+        ) : transit.security === 'unverified' ? (
+          <Lock size={12} aria-hidden className="text-warn" />
+        ) : (
+          <LockOpen size={12} aria-hidden className="text-warn" />
+        )}
         <span className="hidden sm:inline">{channel}</span>
       </span>
     </Tooltip>

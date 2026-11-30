@@ -29,6 +29,7 @@ pub fn server() -> Server {
             secret: SecretRef::new("arka/web-01/mysql").unwrap(),
             tls: TlsMode::Preferred,
             tunnel: None,
+            certificate: None,
         }],
         vec![],
         at(2026, 1, 1, 0, 0),

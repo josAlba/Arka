@@ -10,6 +10,8 @@
 //!   an unverified host) → `Degraded` if it answers, else `Offline`.
 //! - FTPS whose certificate is neither valid for a public CA nor confirmed → `Degraded`
 //!   (its tester refuses it before logging in).
+//! - A database connects as its backups do: a pinned TLS certificate is checked, one never
+//!   pinned keeps the connection of the backups (the transit lock shows it as unverified).
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
@@ -65,7 +67,11 @@ impl AccessHealthProbe {
     /// MySQL / MariaDB health probe.
     #[must_use]
     pub fn mysql(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(AccessKind::MySql, Arc::new(MySqlConnector::new()), secrets)
+        Self::new(
+            AccessKind::MySql,
+            Arc::new(MySqlConnector::for_health()),
+            secrets,
+        )
     }
 
     /// PostgreSQL health probe (directly or through its tunnel).
@@ -73,7 +79,7 @@ impl AccessHealthProbe {
     pub fn postgres(secrets: Arc<dyn SecretStore>) -> Self {
         Self::new(
             AccessKind::Postgres,
-            Arc::new(PostgresConnector::new()),
+            Arc::new(PostgresConnector::for_health()),
             secrets,
         )
     }
@@ -95,7 +101,7 @@ impl AccessHealthProbe {
     pub fn mongo(secrets: Arc<dyn SecretStore>) -> Self {
         Self::new(
             AccessKind::Mongo,
-            Arc::new(super::MongoConnector::new()),
+            Arc::new(super::MongoConnector::for_health()),
             secrets,
         )
     }
@@ -369,6 +375,7 @@ mod tests {
             secret: SecretRef::new("arka/web/mysql").unwrap(),
             tls: TlsMode::Disabled,
             tunnel: None,
+            certificate: None,
         };
         assert_eq!(
             probe.probe(&server(vec![mysql])).await.health,
@@ -410,6 +417,7 @@ mod tests {
             secret: SecretRef::new("arka/web/mysql").unwrap(),
             tls: TlsMode::Disabled,
             tunnel: Some(tunnel),
+            certificate: None,
         };
         let probe = CompositeHealthProbe::standard(&secrets());
         assert_eq!(

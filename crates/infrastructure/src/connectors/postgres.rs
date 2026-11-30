@@ -26,13 +26,34 @@ use super::sftp::HostKeyPolicy;
 use super::tunnel::{DbEndpoint, db_endpoint};
 
 /// `DatabaseDumper` + `DatabaseRestorer` + `AccessTester` for [`AccessKind::Postgres`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PostgresConnector;
+#[derive(Debug, Clone, Copy)]
+pub struct PostgresConnector {
+    /// How `AccessTester::test` treats a key or certificate nobody confirmed: the access test
+    /// stops before logging in to report it (TOFU); the health probe connects like a backup.
+    test_keys: HostKeyPolicy,
+}
+
+impl Default for PostgresConnector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl PostgresConnector {
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self {
+            test_keys: HostKeyPolicy::TrustOnFirstUse,
+        }
+    }
+
+    /// The tester of the health probes: it connects exactly as a backup does (a key never
+    /// confirmed is refused, an unpinned certificate keeps the connection of a backup).
+    #[must_use]
+    pub const fn for_health() -> Self {
+        Self {
+            test_keys: HostKeyPolicy::RequireTrusted,
+        }
     }
 }
 
@@ -43,7 +64,7 @@ pub(crate) fn conn_info(conn: &ResolvedAccess) -> Result<PgConnInfo, ConnectorEr
         user,
         secret,
         tls,
-        tunnel: _,
+        ..
     } = &conn.access
     else {
         return Err(ConnectorError::new(
@@ -67,20 +88,25 @@ pub(crate) fn conn_info(conn: &ResolvedAccess) -> Result<PgConnInfo, ConnectorEr
     Ok(info)
 }
 
-/// Connection data plus its tunnel (keep the endpoint alive while connected). Through a
-/// tunnel the certificate is checked against its CA only (the name is `127.0.0.1`).
+/// Connection data plus its tunnel or TLS pinning proxy (keep the endpoint alive while
+/// connected). Through a tunnel the certificate is checked against its CA only (the name is
+/// `127.0.0.1`).
 pub(crate) async fn session(
     conn: &ResolvedAccess,
     policy: HostKeyPolicy,
 ) -> Result<(PgConnInfo, DbEndpoint), ConnectorError> {
     let mut info = conn_info(conn)?;
     let endpoint = db_endpoint(conn, info.port, policy).await?;
-    if endpoint.tunnel.is_some() {
+    if endpoint.is_local() {
         info.host.clone_from(&endpoint.host);
         info.port = endpoint.port;
-        if info.tls == PgTls::VerifyFull {
-            info.tls = PgTls::VerifyCa;
-        }
+    }
+    if endpoint.tunnel.is_some() && info.tls == PgTls::VerifyFull {
+        info.tls = PgTls::VerifyCa;
+    }
+    if endpoint.pin.is_some() {
+        // The proxy sent the `SSLRequest` and verified the server: the loopback hop is plain.
+        info.tls = PgTls::Disable;
     }
     Ok((info, endpoint))
 }
@@ -236,7 +262,7 @@ impl AccessTester for PostgresConnector {
     }
 
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
-        let (info, endpoint) = session(conn, HostKeyPolicy::TrustOnFirstUse).await?;
+        let (info, endpoint) = session(conn, self.test_keys).await?;
         let probe = with_timeout(conn.connect_timeout, "postgres", async {
             postgres::probe(&info).await.map_err(map_engine_error)
         })
@@ -258,6 +284,7 @@ impl AccessTester for PostgresConnector {
             latency_ms: millis(probe.latency),
             server_version: Some(format!("PostgreSQL {} · {tool}", probe.server_version)),
             host_key,
+            authenticated: true,
         })
     }
 }
@@ -363,6 +390,7 @@ mod tests {
             secret: SecretRef::new("arka/web/pg").unwrap(),
             tls,
             tunnel: None,
+            certificate: None,
         }
     }
 
@@ -428,11 +456,12 @@ mod tests {
                 secret: reference.clone(),
                 tls: TlsMode::Disabled,
                 tunnel: None,
+                certificate: None,
             },
             Duration::from_secs(5),
             vec![(reference, SecretString::from("p"))],
         );
-        let err = PostgresConnector.test(&conn).await.unwrap_err();
+        let err = PostgresConnector::new().test(&conn).await.unwrap_err();
         assert!(err.is_transient(), "{err:?}");
     }
 }

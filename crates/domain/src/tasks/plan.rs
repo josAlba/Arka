@@ -542,6 +542,7 @@ mod tests {
                     secret: SecretRef::new("k/mysql").unwrap(),
                     tls: TlsMode::Preferred,
                     tunnel: None,
+                    certificate: None,
                 },
                 Access::Sftp {
                     port: Port::SSH,

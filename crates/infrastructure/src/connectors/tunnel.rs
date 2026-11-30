@@ -1,9 +1,16 @@
-//! SSH tunnels of the database accesses (SDD §6.2 `SshTunnel`, §16).
+//! SSH tunnels and TLS pinning of the database accesses (SDD §6.2 `SshTunnel`, §16).
 //!
 //! Every operation opens its own tunnel (an ephemeral port of `127.0.0.1`) and closes it when
 //! it ends, also when it fails or is cancelled (dropping the [`DbEndpoint`] closes it). The
 //! bastion's host key follows the same TOFU rules as SFTP: only an access test connects to an
-//! unknown key, to report it.
+//! unknown key, and it stops before authenticating, to report it.
+//!
+//! A database reached directly with `Preferred` or `Required` TLS pins its certificate the
+//! same way: with a pinned certificate (or in an access test) the connection goes through a
+//! pinning proxy of `arka_engines::tls_pin`, which refuses any certificate that is neither
+//! valid for a public CA nor the pinned one, before any credential is sent (and never falls
+//! back to clear text). Without a pinned certificate, the other operations keep connecting
+//! as before (the transit lock shows it as unverified or open).
 
 use std::time::Instant;
 
@@ -13,30 +20,50 @@ use arka_application::ports::{
 use arka_domain::inventory::{Access, HostKeyFingerprint, SshAuth, SshTunnel as TunnelConfig};
 use arka_engines::sftp::SftpAuth;
 use arka_engines::ssh_tunnel::{self, SshTunnel, SshTunnelInfo};
+use arka_engines::tls_pin::{self, PinTarget, StartTls, TlsPinProxy};
 
 use super::errors::map_engine_error;
 use super::mysql::with_timeout;
 use super::sftp::{HostKeyPolicy, expand_home};
 
-/// Where a database answers: directly, or the local end of a tunnel (kept open while the
-/// endpoint lives).
+/// Where a database answers: directly, the local end of a tunnel, or the local end of a TLS
+/// pinning proxy (both kept open while the endpoint lives).
 #[derive(Debug)]
 pub(crate) struct DbEndpoint {
     pub host: String,
     pub port: u16,
     pub tunnel: Option<SshTunnel>,
+    /// The pinning proxy: the driver talks to it without TLS of its own (MySQL with a
+    /// throwaway one), the proxy carries it over a verified TLS session.
+    pub pin: Option<TlsPinProxy>,
 }
 
 impl DbEndpoint {
-    /// The host key the bastion presented (`SHA256:…`).
+    /// The key to report: the host key of the bastion (`SHA256:…`), or the certificate of the
+    /// database (also one valid for a public CA: pinning it is what makes the lock verified).
     pub fn host_key(&self) -> Option<&str> {
-        self.tunnel.as_ref().map(SshTunnel::host_key_fingerprint)
+        self.tunnel
+            .as_ref()
+            .map(SshTunnel::host_key_fingerprint)
+            .or_else(|| {
+                self.pin
+                    .as_ref()
+                    .map(|p| p.certificate().fingerprint.as_str())
+            })
     }
 
-    /// Closes the tunnel and waits for it (dropping it also closes it).
+    /// Whether the driver must connect to `127.0.0.1` (a tunnel or a pinning proxy).
+    pub const fn is_local(&self) -> bool {
+        self.tunnel.is_some() || self.pin.is_some()
+    }
+
+    /// Closes the tunnel or the proxy and waits for it (dropping it also closes it).
     pub async fn close(self) {
         if let Some(t) = self.tunnel {
             t.close().await;
+        }
+        if let Some(p) = self.pin {
+            p.close().await;
         }
     }
 }
@@ -101,11 +128,7 @@ pub(crate) async fn db_endpoint(
     policy: HostKeyPolicy,
 ) -> Result<DbEndpoint, ConnectorError> {
     let Some(tunnel) = conn.access.tunnel() else {
-        return Ok(DbEndpoint {
-            host: conn.host.to_string(),
-            port,
-            tunnel: None,
-        });
+        return pinned_endpoint(conn, port, policy).await;
     };
     let info = tunnel_info(conn, tunnel, policy)?;
     let target = tunnel.effective_db_host(&conn.host).to_string();
@@ -119,6 +142,56 @@ pub(crate) async fn db_endpoint(
         host: "127.0.0.1".to_owned(),
         port: open.local_port(),
         tunnel: Some(open),
+        pin: None,
+    })
+}
+
+/// A database reached directly. With `Preferred`/`Required` TLS and a pinned certificate (or
+/// in an access test, to find it out) it goes through a pinning proxy; otherwise the driver
+/// connects by itself.
+async fn pinned_endpoint(
+    conn: &ResolvedAccess,
+    port: u16,
+    policy: HostKeyPolicy,
+) -> Result<DbEndpoint, ConnectorError> {
+    let direct = || DbEndpoint {
+        host: conn.host.to_string(),
+        port,
+        tunnel: None,
+        pin: None,
+    };
+    if !conn.access.pins_database_certificate() {
+        return Ok(direct());
+    }
+    let expected = conn
+        .access
+        .database_certificate()
+        .map(|c| c.as_str().to_owned());
+    if expected.is_none() && policy == HostKeyPolicy::RequireTrusted {
+        // Never confirmed: the operations keep the connection they always had (the lock says
+        // it is not verified); the access test is what pins it.
+        return Ok(direct());
+    }
+    let starttls = match &conn.access {
+        Access::MySql { .. } => StartTls::MySql,
+        Access::Postgres { .. } => StartTls::Postgres,
+        _ => StartTls::Direct,
+    };
+    let target = PinTarget {
+        host: conn.host.to_string(),
+        port,
+        starttls,
+        expected,
+    };
+    let proxy = with_timeout(conn.connect_timeout, "tls", async {
+        tls_pin::open(&target).await.map_err(map_engine_error)
+    })
+    .await?;
+    Ok(DbEndpoint {
+        host: "127.0.0.1".to_owned(),
+        port: proxy.local_port(),
+        tunnel: None,
+        pin: Some(proxy),
     })
 }
 
@@ -132,6 +205,11 @@ pub(crate) async fn test_tunnel(conn: &ResolvedAccess) -> Result<AccessTestRepor
             ..
         }
         | Access::Postgres {
+            port,
+            tunnel: Some(_),
+            ..
+        }
+        | Access::Mongo {
             port,
             tunnel: Some(_),
             ..
@@ -154,6 +232,7 @@ pub(crate) async fn test_tunnel(conn: &ResolvedAccess) -> Result<AccessTestRepor
         latency_ms: u32::try_from(latency.as_millis()).unwrap_or(u32::MAX),
         server_version: None,
         host_key,
+        authenticated: true,
     })
 }
 
@@ -191,6 +270,7 @@ mod tests {
                     auth,
                     host_key.map(|k| HostKeyFingerprint::new(k).unwrap()),
                 )),
+                certificate: None,
             },
             Duration::from_secs(5),
             secrets,

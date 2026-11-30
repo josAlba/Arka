@@ -220,7 +220,25 @@ pub enum TransitChannelDto {
     PlainDatabase,
 }
 
-/// The transit lock of a line: closed when `encrypted`, open with an amber dot otherwise.
+/// How safe a transit is (the three states of the lock, SDD §14.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub enum TransitSecurityDto {
+    /// Encrypted to a verified server: closed lock.
+    Verified,
+    /// Encrypted, the certificate never checked: closed lock with a warning.
+    Unverified,
+    /// In clear, or it may be: open lock with an amber dot.
+    Open,
+}
+
+/// The transit lock of a line: closed when the channel is `verified`, closed with a warning
+/// when it is encrypted but `unverified`, open with an amber dot when it is (or may be) in
+/// clear. `encrypted` is `security != open`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     feature = "ipc",
@@ -229,15 +247,25 @@ pub enum TransitChannelDto {
 )]
 pub struct TransitDto {
     pub encrypted: bool,
+    pub security: TransitSecurityDto,
     pub channel: TransitChannelDto,
 }
 
-impl From<arka_domain::inventory::TransitChannel> for TransitDto {
-    fn from(c: arka_domain::inventory::TransitChannel) -> Self {
-        use arka_domain::inventory::TransitChannel as C;
-        Self {
-            encrypted: c.is_encrypted(),
-            channel: match c {
+impl TransitDto {
+    /// The lock of an access (`None`: this same Mac).
+    #[must_use]
+    pub fn of(access: &arka_domain::inventory::Access) -> Option<Self> {
+        use arka_domain::inventory::{TransitChannel as C, TransitSecurity as S};
+        let channel = access.transit()?;
+        let security = match access.transit_security()? {
+            S::Verified => TransitSecurityDto::Verified,
+            S::Unverified => TransitSecurityDto::Unverified,
+            S::Open => TransitSecurityDto::Open,
+        };
+        Some(Self {
+            encrypted: security != TransitSecurityDto::Open,
+            security,
+            channel: match channel {
                 C::Ssh => TransitChannelDto::Ssh,
                 C::SshTunnel => TransitChannelDto::SshTunnel,
                 C::Tls => TransitChannelDto::Tls,
@@ -246,7 +274,7 @@ impl From<arka_domain::inventory::TransitChannel> for TransitDto {
                 C::PlainFtp => TransitChannelDto::PlainFtp,
                 C::PlainDatabase => TransitChannelDto::PlainDatabase,
             },
-        }
+        })
     }
 }
 

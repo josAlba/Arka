@@ -33,6 +33,7 @@ fn pg(port: u16, secret: &str) -> Access {
         secret: SecretRef::new(secret).unwrap(),
         tls: TlsMode::Preferred,
         tunnel: None,
+        certificate: None,
     }
 }
 

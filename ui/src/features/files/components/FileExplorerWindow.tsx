@@ -39,6 +39,7 @@ import { quick, reduced as reducedPreset, spring } from '@/design-system/motion'
 import { Button, IconButton, Segmented, TextInput, Tooltip, type MenuItem } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { FileAccessKind, FileEntryDto, FilePlaceDto, TextFileDto, UploadItemDto } from '@/lib/contracts-files';
+import { securityKey, transitAttr } from '@/lib/transit';
 import { getBackend, useSchematic } from '@/lib/ipc';
 import { ARKAIGNORE } from '@/lib/ignore';
 import { ignorePath, useCreateRemoteFolder, useDeleteRemotePaths, useDownload, useFileExplorer, useRemoteDir, useRenameRemotePath, useTransfersLive, useUpload, useWriteIgnoreFile } from '@/lib/ipc-files';
@@ -332,9 +333,15 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
           />
         )}
         {accessInfo?.transit && (
-          <Tooltip content={`${tt(accessInfo.transit.encrypted ? 'schematic.transit.encrypted' : 'schematic.transit.plain')} · ${tt(`schematic.transit.channel.${accessInfo.transit.channel}`)}`}>
-            <span role="img" tabIndex={0} aria-label={tt(accessInfo.transit.encrypted ? 'schematic.transit.encrypted' : 'schematic.transit.plain')} className="grid size-7 place-items-center rounded-full bg-hover text-fg-2" data-transit={accessInfo.transit.encrypted ? 'encrypted' : 'plain'}>
-              {accessInfo.transit.encrypted ? <Lock size={13} aria-hidden /> : <LockOpen size={13} aria-hidden className="text-warn" />}
+          <Tooltip content={`${tt(securityKey(accessInfo.transit))} · ${tt(`schematic.transit.channel.${accessInfo.transit.channel}`)}`}>
+            <span role="img" tabIndex={0} aria-label={tt(securityKey(accessInfo.transit))} className="grid size-7 place-items-center rounded-full bg-hover text-fg-2" data-transit={transitAttr(accessInfo.transit)}>
+              {accessInfo.transit.security === 'verified' ? (
+                <Lock size={13} aria-hidden />
+              ) : accessInfo.transit.security === 'unverified' ? (
+                <Lock size={13} aria-hidden className="text-warn" />
+              ) : (
+                <LockOpen size={13} aria-hidden className="text-warn" />
+              )}
             </span>
           </Tooltip>
         )}

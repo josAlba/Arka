@@ -170,7 +170,10 @@ export const en: Translation = {
     transit: {
       encrypted: 'Encrypted connection',
       plain: 'Data travels unencrypted over the network',
+      mayBePlain: 'Data may travel unencrypted: the database certificate is not confirmed',
+      unverified: 'Encrypted connection, server not verified',
       howTo: 'How to protect it: enable TLS on the database, use FTPS or SFTP, or an SSH tunnel (Servers → Edit).',
+      howToVerify: 'Test the access (Servers → Test access) and confirm the certificate fingerprint: from then on Arka refuses any other one.',
       channel: {
         ssh: 'SSH (SFTP)',
         sshTunnel: 'SSH tunnel',

@@ -102,6 +102,8 @@ impl PgConnInfo {
         let mut env = vec![
             ("PGPASSWORD", self.password.expose_secret().to_owned()),
             ("PGSSLMODE", self.tls.as_libpq().to_owned()),
+            // Arka never uses GSSAPI encryption: TLS (or its pinning proxy) protects the way.
+            ("PGGSSENCMODE", "disable".to_owned()),
             ("PGCONNECT_TIMEOUT", CONNECT_TIMEOUT.as_secs().to_string()),
             ("PGAPPNAME", "arka".to_owned()),
             ("PGCLIENTENCODING", "UTF8".to_owned()),

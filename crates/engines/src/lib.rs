@@ -30,6 +30,7 @@ pub mod ssh_auth;
 pub mod ssh_exec;
 pub mod ssh_pty;
 pub mod ssh_tunnel;
+pub mod tls_pin;
 
 pub use common::{CancellationToken, EngineError, NoProgress, Progress, ProgressSink, Result};
 pub use files::{
