@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 authors.workspace = true
+homepage.workspace = true
 repository.workspace = true
 description = "Format of Arka's deduplicated repositories (ADR-013, docs/format/arka-dedup-1.md): chunking, packs, index segments, version trees and the local index cache. Synchronous and network-free."
 
