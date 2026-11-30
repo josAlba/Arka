@@ -30,6 +30,7 @@ import { useToasts } from '@/shell/toasts';
 import { useWizardDraft } from '../../hooks/useWizardDraft';
 import { accessFor, canEditSelection, draftAccess, draftToInput, draftToUpdate, STEPS, suggestName, uniqueName, type StepId, type WizardDraft } from '../../model/draft';
 import { estimateStoredBytes } from '../../model/estimate';
+import { supportsIncremental, versionBytesFor } from '@/features/incremental/model';
 import { firstInvalidStep, stepIssues, type ValidationContext } from '../../model/validation';
 import { selectedTables } from '../../model/selection';
 import { StepDestinations } from './StepDestinations';
@@ -138,7 +139,14 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
     const chosen = selectedTables(draft, draft.database, names);
     return tables.data.tables.filter((x) => chosen.has(x.name) && !draft.structureOnly.includes(x.name)).reduce((s, x) => s + x.sizeBytes, 0);
   }, [editing, plan, draft, filePreview.data, tables.data]);
-  const versionBytes = sourceBytes !== undefined ? estimateStoredBytes(draft.kind, sourceBytes, draft.options) : undefined;
+  // An incremental version adds what changed, not the whole source (SDD §7.5).
+  const versionBytes =
+    sourceBytes === undefined
+      ? undefined
+      : supportsIncremental(draft.kind) && draft.options.format === 'dedup'
+        ? versionBytesFor('dedup', sourceBytes, draft.options)
+        : estimateStoredBytes(draft.kind, sourceBytes, draft.options);
+  const sourceFiles = filePreview.data?.files ?? (editing ? plan.itemCount : undefined);
 
   const now = useNow(60_000);
   const ctx: ValidationContext = {
@@ -339,7 +347,15 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                         />
                       )}
                       {step === 'options' && (
-                        <StepOptions draft={draft} dispatch={dispatch} issues={attempted.has('options') ? issues : issues.filter((i) => i === 'nameTaken')} sourceBytes={sourceBytes} accesses={accesses} />
+                        <StepOptions
+                          draft={draft}
+                          dispatch={dispatch}
+                          issues={attempted.has('options') ? issues : issues.filter((i) => i === 'nameTaken')}
+                          sourceBytes={sourceBytes}
+                          sourceFiles={sourceFiles}
+                          {...(editing ? { originalFormat: plan.options.format ?? 'zip' } : {})}
+                          accesses={accesses}
+                        />
                       )}
                       {step === 'summary' && (
                         <StepSummary
@@ -349,7 +365,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                           editing={editing}
                           sourceBytes={sourceBytes}
                           destinations={destinations.data ?? []}
-                          fileCount={filePreview.data?.files ?? (editing ? plan.itemCount : undefined)}
+                          fileCount={sourceFiles}
                           onEdit={goto}
                         />
                       )}

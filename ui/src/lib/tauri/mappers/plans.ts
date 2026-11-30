@@ -187,6 +187,8 @@ export function optionsFromBackend(o: OptionsInput): BackupOptionsDto {
     retries: o.maxRetries ?? BACKEND_DEFAULT_OPTIONS.retries,
     ...(o.hooks ? { hooks: hooksFromBackend(o.hooks) } : {}),
     ...(o.conditions ? { conditions: { ...o.conditions, ssids: o.conditions.ssids ?? [] } } : {}),
+    ...(o.format ? { format: o.format } : {}),
+    ...(o.format === 'dedup' && o.fullReadEveryDays != null ? { fullReadEveryDays: o.fullReadEveryDays } : {}),
   };
 }
 
@@ -221,6 +223,9 @@ export function optionsToBackend(o: BackupOptionsDto, current?: OptionsInput): O
       },
     }),
     ...(o.conditions && { conditions: o.conditions }),
+    // Absent mode: a zip when creating, the mode it had when editing (`UpdatePlan`).
+    ...(o.format && { format: o.format }),
+    ...(o.format === 'dedup' && o.fullReadEveryDays !== undefined && { fullReadEveryDays: o.fullReadEveryDays }),
   };
 }
 

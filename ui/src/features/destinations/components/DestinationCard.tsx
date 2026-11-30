@@ -20,6 +20,7 @@ import { spaceText, spaceTitle } from '../model/quota';
 import { SpaceRing } from './SpaceRing';
 import { SpeedTierIcon } from './SpeedTierIcon';
 import { warnsUnencrypted } from '../model/crypto';
+import { DedupSpaceLine } from '@/features/incremental/components/DedupSpace';
 
 export function StatusLabel({ destination: d }: { destination: DestinationDto }) {
   const { t } = useTranslation('destinations');
@@ -95,6 +96,7 @@ export function DestinationCard({
           {space}
         </span>
       </div>
+      <DedupSpaceLine destination={d} />
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {d.pending > 0 && (
           <Badge tone="warn" icon={<Clock size={12} aria-hidden />}>

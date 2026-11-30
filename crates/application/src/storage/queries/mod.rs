@@ -3,6 +3,7 @@
 pub mod browse_destination;
 pub mod detect_recovery_sources;
 pub mod detect_volumes;
+pub mod get_dedup_repository;
 pub mod get_destination_advice;
 pub mod get_destination_detail;
 pub mod get_destination_transfer;
@@ -16,6 +17,7 @@ pub mod preview_destination_transfer;
 pub use browse_destination::{BrowseDestination, BrowseDestinationHandler};
 pub use detect_recovery_sources::{DetectRecoverySources, DetectRecoverySourcesHandler};
 pub use detect_volumes::{DetectVolumes, DetectVolumesHandler};
+pub use get_dedup_repository::{GetDedupRepository, GetDedupRepositoryHandler};
 pub use get_destination_advice::{GetDestinationAdvice, GetDestinationAdviceHandler};
 pub use get_destination_detail::{GetDestinationDetail, GetDestinationDetailHandler};
 pub use get_destination_transfer::{

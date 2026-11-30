@@ -171,6 +171,9 @@ pub struct ResourceNodeDto {
         specta(optional)
     )]
     pub source_volume: Option<SourceVolumeDto>,
+    /// How its plan stores the versions (ADR-013): the "Incremental" badge.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub format: super::VersionFormatDto,
 }
 
 /// A destination of a resource.

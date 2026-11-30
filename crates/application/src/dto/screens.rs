@@ -287,6 +287,9 @@ pub struct PlanSummaryDto {
         specta(optional)
     )]
     pub active_run_id: Option<String>,
+    /// How it stores its versions (ADR-013): the "Incremental" badge of the list.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub format: super::VersionFormatDto,
     /// The full definition (source, schedule, retention, options). Filled by `ListPlans` so
     /// the UI does not need one `GetPlan` per task.
     #[cfg_attr(

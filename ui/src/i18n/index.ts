@@ -15,6 +15,7 @@ import { databasesEn, databasesEs } from '@/features/databases/i18n';
 import { drillEn, drillEs } from '@/features/drill/i18n';
 import { chartsEn, chartsEs } from '@/features/charts/i18n';
 import { sourcesEn, sourcesEs } from '@/features/sources/i18n';
+import { incrementalEn, incrementalEs } from '@/features/incremental/i18n';
 
 export const LANGUAGES = ['es', 'en'] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -32,8 +33,8 @@ function initialLanguage(): Language {
 void i18n.use(initReactI18next).init({
   // The Containers tab has its own namespace: its texts stay out of the big flat type.
   resources: {
-    es: { translation: es, containers: containersEs, files: filesEs, terminal: terminalEs, git: gitEs, alerts: alertsEs, tray: trayEs, destinations: destinationsEs, daily: dailyEs, databases: databasesEs, drill: drillEs, charts: chartsEs, sources: sourcesEs },
-    en: { translation: en, containers: containersEn, files: filesEn, terminal: terminalEn, git: gitEn, alerts: alertsEn, tray: trayEn, destinations: destinationsEn, daily: dailyEn, databases: databasesEn, drill: drillEn, charts: chartsEn, sources: sourcesEn },
+    es: { translation: es, containers: containersEs, files: filesEs, terminal: terminalEs, git: gitEs, alerts: alertsEs, tray: trayEs, destinations: destinationsEs, daily: dailyEs, databases: databasesEs, drill: drillEs, charts: chartsEs, sources: sourcesEs, incremental: incrementalEs },
+    en: { translation: en, containers: containersEn, files: filesEn, terminal: terminalEn, git: gitEn, alerts: alertsEn, tray: trayEn, destinations: destinationsEn, daily: dailyEn, databases: databasesEn, drill: drillEn, charts: chartsEn, sources: sourcesEn, incremental: incrementalEn },
   },
   lng: initialLanguage(),
   fallbackLng: 'es',

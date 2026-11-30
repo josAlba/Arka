@@ -129,6 +129,7 @@ pub(crate) fn resource_node(
         damaged_versions: row.damaged_versions,
         source_volume: None,
         targets: Default::default(),
+        format: row.format.into(),
     }
 }
 
@@ -158,6 +159,7 @@ pub(crate) fn plan_summary(
         versions_kept: node.versions_kept,
         stored_bytes: node.stored_bytes,
         active_run_id: node.active_run_id,
+        format: node.format,
         definition: None,
     }
 }

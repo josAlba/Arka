@@ -112,6 +112,14 @@ describe('options', () => {
   it('uses the backend defaults for missing values (no run timeout = 24 h)', () => {
     expect(optionsFromBackend({})).toEqual({ method: 'deflate', compressionLevel: 6, timeoutMinutes: 1_440, retries: 2 });
   });
+  it('round-trips the backup mode (ADR-013); without one, the backend keeps the stored mode', () => {
+    const dedup: BackupOptionsDto = { method: 'deflate', compressionLevel: 6, timeoutMinutes: 60, retries: 2, format: 'dedup', fullReadEveryDays: 14 };
+    expect(optionsToBackend(dedup)).toMatchObject({ format: 'dedup', fullReadEveryDays: 14 });
+    expect(optionsFromBackend(optionsToBackend(dedup))).toEqual(dedup);
+    // A zip never sends the full read (the backend rejects it).
+    expect(optionsToBackend({ ...dedup, format: 'zip' })).not.toHaveProperty('fullReadEveryDays');
+    expect(optionsToBackend({ method: 'deflate', compressionLevel: 6, timeoutMinutes: 60, retries: 2 })).not.toHaveProperty('format');
+  });
   it('keeps the stored connect timeout when editing', () => {
     expect(optionsToBackend({ method: 'deflate', compressionLevel: 6, timeoutMinutes: 60, retries: 2 }, { connectTimeoutSecs: 25 }).connectTimeoutSecs).toBe(25);
   });

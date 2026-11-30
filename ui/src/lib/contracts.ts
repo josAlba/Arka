@@ -62,6 +62,8 @@ export interface ResourceNodeDto {
   targets?: { destinationId: string; role: string }[];
   /** The removable volume of the source (SDD §6.3.1). */
   sourceVolume?: { label: string; mounted: boolean; whenConnected: boolean };
+  /** How its task stores the versions (ADR-013): `dedup` shows the "Incremental" badge. */
+  format?: VersionFormat;
 }
 /** How the data travels from the server to this Mac. */
 export type TransitChannel = 'ssh' | 'sshTunnel' | 'tls' | 'tlsIfOffered' | 'ftps' | 'plainFtp' | 'plainDatabase';
@@ -95,6 +97,30 @@ export interface VersionDto {
   copies?: VersionCopyDto[];
   /** Its last restore drill (SDD §10.11): "Restauración probada hace 3 días ✓". */
   drill?: VersionDrillDto;
+  /** Zip (absent) or incremental (ADR-013). */
+  format?: VersionFormat;
+  /** What an incremental version read, reused and added. */
+  dedup?: DedupStatsDto;
+}
+
+/** How a task stores its versions (ADR-013): a zip per copy, or incremental and deduplicated. */
+export type VersionFormat = 'zip' | 'dedup';
+
+/** The statistics of an incremental version (`DedupStats`, SDD §6.5). */
+export interface DedupStatsDto {
+  /** What its files take without deduplicating (= `originalSize`). */
+  logicalBytes: number;
+  newRawBytes: number;
+  /** What it added to its primary destination (= `storedSize`). */
+  newStoredBytes: number;
+  reusedBytes: number;
+  filesRead: number;
+  filesReused: number;
+  chunksTotal: number;
+  chunksNew: number;
+  keyId: string;
+  /** It read every file (the first copy, or a periodic full read). */
+  fullRead: boolean;
 }
 export interface ActivityDto {
   id: number; ts: string; category: 'run' | 'retention' | 'health' | 'config' | 'system' | 'restore' | 'terminal' | 'files' | 'git' | 'containers';
@@ -309,6 +335,10 @@ export interface BackupOptionsDto {
   hooks?: HooksInput;
   /** Run conditions of this task (SDD §10.13); absent: the general ones of Ajustes. */
   conditions?: RunConditionsInput;
+  /** Backup mode of a files task (ADR-013); absent: a zip (when editing: the mode it had). */
+  format?: VersionFormat;
+  /** Incremental mode: days between full reads of every file (1–365; absent: 30). */
+  fullReadEveryDays?: number;
 }
 
 // --- Plans (`ListPlans`, `CreatePlan`, `UpdatePlan`, …) ---

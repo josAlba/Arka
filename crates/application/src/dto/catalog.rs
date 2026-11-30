@@ -1,6 +1,8 @@
 //! Registry of copies and activity (the contract of `ui/src/lib/contracts.ts`).
 
-use super::{ActivityCategory, ActivityLevel, SourceKindDto, TriggerDto, VersionStatusDto};
+use super::{
+    ActivityCategory, ActivityLevel, SourceKindDto, TriggerDto, VersionFormatDto, VersionStatusDto,
+};
 
 /// One row of the registry of copies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +51,61 @@ pub struct VersionDto {
         specta(optional)
     )]
     pub drill: Option<crate::drill::dto::VersionDrillDto>,
+    /// Zip or incremental (ADR-013).
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub format: VersionFormatDto,
+    /// What an incremental version read, reused and added (absent for a zip).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub dedup: Option<DedupStatsDto>,
+}
+
+/// The statistics of an incremental version (`DedupStats`, SDD §6.5): the badge of the
+/// registry ("incremental · 120 MB nuevos de 4,2 GB") and the section of its report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct DedupStatsDto {
+    /// What its files take without deduplicating (= `originalSize`).
+    pub logical_bytes: u64,
+    /// New chunks, uncompressed.
+    pub new_raw_bytes: u64,
+    /// What it added to its primary destination (packs and tree; = `storedSize`).
+    pub new_stored_bytes: u64,
+    /// Files reused from the previous tree, or chunks that were already there.
+    pub reused_bytes: u64,
+    pub files_read: u64,
+    pub files_reused: u64,
+    pub chunks_total: u64,
+    pub chunks_new: u64,
+    /// The epoch of the deduplication key (16 hexadecimal characters).
+    pub key_id: String,
+    /// It read every file (no previous tree was used).
+    pub full_read: bool,
+}
+
+impl From<&arka_domain::catalog::DedupStats> for DedupStatsDto {
+    fn from(s: &arka_domain::catalog::DedupStats) -> Self {
+        let p = s.parts();
+        Self {
+            logical_bytes: p.logical_bytes.bytes(),
+            new_raw_bytes: p.new_raw_bytes.bytes(),
+            new_stored_bytes: p.new_stored_bytes.bytes(),
+            reused_bytes: p.reused_bytes.bytes(),
+            files_read: p.files_read,
+            files_reused: p.files_reused,
+            chunks_total: p.chunks_total,
+            chunks_new: p.chunks_new,
+            key_id: p.key.to_hex(),
+            full_read: p.parent.is_none(),
+        }
+    }
 }
 
 /// One entry of the activity log.

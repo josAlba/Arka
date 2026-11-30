@@ -133,6 +133,9 @@ export interface DestinationsBackend {
   ejectVolume(target: { planId: string } | { volumeUuid: string }): Promise<EjectReportDto>;
   /** `DeliverPendingCopies` ("Entregar ahora"); `undefined` = every destination. */
   deliverPendingCopies(destinationId?: string): Promise<DeliveryRequestDto>;
+  /** `GetDedupRepository`: the physical and logical space of the deduplicated repository
+   *  (`null`: the destination keeps no incremental version, or it cannot be read now). */
+  getDedupRepository(destinationId: string): Promise<B.DedupRepositoryDto | null>;
   /** `CompactRepository` ("Compactar ahora", SDD §10.16): runs in the background. */
   compactRepository(destinationId: string): Promise<void>;
   /** `RepairRepository` ("Reparar", SDD §10.8): writes again the chunks of the damaged packs,

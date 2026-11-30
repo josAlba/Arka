@@ -422,6 +422,29 @@ pub(crate) fn render_report(
             o.push_str("</tbody></table>");
         }
     }
+    if let Some(d) = &report.dedup {
+        let size = |n: u64| e(&crate::format::bytes(arka_domain::shared::ByteSize::new(n)));
+        o.push_str("<h2>Deduplicación</h2><table><tbody>");
+        let rows = [
+            ("Tamaño de la versión", size(d.logical_bytes)),
+            ("Guardado nuevo", size(d.new_stored_bytes)),
+            ("Reutilizado", size(d.reused_bytes)),
+            ("Ficheros leídos", d.files_read.to_string()),
+            ("Ficheros reutilizados", d.files_reused.to_string()),
+            (
+                "Fragmentos nuevos",
+                format!("{} de {}", d.chunks_new, d.chunks_total),
+            ),
+            (
+                "Época de la clave",
+                format!("<span class=\"mono\">{}</span>", e(&d.key_id)),
+            ),
+        ];
+        for (k, v) in rows {
+            let _ = write!(o, "<tr><th>{k}</th><td>{v}</td></tr>");
+        }
+        o.push_str("</tbody></table>");
+    }
     if !report.warnings.is_empty() {
         o.push_str("<h2>Avisos</h2><table><thead><tr><th>Hora</th><th>Código</th><th>Ruta</th><th>Mensaje</th></tr></thead><tbody>");
         for w in &report.warnings {

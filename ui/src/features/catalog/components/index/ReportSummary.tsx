@@ -16,6 +16,7 @@ import { useLocale } from '@/lib/hooks';
 import { asRunPhase, asTrigger, phaseColor } from '../../model/index-format';
 import { savings } from '../../model/rows';
 import { EmptyNote, FileStatusBadge, HashChip, SectionTitle } from './bits';
+import { DedupStatsList } from '@/features/incremental/components/DedupStatsList';
 
 const TRIGGER_ICON: Record<VersionTrigger, typeof Hand> = { scheduled: CalendarClock, manual: Hand, retry: RotateCcw };
 
@@ -32,6 +33,7 @@ export function ReportSummary({ report }: { report: VersionReportDto }) {
       )}
       <Cards report={report} />
       {report.hasIndex ? <Origin report={report} /> : <Stored report={report} />}
+      {report.dedup && <Deduplication report={report} />}
       {report.phases.length > 0 && <Phases phases={report.phases} total={report.summary.durationMs} />}
       {report.tree && <Tree report={report} />}
       {report.ignore && <Exclusions report={report} />}
@@ -259,6 +261,20 @@ function Bars({ items }: { items: { key: string; label: ReactNode; value: number
         </li>
       ))}
     </ul>
+  );
+}
+
+/** An incremental version (ADR-013): what it read, reused and added. */
+function Deduplication({ report }: { report: VersionReportDto }) {
+  const { t } = useTranslation('incremental');
+  if (!report.dedup) return null;
+  return (
+    <section className="flex flex-col" data-testid="report-dedup">
+      <SectionTitle aside={`${t('report.key')} ${report.dedup.keyId}`}>{t('report.title')}</SectionTitle>
+      <div className="rounded-md border border-border-1 bg-bg-2 px-4 py-3">
+        <DedupStatsList stats={report.dedup} showTitle={false} />
+      </div>
+    </section>
   );
 }
 

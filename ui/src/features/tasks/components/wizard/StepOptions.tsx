@@ -12,24 +12,34 @@ import type { WizardDraft } from '../../model/draft';
 import { estimateDurationS, estimateStoredBytes } from '../../model/estimate';
 import type { WizardIssue } from '../../model/validation';
 import { StepHeader } from './StepHeader';
+import { ModePicker } from '@/features/incremental/components/ModePicker';
+import { supportsIncremental, type VersionFormat } from '@/features/incremental/model';
 
 export function StepOptions({
   draft,
   dispatch,
   issues,
   sourceBytes,
+  sourceFiles,
+  originalFormat,
   accesses = [],
 }: {
   draft: WizardDraft;
   dispatch: (a: DraftAction) => void;
   issues: WizardIssue[];
   sourceBytes: number | undefined;
+  /** Files of the selection preview (the incremental mode is recommended over 10 000). */
+  sourceFiles?: number | undefined;
+  /** Editing: the backup mode the task has now. */
+  originalFormat?: VersionFormat;
   /** Accesses of the server: scripts need SFTP or local (SDD §10.12). */
   accesses?: AccessKind[];
 }) {
   const { t } = useTranslation();
   const o = draft.options;
   const err = (i: WizardIssue) => (issues.includes(i) ? t(`tasks.wizard.issues.${i}`) : null);
+  const modes = supportsIncremental(draft.kind);
+  const incremental = modes && o.format === 'dedup';
   return (
     <div>
       <StepHeader title={t('tasks.wizard.options.title')} />
@@ -47,39 +57,52 @@ export function StepOptions({
               />
             )}
           </Field>
-          <section className="rounded-lg border border-border-1 bg-bg-2/60 p-5">
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-semibold">{t('tasks.wizard.options.compression')}</h3>
-              <span className="num text-sm text-ok">{t('tasks.wizard.options.compressionValue', { level: o.compressionLevel })}</span>
-            </div>
-            <Slider
-              className="mt-3"
-              value={o.compressionLevel}
-              min={0}
-              max={9}
-              onChange={(v) => dispatch({ type: 'options', options: { compressionLevel: v } })}
-              label={t('tasks.wizard.options.compression')}
-              valueText={t('tasks.wizard.options.compressionValue', { level: o.compressionLevel })}
-              startLabel={t('tasks.wizard.options.faster')}
-              endLabel={t('tasks.wizard.options.smaller')}
+          {modes && (
+            <ModePicker
+              options={o}
+              onChange={(options) => dispatch({ type: 'options', options })}
+              sourceBytes={sourceBytes}
+              sourceFiles={sourceFiles}
+              {...(originalFormat ? { original: originalFormat } : {})}
             />
-            <Estimate kind={draft.kind} level={o.compressionLevel} method={o.method} sourceBytes={sourceBytes} />
-            <div className="mt-5 flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm text-fg-1">{t('tasks.wizard.options.method')}</p>
-                <p className="mt-0.5 max-w-[40ch] text-xs text-fg-3">{t('tasks.wizard.options.methodHint')}</p>
+          )}
+          {incremental ? (
+            <IncrementalCompressionNote />
+          ) : (
+            <section className="rounded-lg border border-border-1 bg-bg-2/60 p-5">
+              <div className="flex items-baseline justify-between">
+                <h3 className="text-sm font-semibold">{t('tasks.wizard.options.compression')}</h3>
+                <span className="num text-sm text-ok">{t('tasks.wizard.options.compressionValue', { level: o.compressionLevel })}</span>
               </div>
-              <Segmented
-                label={t('tasks.wizard.options.method')}
-                value={o.method}
-                onChange={(method) => dispatch({ type: 'options', options: { method } })}
-                options={[
-                  { value: 'deflate', label: t('tasks.wizard.options.deflate') },
-                  { value: 'zstd', label: t('tasks.wizard.options.zstd') },
-                ]}
+              <Slider
+                className="mt-3"
+                value={o.compressionLevel}
+                min={0}
+                max={9}
+                onChange={(v) => dispatch({ type: 'options', options: { compressionLevel: v } })}
+                label={t('tasks.wizard.options.compression')}
+                valueText={t('tasks.wizard.options.compressionValue', { level: o.compressionLevel })}
+                startLabel={t('tasks.wizard.options.faster')}
+                endLabel={t('tasks.wizard.options.smaller')}
               />
-            </div>
-          </section>
+              <Estimate kind={draft.kind} level={o.compressionLevel} method={o.method} sourceBytes={sourceBytes} />
+              <div className="mt-5 flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm text-fg-1">{t('tasks.wizard.options.method')}</p>
+                  <p className="mt-0.5 max-w-[40ch] text-xs text-fg-3">{t('tasks.wizard.options.methodHint')}</p>
+                </div>
+                <Segmented
+                  label={t('tasks.wizard.options.method')}
+                  value={o.method}
+                  onChange={(method) => dispatch({ type: 'options', options: { method } })}
+                  options={[
+                    { value: 'deflate', label: t('tasks.wizard.options.deflate') },
+                    { value: 'zstd', label: t('tasks.wizard.options.zstd') },
+                  ]}
+                />
+              </div>
+            </section>
+          )}
         </div>
         <div className="flex flex-col gap-3">
           <OptionRow icon={<Timer size={16} />} title={t('tasks.wizard.options.timeout')} hint={t('tasks.wizard.options.timeoutHint')} error={err('timeout')}>
@@ -115,6 +138,16 @@ export function StepOptions({
         <TaskConditions value={o.conditions} onChange={(conditions) => dispatch({ type: 'conditions', conditions })} />
       </div>
     </div>
+  );
+}
+
+/** With the incremental mode the zip compression is not used (zstd per chunk, ADR-013). */
+function IncrementalCompressionNote() {
+  const { t } = useTranslation('incremental');
+  return (
+    <p className="rounded-md border border-border-1 px-4 py-3 text-xs leading-snug text-fg-3" data-testid="mode-no-compression">
+      {t('mode.noCompression')}
+    </p>
   );
 }
 

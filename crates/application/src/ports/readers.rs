@@ -102,6 +102,8 @@ pub struct ResourceRow {
     pub quota_exceeded: bool,
     /// Versions the verification found corrupt or missing (RF-22).
     pub damaged_versions: u32,
+    /// How the plan stores its versions (ADR-013).
+    pub format: arka_domain::shared::VersionFormat,
 }
 
 /// Totals of the repository (Mac node).

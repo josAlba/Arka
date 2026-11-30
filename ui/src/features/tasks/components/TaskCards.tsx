@@ -1,4 +1,5 @@
 /** Cards view of the tasks — echoes the resource nodes of the schematic. */
+import { IncrementalBadge } from '@/features/incremental/components/IncrementalBadge';
 import { ServerName } from '@/shell/IdentityMark';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -80,6 +81,7 @@ function TaskCard({ plan, index, actions, onDelete }: { plan: PlanDto; index: nu
             <h3 className={cx('truncate font-semibold text-fg-1', plan.source.kind === 'files' ? 'num text-[13.5px]' : 'text-[15px]')} title={plan.name}>
               {planTitle(plan)}
             </h3>
+            {plan.options.format === 'dedup' && plan.source.kind === 'files' && <IncrementalBadge iconOnly testId={`task-incremental-${plan.id}`} />}
             <span className="min-w-0 shrink truncate text-xs text-fg-3" data-testid="task-access">
               {t(`access.${plan.source.access}`)}
               {planContainer(plan) && <span className="font-mono"> · {planContainer(plan)}</span>}

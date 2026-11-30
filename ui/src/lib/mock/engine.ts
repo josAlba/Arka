@@ -407,7 +407,11 @@ export class MockEngine {
     const retentionChanged = JSON.stringify(before) !== JSON.stringify(input.retention);
     plan.name = input.name.trim();
     plan.schedule = input.schedule;
-    plan.options = input.options;
+    // Without a mode the task keeps the one it had (`UpdatePlan`, ADR-013).
+    plan.options =
+      input.options.format === undefined && plan.options.format !== undefined
+        ? { ...input.options, format: plan.options.format, ...(plan.options.fullReadEveryDays !== undefined ? { fullReadEveryDays: plan.options.fullReadEveryDays } : {}) }
+        : input.options;
     plan.retention = input.retention;
     plan.intervalMs = typicalIntervalMs(input.schedule, now) ?? 7 * DAY;
     plan.ratio = ratioFor(plan.resource.kind, input.options);
@@ -1520,6 +1524,7 @@ export class MockEngine {
       lineState: this.restoringPlans().has(p.resource.id) ? 'restoring' : deriveLineState(p, server, run !== undefined, now),
       ...(run ? { activeRunId: run.runId } : {}),
       identity: this.identityOf(server),
+      ...(p.options.format === 'dedup' && p.resource.kind === 'files' ? { format: 'dedup' as const } : {}),
       ...(() => {
         const transit = transitOf(server.accessConfigs.find((c) => c.kind === p.resource.access));
         return transit ? { transit } : {};
@@ -1672,6 +1677,8 @@ export class MockEngine {
     if (input.source.kind === 'database' && !input.source.selection.all && input.source.selection.tables.length === 0) {
       throw new EngineError('invalid_input');
     }
+    // A database always goes in a zip (`FormatNotSupportedBySource`, ADR-013).
+    if (input.options.format === 'dedup' && input.source.kind !== 'files') throw new EngineError('invalid_input');
   }
 
   private nameTaken(serverId: string, name: string, selfId?: string): boolean {

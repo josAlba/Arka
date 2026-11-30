@@ -40,7 +40,7 @@ import { TONE_COLOR } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { VersionDto, VersionTrigger } from '@/lib/contracts';
 import { errorText } from '@/lib/errors';
-import { formatBytes, formatClock, formatDateTime, formatDuration, formatPercent } from '@/lib/format';
+import { formatBytes, formatClock, formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { useActivity, useCapabilities, usePinVersion, useRevealInFinder, useVersions } from '@/lib/ipc';
 import { useVerifyNow } from '../hooks/useVerifyNow';
@@ -60,7 +60,11 @@ import { useVersionFilter } from '../hooks/useCatalogFilters';
 import { STATUS_TONE, statusOf } from '../model/labels';
 import { CopiesList, CopiesStrip } from '@/features/destinations/components/VersionCopies';
 import { showsCopies } from '@/features/destinations/model/copies';
-import { groupByDay, savings, shortHash } from '../model/rows';
+import { groupByDay, isIncremental, savings, shortHash } from '../model/rows';
+import { IncrementalBadge } from '@/features/incremental/components/IncrementalBadge';
+import { DedupStatsList } from '@/features/incremental/components/DedupStatsList';
+import { reusedShare } from '@/features/incremental/model';
+import type { DedupStatsDto } from '@/lib/contracts';
 import { useSticky } from '../hooks/useSticky';
 import { useCatalogUi } from '../store';
 import { DayHeader, DAY_HEADER_H } from './DayHeader';
@@ -200,6 +204,7 @@ function VersionRow({
   const status = statusOf(v);
   const ghost = v.status === 'deleted';
   const save = savings(v.originalSize, v.storedSize);
+  const dedup = isIncremental(v) ? v.dedup : undefined;
   const KindIcon = v.kind === 'database' ? Database : Folder;
   const TriggerIcon = TRIGGER_ICON[v.trigger];
   const pin = usePinTool(v);
@@ -246,27 +251,31 @@ function VersionRow({
           </span>
         </span>
 
-        <span className={cx('flex min-w-0 flex-col gap-1', ghost && 'opacity-55')}>
-          <span className={cx('num truncate text-xs text-fg-1', ghost && 'line-through decoration-fg-3/60')}>
-            {formatBytes(v.originalSize, locale)} <span className="text-fg-3">→</span> {formatBytes(v.storedSize, locale)}
-            {v.copies?.some((c) => c.encrypted) && (
-              <span className="ml-1 inline-flex align-[-1px] text-fg-2" data-testid="version-encrypted" role="img" aria-label={td('card.encrypted')} title={td('card.encrypted')}>
-                <Lock size={11} aria-hidden />
-              </span>
-            )}
-          </span>
-          <span className="flex items-center gap-2">
-            <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--ring-track)]" aria-hidden>
-              <motion.span
-                className="block h-full origin-left rounded-full bg-ok"
-                initial={false}
-                animate={{ scaleX: save }}
-                transition={reduced ? reducedPreset : smooth}
-              />
+        {dedup ? (
+          <IncrementalSize version={v} stats={dedup} ghost={ghost} />
+        ) : (
+          <span className={cx('flex min-w-0 flex-col gap-1', ghost && 'opacity-55')}>
+            <span className={cx('num truncate text-xs text-fg-1', ghost && 'line-through decoration-fg-3/60')}>
+              {formatBytes(v.originalSize, locale)} <span className="text-fg-3">→</span> {formatBytes(v.storedSize, locale)}
+              {v.copies?.some((c) => c.encrypted) && (
+                <span className="ml-1 inline-flex align-[-1px] text-fg-2" data-testid="version-encrypted" role="img" aria-label={td('card.encrypted')} title={td('card.encrypted')}>
+                  <Lock size={11} aria-hidden />
+                </span>
+              )}
             </span>
-            <span className="num text-[11px] text-fg-3">{t('catalog.version.saving', { percent: formatPercent(save, locale) })}</span>
+            <span className="flex items-center gap-2">
+              <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--ring-track)]" aria-hidden>
+                <motion.span
+                  className="block h-full origin-left rounded-full bg-ok"
+                  initial={false}
+                  animate={{ scaleX: save }}
+                  transition={reduced ? reducedPreset : smooth}
+                />
+              </span>
+              <span className="num text-[11px] text-fg-3">{t('catalog.version.saving', { percent: formatPercent(save, locale) })}</span>
+            </span>
           </span>
-        </span>
+        )}
 
         <span className={cx('num text-xs text-fg-2', ghost && 'opacity-55')}>{formatDuration(v.durationMs, locale)}</span>
 
@@ -422,6 +431,40 @@ function usePinTool(v: VersionDto) {
   };
 }
 
+/**
+ * The size column of an incremental version (SDD §8.1): "incremental · 120 MB nuevos de 4,2 GB",
+ * with the share that was reused instead of the compression saving.
+ */
+function IncrementalSize({ version: v, stats, ghost }: { version: VersionDto; stats: DedupStatsDto; ghost: boolean }) {
+  const { t } = useTranslation('incremental');
+  const { t: td } = useTranslation('destinations');
+  const locale = useLocale();
+  const { reduced } = useMotionPreference();
+  const share = reusedShare(stats);
+  const unchanged = formatPercent(share, locale);
+  const sizes = { new: formatBytes(stats.newStoredBytes, locale), total: formatBytes(stats.logicalBytes, locale) };
+  const title = `${t('badge.version', sizes)} · ${t('badge.versionTitle', { read: formatNumber(stats.filesRead, locale), reused: formatNumber(stats.filesReused, locale), unchanged })}`;
+  return (
+    <span className={cx('flex min-w-0 flex-col gap-1', ghost && 'opacity-55')} title={title} data-testid="version-incremental">
+      <span className={cx('num flex min-w-0 items-center gap-1.5 text-xs text-fg-1', ghost && 'line-through decoration-fg-3/60')}>
+        <IncrementalBadge iconOnly title={title} />
+        <span className="truncate">{t('badge.versionShort', sizes)}</span>
+        {v.copies?.some((c) => c.encrypted) && (
+          <span className="inline-flex shrink-0 text-fg-2" data-testid="version-encrypted" role="img" aria-label={td('card.encrypted')} title={td('card.encrypted')}>
+            <Lock size={11} aria-hidden />
+          </span>
+        )}
+      </span>
+      <span className="flex items-center gap-2">
+        <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--ring-track)]" aria-hidden>
+          <motion.span className="block h-full origin-left rounded-full bg-info" initial={false} animate={{ scaleX: share }} transition={reduced ? reducedPreset : smooth} />
+        </span>
+        <span className="num text-[11px] text-fg-3">{stats.fullRead ? t('badge.fullRead') : t('badge.versionUnchanged', { percent: unchanged })}</span>
+      </span>
+    </span>
+  );
+}
+
 function HashButton({ sha, dim }: { sha: string; dim?: boolean }) {
   const { t } = useTranslation();
   const { copied, copy } = useClipboard();
@@ -516,6 +559,7 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
             </div>
           ))}
         </dl>
+        {v.dedup && <DedupStatsList stats={v.dedup} />}
         <IndexActions version={v} />
         {!ghost && <DrillPanel version={v} />}
       </div>

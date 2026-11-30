@@ -35,6 +35,8 @@ export const destinationKeys = {
   advice: (planId: string, size: number) => ['destinations', 'advice', planId, size] as const,
   recoverySources: ['recoverySources'] as const,
   recoverySnapshot: (id: string) => ['recoverySnapshot', id] as const,
+  /** Under `destinations`: a compaction or a new copy invalidates it with the list. */
+  dedup: (id: string) => ['destinations', 'dedup', id] as const,
 };
 
 export function useDestinations() {
@@ -228,6 +230,21 @@ export function useSetDestinationQuota() {
 export function useExportVersionAsZip() {
   return useMutation({
     mutationFn: ({ versionId, folder }: { versionId: string; folder: string }) => getBackend().exportVersionAsZip(versionId, folder),
+  });
+}
+
+/**
+ * The deduplicated repository of a destination (physical against logical space, what a
+ * compaction would free). It lists the destination, so only for a connected one, and kept a
+ * while: the list and the compaction invalidate it.
+ */
+export function useDedupRepository(destinationId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: destinationKeys.dedup(destinationId ?? ''),
+    queryFn: () => getBackend().getDedupRepository(destinationId ?? ''),
+    enabled: destinationId !== null && enabled,
+    staleTime: 60_000,
+    retry: false,
   });
 }
 

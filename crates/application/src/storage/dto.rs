@@ -1177,3 +1177,38 @@ pub fn bare_destination(d: &Destination) -> DestinationDto {
 pub fn max_file_of(file_system: &str) -> Option<u64> {
     FileSystemKind::detect(file_system).max_file_size()
 }
+
+ipc_struct!(
+    /// The share of a plan in a deduplicated repository (`GetDedupRepository`).
+    pub struct DedupPlanSpaceDto {
+        pub plan_id: String,
+        pub plan_name: String,
+        /// Its share of the physical space: each chunk divided by the plans that use it,
+        /// plus its trees (`None`: the repository cannot be read now).
+        pub attributed_bytes: Option<u64>,
+        /// What its versions here would take without deduplicating.
+        pub logical_bytes: u64,
+        pub versions: u32,
+    }
+);
+
+ipc_struct!(
+    /// The deduplicated repository of a destination (`GetDedupRepository`, SDD §14.4), when the
+    /// registry says it keeps incremental versions:
+    /// "Ocupa 310 GB · guarda 4,1 TB de versiones · ahorro ×13 · 3,2 GB pendientes de
+    /// compactar".
+    pub struct DedupRepositoryDto {
+        /// What the repository really takes (every chunk once, plus the trees). `None`: it
+        /// cannot be read now (disconnected, locked or damaged): the registry still says what
+        /// it keeps, and "Compactar" and "Reparar" stay at hand.
+        pub physical_bytes: Option<u64>,
+        /// The sum of the logical sizes of the incremental versions it keeps.
+        pub logical_bytes: u64,
+        /// Chunks no version uses: what "Compactar ahora" would free (`None`: not read now).
+        pub garbage_bytes: Option<u64>,
+        /// Incremental versions available in it.
+        pub versions: u32,
+        /// Per plan, the largest share first.
+        pub plans: Vec<DedupPlanSpaceDto>,
+    }
+);

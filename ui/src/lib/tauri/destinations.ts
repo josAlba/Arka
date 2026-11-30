@@ -94,6 +94,7 @@ export function createTauriDestinations(): DestinationsBackend {
     ejectVolume: async (target) =>
       dropNulls(await call(commands.ejectVolume('volumeUuid' in target ? target.volumeUuid : null, 'planId' in target ? target.planId : null))),
     deliverPendingCopies: (id) => call(commands.deliverPendingCopies(id ?? null)),
+    getDedupRepository: (id) => call(commands.getDedupRepository(id)),
     compactRepository: async (id) => {
       await call(commands.compactRepository(id));
     },

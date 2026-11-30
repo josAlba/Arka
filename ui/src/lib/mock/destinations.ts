@@ -5,6 +5,7 @@
  * destinations of each task and the copies of each version, and plays the deliveries of the
  * synchronizer (`destination://progress`).
  */
+import type { DedupRepositoryDto } from '@/bindings';
 import type { PageDto, PlanDto, PlanTargetDto, SchematicDto, VersionDto } from '../contracts';
 import {
   THIS_MAC_DESTINATION,
@@ -170,6 +171,8 @@ export class MockDestinations {
   private readonly crypto = new Map<string, MockCrypto>();
   /** Versions whose copy in Este Mac is gone (the pen drive copy is the only one left). */
   private readonly macMissing = new Set<string>();
+  /** Destinations compacted in this session: their garbage is gone (SDD §10.16). */
+  private readonly compacted = new Set<string>();
   /** "Recuperar desde mis copias" opened a source and read its snapshot: the next rebuild adds its versions. */
   recoveryPending = false;
   /** The configuration snapshot of the recovery source (set by the backend facade). */
@@ -285,6 +288,58 @@ export class MockDestinations {
     if (destinationId === NAS_ID) return newest ? 'pending' : 'available';
     if (destinationId === USB_ID && newest && !stored?.delivered.has(version.id)) return 'pending';
     return 'available';
+  }
+
+  /**
+   * `GetDedupRepository`: the incremental versions available here. The physical space is the
+   * first full copy of each task (its largest version, compressed) plus what every other one
+   * added; the deleted ones leave a little garbage behind until the next compaction.
+   */
+  dedupRepository(id: string, versions: readonly VersionDto[], plans: readonly { id: string; name: string }[]): DedupRepositoryDto | null {
+    const d = this.items.get(id)?.dto;
+    if (!d) return null;
+    const readable = d.status === 'connected';
+    const newestByPlan = new Map<string, VersionDto>();
+    for (const v of versions) {
+      const cur = newestByPlan.get(v.planId);
+      if (v.status !== 'deleted' && (!cur || v.createdAt > cur.createdAt)) newestByPlan.set(v.planId, v);
+    }
+    const here = versions.filter((v) => {
+      if (v.format !== 'dedup' || v.status === 'deleted') return false;
+      const t = (this.targets.get(v.planId) ?? [{ destinationId: THIS_MAC_DESTINATION, role: 'primary' as const }]).find((x) => x.destinationId === id);
+      return t !== undefined && this.copyState(v, newestByPlan.get(v.planId)?.id === v.id, id, t.role) === 'available';
+    });
+    if (here.length === 0) return null;
+    const byPlan = new Map<string, VersionDto[]>();
+    for (const v of here) byPlan.set(v.planId, [...(byPlan.get(v.planId) ?? []), v]);
+    const deleted = versions.filter((v) => v.format === 'dedup' && v.status === 'deleted');
+    const rows = [...byPlan].map(([planId, vs]) => {
+      const largest = Math.max(...vs.map((v) => v.originalSize));
+      const attributed = Math.round(largest * 0.66) + vs.reduce((s, v) => s + v.storedSize, 0);
+      return {
+        planId,
+        planName: plans.find((p) => p.id === planId)?.name ?? planId,
+        attributedBytes: readable ? attributed : null,
+        logicalBytes: vs.reduce((s, v) => s + v.originalSize, 0),
+        versions: vs.length,
+      };
+    });
+    rows.sort((a, b) => (b.attributedBytes ?? 0) - (a.attributedBytes ?? 0) || b.logicalBytes - a.logicalBytes);
+    const garbage = this.compacted.has(id) ? 0 : deleted.reduce((s, v) => s + Math.round(v.storedSize * 0.8), 0);
+    return {
+      physicalBytes: readable ? rows.reduce((s, r) => s + (r.attributedBytes ?? 0), 0) + garbage : null,
+      logicalBytes: rows.reduce((s, r) => s + r.logicalBytes, 0),
+      garbageBytes: readable ? garbage : null,
+      versions: here.length,
+      plans: rows,
+    };
+  }
+
+  /** "Compactar ahora": frees the garbage of the repository. */
+  compact(id: string): void {
+    if (!this.items.has(id)) throw new BackendError('not_found');
+    this.compacted.add(id);
+    this.invalidate([['destinations']]);
   }
 
   decorateVersions(page: PageDto<VersionDto>, all: readonly VersionDto[]): PageDto<VersionDto> {

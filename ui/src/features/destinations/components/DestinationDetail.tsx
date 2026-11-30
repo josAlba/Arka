@@ -3,7 +3,7 @@
  * encryption slot and the actions Probar, Entregar ahora, Expulsar (volumes), Editar, Mover
  * carpeta and Eliminar (with confirmation; "in use" explains why it cannot go).
  */
-import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Shrink, Trash2, TrendingDown, Wrench } from 'lucide-react';
+import { ArrowRightLeft, FolderInput, Gauge, LogOut, Pencil, Play, PlugZap, Trash2, TrendingDown } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, ConfirmDialog, Dialog, TextInput } from '@/design-system/primitives';
@@ -14,8 +14,6 @@ import { errorText } from '@/lib/errors';
 import { formatBytes, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import {
-  useCompactRepository,
-  useRepairRepository,
   useDeliverPendingCopies,
   useDestinationDetail,
   useOpenTransfers,
@@ -42,6 +40,7 @@ import { TransferRow } from './TransferRow';
 import { EncryptionSection } from './EncryptionSection';
 import { SpeedTierIcon } from './SpeedTierIcon';
 import { UnencryptedWarning } from './UnencryptedWarning';
+import { DedupSpaceSection } from '@/features/incremental/components/DedupSpace';
 import { mbps, percent } from '../model/speed';
 
 const VOLUME_KINDS: DestinationKindDto[] = ['externalDisk', 'usbStick', 'networkShare'];
@@ -64,8 +63,6 @@ export function DestinationDetail() {
   const toast = useToasts((s) => s.push);
   const test = useTestDestination();
   const deliver = useDeliverPendingCopies();
-  const compact = useCompactRepository();
-  const repair = useRepairRepository();
   const eject = useEjectDestination();
   const remove = useRemoveDestination();
   const move = useMoveDestinationRoot();
@@ -170,6 +167,8 @@ export function DestinationDetail() {
 
           {handshake !== 'idle' && <HandshakeStrip state={handshake} serverName={d.name} />}
 
+          <DedupSpaceSection destination={d} />
+
           <div className="flex flex-wrap gap-2">
             <Button icon={<PlugZap size={14} aria-hidden />} onClick={() => runTest(d.id)}>
               {t('actions.test')}
@@ -189,45 +188,6 @@ export function DestinationDetail() {
               }
             >
               {t('actions.deliver')}
-            </Button>
-            <Button
-              icon={<Shrink size={14} aria-hidden />}
-              disabled={d.status !== 'connected' || compact.isPending}
-              title={t('actions.compactHint')}
-              onClick={() =>
-                compact.mutate(d.id, {
-                  onSuccess: () => toast({ tone: 'info', text: t('toast.compacting', { name: d.name }) }),
-                  onError: fail,
-                })
-              }
-              data-testid="destination-compact"
-            >
-              {t('actions.compact')}
-            </Button>
-            <Button
-              icon={<Wrench size={14} aria-hidden />}
-              disabled={d.status !== 'connected' || repair.isPending}
-              title={t('actions.repairHint')}
-              onClick={() =>
-                repair.mutate(d.id, {
-                  onSuccess: (r) =>
-                    toast({
-                      tone: r.stillLost === 0 ? 'ok' : 'warn',
-                      text:
-                        r.lostChunks === 0
-                          ? t('toast.repairNothing', { name: d.name })
-                          : r.stillLost === 0
-                            ? t('toast.repaired', { count: r.restoredCopies, name: d.name })
-                            : r.lockedSources.length > 0
-                              ? t('toast.repairLocked', { names: r.lockedSources.join(', ') })
-                              : t('toast.repairPartial', { count: r.stillLost }),
-                    }),
-                  onError: fail,
-                })
-              }
-              data-testid="destination-repair"
-            >
-              {t('actions.repair')}
             </Button>
             {d.location.kind === 'volume' && d.mounted && (
               <Button

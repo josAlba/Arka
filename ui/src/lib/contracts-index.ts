@@ -5,7 +5,7 @@
  * `SearchFiles`, `CompareVersions`, `ExportVersionReport`) with optional fields instead of
  * `null`, as in `contracts.ts`. Re-exported from there.
  */
-import type { BreakdownItemDto, LogLevel, PageDto, PageRequestDto, ResourceKind, VersionStatus } from './contracts';
+import type { BreakdownItemDto, DedupStatsDto, LogLevel, PageDto, PageRequestDto, ResourceKind, VersionStatus } from './contracts';
 
 export type IndexFileKind = 'file' | 'dir' | 'symlink';
 /** `stored` = in the zip; the rest are the reasons it is not (or not as listed). */
@@ -163,6 +163,8 @@ export interface VersionReportDto {
   tree?: ReportTreeDto;
   /** The ignore files applied (absent: none, or an index of format 1). */
   ignore?: ReportIgnoreDto;
+  /** An incremental version (ADR-013): what it read, reused and added. */
+  dedup?: DedupStatsDto;
 }
 
 // --- File tree --------------------------------------------------------------------------------

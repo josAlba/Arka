@@ -3,6 +3,7 @@
 use arka_domain::catalog::VersionStatus;
 use arka_domain::execution::{RunPhase, RunState, RunTrigger};
 use arka_domain::inventory::{AccessKind, ServerHealth};
+use arka_domain::shared::VersionFormat;
 use arka_domain::tasks::SourceKind;
 
 /// `'online' | 'degraded' | 'offline' | 'unknown'`.
@@ -163,6 +164,30 @@ pub enum MacModel {
 pub enum SourceKindDto {
     Database,
     Files,
+}
+
+/// How a version is stored (ADR-013): `'zip' | 'dedup'`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub enum VersionFormatDto {
+    /// A self-contained zip.
+    #[default]
+    Zip,
+    /// Incremental and deduplicated (its file is its tree, `….tree.zst`).
+    Dedup,
+}
+
+impl From<VersionFormat> for VersionFormatDto {
+    fn from(f: VersionFormat) -> Self {
+        match f {
+            VersionFormat::Zip => Self::Zip,
+            VersionFormat::Dedup => Self::Dedup,
+        }
+    }
 }
 
 impl From<SourceKind> for SourceKindDto {

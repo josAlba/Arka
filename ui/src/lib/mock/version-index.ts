@@ -415,7 +415,8 @@ export class MockVersionIndex {
   report(versionId: string, now: number): VersionReportDto {
     const loc = this.locate(versionId);
     const summary = this.summary(loc);
-    if (!loc.indexed) return { hasIndex: false, summary, phases: [], tables: [], objects: [], warnings: [], log: [] };
+    const dedup = loc.version.dedup ? { dedup: loc.version.dedup } : {};
+    if (!loc.indexed) return { hasIndex: false, summary, phases: [], tables: [], objects: [], warnings: [], log: [], ...dedup };
     const { plan } = loc;
     const server = this.world.servers.find((s) => s.id === plan.resource.serverId);
     const group = server?.groupId ? this.world.groups.find((g) => g.id === server.groupId) : undefined;
@@ -426,6 +427,7 @@ export class MockVersionIndex {
     const files = this.snapshot(loc);
     const warnings = this.warnings(loc, files);
     return structuredClone({
+      ...dedup,
       hasIndex: true,
       formatVersion: INDEX_FORMAT_VERSION,
       summary: { ...summary, warnings: Math.max(summary.warnings, warnings.length) },
