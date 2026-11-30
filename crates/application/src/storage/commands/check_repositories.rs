@@ -132,9 +132,12 @@ impl CheckRepositoriesHandler {
                 {
                     continue;
                 }
-                let mut version = version;
-                version.mark_copy_corrupt(destination, self.ctx.clock.now())?;
-                self.ctx.versions.save(&mut version).await?;
+                let now = self.ctx.clock.now();
+                crate::catalog_update::update_version(&*self.ctx.versions, version.id(), |v| {
+                    v.mark_copy_corrupt(destination, now)?;
+                    Ok(Some(()))
+                })
+                .await?;
                 tracing::warn!(version_id = %version.id(), %destination, "copy corrupt: its tree names lost chunks");
                 marked += 1;
             }

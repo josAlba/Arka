@@ -95,10 +95,13 @@ impl RunGitOperationHandler {
             match run.state() {
                 RunState::Succeeded => {
                     let version = run.produced_version();
+                    let now = self.ctx.clock.now();
                     if let Some(id) = version
-                        && let Ok(Some(mut v)) = self.ctx.versions.get(id).await
-                        && v.pin(self.ctx.clock.now()).is_ok()
-                        && let Err(e) = self.ctx.versions.save(&mut v).await
+                        && let Err(e) =
+                            crate::catalog_update::update_version(&*self.ctx.versions, id, |v| {
+                                Ok(v.pin(now).ok())
+                            })
+                            .await
                     {
                         tracing::warn!(version_id = %id, error = %e, "safety backup not pinned");
                     }

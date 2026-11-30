@@ -604,26 +604,22 @@ impl CopySynchronizer {
         }
     }
 
-    /// Re-reads, mutates and saves a version (one retry on a concurrent change).
+    /// Re-reads, mutates and saves a version, retrying on a concurrent change (SDD §6.5):
+    /// a copy delivered here is never undone by a retention or a verification saving an
+    /// older read of the version.
     async fn update(
         &self,
         id: VersionId,
         mut change: impl FnMut(&mut BackupVersion) -> Result<(), arka_domain::DomainError>,
     ) -> Result<(), AppError> {
-        for attempt in 0..2 {
-            let Some(mut version) = self.ctx.versions.get(id).await? else {
-                return Ok(());
-            };
+        crate::catalog_update::update_version(&*self.ctx.versions, id, |version| {
             if version.status().is_deleted() {
-                return Ok(());
+                return Ok(None);
             }
-            change(&mut version)?;
-            match self.ctx.versions.save(&mut version).await {
-                Ok(()) => return Ok(()),
-                Err(e) if attempt == 0 => tracing::debug!(error = %e, "synchronizer: retrying"),
-                Err(e) => return Err(e.into()),
-            }
-        }
+            change(version)?;
+            Ok(Some(()))
+        })
+        .await?;
         Ok(())
     }
 

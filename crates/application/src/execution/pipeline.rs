@@ -2040,30 +2040,34 @@ impl BackupPipeline {
                         if *id == created.id() {
                             continue;
                         }
-                        // Re-read: the listing may be stale (e.g. `PinVersion` landed after
-                        // it), and saving a stale copy would also drop the pin.
-                        let mut version = match self.d.versions.get(*id).await {
-                            Ok(Some(version)) => version,
+                        // The registry first, re-reading on a concurrent change: the
+                        // listing may be stale (e.g. `PinVersion` landed after it) and a
+                        // version pinned meanwhile is never deleted (SDD §6.5). Then the file.
+                        let marked = crate::catalog_update::update_version(
+                            &*self.d.versions,
+                            *id,
+                            |version| match version.delete(*reason, now) {
+                                Ok(()) => Ok(Some(())),
+                                Err(e) => {
+                                    tracing::warn!(version_id = %id, error = %e, "retention cannot delete");
+                                    Ok(None)
+                                }
+                            },
+                        )
+                        .await;
+                        let version = match marked {
+                            Ok(Some((version, ()))) => version,
                             Ok(None) => continue,
                             Err(e) => {
-                                tracing::warn!(version_id = %id, error = %e, "retention: version not re-read");
+                                tracing::error!(version_id = %id, error = %e, "retention: not recorded");
                                 continue;
                             }
                         };
-                        if let Err(e) = version.delete(*reason, now) {
-                            tracing::warn!(version_id = %id, error = %e, "retention cannot delete");
-                            continue;
-                        }
                         match self.d.destination.delete(version.file()).await {
                             Ok(()) | Err(StoreError::NotFound(_)) => {}
                             Err(e) => {
-                                tracing::warn!(version_id = %id, error = %e, "retention: file not deleted");
-                                continue;
+                                tracing::warn!(version_id = %id, error = %e, "retention: file of a deleted version not deleted");
                             }
-                        }
-                        if let Err(e) = self.d.versions.save(&mut version).await {
-                            tracing::error!(version_id = %id, error = %e, "retention: not recorded");
-                            continue;
                         }
                         deleted += 1;
                         freed = freed + version.stored_size();

@@ -46,6 +46,9 @@ pub struct BackupVersion {
     copies: Vec<VersionCopy>,
     /// `Some` for a deduplicated version (its format is `Dedup`).
     dedup: Option<DedupStats>,
+    /// Optimistic-concurrency version: `0` for a version not saved yet; the repository
+    /// stores `version + 1` on every save (SDD §6.5).
+    version: u64,
     events: Vec<DomainEvent>,
 }
 
@@ -90,6 +93,7 @@ pub struct VersionParts {
     pub last_verified_at: Option<DateTime<Utc>>,
     pub copies: Vec<VersionCopy>,
     pub dedup: Option<DedupStats>,
+    pub version: u64,
 }
 
 impl BackupVersion {
@@ -176,6 +180,7 @@ impl BackupVersion {
             last_verified_at: Some(created_at),
             copies: Vec::new(),
             dedup,
+            version: 0,
             events: Vec::new(),
         };
         version.events.push(DomainEvent::VersionRecorded {
@@ -214,6 +219,7 @@ impl BackupVersion {
             last_verified_at,
             copies,
             dedup,
+            version,
         } = parts;
         Self {
             id,
@@ -233,6 +239,7 @@ impl BackupVersion {
             last_verified_at,
             copies,
             dedup,
+            version,
             events: Vec::new(),
         }
     }
@@ -927,6 +934,12 @@ impl BackupVersion {
         self.pinned
     }
 
+    /// Optimistic-concurrency version (`0`: never saved).
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
     #[must_use]
     pub const fn status(&self) -> VersionStatus {
         self.status
@@ -1187,8 +1200,10 @@ mod tests {
             last_verified_at: None,
             copies: Vec::new(),
             dedup: None,
+            version: 3,
         });
         assert!(restored.pull_events().is_empty());
+        assert_eq!(restored.version(), 3);
         assert!(restored.is_pinned());
     }
 

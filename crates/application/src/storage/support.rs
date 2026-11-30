@@ -253,41 +253,25 @@ pub(crate) async fn apply_retention(
         if Some(*id) == just_created {
             continue;
         }
-        // Re-read: `PinVersion` may have landed meanwhile.
-        let mut version: BackupVersion = match versions_repo.get(*id).await {
-            Ok(Some(v)) => v,
-            Ok(None) => continue,
-            Err(e) => {
-                tracing::warn!(version_id = %id, error = %e, "retention: version not re-read");
-                continue;
-            }
-        };
-        let size = version
-            .copy(destination)
-            .and_then(arka_domain::catalog::VersionCopy::stored_size)
-            .unwrap_or_else(|| version.stored_size());
-        let file = version.copy_file(destination);
-        if let Err(e) = version.delete_copy(destination, *reason, now) {
-            tracing::warn!(version_id = %id, error = %e, "retention cannot delete the copy");
+        let Some(deleted) = release_copy(
+            ctx,
+            versions_repo,
+            *id,
+            destination,
+            store,
+            *reason,
+            "retention",
+        )
+        .await
+        else {
             continue;
-        }
-        let tree = match delete_copy_file(ctx, destination, store, &version, &file).await {
-            Ok(tree) => tree,
-            Err(e) => {
-                tracing::warn!(version_id = %id, %destination, error = %e, "retention: file not deleted");
-                continue;
-            }
         };
-        if let Err(e) = versions_repo.save(&mut version).await {
-            tracing::error!(version_id = %id, error = %e, "retention: not recorded");
-            continue;
-        }
         outcome.deleted += 1;
-        if tree {
+        if deleted.tree {
             // Its chunks are freed by the compaction (SDD §7.5).
             trees_deleted += 1;
         } else {
-            outcome.freed = outcome.freed + size;
+            outcome.freed = outcome.freed + deleted.size;
         }
     }
     if trees_deleted > 0 {
@@ -297,6 +281,61 @@ pub(crate) async fn apply_retention(
     outcome.quota_exceeded = decision.quota_exceeded;
     outcome.kept = decision.kept_size;
     Ok(outcome)
+}
+
+/// A copy released by [`release_copy`].
+pub(crate) struct ReleasedCopy {
+    /// It was the tree of a deduplicated version (its chunks go with the compaction).
+    pub tree: bool,
+    /// What the copy took in the destination.
+    pub size: ByteSize,
+}
+
+/// Deletes the copy of `id` in `destination` for the retention (or the maximum space): first
+/// marks it `Deleted` in the registry, re-reading the version and deciding again if it
+/// changed meanwhile (a version pinned meanwhile is never touched, SDD §6.5, §7.4), and only
+/// then deletes its file. A file that cannot be deleted stays for the synchronizer, which
+/// purges the files of deleted copies (SDD §10.6); it is poked now. `None`: nothing deleted.
+pub(crate) async fn release_copy(
+    ctx: &StorageContext,
+    versions_repo: &dyn VersionRepository,
+    id: VersionId,
+    destination: DestinationId,
+    store: &dyn DestinationStore,
+    reason: arka_domain::catalog::DeletionReason,
+    what: &'static str,
+) -> Option<ReleasedCopy> {
+    let now = ctx.clock.now();
+    let marked = crate::catalog_update::update_version(versions_repo, id, |version| {
+        let size = version
+            .copy(destination)
+            .and_then(arka_domain::catalog::VersionCopy::stored_size)
+            .unwrap_or_else(|| version.stored_size());
+        let file = version.copy_file(destination);
+        if let Err(e) = version.delete_copy(destination, reason, now) {
+            tracing::warn!(version_id = %id, error = %e, what, "the copy cannot be deleted");
+            return Ok(None);
+        }
+        Ok(Some((size, file)))
+    })
+    .await;
+    let (version, (size, file)) = match marked {
+        Ok(Some(marked)) => marked,
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::error!(version_id = %id, error = %e, what, "copy deletion not recorded");
+            return None;
+        }
+    };
+    let tree = match delete_copy_file(ctx, destination, store, &version, &file).await {
+        Ok(tree) => tree,
+        Err(e) => {
+            tracing::warn!(version_id = %id, %destination, error = %e, what, "file not deleted: the synchronizer purges it");
+            ctx.sync.deliver_now(Some(destination));
+            false
+        }
+    };
+    Some(ReleasedCopy { tree, size })
 }
 
 /// Deletes the file of a copy (`file`, the name it has in `destination`). The copy of a
@@ -812,35 +851,24 @@ pub(crate) async fn enforce_quota(
     };
     let mut outcome = QuotaOutcome::default();
     let mut used = decision.used;
-    let now = ctx.clock.now();
     let reason = arka_domain::catalog::DeletionReason::Retention {
         rule: RetentionRule::DestinationQuota,
     };
     for (id, _, size) in &decision.delete {
-        let mut version = match ctx.versions.get(*id).await {
-            Ok(Some(v)) => v,
-            Ok(None) => continue,
-            Err(e) => {
-                tracing::warn!(version_id = %id, error = %e, "quota: version not re-read");
-                continue;
-            }
-        };
-        let file = version.copy_file(destination);
-        if let Err(e) = version.delete_copy(destination, reason, now) {
-            tracing::warn!(version_id = %id, error = %e, "quota cannot free the copy");
+        let Some(deleted) = release_copy(
+            ctx,
+            &*ctx.versions,
+            *id,
+            destination,
+            store,
+            reason,
+            "quota",
+        )
+        .await
+        else {
             continue;
-        }
-        let tree = match delete_copy_file(ctx, destination, store, &version, &file).await {
-            Ok(tree) => tree,
-            Err(e) => {
-                tracing::warn!(version_id = %id, %destination, error = %e, "quota: file not deleted");
-                continue;
-            }
         };
-        if let Err(e) = ctx.versions.save(&mut version).await {
-            tracing::error!(version_id = %id, error = %e, "quota: not recorded");
-            continue;
-        }
+        let tree = deleted.tree;
         outcome.deleted += 1;
         // A tree frees its chunks only when the compaction deletes them: until then the
         // destination still uses them (ADR-013 §5).

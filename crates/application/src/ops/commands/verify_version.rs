@@ -149,7 +149,7 @@ impl VerifyVersionHandler {
 #[async_trait]
 impl CommandHandler<VerifyVersion> for VerifyVersionHandler {
     async fn handle(&self, cmd: VerifyVersion) -> Result<VersionIntegrityDto, AppError> {
-        let mut version = load_version(&*self.versions, parse_id(&cmd.version_id)?).await?;
+        let version = load_version(&*self.versions, parse_id(&cmd.version_id)?).await?;
         if version.status().is_deleted() {
             return Err(DomainError::VersionDeleted.into());
         }
@@ -158,22 +158,31 @@ impl CommandHandler<VerifyVersion> for VerifyVersionHandler {
             && !version.copies().is_empty()
         {
             let (outcomes, index) = self.verify_copies(storage, &version, &ctx).await?;
-            let mut fresh = match self.versions.get(version.id()).await? {
-                Some(fresh) if !fresh.status().is_deleted() => fresh,
-                _ => return Err(DomainError::VersionDeleted.into()),
-            };
             let now = self.clock.now();
-            for (id, outcome) in outcomes {
-                let marked = match outcome {
-                    IntegrityOutcome::Intact => fresh.mark_copy_verified(id, now),
-                    IntegrityOutcome::Corrupt { .. } => fresh.mark_copy_corrupt(id, now),
-                    IntegrityOutcome::Missing => fresh.mark_copy_missing(id, now),
-                };
-                if let Err(e) = marked {
-                    tracing::debug!(destination = %id, error = %e, "copy changed while verified");
-                }
-            }
-            self.versions.save(&mut fresh).await?;
+            // The latest stored state decides, re-read on a concurrent change (SDD §6.5).
+            let fresh = crate::catalog_update::update_version(
+                &*self.versions,
+                version.id(),
+                |fresh| {
+                    if fresh.status().is_deleted() {
+                        return Err(DomainError::VersionDeleted.into());
+                    }
+                    for (id, outcome) in &outcomes {
+                        let marked = match outcome {
+                            IntegrityOutcome::Intact => fresh.mark_copy_verified(*id, now),
+                            IntegrityOutcome::Corrupt { .. } => fresh.mark_copy_corrupt(*id, now),
+                            IntegrityOutcome::Missing => fresh.mark_copy_missing(*id, now),
+                        };
+                        if let Err(e) = marked {
+                            tracing::debug!(destination = %id, error = %e, "copy changed while verified");
+                        }
+                    }
+                    Ok(Some(()))
+                },
+            )
+            .await?
+            .map(|(fresh, ())| fresh)
+            .ok_or(DomainError::VersionDeleted)?;
             return Ok(VersionIntegrityDto {
                 version_id: fresh.id().to_string(),
                 status: VersionStatusDto::from(&fresh.status()),
@@ -185,25 +194,30 @@ impl CommandHandler<VerifyVersion> for VerifyVersionHandler {
             .verifier
             .verify(version.file(), version.sha256(), &ctx)
             .await?;
-        // The file may have changed while it was read: the latest stored state decides.
-        let mut version = match self.versions.get(version.id()).await? {
-            Some(fresh) if !fresh.status().is_deleted() => fresh,
-            Some(_) => return Err(DomainError::VersionDeleted.into()),
-            None => {
-                version.pull_events();
-                version
-            }
-        };
+        // The file may have changed while it was read: the latest stored state decides,
+        // re-read on a concurrent change (SDD §6.5).
         let now = self.clock.now();
-        match &report.outcome {
-            IntegrityOutcome::Intact => version.mark_verified(now)?,
-            IntegrityOutcome::Corrupt { actual } => {
-                tracing::warn!(version_id = %version.id(), expected = %version.sha256(), %actual, "corrupt version");
-                version.mark_corrupt(now)?;
-            }
-            IntegrityOutcome::Missing => version.mark_missing(now)?,
-        }
-        self.versions.save(&mut version).await?;
+        let version = crate::catalog_update::update_version(
+            &*self.versions,
+            version.id(),
+            |version| {
+                if version.status().is_deleted() {
+                    return Err(DomainError::VersionDeleted.into());
+                }
+                match &report.outcome {
+                    IntegrityOutcome::Intact => version.mark_verified(now)?,
+                    IntegrityOutcome::Corrupt { actual } => {
+                        tracing::warn!(version_id = %version.id(), expected = %version.sha256(), %actual, "corrupt version");
+                        version.mark_corrupt(now)?;
+                    }
+                    IntegrityOutcome::Missing => version.mark_missing(now)?,
+                }
+                Ok(Some(()))
+            },
+        )
+        .await?
+        .map(|(version, ())| version)
+        .ok_or(DomainError::VersionDeleted)?;
         let index = match report.index {
             IndexIntegrity::Absent => IndexIntegrityDto::Absent,
             IndexIntegrity::Intact => IndexIntegrityDto::Ok,

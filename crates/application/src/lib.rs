@@ -14,6 +14,7 @@
 pub mod background;
 pub mod bandwidth;
 pub mod bus;
+pub(crate) mod catalog_update;
 pub mod commands;
 pub mod containers;
 pub mod context;

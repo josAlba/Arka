@@ -812,23 +812,17 @@ impl DestinationTransferService {
         self.progress.publish(dto);
     }
 
-    /// Re-reads, mutates and saves a version (one retry on a concurrent change).
+    /// Re-reads, mutates and saves a version, retrying on a concurrent change (SDD §6.5).
     async fn update(
         &self,
         id: VersionId,
         mut change: impl FnMut(&mut BackupVersion) -> Result<(), arka_domain::DomainError>,
     ) -> Result<(), AppError> {
-        for attempt in 0..2 {
-            let Some(mut version) = self.ctx.versions.get(id).await? else {
-                return Ok(());
-            };
-            change(&mut version)?;
-            match self.ctx.versions.save(&mut version).await {
-                Ok(()) => return Ok(()),
-                Err(e) if attempt == 0 => tracing::debug!(error = %e, "transfer: retrying"),
-                Err(e) => return Err(e.into()),
-            }
-        }
+        crate::catalog_update::update_version(&*self.ctx.versions, id, |version| {
+            change(version)?;
+            Ok(Some(()))
+        })
+        .await?;
         Ok(())
     }
 
@@ -889,17 +883,37 @@ impl DestinationTransferService {
             if !version.is_transferred(from, to) {
                 continue; // Too large, unreadable or failed: it stays in the source.
             }
-            let mut fresh = match self.ctx.versions.get(version.id()).await? {
-                Some(v) => v,
-                None => continue,
+            // The registry first (re-read on a concurrent change, SDD §6.5), then the file:
+            // a file that cannot be deleted stays for the synchronizer, which purges the
+            // files of deleted copies (SDD §10.6).
+            let now = self.ctx.clock.now();
+            let released = crate::catalog_update::update_version(
+                &*self.ctx.versions,
+                version.id(),
+                |fresh| {
+                    let file = fresh.copy_file(from);
+                    match fresh.release_transferred(from, to, now) {
+                        Ok(()) => Ok(Some(file)),
+                        Err(e) => {
+                            tracing::info!(version_id = %fresh.id(), error = %e, "transfer: copy kept in the source");
+                            Ok(None)
+                        }
+                    }
+                },
+            )
+            .await;
+            let (fresh, file) = match released {
+                Ok(Some(released)) => released,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(version_id = %version.id(), error = %e, "transfer: release not recorded");
+                    continue;
+                }
             };
-            if let Err(e) = fresh.release_transferred(from, to, self.ctx.clock.now()) {
-                tracing::info!(version_id = %version.id(), error = %e, "transfer: copy kept in the source");
-                continue;
-            }
+            t.record_released()?;
+            self.save(t).await?;
             // The copy of a deduplicated version is its tree: deleted through its
             // repository (its chunks wait for the compaction of the source).
-            let file = fresh.copy_file(from);
             match super::support::delete_copy_file(
                 &self.ctx,
                 from,
@@ -912,22 +926,14 @@ impl DestinationTransferService {
                 Ok(tree) => *trees_released |= tree,
                 Err(StoreError::NotFound(_)) => {}
                 Err(e) if is_destination_gone(&e) || e.is_transient() => {
+                    self.ctx.sync.deliver_now(Some(from));
                     self.fail(t, from, true, store_failure(&sides.from, &e).1)
                         .await?;
                     return Ok(Step::Failed);
                 }
                 Err(e) => {
-                    tracing::warn!(version_id = %version.id(), error = %e, "transfer: source file not deleted");
-                    continue;
-                }
-            }
-            match self.ctx.versions.save(&mut fresh).await {
-                Ok(()) => {
-                    t.record_released()?;
-                    self.save(t).await?;
-                }
-                Err(e) => {
-                    tracing::warn!(version_id = %version.id(), error = %e, "transfer: release not recorded");
+                    tracing::warn!(version_id = %version.id(), error = %e, "transfer: source file not deleted, the synchronizer purges it");
+                    self.ctx.sync.deliver_now(Some(from));
                 }
             }
         }

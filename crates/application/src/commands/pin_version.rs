@@ -48,9 +48,15 @@ impl PinVersionHandler {
 #[async_trait]
 impl CommandHandler<PinVersion> for PinVersionHandler {
     async fn handle(&self, cmd: PinVersion) -> Result<(), AppError> {
-        let mut version = load_version(&*self.versions, parse_id(&cmd.version_id)?).await?;
-        version.pin(self.clock.now())?;
-        self.versions.save(&mut version).await?;
+        let id = parse_id(&cmd.version_id)?;
+        load_version(&*self.versions, id).await?;
+        let now = self.clock.now();
+        // Re-read and retried if the retention or a delivery changed it meanwhile.
+        crate::catalog_update::update_version(&*self.versions, id, |version| {
+            version.pin(now)?;
+            Ok(Some(()))
+        })
+        .await?;
         Ok(())
     }
 }
