@@ -67,6 +67,7 @@ const KNOWN = [
   'destination_locked',
   'encryption_keys_missing',
   'decrypt_not_confirmed',
+  'metadata_tampered',
 ] as const;
 
 type Known = (typeof KNOWN)[number];

@@ -5,7 +5,7 @@
  * of the destination and its catalog) → import (tasks paused) + rebuild of the registry →
  * "Reanudar todo".
  */
-import { CheckCircle2, HardDrive, Lock, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HardDrive, Lock, RefreshCw } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -37,6 +37,8 @@ interface Snapshot {
   versions: number;
   lastCopyAt?: string;
   encrypted: boolean;
+  /** The sealed snapshot has no MAC (an older Arka wrote it): nothing proves it is ours. */
+  unauthenticated: boolean;
   preview?: ImportPreviewDto;
 }
 
@@ -314,6 +316,12 @@ export function RecoveryWizard() {
                   <Lock size={13} aria-hidden />
                   {snapshot.encrypted ? t('recovery.secretsTravel') : t('recovery.secretsMissing')}
                 </p>
+                {snapshot.unauthenticated && (
+                  <p className="flex items-start gap-2 text-sm text-warn" role="note" data-testid="recovery-unauthenticated">
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
+                    {t('recovery.unauthenticated')}
+                  </p>
+                )}
                 <p className="text-xs text-fg-3">{t('recovery.pausedNote')}</p>
                 {busy && <p className="text-sm text-fg-2">{t('recovery.working')}</p>}
               </div>

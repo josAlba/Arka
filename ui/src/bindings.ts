@@ -3592,6 +3592,12 @@ export type RecoverySnapshotDto = {
 	/**  Versions described by `.arka/catalog.json`. */
 	versions: number,
 	lastCopyAt: string | null,
+	/**
+	 *  The sealed snapshot has no MAC (written by an Arka before 0.3.2, or before this
+	 *  installation had the identity): it is accepted, but nothing proves it was not
+	 *  replaced. Always `false` for a destination in clear.
+	 */
+	unauthenticated: boolean,
 };
 
 /**  Where the copies of an Arka are (`DetectRecoverySources`, SDD §16.2). */

@@ -111,6 +111,30 @@ fn check_value(what: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// A database or table name for the MySQL tools: they take it as a positional argument, so a
+/// leading `-` would be read as an option (`--init-command=…`). Such names are refused.
+fn check_mysql_name(what: &str, value: &str) -> Result<()> {
+    check_value(what, value)?;
+    if value.starts_with('-') {
+        return Err(invalid(format!("a {what} cannot start with '-'")));
+    }
+    Ok(())
+}
+
+/// Checks a database name (and, for MySQL, refuses a leading `-`).
+fn check_database(engine: DbExecEngine, db: &str) -> Result<()> {
+    match engine {
+        DbExecEngine::MySql => check_mysql_name("database", db),
+        // `--dbname` gets a conninfo (`dbname='…'`): a name with `=` or `-` stays a name.
+        DbExecEngine::Postgres => check_value("database", db),
+    }
+}
+
+/// `--dbname=dbname='…'` (a bare name with `=` would be read as a connection string).
+fn pg_dbname(db: &str) -> String {
+    format!("--dbname={}", quote(&crate::postgres::conninfo_dbname(db)))
+}
+
 fn validate(target: &DbExecTarget) -> Result<()> {
     if !valid_container_name(&target.container) {
         return Err(invalid(format!(
@@ -181,9 +205,12 @@ pub fn dump_script(
     db: &str,
     opts: &DbDumpOptions,
 ) -> Result<String> {
-    check_value("database", db)?;
+    check_database(engine, db)?;
     for t in opts.tables.iter().flatten().chain(&opts.exclude_data) {
-        check_value("table", t)?;
+        match engine {
+            DbExecEngine::MySql => check_mysql_name("table", t)?,
+            DbExecEngine::Postgres => check_value("table", t)?,
+        }
     }
     Ok(match engine {
         DbExecEngine::MySql => {
@@ -232,7 +259,8 @@ pub fn dump_script(
             for t in &opts.exclude_data {
                 cmd.push_str(&format!(" --exclude-table-data={}", quote(&pg_pattern(t))));
             }
-            cmd.push_str(&format!(" --dbname={}", quote(db)));
+            cmd.push(' ');
+            cmd.push_str(&pg_dbname(db));
             format!("{}{cmd}", read_password("PGPASSWORD"))
         }
     })
@@ -241,7 +269,7 @@ pub fn dump_script(
 /// The script that runs the dump read from the rest of the standard input into `db`
 /// (`create`: the database is created first).
 pub fn restore_script(engine: DbExecEngine, user: &str, db: &str, create: bool) -> Result<String> {
-    check_value("database", db)?;
+    check_database(engine, db)?;
     Ok(match engine {
         DbExecEngine::MySql => {
             let login = format!("$C --user={} --default-character-set=utf8mb4", quote(user));
@@ -273,9 +301,9 @@ pub fn restore_script(engine: DbExecEngine, user: &str, db: &str, create: bool) 
                 String::new()
             };
             format!(
-                "{}{create}exec {login} --single-transaction --dbname={} >/dev/null",
+                "{}{create}exec {login} --single-transaction {} >/dev/null",
                 read_password("PGPASSWORD"),
-                quote(db)
+                pg_dbname(db)
             )
         }
     })
@@ -290,7 +318,7 @@ pub fn query_script(
     sql: &str,
 ) -> Result<String> {
     if let Some(db) = db {
-        check_value("database", db)?;
+        check_database(engine, db)?;
     }
     Ok(match engine {
         DbExecEngine::MySql => format!(
@@ -301,10 +329,10 @@ pub fn query_script(
             db.map(|d| format!(" {}", quote(d))).unwrap_or_default()
         ),
         DbExecEngine::Postgres => format!(
-            "{}exec psql --username={} --no-password -v ON_ERROR_STOP=1 -At -F '|' --dbname={} -c {}",
+            "{}exec psql --username={} --no-password -v ON_ERROR_STOP=1 -At -F '|' {} -c {}",
             read_password("PGPASSWORD"),
             quote(user),
-            quote(db.unwrap_or("postgres")),
+            pg_dbname(db.unwrap_or("postgres")),
             quote(sql)
         ),
     })
@@ -1035,7 +1063,7 @@ mod tests {
         assert!(pg.contains("PGPASSWORD=\"$ARKA_PW\""));
         assert!(pg.contains("--table='\"public\".\"users\"'"));
         assert!(pg.contains("--table='\"audit\".\"log\"'"));
-        assert!(pg.ends_with("--dbname='crm'"));
+        assert!(pg.ends_with("--dbname='dbname='\\''crm'\\'''"));
     }
 
     #[test]
@@ -1066,7 +1094,38 @@ mod tests {
         };
         assert!(validate(&target).is_err());
         let q = query_script(DbExecEngine::Postgres, "postgres", None, "SELECT 1").unwrap();
-        assert!(q.contains("--dbname='postgres'"));
+        assert!(q.contains("--dbname='dbname='\\''postgres'\\'''"));
+    }
+
+    #[test]
+    fn names_cannot_turn_into_options() {
+        let none = DbDumpOptions::default();
+        // MySQL takes the database and the tables as positional arguments.
+        for db in ["-e", "--init-command=DROP DATABASE x", "-hevil"] {
+            assert!(
+                dump_script(DbExecEngine::MySql, "root", db, &none).is_err(),
+                "{db}"
+            );
+            assert!(restore_script(DbExecEngine::MySql, "root", db, false).is_err());
+            assert!(query_script(DbExecEngine::MySql, "root", Some(db), "SELECT 1").is_err());
+        }
+        let tables = DbDumpOptions {
+            tables: Some(vec!["--where=1".into()]),
+            exclude_data: vec![],
+        };
+        assert!(dump_script(DbExecEngine::MySql, "root", "shop", &tables).is_err());
+        let excluded = DbDumpOptions {
+            tables: None,
+            exclude_data: vec!["-x".into()],
+        };
+        assert!(dump_script(DbExecEngine::MySql, "root", "shop", &excluded).is_err());
+        // PostgreSQL: a name with `=` (a conninfo) or a leading `-` stays a database name.
+        let pg = dump_script(DbExecEngine::Postgres, "p", "host=evil dbname=x", &none).unwrap();
+        assert!(pg.ends_with("--dbname='dbname='\\''host=evil dbname=x'\\'''"));
+        let pg = restore_script(DbExecEngine::Postgres, "p", "-x", true).unwrap();
+        assert!(pg.contains("--single-transaction --dbname='dbname='\\''-x'\\''' >/dev/null"));
+        let pg = query_script(DbExecEngine::Postgres, "p", Some("a'b"), "SELECT 1").unwrap();
+        assert!(pg.contains("--dbname='dbname='\\''a\\'\\''b'\\'''"));
     }
 
     #[test]

@@ -3,6 +3,7 @@
  * tree groups → servers → tasks, and the decisions of an import.
  */
 import type { CheckState } from '@/design-system/primitives';
+import { passwordAccepted } from '@/features/destinations/model/crypto';
 import { THIS_MAC_DESTINATION } from '@/lib/contracts-destinations';
 import type { PlanDto, ServerDto, ServerGroupDto } from '@/lib/contracts';
 import type { ConfigSelectionDto, ImportActionDto, ImportItemDto, ImportPreviewDto } from '@/lib/contracts-ops';
@@ -24,8 +25,6 @@ export interface Selection {
   destinations: ReadonlySet<string>;
   settings: boolean;
 }
-
-export const MIN_EXPORT_PASSWORD = 8;
 
 /** Groups by position, then "Sin grupo"; servers and tasks by name. */
 export function buildTree(groups: readonly ServerGroupDto[], servers: readonly ServerDto[], plans: readonly PlanDto[], ungroupedName: string): TreeGroup[] {
@@ -170,10 +169,11 @@ export function toRequest(sel: Selection, tree: readonly TreeGroup[], dests: rea
   return { all: everything, groupIds: [...sel.groups], serverIds: [...sel.servers], planIds: [...sel.plans], destinationIds: dests.filter((d) => sel.destinations.has(d.id) && !isDestinationForced(sel, d)).map((d) => d.id), settings: sel.settings };
 }
 
-export type PasswordIssue = 'tooShort' | 'mismatch';
+export type PasswordIssue = 'weak' | 'mismatch';
 
+/** The password of the secrets: the policy of the destinations (12 characters, strength 3). */
 export function passwordIssue(password: string, repeat: string): PasswordIssue | null {
-  if (password.length < MIN_EXPORT_PASSWORD) return 'tooShort';
+  if (!passwordAccepted(password)) return 'weak';
   return password === repeat ? null : 'mismatch';
 }
 

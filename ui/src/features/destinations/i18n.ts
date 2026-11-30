@@ -566,6 +566,8 @@ export const destinationsEs = {
     secretsTravel: 'Las contraseñas de los servidores vienen cifradas con las copias.',
     secretsMissing: 'Las contraseñas de los servidores no viajan en un destino sin cifrar: tendrás que escribirlas.',
     pausedNote: 'Las tareas quedan en pausa hasta que las revises.',
+    unauthenticated:
+      'Esta configuración la guardó una versión anterior de Arka y no lleva firma: no se puede comprobar que nadie la haya cambiado en el destino. Revisa los servidores y las tareas antes de reanudarlas.',
     recover: 'Recuperar',
     working: 'Importando la configuración y reconstruyendo el registro…',
     doneTitle: 'Arka recuperada',
@@ -1141,6 +1143,8 @@ export const destinationsEn: DeepString<typeof destinationsEs> = {
     secretsTravel: 'The passwords of the servers come encrypted with the copies.',
     secretsMissing: 'The passwords of the servers do not travel in an unencrypted destination: you will type them again.',
     pausedNote: 'The tasks stay paused until you review them.',
+    unauthenticated:
+      'An older version of Arka saved this configuration without a signature: there is no way to check that nobody changed it in the destination. Review the servers and tasks before resuming them.',
     recover: 'Recover',
     working: 'Importing the configuration and rebuilding the registry…',
     doneTitle: 'Arka recovered',

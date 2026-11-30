@@ -420,6 +420,7 @@ export const en: Translation = {
       destination_locked: 'the copy is encrypted: unlock its destination with the password',
       encryption_keys_missing: 'the destination has no Arka encryption keys',
       decrypt_not_confirmed: 'confirm that the copies will be stored without encryption in the new destination',
+      metadata_tampered: 'the configuration or the keys kept in the destination are not the ones Arka wrote: someone changed them',
     },
   },
   errors: {
@@ -444,6 +445,7 @@ export const en: Translation = {
       locked: 'The copy is encrypted and its destination is locked.',
       keysMissing: 'The destination has no encryption keys.',
       decryptNotConfirmed: 'Confirm that the copies will be stored without encryption.',
+      tampered: 'What the destination holds is not what Arka wrote: someone changed it. It was not used.',
     },
   },
   common: {

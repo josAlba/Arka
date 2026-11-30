@@ -9,7 +9,7 @@ import type { MockWorld } from './world';
 
 const T0 = Date.parse('2026-11-26T12:00:00Z');
 const ALL = { all: true, groupIds: [], serverIds: [], planIds: [], settings: true };
-const PASSWORD = 'correct horse';
+const PASSWORD = 'correct horse battery';
 
 function setup(world: MockWorld = buildBaseWorld(T0)) {
   const engine = new MockEngine(world, { random: createRandom(1), autoEveryMs: 0, minRunMs: 10_000, maxRunMs: 10_000 }, T0);

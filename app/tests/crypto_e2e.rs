@@ -384,6 +384,12 @@ async fn encrypted_pen_drive_restore_and_recovery_on_a_new_arka() {
     })
     .await;
     assert!(!repo.join(".arka/config/arka-config.xml").exists());
+    // Both sealed files carry their MAC (format §3.1): the key came from the identity when
+    // the encryption was enabled, so the scheduled snapshot did not need the password.
+    for mac in ["arka-config.xml.age.mac", "config-password.age.mac"] {
+        let text = std::fs::read_to_string(repo.join(".arka/config").join(mac)).unwrap();
+        assert_eq!(text.trim().len(), 64, "{mac}: {text}");
+    }
     backend.shutdown().await;
 
     // 4. No secret in the database, the logs or the staging area.
@@ -441,7 +447,47 @@ async fn encrypted_pen_drive_restore_and_recovery_on_a_new_arka() {
         .await
         .unwrap();
     assert!(snapshot.encrypted);
+    assert!(
+        !snapshot.unauthenticated,
+        "the MAC checks with the identity"
+    );
     assert_eq!(snapshot.versions, 1);
+    // Someone who can write to the pen drive seals another configuration to its public key
+    // (here: other bytes): the MAC no longer matches and the snapshot is refused.
+    let config_dir = repo.join(".arka/config");
+    let sealed = std::fs::read(config_dir.join("arka-config.xml.age")).unwrap();
+    let mut forged = sealed.clone();
+    let last = forged.len() - 1;
+    forged[last] ^= 0x01;
+    std::fs::write(config_dir.join("arka-config.xml.age"), &forged).unwrap();
+    let tampered = backend
+        .ask(GetRecoverySnapshot {
+            destination_id: destination.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(tampered.code(), "metadata_tampered");
+    // A snapshot of an older Arka (no MAC) is accepted, flagged.
+    std::fs::write(config_dir.join("arka-config.xml.age"), &sealed).unwrap();
+    let macs: Vec<(PathBuf, Vec<u8>)> = ["arka-config.xml.age.mac", "config-password.age.mac"]
+        .iter()
+        .map(|m| {
+            let path = config_dir.join(m);
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            (path, bytes)
+        })
+        .collect();
+    let old = backend
+        .ask(GetRecoverySnapshot {
+            destination_id: destination.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(old.unauthenticated && old.xml.is_some());
+    for (path, bytes) in macs {
+        std::fs::write(path, bytes).unwrap();
+    }
     let imported = backend
         .dispatch(ImportConfig {
             xml: snapshot.xml.unwrap(),

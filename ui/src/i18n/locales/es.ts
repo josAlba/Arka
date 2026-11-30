@@ -417,6 +417,7 @@ export const es = {
       destination_locked: 'la copia está cifrada: desbloquea su destino con la contraseña',
       encryption_keys_missing: 'el destino no tiene claves de cifrado de Arka',
       decrypt_not_confirmed: 'confirma que las copias quedarán sin cifrar en el destino nuevo',
+      metadata_tampered: 'la configuración o las claves guardadas en el destino no son las que escribió Arka: alguien las ha cambiado',
     },
   },
   errors: {
@@ -442,6 +443,7 @@ export const es = {
       locked: 'La copia está cifrada y su destino está bloqueado.',
       keysMissing: 'El destino no tiene claves de cifrado.',
       decryptNotConfirmed: 'Confirma que las copias quedarán sin cifrar.',
+      tampered: 'Lo guardado en el destino no es lo que escribió Arka: alguien lo ha cambiado. No se ha usado.',
     },
   },
   common: {

@@ -103,6 +103,10 @@ pub enum CryptoProblem {
     /// confirmation (code `decrypt_not_confirmed`, SDD §6.11.2).
     #[error("the copies would be stored without encryption")]
     DecryptNotConfirmed,
+    /// A file sealed to the public key of the destination does not match its MAC: someone
+    /// replaced it (code `metadata_tampered`, SDD §16.2; the details carry its name).
+    #[error("{0} does not match its MAC")]
+    Tampered(String),
 }
 
 /// Why a configuration file was refused (SDD §9.5).
@@ -166,6 +170,7 @@ impl AppError {
             Self::Crypto(CryptoProblem::Locked(_)) => "destination_locked",
             Self::Crypto(CryptoProblem::KeysMissing) => "encryption_keys_missing",
             Self::Crypto(CryptoProblem::DecryptNotConfirmed) => "decrypt_not_confirmed",
+            Self::Crypto(CryptoProblem::Tampered(_)) => "metadata_tampered",
         }
     }
 
@@ -206,6 +211,7 @@ impl AppError {
             Self::Crypto(CryptoProblem::Locked(_)) => "errors.crypto.locked",
             Self::Crypto(CryptoProblem::KeysMissing) => "errors.crypto.keysMissing",
             Self::Crypto(CryptoProblem::DecryptNotConfirmed) => "errors.crypto.decryptNotConfirmed",
+            Self::Crypto(CryptoProblem::Tampered(_)) => "errors.crypto.tampered",
         }
     }
 

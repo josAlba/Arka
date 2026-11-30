@@ -637,6 +637,58 @@ async fn another_arka_recovers_the_versions_and_the_key_by_unlocking() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_age_sealed_by_someone_else_is_refused() {
+    let f = Fixture::new(false).await;
+    let first = f.arka("first");
+    // Unlocked once: this installation keeps the MAC key and authenticates `key.age`.
+    first
+        .unlock(&f, Credential::Password(SecretString::from(PASSWORD)))
+        .await;
+    let files = source();
+    write(&first, &f, PlanId::new(), &files, None, "v1").await;
+    let dedup = f.root.join(".arka/dedup");
+    let mac = std::fs::read_to_string(dedup.join("key.age.mac")).unwrap();
+    assert_eq!(mac.trim().len(), 64);
+    let genuine = std::fs::read(dedup.join("key.age")).unwrap();
+    let ours = first.dedup_keys.current().await.unwrap().unwrap();
+
+    // Anyone who writes to the destination can seal a key of their own to its public key.
+    let recipient = f.destination.encryption().unwrap().recipient.clone();
+    let mut forged = arka_dedup::repo::KeyFile::default();
+    forged.push(&arka_dedup::DedupKey::from_bytes([7; 32]), Utc::now());
+    let sealed = f
+        .encryptor
+        .encrypt_bytes(&recipient, forged.to_json().unwrap())
+        .await
+        .unwrap();
+    std::fs::write(dedup.join("key.age"), sealed).unwrap();
+
+    // Another Arka unlocks the destination: the forged key is refused, not adopted.
+    let other = f.arka("other");
+    let store = other.registry.store(&f.destination).await.unwrap();
+    other
+        .keys
+        .unlock(
+            &f.destination,
+            &*store,
+            &Credential::Password(SecretString::from(PASSWORD)),
+            false,
+        )
+        .await
+        .unwrap();
+    let refused = other.service.adopt_key(&f.destination).await.unwrap_err();
+    assert!(refused.to_string().contains("MAC"), "{refused}");
+    assert!(other.dedup_keys.current().await.unwrap().is_none());
+
+    // The genuine one without its MAC (an older Arka wrote it): accepted.
+    std::fs::write(dedup.join("key.age"), genuine).unwrap();
+    std::fs::remove_file(dedup.join("key.age.mac")).unwrap();
+    assert!(other.service.adopt_key(&f.destination).await.unwrap());
+    let adopted = other.dedup_keys.current().await.unwrap().unwrap();
+    assert_eq!(adopted.key_id(), ours.key_id());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rotating_the_key_of_the_destination_keeps_older_versions_readable() {
     let mut f = Fixture::new(false).await;
     let arka = f.arka("a");

@@ -1363,7 +1363,7 @@ export class MockDestinations {
     const c = this.crypto.get(id);
     if (c && !c.unlocked && !c.remembered) throw new BackendError('destination_locked', 'errors.crypto.locked', id);
     const fromKingston = this.items.get(id)?.dto.location.volumeUuid === UNKNOWN_UUID;
-    if (!fromKingston) return { destinationId: id, encrypted: c !== undefined, versions: 0 };
+    if (!fromKingston) return { destinationId: id, encrypted: c !== undefined, versions: 0, unauthenticated: false };
     this.recoveryPending = true;
     return {
       destinationId: id,
@@ -1372,6 +1372,7 @@ export class MockDestinations {
       secretsPassword: MOCK_SNAPSHOT_SECRET,
       versions: this.snapshotVersions,
       lastCopyAt: new Date(this.startedAt - 5 * HOUR).toISOString(),
+      unauthenticated: false,
     };
   }
 

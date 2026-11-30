@@ -22,6 +22,7 @@ El repositorio deduplicado vive en la **misma raíz** que las versiones zip de l
 ├── .arka/dedup/
 │   ├── repo.json                               en claro, se escribe una sola vez
 │   ├── key.age                                 solo si el destino cifra: claves de deduplicación
+│   ├── key.age.mac                             su MAC (§3.1; las escrituras anteriores a la 0.3.2 no lo tienen)
 │   ├── RECOVERY.md                             cómo recuperar sin Arka (en claro)
 │   ├── locks/<install-id>.json                 candado de escritura (en claro)
 │   ├── packs/<aa>/<pack-id>.pack[.age]         paquetes de fragmentos
@@ -80,6 +81,20 @@ key_id  = SHA-256("arka-dedup/1 key-id" ‖ K)[0..8]       (8 bytes; se muestra 
 ```
 
   Contiene todas las épocas que el repositorio ha usado, la más nueva primero. Un destino que no cifra **no** guarda `K` en ningún sitio.
+
+### 3.1 MAC de los ficheros sellados con la clave pública
+
+`key.age` y las instantáneas de configuración (`.arka/config/arka-config.xml.age` y `.arka/config/config-password.age`, SDD §16.2) se cifran con la clave **pública** del destino, que está en claro a su lado: cualquiera que pueda escribir en el destino podría sustituirlos por ficheros suyos (con claves de deduplicación o una configuración que él conozca). Por eso cada uno lleva al lado `<fichero>.mac`, que solo puede calcular quien tiene la **identidad**:
+
+```
+clave_mac = HMAC-SHA256(clave = "AGE-SECRET-KEY-1…" (una línea de la identidad), "arka meta-mac v1")
+<fichero>.mac = hex(HMAC-SHA256(clave_mac, "arka-meta-mac-v1" ‖ 0x00 ‖ nombre ‖ 0x00 ‖ contenido))
+```
+
+- `nombre` es la ruta dentro de `.arka/` (`dedup/key.age`, `config/arka-config.xml.age`, `config/config-password.age`), para que no se puedan intercambiar.
+- `contenido`: el **texto en claro** de `key.age` (el JSON de arriba) y los **bytes cifrados** tal como están en el destino de las instantáneas.
+- Al leer, vale cualquier clave de la identidad (tras una rotación, los ficheros anteriores se escribieron con la anterior). Un MAC que no coincide: el fichero se rechaza. Uno que falta: el fichero lo escribió un Arka anterior; se acepta y se avisa.
+- Arka escribe sin la contraseña (las copias programadas): guarda en el llavero la `clave_mac` de la clave más nueva cada vez que tiene la identidad abierta (al activar el cifrado, desbloquear, cambiar la contraseña o rotar la clave). Una instalación que nunca la ha tenido escribe sin `.mac` (y borra uno anterior).
 
 ## 4. Troceado (FastCDC con tabla *gear* propia)
 

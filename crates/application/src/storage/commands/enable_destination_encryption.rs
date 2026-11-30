@@ -111,7 +111,7 @@ impl CommandHandler<EnableDestinationEncryption> for EnableDestinationEncryption
         };
         destination.enable_encryption(new.recipient, new.key, older, self.ctx.clock.now())?;
         self.ctx.destinations.save(&mut destination).await?;
-        self.ctx.keys.put(id, identity);
+        self.ctx.keys.keep(id, identity).await;
         self.ctx
             .keys
             .remember(id, &cmd.password, cmd.remember)

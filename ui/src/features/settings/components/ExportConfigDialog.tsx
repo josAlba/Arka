@@ -10,6 +10,7 @@ import { Button, Checkbox, Dialog, Field, Segmented, Skeleton, TextInput } from 
 import { errorText } from '@/lib/errors';
 import { useDestinations } from '@/lib/ipc-destinations';
 import { usePlans, useServerGroups, useServers } from '@/lib/ipc';
+import { StrengthMeter } from '@/features/destinations/components/StrengthMeter';
 import { useExportConfig } from '@/lib/ipc-ops';
 import { useToasts } from '@/shell/toasts';
 import {
@@ -205,11 +206,14 @@ function ExportForm({ tree, dests, preselection, onDone }: { tree: TreeGroup[]; 
         <p className="text-xs leading-relaxed text-fg-3">{mode === 'encrypt' ? t('ops.config.secretsEncryptHint') : t('ops.config.secretsExcludeHint')}</p>
         {mode === 'encrypt' && (
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t('ops.config.password')} error={touched && issue === 'tooShort' ? t('ops.config.tooShort') : null}>
-              {({ id, describedBy, invalid }) => (
-                <TextInput id={id} type="password" autoComplete="new-password" aria-describedby={describedBy} aria-invalid={invalid || undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
-              )}
-            </Field>
+            <div className="flex flex-col gap-2">
+              <Field label={t('ops.config.password')} error={touched && issue === 'weak' ? t('ops.config.weak') : null}>
+                {({ id, describedBy, invalid }) => (
+                  <TextInput id={id} type="password" autoComplete="new-password" aria-describedby={describedBy} aria-invalid={invalid || undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
+                )}
+              </Field>
+              <StrengthMeter password={password} />
+            </div>
             <Field label={t('ops.config.repeat')} error={touched && issue === 'mismatch' ? t('ops.config.mismatch') : null}>
               {({ id, describedBy, invalid }) => (
                 <TextInput id={id} type="password" autoComplete="new-password" aria-describedby={describedBy} aria-invalid={invalid || undefined} value={repeat} onChange={(e) => setRepeat(e.target.value)} />

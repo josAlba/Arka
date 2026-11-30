@@ -56,11 +56,11 @@ impl CommandHandler<RemoveDestination> for RemoveDestinationHandler {
             .count();
         destination.remove(used, self.ctx.clock.now())?;
         self.ctx.destinations.save(&mut destination).await?;
-        forget_secrets(
-            &*self.ctx.secrets,
-            &location_secrets(destination.location()),
-        )
-        .await;
+        // Its credentials and, if it encrypted, the remembered password and the MAC key.
+        let mut secrets = location_secrets(destination.location());
+        secrets.extend(crate::storage::crypto::remembered_ref(id).ok());
+        secrets.extend(crate::storage::crypto::mac_key_ref(id).ok());
+        forget_secrets(&*self.ctx.secrets, &secrets).await;
         self.ctx.stores.forget(id);
         Ok(())
     }

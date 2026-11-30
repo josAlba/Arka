@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arka_application::ports::{StoreError, TransferContext};
-use arka_application::storage::crypto::DestinationKeys;
+use arka_application::storage::crypto::{DestinationKeys, MacCheck, MetaMacKey, check_meta_mac};
 use arka_application::storage::objects::{ObjectKey, ObjectPrefix, RepositoryObjects};
 use arka_application::storage::ports::DestinationStores;
 use arka_dedup::cache::{ChunkLocation, IndexCache};
@@ -44,10 +44,16 @@ además su contraseña o las 24 palabras de su clave de recuperación.
 
 Para recuperar sin Arka usa `arka-restore`, una herramienta gratuita de línea de órdenes:
 
-- En los discos y pendrives está en `.arka/dedup/tools/` (`arka-restore-macos-universal`, \
-  `arka-restore-windows-x86_64.exe` o `arka-restore-linux-x86_64`).
-- Si no, descárgala de las releases de Arka: https://github.com/josAlba/Arka/releases \
-  (compara su SHA-256 con el de `SHA256SUMS.txt`).
+- Descárgala de las releases de Arka: https://github.com/josAlba/Arka/releases \
+  (`arka-restore-macos-universal`, `arka-restore-windows-x86_64.exe` o \
+  `arka-restore-linux-x86_64`).
+- En los discos y pendrives también hay una copia en `.arka/dedup/tools/`. **Antes de \
+  ejecutarla, comprueba su SHA-256** contra `SHA256SUMS.txt` de la release: cualquiera \
+  que pueda escribir en este destino podría haberla cambiado. Calcula la huella con \
+  `shasum -a 256 <fichero>` (macOS), `sha256sum <fichero>` (Linux) o \
+  `Get-FileHash <fichero>` (Windows) y búscala en `SHA256SUMS.txt`. Si no aparece, no la \
+  ejecutes: descárgala de la release.
+- Compara también con `SHA256SUMS.txt` lo que descargues.
 
 Con `<carpeta>` la raíz de este destino (la que contiene `.arka/`; un destino remoto se \
 descarga antes entero, por ejemplo con `rclone`):
@@ -70,9 +76,12 @@ version (`*.tree.zst`). Files are not stored whole anywhere: a tool has to rebui
 the destination is encrypted (`*.age`), you also need its password or the 24 words of its \
 recovery key.
 
-To recover without Arka use `arka-restore`, a free command-line tool: on disks and pen \
-drives it is in `.arka/dedup/tools/`; otherwise download it from Arka's releases \
-(https://github.com/josAlba/Arka/releases) and check its SHA-256 against `SHA256SUMS.txt`. \
+To recover without Arka use `arka-restore`, a free command-line tool: download it from \
+Arka's releases (https://github.com/josAlba/Arka/releases) and check its SHA-256 against \
+the release's `SHA256SUMS.txt`. On disks and pen drives there is also a copy in \
+`.arka/dedup/tools/`: **check its SHA-256 against `SHA256SUMS.txt` before running it** \
+(`shasum -a 256`, `sha256sum` or `Get-FileHash`), since anyone who can write to this \
+destination could have replaced it; if the hash is not listed, do not run it. \
 With `<folder>` the root of this destination (the one holding `.arka/`; download a remote \
 destination entirely first, e.g. with `rclone`), run the commands above (`list`, `ls`, \
 `restore`, `check`); `arka-restore --help` explains every option. The format is open: \
@@ -182,6 +191,44 @@ impl RepoCrypto {
     /// Whether the identity can be had now without asking (unlocked or remembered).
     pub(crate) async fn can_open(&self) -> bool {
         self.opener().await.is_ok()
+    }
+
+    /// The MAC key for what this installation writes now (format §3.1): `None` if it never
+    /// had the identity of the destination.
+    pub(crate) async fn mac_key(&self) -> Option<MetaMacKey> {
+        let unlocker = self.unlocker.as_ref()?;
+        unlocker.keys.mac_key(self.destination).await
+    }
+
+    /// The MAC of `bytes` under `name`, if this installation has a MAC key.
+    pub(crate) async fn meta_mac(&self, name: &str, bytes: &[u8]) -> Option<String> {
+        let key = self.mac_key().await?;
+        let unlocker = self.unlocker.as_ref()?;
+        Some(unlocker.keys.encryptor().meta_mac(&key, name, bytes))
+    }
+
+    /// Checks the MAC of `name` (`mac`: the content of its `.mac`, if any) with the identity
+    /// of the destination (`StoreError::Locked` without it).
+    pub(crate) async fn check_mac(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        mac: Option<&[u8]>,
+    ) -> Result<MacCheck, StoreError> {
+        let unlocker = self.unlocker.as_ref().ok_or_else(|| self.locked())?;
+        let store = unlocker.stores.store(&unlocker.destination).await?;
+        let identity = match unlocker.keys.identity(&unlocker.destination, &*store).await {
+            Ok(Some(identity)) => identity,
+            Ok(None) => return Err(self.locked()),
+            Err(e) => return Err(StoreError::Io(format!("keys not read: {e}"))),
+        };
+        Ok(check_meta_mac(
+            &**unlocker.keys.encryptor(),
+            &identity,
+            name,
+            bytes,
+            mac,
+        ))
     }
 
     fn sealer(&self) -> Result<&Sealer, StoreError> {
@@ -574,4 +621,40 @@ pub(crate) async fn sync_cache(repo: &Repo) -> Result<(), StoreError> {
         .await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RECOVERY;
+
+    #[test]
+    fn recovery_asks_to_check_the_copy_of_arka_restore() {
+        // The copy in `.arka/dedup/tools/` can be replaced by anyone who writes to the
+        // destination: both languages ask to check it against the release's SHA256SUMS.txt.
+        let (es, en) = RECOVERY.split_once("## English").unwrap_or_default();
+        for (text, words) in [
+            (
+                es,
+                [
+                    "`.arka/dedup/tools/`",
+                    "Antes de",
+                    "SHA256SUMS.txt",
+                    "no la",
+                ],
+            ),
+            (
+                en,
+                [
+                    "`.arka/dedup/tools/`",
+                    "before running it",
+                    "SHA256SUMS.txt",
+                    "do not run it",
+                ],
+            ),
+        ] {
+            for word in words {
+                assert!(text.contains(word), "{word:?} missing");
+            }
+        }
+    }
 }

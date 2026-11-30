@@ -15,12 +15,13 @@
 use std::collections::HashMap;
 
 use arka_application::ports::StoreError;
+use arka_application::storage::crypto::MacCheck;
 use arka_application::storage::dedup::DedupOpenError;
-use arka_dedup::repo::{KEY_FILE, KeyFile};
+use arka_dedup::repo::{KEY_FILE, KEY_MAC_FILE, KEY_MAC_NAME, KeyFile};
 use arka_dedup::{DedupKey, KeyId, Keys};
 use arka_domain::storage::Destination;
 
-use super::repo::{Repo, blocking, dedup_error, key, lock};
+use super::repo::{Repo, blocking, dedup_error, key, lock, read_all};
 use super::service::DedupService;
 
 /// The cache's metadata: `<key of the destination>|<epoch>,<epoch>…` of `key.age`.
@@ -69,15 +70,39 @@ impl DedupService {
     }
 
     /// `key.age` decrypted: `Ok(None)` if there is none, `Locked` without the identity.
+    /// Its MAC must match (format §3.1): `key.age` is sealed to the public key, which is in
+    /// clear in the destination, so anyone who writes there could seal keys of their own.
+    /// One without MAC (an older Arka) is accepted with a warning.
     async fn read_key_file(repo: &Repo) -> Result<Option<KeyFile>, StoreError> {
         let object = key(KEY_FILE)?;
-        match repo.read_plain(&object).await {
-            Ok(bytes) => blocking(move || KeyFile::from_json(&bytes).map_err(dedup_error))
-                .await
-                .map(Some),
-            Err(StoreError::NotFound(_)) => Ok(None),
-            Err(e) => Err(e),
+        let bytes = match repo.read_plain(&object).await {
+            Ok(bytes) => bytes,
+            Err(StoreError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mac = match read_all(&*repo.objects, &key(KEY_MAC_FILE)?).await {
+            Ok(mac) => Some(mac),
+            Err(StoreError::NotFound(_)) => None,
+            Err(e) => return Err(e),
+        };
+        match repo
+            .crypto
+            .check_mac(KEY_MAC_NAME, &bytes, mac.as_deref())
+            .await?
+        {
+            MacCheck::Valid => {}
+            MacCheck::Missing => {
+                tracing::warn!("key.age without MAC: accepted (written by an older Arka)");
+            }
+            MacCheck::Invalid => {
+                return Err(StoreError::Io(
+                    "key.age does not match its MAC: it was replaced in the destination".into(),
+                ));
+            }
         }
+        blocking(move || KeyFile::from_json(&bytes).map_err(dedup_error))
+            .await
+            .map(Some)
     }
 
     async fn write_key_file(
@@ -86,7 +111,20 @@ impl DedupService {
         file: &KeyFile,
     ) -> Result<(), StoreError> {
         let json = file.to_json().map_err(dedup_error)?;
+        let mac = repo.crypto.meta_mac(KEY_MAC_NAME, &json).await;
         repo.put_plain(&key(KEY_FILE)?, json).await?;
+        match mac {
+            Some(mac) => {
+                repo.objects
+                    .put_bytes(&key(KEY_MAC_FILE)?, mac.into_bytes())
+                    .await?;
+            }
+            None => {
+                // No MAC key on this installation yet: a stale MAC would read as "replaced".
+                tracing::info!(destination = %destination.id(), "key.age written without MAC: unlock the destination once");
+                repo.objects.delete(&key(KEY_MAC_FILE)?).await?;
+            }
+        }
         let sealed_for = destination
             .encryption()
             .map(|e| e.key.as_str().to_owned())

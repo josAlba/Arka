@@ -19,9 +19,6 @@ use crate::ports::{
     SettingsRepository,
 };
 
-/// Smallest password accepted to seal the secrets.
-pub const MIN_PASSWORD_CHARS: usize = 8;
-
 /// How the secrets travel: `{ mode: 'exclude' } | { mode: 'encrypt', password }`.
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -57,14 +54,10 @@ impl Query for ExportConfig {
     const NAME: &'static str = "ExportConfig";
 
     fn validate(&self) -> Result<(), AppError> {
-        if let SecretsModeInput::Encrypt { password } = &self.secrets
-            && password.expose_secret().chars().count() < MIN_PASSWORD_CHARS
-        {
-            return Err(arka_domain::DomainError::InvalidValue {
-                field: "password",
-                reason: "must have at least 8 characters".to_owned(),
-            }
-            .into());
+        // The same policy as the password of a destination (12 characters, strength 3): the
+        // file may travel by email or sit on a shared drive.
+        if let SecretsModeInput::Encrypt { password } = &self.secrets {
+            arka_domain::storage::check_password(password.expose_secret())?;
         }
         Ok(())
     }

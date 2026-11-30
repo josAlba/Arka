@@ -22,7 +22,7 @@ use zip::{ZipArchive, ZipWriter};
 
 pub use extract::{
     ZipEntry, ZipEntryKind, ZipEntryReader, ZipReader, link_stays_inside, list_entries,
-    safe_relative_path,
+    safe_relative_path, windows_unsafe_segment,
 };
 pub use streaming::{ZipSender, spawn_streaming_zip};
 

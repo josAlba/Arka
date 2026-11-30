@@ -37,7 +37,7 @@ describe('ImportConfigDialog', () => {
     setBackend(mock);
     // Every server and task of the mock already exists: they come back as conflicts.
     mock.ops.exportConfig(
-      { selection: { all: false, groupIds: [], serverIds: ['srv-web-01'], planIds: ['plan-shop'], settings: false }, secrets: { mode: 'encrypt', password: 'correct horse' } },
+      { selection: { all: false, groupIds: [], serverIds: ['srv-web-01'], planIds: ['plan-shop'], settings: false }, secrets: { mode: 'encrypt', password: 'correct horse battery' } },
       Date.now(),
     );
     const xml = (globalThis as { __arkaLastExport?: string }).__arkaLastExport ?? '';
@@ -50,7 +50,7 @@ describe('ImportConfigDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Desbloquear' }));
     });
     await screen.findByText('La contraseña no es correcta.');
-    fireEvent.change(screen.getByLabelText('Contraseña'), { target: { value: 'correct horse' } });
+    fireEvent.change(screen.getByLabelText('Contraseña'), { target: { value: 'correct horse battery' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Desbloquear' }));
     });
