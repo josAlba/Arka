@@ -22,19 +22,27 @@ test('servers · overview', async ({ page }) => {
   await page.screenshot({ path: `${OUT}/2x-servers.png` });
 });
 
+/** "Nuevo servidor": the alias and host, and on to "¿Qué quieres configurar?". */
+async function newServer(page: Page, name: string, host: string) {
+  await page.getByRole('button', { name: 'Nuevo servidor' }).click();
+  const wizard = page.getByRole('dialog', { name: 'Nuevo servidor' });
+  await wizard.getByLabel('Alias', { exact: true }).fill(name);
+  await wizard.getByLabel('Host', { exact: true }).fill(host);
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(wizard.locator('[data-step-title]')).toHaveText('¿Qué quieres configurar?');
+  return wizard;
+}
+
 test('servers · register with SFTP, trust the host key (TOFU) and see it online', async ({ page }) => {
   await open(page, '#/servers');
-  await page.getByRole('button', { name: 'Nuevo servidor' }).click();
-  const editor = page.getByRole('dialog', { name: 'Nuevo servidor' });
-  await editor.getByLabel('Nombre').fill('backup-02');
-  await editor.getByLabel('Host').fill('backup-02.lan');
-  await editor.getByRole('button', { name: /^SFTP/ }).click();
-  const sftp = editor.getByRole('region', { name: 'SFTP' });
-  await sftp.getByLabel('Usuario').fill('arka');
+  const wizard = await newServer(page, 'backup-02', 'backup-02.lan');
+  await wizard.getByRole('button', { name: /^SFTP \/ SSH/ }).click();
+  await wizard.getByLabel('Usuario', { exact: true }).fill('arka');
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/2x-servers-editor.png` });
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
 
-  await sftp.getByRole('button', { name: 'Probar acceso' }).click();
+  await wizard.getByRole('button', { name: 'Probar', exact: true }).click();
   await page.waitForTimeout(650);
   await page.screenshot({ path: `${OUT}/2x-servers-test-handshake.png` });
 
@@ -45,25 +53,25 @@ test('servers · register with SFTP, trust the host key (TOFU) and see it online
   await page.screenshot({ path: `${OUT}/2x-servers-tofu.png` });
   await tofu.getByRole('button', { name: 'Confiar' }).click();
   await expect(tofu).toHaveCount(0);
-  await expect(sftp.getByText(/Huella de confianza/)).toBeVisible();
+  await expect(wizard.getByText('De confianza')).toBeVisible();
 
-  await editor.getByRole('button', { name: 'Añadir servidor' }).click();
-  await expect(editor).toHaveCount(0);
+  await wizard.getByRole('button', { name: 'Guardar acceso' }).click();
+  await wizard.getByRole('button', { name: 'Finalizar' }).click();
+  await expect(wizard).toHaveCount(0);
   await expect(page.getByRole('article', { name: /backup-02.*En línea/ })).toBeVisible({ timeout: 5_000 });
 });
 
 test('servers · a failing test explains why', async ({ page }) => {
   await open(page, '#/servers');
-  await page.getByRole('button', { name: 'Nuevo servidor' }).click();
-  const editor = page.getByRole('dialog', { name: 'Nuevo servidor' });
-  await editor.getByLabel('Nombre').fill('db-old');
-  await editor.getByLabel('Host').fill('db-old.invalid');
-  await editor.getByRole('button', { name: /^MySQL/ }).click();
-  const mysql = editor.getByRole('region', { name: 'MySQL' });
-  await mysql.getByLabel('Usuario').fill('backup');
-  await mysql.getByLabel('Contraseña').fill('secret');
-  await mysql.getByRole('button', { name: 'Probar acceso' }).click();
-  await expect(mysql.getByText('MySQL no responde')).toBeVisible({ timeout: 5_000 });
+  const wizard = await newServer(page, 'db-old', 'db-old.invalid');
+  await wizard.getByRole('button', { name: /^MySQL \/ MariaDB/ }).click();
+  await expect(wizard.getByRole('radio', { name: 'Directamente' })).toBeChecked();
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByLabel('Usuario', { exact: true }).fill('backup');
+  await wizard.getByLabel('Contraseña', { exact: true }).fill('secret');
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByRole('button', { name: 'Probar', exact: true }).click();
+  await expect(wizard.getByText('MySQL no responde')).toBeVisible({ timeout: 5_000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/2x-servers-test-error.png` });
 });

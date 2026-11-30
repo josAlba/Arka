@@ -5,6 +5,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Cambiado
+- **Dar de alta un servidor es ahora un asistente guiado**, paso a paso, en lugar de un formulario con todos los accesos a la vez: primero el alias y el host (con «Es este equipo»), después «¿Qué quieres configurar?» con una tarjeta por acceso (SFTP, FTP, carpeta de este equipo, MySQL/MariaDB, PostgreSQL, MongoDB, Redis, SQLite y Docker), los pasos de ese acceso con «Probar» al final —la huella SSH o el certificado FTPS se confirman dentro del flujo— y, al terminar, «Añadir otro acceso», «Finalizar» o «Crear una tarea de copia».
+  - Arka deduce lo que puede: el puerto de cada protocolo, el usuario del acceso anterior y el usuario y la contraseña de SFTP para la base de datos.
+  - El túnel SSH de una base de datos usa el acceso SFTP del servidor si ya lo tiene; si no, el inicio de sesión SSH que escribes se guarda también como acceso SFTP, así que no hay que repetirlo.
+  - «Añadir acceso» en la tarjeta y en el detalle del servidor abre el asistente en la elección del acceso, y «Cambiar» en cada acceso del detalle abre sus pasos ya rellenos.
+  - Intro avanza, el foco va al título de cada paso, los errores dicen qué hacer, ir atrás no pierde lo escrito y cerrar pregunta antes de descartar lo que no se ha guardado.
+
 ## [0.3.1] - 2026-11-30
 
 La versión 0.3.0 no llegó a publicarse: sus cambios van en esta.

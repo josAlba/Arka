@@ -1,7 +1,7 @@
 /**
  * MongoDB, Redis and Docker volume sources (RF-56, RF-57, RF-58) against the mock backend
  * with `?newSources=1` (a server `data-01` with MongoDB, Redis through SSH, SFTP and Docker): the MongoDB and Redis fields of
- * the server editor, the task wizard with the engine selector, the whole MongoDB instance,
+ * the server wizard, the task wizard with the engine selector, the whole MongoDB instance,
  * the Redis RDB and a Docker volume with its containers paused, the guided restore of Redis
  * and the schematic with the three new resources. Captures in docs/ui/screenshots/ (24x-).
  */
@@ -33,23 +33,34 @@ async function resourceStep(page: Page) {
   return w;
 }
 
-test('server editor · MongoDB and Redis accesses', async ({ page }) => {
+test('server wizard · MongoDB and Redis accesses', async ({ page }) => {
   await open(page, '#/servers');
   await page.getByRole('button', { name: 'Nuevo servidor' }).click();
-  const editor = page.getByRole('dialog', { name: 'Nuevo servidor' });
-  await editor.getByLabel('Nombre').fill('data-02');
-  await editor.getByLabel('Host').fill('10.0.3.9');
-  await editor.getByRole('button', { name: /^MongoDB/ }).click();
-  const mongo = editor.getByRole('region', { name: 'MongoDB' });
-  await expect(mongo.getByLabel('Base de autenticación')).toHaveValue('admin');
-  await expect(mongo.getByRole('radio', { name: 'Si está disponible' })).toHaveCount(0);
-  await mongo.getByLabel('Usuario').fill('backup');
-  await editor.getByRole('button', { name: /^Redis/ }).click();
-  const redis = editor.getByRole('region', { name: 'Redis' });
-  // Through SSH without an SFTP access: it says what is missing.
-  await expect(redis.getByRole('alert')).toContainText('Añade el acceso SFTP');
-  await redis.getByRole('radio', { name: 'Por la red' }).click();
-  await expect(redis.getByRole('note')).toContainText('redis-cli --rdb');
+  const wizard = page.getByRole('dialog', { name: 'Nuevo servidor' });
+  const title = wizard.locator('[data-step-title]');
+  await wizard.getByLabel('Alias', { exact: true }).fill('data-02');
+  await wizard.getByLabel('Host', { exact: true }).fill('10.0.3.9');
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByRole('button', { name: /^MongoDB/ }).click();
+  await expect(title).toHaveText('MongoDB · Cómo llegar a la base de datos');
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(title).toHaveText('MongoDB · Usuario de la base de datos');
+  await expect(wizard.getByLabel('Puerto', { exact: true })).toHaveValue('27017');
+  await expect(wizard.getByLabel('Base de autenticación')).toHaveValue('admin');
+  await expect(wizard.getByRole('radio', { name: 'Si está disponible' })).toHaveCount(0);
+  await wizard.getByLabel('Usuario', { exact: true }).fill('backup');
+
+  // Back to the choice: Redis, and MongoDB keeps what was typed.
+  await wizard.getByRole('navigation', { name: 'Pasos del asistente' }).getByRole('button', { name: /MongoDB/ }).click();
+  await wizard.getByRole('button', { name: /^Redis/ }).click();
+  await expect(title).toHaveText('Redis · Cómo entra Arka');
+  await expect(wizard.getByLabel('Puerto', { exact: true })).toHaveValue('6379');
+  // Without an SFTP access it copies over the network; through SSH it says what is missing.
+  await expect(wizard.getByRole('radio', { name: 'Por la red' })).toBeChecked();
+  await expect(wizard.getByRole('note')).toContainText('redis-cli --rdb');
+  await wizard.getByRole('radio', { name: 'Por SSH' }).click();
+  await expect(wizard.getByRole('alert')).toContainText('Añade el acceso SFTP');
+  await wizard.getByRole('radio', { name: 'Por la red' }).click();
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}/24x-server-editor-mongo-redis.png` });
 });

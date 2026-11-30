@@ -184,7 +184,7 @@ test('servers · appearance: colour, wheel, icon, image with crop, inheritance a
   await editor.getByRole('button', { name: 'Usar imagen' }).click();
   await expect(editor.getByText('Imagen actual')).toBeVisible();
 
-  await editor.getByRole('button', { name: 'Guardar cambios' }).click();
+  await editor.getByRole('button', { name: 'Guardar y cerrar' }).click();
   await expect(page.getByText('Servidor legacy guardado').or(page.getByText(/legacy/).first())).toBeVisible();
   const card = page.getByRole('article', { name: /legacy/ });
   await expect(card.locator('[data-identity-avatar] img')).toBeVisible();
@@ -195,7 +195,7 @@ test('servers · appearance: colour, wheel, icon, image with crop, inheritance a
   const again = page.getByRole('dialog', { name: 'Editar legacy' });
   await again.getByRole('button', { name: 'Quitar', exact: true }).click();
   await expect(again.getByText('legacy · Usa el color de Arka')).toBeVisible();
-  await again.getByRole('button', { name: 'Guardar cambios' }).click();
+  await again.getByRole('button', { name: 'Guardar y cerrar' }).click();
   await expect(card.locator('[data-identity-avatar] img')).toHaveCount(0);
 });
 

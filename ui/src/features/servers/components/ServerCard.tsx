@@ -3,7 +3,7 @@
  * latency, host, accesses with their details, tasks (link to Tareas filtered) and last check.
  * The 3 px left edge and the pulse carry its identity colour, as in the schematic's nodes.
  */
-import { FileUp, FolderInput, MoreHorizontal, Palette, PencilLine, PlugZap, ShieldAlert, ShieldCheck, Trash2, Usb } from 'lucide-react';
+import { FileUp, FolderInput, MoreHorizontal, Palette, PencilLine, PlugZap, Plus, ShieldAlert, ShieldCheck, Trash2, Usb } from 'lucide-react';
 import { useOpsDialogs } from '@/features/settings/store/opsDialogs';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -32,6 +32,8 @@ export interface ServerCardProps {
   index: number;
   onTest: () => void;
   onEdit: () => void;
+  /** "Añadir acceso": the wizard at "¿Qué quieres configurar?". */
+  onAddAccess?: () => void;
   /** Opens the editor on its appearance. */
   onAppearance?: () => void;
   onDelete: () => void;
@@ -40,7 +42,7 @@ export interface ServerCardProps {
   onMove?: (group: ServerGroupDto | null) => void;
 }
 
-export function ServerCard({ server: s, index, onTest, onEdit, onAppearance, onDelete, groups = [], onMove }: ServerCardProps) {
+export function ServerCard({ server: s, index, onTest, onEdit, onAddAccess, onAppearance, onDelete, groups = [], onMove }: ServerCardProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow(15_000);
@@ -96,6 +98,7 @@ export function ServerCard({ server: s, index, onTest, onEdit, onAppearance, onD
           trigger={<IconButton size="sm" label={t('servers.card.actions', { name: s.name })} icon={<MoreHorizontal size={15} />} tooltip={false} />}
           items={[
             { key: 'edit', label: t('servers.card.edit'), icon: <PencilLine size={14} />, onSelect: onEdit },
+            ...(onAddAccess ? [{ key: 'addAccess', label: t('servers.card.addAccess'), icon: <Plus size={14} />, onSelect: onAddAccess }] : []),
             ...(onAppearance ? [{ key: 'appearance', label: t('appearance.title'), icon: <Palette size={14} />, onSelect: onAppearance }] : []),
             ...(onMove && groups.length > 0
               ? [
@@ -150,6 +153,18 @@ export function ServerCard({ server: s, index, onTest, onEdit, onAppearance, onD
         {s.accessConfigs.map((a) => (
           <AccessRow key={a.kind} access={a} />
         ))}
+        {onAddAccess && (
+          <li>
+            <button
+              type="button"
+              onClick={onAddAccess}
+              className="inline-flex items-center gap-1.5 rounded-sm py-0.5 text-xs font-medium text-fg-3 transition-colors hover:text-info focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <Plus size={12} aria-hidden />
+              {t('servers.card.addAccess')}
+            </button>
+          </li>
+        )}
       </ul>
 
       <footer className="mt-auto flex items-center gap-3 border-t border-border-1 py-2.5 pr-3 pl-5 text-xs">

@@ -2,7 +2,7 @@
  * The Containers tab (SDD §14.8, ADR-010) against the mock backend: the schematic by server
  * with live metrics, the monitoring switch and "Activar", the side panel, the view by
  * groups with drag and drop, the rule editor with its live preview, the global pause, the
- * container badge of the schematic and the Docker access of the server editor. Reference
+ * container badge of the schematic and the Docker access of the server wizard. Reference
  * captures in docs/ui/screenshots/ (prefix 9x-).
  */
 import { expect, test, type Page } from '@playwright/test';
@@ -163,16 +163,18 @@ test('schematic · the container badge opens the tab on its server', async ({ pa
 
 test('servers · the Docker access: root warning, SFTP credentials and monitoring mode', async ({ page }) => {
   await open(page, '/#/servers');
-  await page.getByRole('button', { name: 'Acciones de web-01' }).click();
-  await page.getByRole('menuitem', { name: /Editar/ }).click();
-  const section = page.getByRole('region', { name: 'Docker' });
+  await page.getByRole('article', { name: /web-01/ }).getByRole('button', { name: 'Añadir acceso' }).click();
+  const wizard = page.getByRole('dialog', { name: 'Añadir acceso a web-01' });
+  // Docker is configured: its card opens its steps, filled in.
+  await wizard.getByRole('button', { name: /^Docker.*Configurado/ }).click();
+  const section = wizard.getByTestId('docker-fields');
   await expect(section).toBeVisible();
   await expect(section.getByRole('note')).toContainText('root');
   await expect(section.getByRole('radio', { name: 'Credenciales SFTP' })).toHaveAttribute('aria-checked', 'true');
   await section.getByRole('radio', { name: 'Siempre' }).click();
-  await section.getByRole('button', { name: /Probar acceso|Guardar y probar/ }).click();
-  await expect(section).toContainText('Docker 27.3.1');
-  await section.scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
   await section.screenshot({ path: `${OUT}/9x-servers-docker-access.png` });
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await wizard.getByRole('button', { name: 'Probar', exact: true }).click();
+  await expect(wizard).toContainText('Docker 27.3.1');
 });

@@ -1,27 +1,47 @@
-/** Server editor (register / edit + test access + TOFU), mounted once at the root. */
+/** The server wizard (create / edit / add or change an access), mounted once at the root. */
+import { AnimatePresence } from 'motion/react';
 import { useState } from 'react';
 import { useServers } from '@/lib/ipc';
-import { ServerEditor } from './components/ServerEditor';
 import { useServerEditor, type ServerEditorRequest } from './store';
+import { ServerWizard, type WizardStart } from './wizard/ServerWizard';
+
+function startOf(request: ServerEditorRequest): WizardStart {
+  switch (request.mode) {
+    case 'create':
+      return { at: 'server' };
+    case 'edit':
+      return { at: 'server', ...(request.appearance ? { appearance: true } : {}) };
+    case 'addAccess':
+      return { at: 'kind' };
+    case 'editAccess':
+      return { at: 'access', kind: request.kind };
+  }
+}
 
 export function ServerEditorHost() {
   const request = useServerEditor((s) => s.request);
   const close = useServerEditor((s) => s.close);
   const servers = useServers();
-  // Keep the last request while the dialog plays its exit animation.
-  const [last, setLast] = useState<ServerEditorRequest | null>(request);
+  // Each request opens a fresh wizard (its draft starts from the request).
   const [seq, setSeq] = useState(0);
-  if (request && request !== last) {
+  const [last, setLast] = useState<ServerEditorRequest | null>(request);
+  if (request !== last) {
     setLast(request);
-    setSeq(seq + 1);
+    if (request) setSeq(seq + 1);
   }
-  const shown = request ?? last;
-  const open = request !== null;
-  if (!shown) return null;
-  if (shown.mode === 'edit') {
-    const server = servers.data?.find((s) => s.id === shown.serverId);
-    if (!server) return null;
-    return <ServerEditor key={`edit-${server.id}-${seq}`} open={open} onClose={close} server={server} showAppearance={shown.appearance === true} />;
-  }
-  return <ServerEditor key={`create-${seq}`} open={open} onClose={close} {...(shown.onCreated ? { onCreated: shown.onCreated } : {})} />;
+  const server = request && request.mode !== 'create' ? servers.data?.find((s) => s.id === request.serverId) : undefined;
+  const ready = request !== null && (request.mode === 'create' || server !== undefined);
+  return (
+    <AnimatePresence>
+      {ready && (
+        <ServerWizard
+          key={seq}
+          {...(server ? { server } : {})}
+          start={startOf(request)}
+          {...(request.mode === 'create' && request.onCreated ? { onCreated: request.onCreated } : {})}
+          onClose={close}
+        />
+      )}
+    </AnimatePresence>
+  );
 }

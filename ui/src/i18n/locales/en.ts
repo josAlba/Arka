@@ -1,5 +1,6 @@
 import { catalogEn } from '@/features/catalog/i18n';
 import { serversEn } from '@/features/servers/i18n';
+import { serverWizardEn } from '@/features/servers/wizard/i18n';
 import { appearanceEn } from '../appearance';
 import { groupsEn } from '../groups';
 import { opsEn } from '../ops';
@@ -510,6 +511,7 @@ export const en: Translation = {
   serverPanel: serverPanelEn,
   catalog: catalogEn,
   servers: serversEn,
+  serverWizard: serverWizardEn,
   groups: groupsEn,
   appearance: appearanceEn,
   settings: settingsEn,
