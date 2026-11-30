@@ -3,29 +3,35 @@
  * tasks (+ the settings), what to do with the passwords, and the save dialog of the
  * system (the backend asks where).
  */
-import { FileUp, Folder, KeyRound, ListChecks, Server } from 'lucide-react';
+import { FileUp, Folder, HardDrive, KeyRound, ListChecks, Server } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Checkbox, Dialog, Field, Segmented, Skeleton, TextInput } from '@/design-system/primitives';
 import { errorText } from '@/lib/errors';
+import { useDestinations } from '@/lib/ipc-destinations';
 import { usePlans, useServerGroups, useServers } from '@/lib/ipc';
 import { useExportConfig } from '@/lib/ipc-ops';
 import { useToasts } from '@/shell/toasts';
 import {
+  buildDestinations,
   buildTree,
   closure,
+  destinationState,
   groupState,
+  isDestinationForced,
   isEmpty,
   passwordIssue,
   preselect,
   selectAll,
   selectNone,
   serverState,
+  toggleDestination,
   toggleGroup,
   togglePlan,
   toggleServer,
   toRequest,
   type Selection,
+  type TreeDestination,
   type TreeGroup,
 } from '../model/config';
 import { useOpsDialogs, type ExportPreselection } from '../store/opsDialogs';
@@ -54,11 +60,13 @@ function ExportBody({ preselection, onDone }: { preselection: ExportPreselection
   const groups = useServerGroups();
   const servers = useServers();
   const plans = usePlans();
+  const destinations = useDestinations();
   const tree = useMemo(
     () => (groups.data && servers.data && plans.data ? buildTree(groups.data, servers.data, plans.data, t('groups.ungrouped')) : null),
     [groups.data, servers.data, plans.data, t],
   );
-  if (!tree) {
+  const dests = useMemo(() => (destinations.data && plans.data ? buildDestinations(destinations.data, plans.data) : null), [destinations.data, plans.data]);
+  if (!tree || !dests) {
     return (
       <div className="flex flex-col gap-3">
         <Skeleton className="h-48 rounded-md" />
@@ -66,27 +74,27 @@ function ExportBody({ preselection, onDone }: { preselection: ExportPreselection
       </div>
     );
   }
-  return <ExportForm tree={tree} preselection={preselection} onDone={onDone} />;
+  return <ExportForm tree={tree} dests={dests} preselection={preselection} onDone={onDone} />;
 }
 
-function ExportForm({ tree, preselection, onDone }: { tree: TreeGroup[]; preselection: ExportPreselection | null; onDone: () => void }) {
+function ExportForm({ tree, dests, preselection, onDone }: { tree: TreeGroup[]; dests: TreeDestination[]; preselection: ExportPreselection | null; onDone: () => void }) {
   const { t } = useTranslation();
   const toast = useToasts((s) => s.push);
   const exportConfig = useExportConfig();
-  const [sel, setSel] = useState<Selection>(() => preselect(tree, preselection));
+  const [sel, setSel] = useState<Selection>(() => preselect(tree, preselection, dests));
   const [mode, setMode] = useState<'exclude' | 'encrypt'>('exclude');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [touched, setTouched] = useState(false);
-  const counts = closure(sel, tree);
+  const counts = closure(sel, tree, dests);
   const issue = mode === 'encrypt' ? passwordIssue(password, repeat) : null;
-  const empty = isEmpty(sel, tree);
+  const empty = isEmpty(sel, tree, dests);
 
   const submit = () => {
     setTouched(true);
     if (empty || issue) return;
     exportConfig.mutate(
-      { selection: toRequest(sel, tree), secrets: mode === 'encrypt' ? { mode: 'encrypt', password } : { mode: 'exclude' } },
+      { selection: toRequest(sel, tree, dests), secrets: mode === 'encrypt' ? { mode: 'encrypt', password } : { mode: 'exclude' } },
       {
         onSuccess: (result) => {
           if (result.path === null) {
@@ -107,7 +115,7 @@ function ExportForm({ tree, preselection, onDone }: { tree: TreeGroup[]; presele
         <div className="flex items-center justify-between">
           <p className="text-xs font-medium text-fg-2">{t('ops.config.tree')}</p>
           <div className="flex gap-1">
-            <Button size="sm" variant="ghost" icon={<ListChecks size={13} aria-hidden />} onClick={() => setSel(selectAll(tree))}>
+            <Button size="sm" variant="ghost" icon={<ListChecks size={13} aria-hidden />} onClick={() => setSel(selectAll(tree, dests))}>
               {t('ops.config.everything')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSel(selectNone())}>
@@ -148,6 +156,25 @@ function ExportForm({ tree, preselection, onDone }: { tree: TreeGroup[]; presele
               </ul>
             </li>
           ))}
+          {dests.length > 0 && (
+            <li data-testid="export-destinations">
+              <TreeRow depth={0} icon={<HardDrive size={14} aria-hidden />} label={t('ops.config.destinations')} state={false} heading />
+              {dests.map((d) => {
+                const forced = isDestinationForced(sel, d);
+                return (
+                  <TreeRow
+                    key={d.id}
+                    depth={1}
+                    label={d.name}
+                    meta={forced ? t('ops.config.destinationUsed') : undefined}
+                    state={destinationState(sel, d)}
+                    disabled={forced}
+                    onChange={(on) => setSel((x) => toggleDestination(x, d.id, on))}
+                  />
+                );
+              })}
+            </li>
+          )}
         </ul>
         <label className="flex items-start gap-2.5 px-1 pt-1">
           <Checkbox checked={sel.settings} label={t('ops.config.settings')} onChange={(on) => setSel((s) => ({ ...s, settings: on }))} className="mt-0.5" />
@@ -215,6 +242,8 @@ function TreeRow({
   label,
   meta,
   state,
+  disabled,
+  heading,
   onChange,
 }: {
   depth: 0 | 1 | 2;
@@ -222,12 +251,15 @@ function TreeRow({
   label: string;
   meta?: string;
   state: boolean | 'mixed';
-  onChange: (on: boolean) => void;
+  disabled?: boolean;
+  /** A section title: no checkbox. */
+  heading?: boolean;
+  onChange?: (on: boolean) => void;
 }) {
   const pad = depth === 0 ? 'pl-3' : depth === 1 ? 'pl-8' : 'pl-[3.25rem]';
   return (
-    <div className={`flex h-8 items-center gap-2.5 pr-3 ${pad} hover:bg-hover`} onClick={() => onChange(state !== true)}>
-      <Checkbox checked={state} label={label} onChange={onChange} />
+    <div className={`flex h-8 items-center gap-2.5 pr-3 ${pad} hover:bg-hover`} onClick={() => !disabled && onChange?.(state !== true)}>
+      {!heading && <Checkbox checked={state} label={label} disabled={disabled} onChange={(on) => onChange?.(on)} />}
       {icon && <span className="text-fg-3">{icon}</span>}
       <span className={depth === 0 ? 'truncate text-sm font-medium text-fg-1' : 'truncate text-sm text-fg-1'}>{label}</span>
       {meta && <span className="num ml-auto truncate text-xs text-fg-3">{meta}</span>}

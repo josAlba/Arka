@@ -118,6 +118,8 @@ export interface ConfigSelectionDto {
   groupIds: string[];
   serverIds: string[];
   planIds: string[];
+  /** Destinations no chosen task uses (SDD §6.11). */
+  destinationIds?: string[];
   settings: boolean;
 }
 
