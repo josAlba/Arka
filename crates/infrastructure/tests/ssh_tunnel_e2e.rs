@@ -15,13 +15,15 @@
 
 mod contract;
 mod phase2;
+mod tofu;
 
 use std::time::{Duration, Instant};
 
 use arka_application::commands::{RestoreItemInput, RestoreTargetInput};
 use arka_application::dto::{AccessKindDto, DbRestoreModeDto};
 use arka_application::ports::{
-    AccessTester, ConnectorErrorKind, DatabaseDumper, HealthProbe, ResolvedAccess, TransferContext,
+    AccessTestReport, AccessTester, ConnectorErrorKind, DatabaseDumper, HealthProbe,
+    ResolvedAccess, TransferContext,
 };
 use arka_domain::inventory::{
     Access, AccessKind, Host, HostKeyFingerprint, Port, SecretRef, ServerHealth, SshAuth,
@@ -204,8 +206,12 @@ async fn databases_through_an_ssh_tunnel() {
 
     // --- TOFU: the test reports the bastion's key; backups refuse it until it is trusted.
     let unknown = resolved(&lab.mysql_host, mysql_access(&lab, None));
-    let report = mysql.test(&unknown).await.unwrap();
-    let key = report.host_key.expect("the bastion's host key").to_string();
+    let (key, report) = tofu::trust_on_first_use(&mysql, |key| {
+        let key = key.map(|k| k.to_string());
+        resolved(&lab.mysql_host, mysql_access(&lab, key.as_deref()))
+    })
+    .await;
+    let key = key.to_string();
     assert!(report.server_version.unwrap().starts_with("8.4"));
     let err = mysql.list_databases(&unknown).await.unwrap_err();
     assert_eq!(err.kind, ConnectorErrorKind::HostKeyUnknown);
@@ -217,10 +223,12 @@ async fn databases_through_an_ssh_tunnel() {
         .await
         .unwrap_err();
     assert_eq!(err.kind, ConnectorErrorKind::HostKeyMismatch, "{err:?}");
-    let pg_report = pg
-        .test(&resolved(&lab.pg_host, pg_access(&lab, None)))
-        .await
-        .unwrap();
+    let pg_report = AccessTestReport::settle(
+        pg.test(&resolved(&lab.pg_host, pg_access(&lab, None)))
+            .await,
+    )
+    .unwrap();
+    assert!(!pg_report.authenticated, "{pg_report:?}");
     assert_eq!(pg_report.host_key.map(|k| k.to_string()), Some(key.clone()));
     no_tunnel_left().await;
 

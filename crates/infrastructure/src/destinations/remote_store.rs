@@ -407,12 +407,16 @@ impl RemoteDestinationStore {
         result
     }
 
-    pub(crate) async fn remove_quiet(&self, conn: &ResolvedAccess, path: &RemotePath) {
+    /// Removes `path` if it is there; whether it removed it (gone already or refused: `false`).
+    pub(crate) async fn remove_quiet(&self, conn: &ResolvedAccess, path: &RemotePath) -> bool {
         let ctx = TransferContext::detached(CancellationToken::new());
         match self.fs.remove(conn, path, false, &ctx).await {
-            Ok(_) => {}
-            Err(e) if e.kind == ConnectorErrorKind::NotFound => {}
-            Err(e) => tracing::debug!(path = %path.as_str(), error = %e, "remote file not removed"),
+            Ok(_) => true,
+            Err(e) if e.kind == ConnectorErrorKind::NotFound => false,
+            Err(e) => {
+                tracing::debug!(path = %path.as_str(), error = %e, "remote file not removed");
+                false
+            }
         }
     }
 
@@ -735,9 +739,10 @@ impl DestinationStore for RemoteDestinationStore {
             if !name.ends_with(".partial") && self.version_appeared(&conn, &dir, name).await {
                 continue;
             }
-            {
-                let path = join(&dir, name)?;
-                self.remove_quiet(&conn, &path).await;
+            // A delivery that ended since the listing renamed its temporary file away: only
+            // what is really removed counts.
+            let path = join(&dir, name)?;
+            if self.remove_quiet(&conn, &path).await {
                 tracing::info!(path = %path.as_str(), "orphan file removed");
                 removed += 1;
             }

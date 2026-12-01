@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod phase2;
+mod tofu;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,9 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arka_application::files::ports::{Precondition, RemoteFs};
-use arka_application::ports::{
-    AccessTester, EntryMeta, ResolvedAccess, StoreError, TransferContext,
-};
+use arka_application::ports::{EntryMeta, ResolvedAccess, StoreError, TransferContext};
 use arka_application::storage::objects::{
     LockOutcome, LockOwner, ObjectKey, ObjectPrefix, RepositoryLockKind, RepositoryLocks,
     RepositoryObjects,
@@ -688,11 +687,11 @@ async fn sftp_follows_the_contract() {
         host_key,
     };
     let sftp = Arc::new(SftpConnector::new());
-    let host_key = sftp
-        .test(&resolved(id, access(None), &pairs))
-        .await
-        .unwrap()
-        .host_key;
+    let host_key = Some(
+        tofu::trust_on_first_use(sftp.as_ref(), |key| resolved(id, access(key), &pairs))
+            .await
+            .0,
+    );
     let store = Arc::new(RemoteDestinationStore::new(
         id,
         Host::parse("127.0.0.1").unwrap(),

@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod phase2;
+mod tofu;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,8 +14,7 @@ use std::time::Duration;
 
 use arka_application::files::ports::{Precondition, RemoteFs};
 use arka_application::ports::{
-    AccessTester, Delivery, DestinationStore, EntryMeta, ResolvedAccess, StoreError,
-    TransferContext,
+    Delivery, DestinationStore, EntryMeta, ResolvedAccess, StoreError, TransferContext,
 };
 use arka_application::storage::ports::{
     DestinationRepository, DestinationStores, VolumeKind, VolumeWatcher,
@@ -822,11 +822,11 @@ async fn sftp_follows_the_contract() {
         host_key,
     };
     let sftp = Arc::new(SftpConnector::new());
-    let key = sftp
-        .test(&resolved(id, access(None), &pairs))
-        .await
-        .unwrap()
-        .host_key;
+    let key = Some(
+        tofu::trust_on_first_use(sftp.as_ref(), |key| resolved(id, access(key), &pairs))
+            .await
+            .0,
+    );
     let store = RemoteDestinationStore::new(
         id,
         Host::parse("127.0.0.1").unwrap(),
@@ -840,7 +840,7 @@ async fn sftp_follows_the_contract() {
     );
     let back = Remote {
         fs: sftp.clone(),
-        conn: resolved(id, access(key), &pairs),
+        conn: resolved(id, access(key.clone()), &pairs),
         root: "/upload/arka".into(),
     };
     let store = Arc::new(store);
@@ -851,17 +851,20 @@ async fn sftp_follows_the_contract() {
     assert!(back.has(".arka-repository.json").await);
     let entries = store.browse("/upload").await.unwrap();
     assert!(entries.iter().any(|e| e.name == "arka" && e.is_repository));
-    // Wrong password: denied, not "unavailable".
+    // Wrong password (to the trusted key): denied, not "unavailable". A connector of its own,
+    // so the session the store above authenticated is not reused.
+    drop(sftp);
     let wrong = RemoteDestinationStore::new(
         id,
         Host::parse("127.0.0.1").unwrap(),
-        access(None),
+        access(key.clone()),
         RemotePath::new("/upload/arka").unwrap(),
-        sftp,
+        Arc::new(SftpConnector::new()),
         None,
         secrets(&[("arka/dest/sftp", "nope")]),
     );
-    assert!(wrong.status().await.is_err());
+    let status = wrong.status().await;
+    assert!(status.is_err(), "{status:?}");
     drop(container);
 }
 

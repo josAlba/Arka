@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use arka_application::bus::CommandBus;
 use arka_application::ports::{
-    AccessTester, ConnectorErrorKind, ResolvedAccess, ServerRepository, TransferContext,
+    AccessTestReport, AccessTester, ConnectorErrorKind, ResolvedAccess, ServerRepository,
+    TransferContext,
 };
 use arka_application::resolve_access;
 use arka_application::source_control::ports::{ExecCapability, ExecCapabilityStore};
@@ -97,11 +98,24 @@ async fn trusted_key(
     user: &str,
     secret: &str,
 ) -> HostKeyFingerprint {
+    let sftp = SftpConnector::new();
     let mut last = String::new();
-    for _ in 0..60 {
+    for _ in 0..240 {
+        // The first test only presents the key (it never logs in to an unconfirmed one);
+        // the server is ready once the trusted key logs in.
         let conn = resolved(secrets, &sftp_access(port, user, secret, None)).await;
-        match SftpConnector::new().test(&conn).await {
-            Ok(report) => return report.host_key.unwrap(),
+        match AccessTestReport::settle(sftp.test(&conn).await) {
+            Ok(first) => {
+                assert!(!first.authenticated, "{first:?}");
+                let key = first.host_key.unwrap();
+                let trusted =
+                    resolved(secrets, &sftp_access(port, user, secret, Some(key.clone()))).await;
+                match sftp.test(&trusted).await {
+                    Ok(report) if report.authenticated => return key,
+                    Ok(report) => last = format!("{report:?}"),
+                    Err(e) => last = e.to_string(),
+                }
+            }
             Err(e) => last = e.to_string(),
         }
         tokio::time::sleep(Duration::from_millis(500)).await;

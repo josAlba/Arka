@@ -166,7 +166,7 @@ async fn sqlite_over_sftp_with_and_without_sqlite3() {
     .await;
     assert_eq!(code, 0);
     let mut fingerprint = None;
-    for _ in 0..60 {
+    for _ in 0..240 {
         // Learn the host key without logging in (TOFU), then wait for the login to work.
         if let Ok(key) = arka_engines::ssh_tunnel::scan_host_key("127.0.0.1", port).await
             && let Ok(client) = SftpClient::connect(&info(port, Some(key.clone()))).await

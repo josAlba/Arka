@@ -12,6 +12,7 @@
 )]
 
 mod phase2;
+mod tofu;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -162,15 +163,26 @@ async fn scenario(security: FtpSecurity, pasv: u16) {
         certificate,
     };
     // TOFU of the certificate (FTPS): what "Probar acceso" + "Confiar" store.
-    let probe = ResolvedAccess::new(
-        ServerId::new(),
-        Host::parse("127.0.0.1").unwrap(),
-        access(None),
-        Duration::from_secs(20),
-        vec![(secret.clone(), SecretString::from("ftp-Arka1"))],
-    );
-    let certificate = ftp.test(&probe).await.unwrap().host_key;
-    assert_eq!(certificate.is_some(), security != FtpSecurity::Plain);
+    let probe = |certificate| {
+        ResolvedAccess::new(
+            ServerId::new(),
+            Host::parse("127.0.0.1").unwrap(),
+            access(certificate),
+            Duration::from_secs(20),
+            vec![(secret.clone(), SecretString::from("ftp-Arka1"))],
+        )
+    };
+    let certificate = if security == FtpSecurity::Plain {
+        // Plain FTP has no certificate to confirm: the first test logs in.
+        let report = ftp.test(&probe(None)).await.unwrap();
+        assert!(
+            report.authenticated && report.host_key.is_none(),
+            "{report:?}"
+        );
+        None
+    } else {
+        Some(tofu::trust_on_first_use(ftp.as_ref(), probe).await.0)
+    };
 
     let registry = ConnectorRegistry::new()
         .with_file_source(Arc::new(Vanishing {

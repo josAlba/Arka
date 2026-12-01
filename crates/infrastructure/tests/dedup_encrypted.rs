@@ -11,6 +11,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod tofu;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1111,7 +1113,7 @@ async fn remote_round_trip(remote: Arc<dyn RepositoryObjects>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker (atmoz/sftp)"]
 async fn an_encrypted_sftp_repository_round_trip() {
-    use arka_application::ports::{AccessTester, ResolvedAccess};
+    use arka_application::ports::ResolvedAccess;
     use arka_domain::inventory::{Access, Host, Port, SecretRef, SshAuth, Username};
     use arka_domain::shared::ServerId;
     use arka_domain::tasks::RemotePath;
@@ -1138,17 +1140,19 @@ async fn an_encrypted_sftp_repository_round_trip() {
         host_key,
     };
     let sftp = Arc::new(SftpConnector::new());
-    let probe = ResolvedAccess::new(
-        ServerId::from_uuid(*id.as_uuid()),
-        Host::parse("127.0.0.1").unwrap(),
-        access(None),
-        std::time::Duration::from_secs(30),
-        vec![(
-            SecretRef::new("arka/dest/sftp").unwrap(),
-            SecretString::from("pass-Arka1"),
-        )],
-    );
-    let host_key = sftp.test(&probe).await.unwrap().host_key;
+    let probe = |key| {
+        ResolvedAccess::new(
+            ServerId::from_uuid(*id.as_uuid()),
+            Host::parse("127.0.0.1").unwrap(),
+            access(key),
+            std::time::Duration::from_secs(30),
+            vec![(
+                SecretRef::new("arka/dest/sftp").unwrap(),
+                SecretString::from("pass-Arka1"),
+            )],
+        )
+    };
+    let host_key = Some(tofu::trust_on_first_use(sftp.as_ref(), probe).await.0);
     let secrets = Arc::new(MemorySecretStore::default());
     secrets.insert("arka/dest/sftp", "pass-Arka1");
     let store = Arc::new(RemoteDestinationStore::new(

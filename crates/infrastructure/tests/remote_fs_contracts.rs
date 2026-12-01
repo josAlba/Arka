@@ -6,10 +6,11 @@
 
 mod phase2;
 mod remote_fs;
+mod tofu;
 
 use std::time::Duration;
 
-use arka_application::ports::{AccessTester, ResolvedAccess};
+use arka_application::ports::ResolvedAccess;
 use arka_domain::inventory::{
     Access, FtpSecurity, Host, HostKeyFingerprint, Port, SecretRef, SshAuth, Username,
 };
@@ -65,12 +66,9 @@ async fn sftp_follows_the_remote_fs_contract() {
     };
     let secrets = vec![("arka/test/sftp", "pass-Arka1")];
     let sftp = SftpConnector::new();
-    let key = sftp
-        .test(&resolved(access(None), secrets.clone()))
-        .await
-        .unwrap()
-        .host_key;
-    let conn = resolved(access(key), secrets);
+    let (key, _) =
+        tofu::trust_on_first_use(&sftp, |key| resolved(access(key), secrets.clone())).await;
+    let conn = resolved(access(Some(key)), secrets);
     remote_fs::remote_fs(&sftp, &conn, "/upload/explorer", true).await;
 }
 
@@ -144,15 +142,17 @@ async fn ftp_and_ftps_follow_the_remote_fs_contract() {
     let ftp = FtpConnector::new();
     let conn = resolved(ftp_access(21410, FtpSecurity::Plain, None), secrets.clone());
     remote_fs::remote_fs(&ftp, &conn, "/home/arka/explorer", false).await;
-    let cert = ftp
-        .test(&resolved(
-            ftp_access(21440, FtpSecurity::ExplicitTls, None),
+    let (cert, _) = tofu::trust_on_first_use(&ftp, |cert| {
+        resolved(
+            ftp_access(21440, FtpSecurity::ExplicitTls, cert),
             secrets.clone(),
-        ))
-        .await
-        .unwrap()
-        .host_key;
-    let conn = resolved(ftp_access(21440, FtpSecurity::ExplicitTls, cert), secrets);
+        )
+    })
+    .await;
+    let conn = resolved(
+        ftp_access(21440, FtpSecurity::ExplicitTls, Some(cert)),
+        secrets,
+    );
     remote_fs::remote_fs(&ftp, &conn, "/home/arka/explorer-tls", false).await;
     drop((plain, tls));
 }

@@ -21,6 +21,8 @@
     clippy::too_many_lines
 )]
 
+mod tofu;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,7 +37,7 @@ use arka_application::execution::{
     BackoffPolicy, BackupPipeline, MemoryProgressRegistry, PipelineDeps, RestoreContext,
     RestoreDeps, RestorePipeline, RestoreProgress,
 };
-use arka_application::ports::{AccessTester, ResolvedAccess, ServerRepository};
+use arka_application::ports::{ResolvedAccess, ServerRepository};
 use arka_application::testing::TestEnv;
 use arka_domain::catalog::BackupVersion;
 use arka_domain::execution::{BackupRun, RunState};
@@ -710,19 +712,16 @@ async fn sftp_access(port: u16) -> Access {
         auth: SshAuth::Password(secret.clone()),
         host_key,
     };
-    let conn = ResolvedAccess::new(
-        ServerId::new(),
-        Host::parse("127.0.0.1").unwrap(),
-        access(None),
-        Duration::from_secs(20),
-        vec![(secret.clone(), SecretString::from(SFTP_PASSWORD))],
-    );
-    let key = SftpConnector::new()
-        .test(&conn)
-        .await
-        .unwrap()
-        .host_key
-        .unwrap();
+    let conn = |key| {
+        ResolvedAccess::new(
+            ServerId::new(),
+            Host::parse("127.0.0.1").unwrap(),
+            access(key),
+            Duration::from_secs(20),
+            vec![(secret.clone(), SecretString::from(SFTP_PASSWORD))],
+        )
+    };
+    let (key, _) = tofu::trust_on_first_use(&SftpConnector::new(), conn).await;
     access(Some(key))
 }
 

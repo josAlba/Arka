@@ -11,6 +11,8 @@
 //! Requires Docker: `cargo test -p arka-infrastructure -- --include-ignored`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod tofu;
+
 use std::io::Read;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -23,8 +25,8 @@ use arka_application::execution::{
     BackoffPolicy, BackupPipeline, MemoryProgressRegistry, PipelineDeps,
 };
 use arka_application::ports::{
-    AccessTester, ConnectorError, ConnectorRegistry, FileFilter, FileListing, FileSource,
-    RemoteEntry, ResolvedAccess, ServerRepository,
+    ConnectorError, ConnectorRegistry, FileFilter, FileListing, FileSource, RemoteEntry,
+    ResolvedAccess, ServerRepository,
 };
 use arka_application::testing::TestEnv;
 use arka_domain::catalog::VersionStatus;
@@ -731,15 +733,16 @@ async fn sftp_backup_end_to_end_with_a_vanishing_file() {
     };
 
     // TOFU: the tester reports the host key, which the user trusts.
-    let conn = ResolvedAccess::new(
-        ServerId::new(),
-        Host::parse("127.0.0.1").unwrap(),
-        access(None),
-        Duration::from_secs(20),
-        vec![(secret.clone(), SecretString::from(SFTP_PASSWORD))],
-    );
-    let tested = SftpConnector::new().test(&conn).await.unwrap();
-    let host_key = tested.host_key.expect("host key presented");
+    let conn = |key| {
+        ResolvedAccess::new(
+            ServerId::new(),
+            Host::parse("127.0.0.1").unwrap(),
+            access(key),
+            Duration::from_secs(20),
+            vec![(secret.clone(), SecretString::from(SFTP_PASSWORD))],
+        )
+    };
+    let (host_key, tested) = tofu::trust_on_first_use(&SftpConnector::new(), conn).await;
     assert!(tested.server_version.unwrap().starts_with("SSH-2.0-"));
 
     let h = harness(
