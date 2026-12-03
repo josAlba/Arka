@@ -160,15 +160,15 @@ impl DatabaseDumper for MySqlConnector {
         conn: &ResolvedAccess,
     ) -> Result<Vec<DatabaseInfo>, ConnectorError> {
         let (info, _tunnel) = session(conn, HostKeyPolicy::RequireTrusted).await?;
-        let names = mysql_dump::list_databases(&info)
+        let dbs = mysql_dump::list_databases(&info)
             .await
             .map_err(map_engine_error)?;
-        Ok(names
+        Ok(dbs
             .into_iter()
-            .map(|name| DatabaseInfo {
-                name,
-                size: None,
-                tables: None,
+            .map(|d| DatabaseInfo {
+                name: d.name,
+                size: Some(ByteSize::new(d.size_bytes)),
+                tables: Some(d.table_count),
             })
             .collect())
     }

@@ -210,7 +210,12 @@ mod tests {
             }))
         };
         let dbs = ask(AccessKindDto::Mysql, None, None).unwrap();
-        assert!(matches!(dbs, BrowseDto::Databases { ref items, .. } if items[0].name == "shop"));
+        let BrowseDto::Databases { items, .. } = dbs else {
+            panic!("databases expected")
+        };
+        assert_eq!(items[0].name, "shop");
+        assert_eq!(items[0].size_bytes, Some(1400), "size from list_databases");
+        assert_eq!(items[0].table_count, Some(2), "tables from list_databases");
         let tables = ask(AccessKindDto::Mysql, Some("shop"), None).unwrap();
         let BrowseDto::Tables { items, .. } = tables else {
             panic!("tables expected")
