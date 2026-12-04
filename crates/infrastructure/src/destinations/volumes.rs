@@ -885,6 +885,14 @@ mod platform {
             .map(|v| unc_key(&v.mount_point.to_string_lossy()))
             .collect();
         for rec in &records {
+            if !rec.connected {
+                tracing::debug!(
+                    drive = ?rec.letter,
+                    unc = %rec.unc_path,
+                    "network drive is disconnected"
+                );
+                continue;
+            }
             if known.contains(&unc_key(&rec.unc_path)) {
                 continue;
             }
