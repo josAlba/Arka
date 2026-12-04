@@ -17,6 +17,7 @@ struct Entry {
     last: Option<ProgressUpdate>,
     sampled_at: Option<DateTime<Utc>>,
     throughput_bps: u64,
+    completion: Option<u16>,
 }
 
 type Runs = Arc<Mutex<HashMap<RunId, Entry>>>;
@@ -45,11 +46,35 @@ struct Sink {
 
 impl ProgressSink for Sink {
     fn publish(&self, update: ProgressUpdate) {
+        self.record(update, None);
+    }
+
+    fn publish_completion(&self, update: ProgressUpdate, completion: u16) {
+        self.record(update, Some(completion));
+    }
+}
+
+impl Sink {
+    fn record(&self, update: ProgressUpdate, completion: Option<u16>) {
         let now = self.clock.now();
         let mut runs = self.runs.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(entry) = runs.get_mut(&self.run) else {
             return;
         };
+        // Preparing after another phase is a new attempt, not a backwards estimate.
+        if update.phase == RunPhase::Preparing
+            && entry
+                .last
+                .as_ref()
+                .is_some_and(|last| last.phase != RunPhase::Preparing)
+        {
+            entry.completion = None;
+            entry.throughput_bps = 0;
+            entry.sampled_at = None;
+        }
+        if let Some(completion) = completion {
+            entry.completion = Some(entry.completion.unwrap_or(0).max(completion.min(10_000)));
+        }
         if let (Some(last), Some(at)) = (&entry.last, entry.sampled_at) {
             let ms = u64::try_from((now - at).num_milliseconds()).unwrap_or(0);
             if ms > 0 && update.bytes_done >= last.bytes_done {
@@ -83,6 +108,7 @@ impl ProgressRegistry for MemoryProgressRegistry {
                     last: None,
                     sampled_at: None,
                     throughput_bps: 0,
+                    completion: None,
                 },
             );
         Arc::new(Sink {
@@ -100,12 +126,19 @@ impl ProgressRegistry for MemoryProgressRegistry {
     }
 
     fn snapshot(&self) -> Vec<RunProgressDto> {
+        let now = self.clock.now();
         let runs = self.runs.lock().unwrap_or_else(PoisonError::into_inner);
         let mut out: Vec<_> = runs
             .iter()
             .filter_map(|(id, e)| {
                 let last = e.last.as_ref()?;
-                let eta_s = match (last.bytes_total, e.throughput_bps) {
+                let throughput_bps = if e.sampled_at.is_some_and(|at| (now - at).num_seconds() < 3)
+                {
+                    e.throughput_bps
+                } else {
+                    0
+                };
+                let eta_s = match (last.bytes_total, throughput_bps) {
                     (Some(total), bps) if bps > 0 => {
                         Some(total.saturating_sub(last.bytes_done) / bps)
                     }
@@ -116,11 +149,12 @@ impl ProgressRegistry for MemoryProgressRegistry {
                     plan_id: e.plan.to_string(),
                     server_id: e.server.to_string(),
                     phase: last.phase.into(),
+                    completion: e.completion,
                     bytes_done: last.bytes_done,
                     bytes_total: last.bytes_total,
                     items_done: last.items_done,
                     items_total: last.items_total,
-                    throughput_bps: e.throughput_bps,
+                    throughput_bps,
                     eta_s,
                     current_item: last.current_item.clone(),
                 })
@@ -167,5 +201,31 @@ mod tests {
         registry.close(run);
         sink.publish(update(2000));
         assert!(registry.snapshot().is_empty());
+    }
+
+    #[test]
+    fn stale_samples_do_not_keep_a_positive_speed_and_eta() {
+        let clock = Arc::new(FixedClock::default());
+        let registry = MemoryProgressRegistry::new(clock.clone());
+        let sink = registry.open(RunId::new(), PlanId::new(), ServerId::new());
+        sink.publish(update(0));
+        clock.advance(TimeDelta::seconds(1));
+        sink.publish(update(1000));
+        assert!(registry.snapshot()[0].throughput_bps > 0);
+        clock.advance(TimeDelta::seconds(5));
+        let sample = &registry.snapshot()[0];
+        assert_eq!(sample.throughput_bps, 0);
+        assert_eq!(sample.eta_s, None);
+    }
+
+    #[test]
+    fn completion_is_monotone_within_an_attempt_and_resets_on_retry() {
+        let registry = MemoryProgressRegistry::new(Arc::new(FixedClock::default()));
+        let sink = registry.open(RunId::new(), PlanId::new(), ServerId::new());
+        sink.publish_completion(update(100), 2000);
+        sink.publish_completion(update(50), 1000);
+        assert_eq!(registry.snapshot()[0].completion, Some(2000));
+        sink.publish_completion(ProgressUpdate::phase_start(RunPhase::Preparing), 0);
+        assert_eq!(registry.snapshot()[0].completion, Some(0));
     }
 }

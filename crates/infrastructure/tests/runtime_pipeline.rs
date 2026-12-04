@@ -141,12 +141,16 @@ impl Harness {
 
     /// `RunPlanNow` through the bus and the executor, until the run ends.
     async fn run(&self, plan: &BackupPlan) -> BackupRun {
+        self.run_with_limit(plan, Duration::from_secs(180)).await
+    }
+
+    async fn run_with_limit(&self, plan: &BackupPlan, limit: Duration) -> BackupRun {
         let id = self
             .bus
             .dispatch(RunPlanNow::manual(plan.id()))
             .await
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(180);
+        let deadline = Instant::now() + limit;
         loop {
             let run = self.env.run(id);
             if run.state().is_terminal() {
@@ -679,6 +683,26 @@ struct VanishingSource {
 
 #[async_trait]
 impl FileSource for VanishingSource {
+    fn prepare_entries(
+        &self,
+        conn: &ResolvedAccess,
+        entries: Arc<[RemoteEntry]>,
+        cancel: &CancellationToken,
+    ) -> Option<arka_application::ports::PreparedEntries> {
+        self.inner.prepare_entries(conn, entries, cancel)
+    }
+
+    async fn open_entry(
+        &self,
+        conn: &ResolvedAccess,
+        entry: &RemoteEntry,
+    ) -> Result<arka_application::ports::FileReader, ConnectorError> {
+        self.inner.open_entry(conn, entry).await
+    }
+
+    async fn invalidate(&self, conn: &ResolvedAccess) {
+        self.inner.invalidate(conn).await;
+    }
     fn supports(&self, access: AccessKind) -> bool {
         FileSource::supports(&self.inner, access)
     }
@@ -715,6 +739,78 @@ impl FileSource for VanishingSource {
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError> {
         self.inner.open(conn, path).await
     }
+}
+
+/// Reproducible, opt-in performance workload. Override the count for a quick smoke test:
+/// ARKA_SFTP_BENCH_FILES=1000 cargo test -p arka-infrastructure --test runtime_pipeline \
+///     sftp_many_small_files -- --ignored --nocapture
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker; defaults to 100,000 files / 1.024 GB"]
+async fn sftp_many_small_files() {
+    let count = std::env::var("ARKA_SFTP_BENCH_FILES")
+        .ok()
+        .map(|s| s.parse::<usize>().unwrap())
+        .unwrap_or(100_000);
+    assert!((1..=100_000).contains(&count));
+    let (container, port) = start_sftp().await;
+    exec_ok(
+        &container,
+        &format!(
+            "set -e; R={SITE}/vendor; mkdir -p \"$R\"; \
+         i=0; while [ \"$i\" -lt 100 ]; do mkdir -p \"$R/$i\"; i=$((i+1)); done; \
+         awk -v root=\"$R\" 'BEGIN {{ for (j=0;j<10233;j++) padding=padding \"0\"; \
+         for (i=0;i<{count};i++) {{ \
+         path=root \"/\" int(i/1000) \"/\" i \".php\"; \
+         printf \"%s%06d\\n\", padding, i > path; close(path); }} }}'; \
+         chown -R 1001:100 {SITE}/vendor"
+        ),
+    )
+    .await;
+    let secret = SecretRef::new("arka/benchmark/sftp").unwrap();
+    let access = |host_key| Access::Sftp {
+        port: Port::new(port).unwrap(),
+        user: Username::new(SFTP_USER).unwrap(),
+        auth: SshAuth::Password(secret.clone()),
+        host_key,
+    };
+    let probe = SftpConnector::new()
+        .test(&ResolvedAccess::new(
+            ServerId::new(),
+            Host::parse("127.0.0.1").unwrap(),
+            access(None),
+            Duration::from_secs(20),
+            vec![(secret.clone(), SecretString::from(SFTP_PASSWORD))],
+        ))
+        .await
+        .unwrap();
+    let h = harness(default_registry());
+    let server = h.server("benchmark", vec![access(probe.host_key)]).await;
+    h.env.secrets.insert(secret.as_str(), SFTP_PASSWORD);
+    let plan = h.env.seed_files_plan(&server, "/upload/site");
+    let start = Instant::now();
+    let run = h.run_with_limit(&plan, Duration::from_secs(1800)).await;
+    let elapsed = start.elapsed();
+    assert_eq!(run.state(), RunState::Succeeded, "{:?}", run.error());
+    let version = h.env.version(run.produced_version().unwrap());
+    // Restore every generated file to a bounded buffer and check its exact content.
+    let path = h.root.join(version.file().as_str());
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    for i in 0..count {
+        let mut bytes = Vec::new();
+        zip.by_name(&format!("files/vendor/{}/{i}.php", i / 1000))
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, format!("{i:010239}\n").as_bytes(), "file {i}");
+    }
+    assert!(h.staging_is_empty());
+    eprintln!(
+        "SFTP benchmark: files={count}, generated_bytes={}, elapsed_s={:.3}, files_per_s={:.1}, latency=localhost, content=zero-padded-numbers, index=enabled",
+        count * 10_240,
+        elapsed.as_secs_f64(),
+        count as f64 / elapsed.as_secs_f64()
+    );
+    assert!(h.executor.shutdown(Duration::from_secs(5)).await);
 }
 
 #[tokio::test]

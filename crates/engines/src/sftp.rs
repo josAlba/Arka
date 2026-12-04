@@ -33,6 +33,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Profundidad máxima al seguir enlaces (protección extra frente a ciclos).
 const MAX_DEPTH: usize = 256;
 
+fn small_file_config() -> russh_sftp::client::Config {
+    russh_sftp::client::Config {
+        max_concurrent_reads: 1,
+        ..Default::default()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum SftpAuth {
     Password(SecretString),
@@ -218,6 +225,7 @@ pub(crate) fn map_sftp_error(err: &russh_sftp::client::error::Error, path: &str)
 struct Connection {
     handle: Handle<ClientHandler>,
     sftp: SftpSession,
+    small_sftp: tokio::sync::OnceCell<Option<SftpSession>>,
 }
 
 /// Cliente SFTP conectado y autenticado.
@@ -332,7 +340,11 @@ impl SftpClient {
         sftp.set_timeout(60);
         tracing::debug!(host = %info.host, %fingerprint, "sftp session ready");
         Ok(Self {
-            conn: Arc::new(Connection { handle, sftp }),
+            conn: Arc::new(Connection {
+                handle,
+                sftp,
+                small_sftp: tokio::sync::OnceCell::new(),
+            }),
             fingerprint,
             banner,
         })
@@ -586,16 +598,53 @@ impl SftpClient {
 
     /// Abre un fichero remoto para lectura. El lector mantiene viva la conexión.
     pub async fn open(&self, path: &str) -> Result<SftpReader> {
-        let file = self
-            .conn
-            .sftp
-            .open(path)
-            .await
-            .map_err(|e| map_sftp_err(e, path))?;
+        self.open_sized(path, None).await
+    }
+
+    /// Small files need concurrency across files, not speculative reads beyond EOF.
+    /// A separate channel on the same SSH connection preserves large-file pipelining.
+    pub async fn open_sized(&self, path: &str, size: Option<u64>) -> Result<SftpReader> {
+        let session = if size.is_some_and(|size| size <= 256 * 1024) {
+            self.conn
+                .small_sftp
+                .get_or_try_init(|| async {
+                    let channel = match self.conn.handle.channel_open_session().await {
+                        Ok(channel) => channel,
+                        Err(russh::Error::ChannelOpenFailure(reason)) => {
+                            tracing::debug!(
+                                ?reason,
+                                "server limits SFTP channels, using the existing session"
+                            );
+                            return Ok(None);
+                        }
+                        Err(error) => return Err(map_ssh_err(error)),
+                    };
+                    channel
+                        .request_subsystem(true, "sftp")
+                        .await
+                        .map_err(map_ssh_err)?;
+                    let session =
+                        SftpSession::new_with_config(channel.into_stream(), small_file_config())
+                            .await
+                            .map_err(|e| map_sftp_err(e, "small-file sftp init"))?;
+                    session.set_timeout(60);
+                    Ok::<_, EngineError>(Some(session))
+                })
+                .await?
+                .as_ref()
+                .unwrap_or(&self.conn.sftp)
+        } else {
+            &self.conn.sftp
+        };
+        let file = self.open_on(session, path).await?;
         Ok(SftpReader {
             file,
             _conn: Arc::clone(&self.conn),
         })
+    }
+
+    async fn open_on(&self, session: &SftpSession, path: &str) -> Result<SftpFile> {
+        session.open(path).await.map_err(|e| map_sftp_err(e, path))
     }
 }
 
@@ -733,3 +782,7 @@ mod tests {
         assert!(err.is_transient(), "{err:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "sftp_profile_tests.rs"]
+mod profile_tests;

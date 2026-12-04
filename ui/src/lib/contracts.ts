@@ -76,6 +76,8 @@ export interface RunProgressDto {
   runId: string; planId: string; serverId: string; phase: RunPhase;
   bytesDone: number; bytesTotal?: number; itemsDone: number; itemsTotal?: number;
   throughputBps: number; etaS?: number; currentItem?: string;
+  /** Overall estimated completion in basis points; byte totals can change between phases. */
+  completion?: number;
 }
 export interface RunStateEvent { runId: string; planId: string; serverId: string;
   state: 'queued' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled' | 'skipped'; phase?: RunPhase }

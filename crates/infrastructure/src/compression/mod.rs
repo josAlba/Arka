@@ -138,7 +138,12 @@ impl ZipArchiveWriter {
             if ctx.is_cancelled() {
                 return Err(ArchiveError::Cancelled);
             }
-            let n = match reader.read(&mut buf).await {
+            let read = tokio::select! {
+                biased;
+                () = ctx.cancel.cancelled() => return Err(ArchiveError::Cancelled),
+                result = reader.read(&mut buf) => result,
+            };
+            let n = match read {
                 Ok(0) => return Ok(done),
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,

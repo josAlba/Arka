@@ -92,6 +92,10 @@ impl ProgressUpdate {
 /// Where a run publishes its ephemeral progress (not a domain event, never persisted).
 pub trait ProgressSink: Send + Sync {
     fn publish(&self, update: ProgressUpdate);
+    /// Estimated pipeline completion in basis points, separate from physical byte counters.
+    fn publish_completion(&self, update: ProgressUpdate, _completion: u16) {
+        self.publish(update);
+    }
 }
 
 /// In-memory progress of every active run; the UI bridge samples it every 100 ms.

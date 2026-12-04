@@ -14,10 +14,10 @@ mod version_index;
 
 pub use connectors::{
     AccessTestReport, AccessTester, ConnectorRegistry, DatabaseDumper, DatabaseInfo, DbCatalog,
-    DbObjectStats, DumpStats, EntryStream, FileFilter, FileListing, FileSource, FileStat,
-    HealthProbe, HealthReport, IgnoreFileReport, IgnoreReport, IgnoreWarning, IgnoredEntry,
-    RemoteEntry, ResolvedAccess, TableDumpDetail, TableDumpStats, TableInfo, Transfer,
-    TransferContext, secret_refs,
+    DbObjectStats, DumpStats, EntryStream, FileFilter, FileListing, FileReader, FileSource,
+    FileStat, HealthProbe, HealthReport, IgnoreFileReport, IgnoreReport, IgnoreWarning,
+    IgnoredEntry, PreparedEntries, RemoteEntry, ResolvedAccess, TableDumpDetail, TableDumpStats,
+    TableInfo, Transfer, TransferContext, secret_refs,
 };
 pub use errors::{
     ArchiveError, ConnectorError, ConnectorErrorKind, RepoError, SecretError, StoreError,

@@ -20,6 +20,13 @@ pub struct RunProgressDto {
     pub plan_id: String,
     pub server_id: String,
     pub phase: RunPhaseDto,
+    /// Estimated overall completion (0..=10_000), independent of changing byte estimates.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub completion: Option<u16>,
     pub bytes_done: u64,
     #[cfg_attr(
         feature = "ipc",

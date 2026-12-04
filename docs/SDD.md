@@ -1427,6 +1427,16 @@ En la UI, `Extracting` + `Compressing` se muestran como "Descargando" o "Volcand
 
 ### 10.4 Progreso en tiempo real
 
+#### Copias SFTP con muchos ficheros pequeños (issue #79)
+
+- Una web completa, incluidas sus dependencias, es un origen soportado sin exigir ejecución SSH. Se mantiene una versión ZIP con verificación y commit atómico.
+- El puerto `FileSource` permite preparar lectores de varias entradas; por defecto es secuencial. SFTP prepara hasta **8** entradas a la vez, con una cola acotada y un prefijo de como máximo **256 KiB por entrada** (también si el fichero creció). Los grandes continúan en streaming; el escritor ZIP sigue siendo único. El productor se cancela al soltar el consumidor.
+- Una conexión SSH reutilizada ofrece dos perfiles SFTP: ventana de **1 lectura** para entradas pequeñas y ventana de **16** para grandes. Los canales se crean una sola vez, también si llegan peticiones simultáneas. No se abre una conexión por fichero ni se trunca al tamaño antiguo del listado.
+- Las lecturas bloqueadas tienen un límite de inactividad de **60 s**, independiente del tiempo máximo total y de la espera del compresor. Un fallo transitorio de un fichero se reintenta de forma acotada, descartando la entrada parcial y conservando las ya terminadas; los errores permanentes conservan su tratamiento actual.
+- El progreso incluye `completion?` (0–10.000 puntos básicos), separado de los contadores físicos de bytes: ficheros extraídos y comprimidos 0–60 %, verificación 60–85 %, entrega 85–99 % y 100 % solo tras éxito y limpieza. En BD, extracción y compresión ocupan 0–30 % y 30–60 %. Es una estimación ponderada por fases, no una estimación exacta del tiempo restante. El valor no retrocede dentro del intento; al reintentar la ejecución completa vuelve a cero. La verificación cuenta tanto el ZIP como sus entradas descomprimidas; una muestra sin actualizar durante 3 s deja de publicar velocidad y ETA positivas.
+- Validación: árboles con muchos pequeños, mezcla con grandes, ficheros vacíos/cambiantes, cancelación, fallos y restauración con checksums. Los límites de concurrencia y memoria son invariantes, no objetivos de rendimiento dependientes de la red.
+- Compatibilidad y reversión: sin migraciones ni cambios en el formato de versiones; revertir el cambio restaura el comportamiento anterior y puede leer las mismas copias. Los listados e índices de tamaño masivo se siguen tratando en #57; esta corrección no introduce una promesa de memoria constante para todo el inventario.
+
 - Cada ejecución publica en un `tokio::sync::watch`. El `UiBridge` muestrea todas las ejecuciones activas cada **100 ms** y emite un único `run://progress` con un array.
 - Cada muestra contiene: `{ run_id, plan_id, server_id, phase, destination_id?, bytes_done, bytes_total?, items_done, items_total?, throughput_bps, eta_s?, current_item? }`.
 - El frontend interpola entre muestras (*springs*) para que las líneas y los anillos avancen de forma continua a 60 fps.

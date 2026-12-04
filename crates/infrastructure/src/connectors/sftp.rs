@@ -9,12 +9,12 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use arka_application::ports::{
     AccessTestReport, AccessTester, ConnectorError, ConnectorErrorKind, FileFilter, FileListing,
-    FileSource, RemoteEntry, ResolvedAccess,
+    FileReader, FileSource, PreparedEntries, RemoteEntry, ResolvedAccess,
 };
 use arka_domain::inventory::{Access, AccessKind, HostKeyFingerprint, SshAuth};
 use arka_domain::shared::ServerId;
@@ -123,9 +123,13 @@ struct Session {
     last_used: Instant,
 }
 
+type ConnectGates = Arc<Mutex<HashMap<SessionKey, Weak<tokio::sync::Mutex<()>>>>>;
+
 /// `FileSource` + `AccessTester` for [`AccessKind::Sftp`].
+#[derive(Clone)]
 pub struct SftpConnector {
-    sessions: Mutex<HashMap<SessionKey, Session>>,
+    sessions: Arc<Mutex<HashMap<SessionKey, Session>>>,
+    connecting: ConnectGates,
     idle_timeout: Duration,
 }
 
@@ -150,7 +154,8 @@ impl SftpConnector {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            connecting: Arc::new(Mutex::new(HashMap::new())),
             idle_timeout: Self::IDLE_TIMEOUT,
         }
     }
@@ -171,6 +176,25 @@ impl SftpConnector {
                 session.last_used = now;
                 return Ok(session.client.clone());
             }
+        }
+        let gate = {
+            let mut gates = self
+                .connecting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            let gate = gates
+                .get(&key)
+                .and_then(Weak::upgrade)
+                .unwrap_or_else(|| Arc::new(tokio::sync::Mutex::new(())));
+            gates.insert(key.clone(), Arc::downgrade(&gate));
+            gate
+        };
+        let _connecting = gate.lock().await;
+        // Another prefetch worker may have authenticated while this worker waited.
+        if let Some(session) = self.lock().get_mut(&key) {
+            session.last_used = Instant::now();
+            return Ok(session.client.clone());
         }
         let client = with_timeout(conn.connect_timeout, "sftp", async {
             sftp::connect(&info).await.map_err(map_engine_error)
@@ -216,7 +240,9 @@ impl SftpConnector {
             Err(e)
                 if matches!(
                     e.kind,
-                    ConnectorErrorKind::Network | ConnectorErrorKind::Protocol
+                    ConnectorErrorKind::Network
+                        | ConnectorErrorKind::Protocol
+                        | ConnectorErrorKind::Timeout
                 ) =>
             {
                 tracing::debug!(error = %e, "sftp session broken, reconnecting");
@@ -288,7 +314,45 @@ impl FileSource for SftpConnector {
                 client.open(path).await.map_err(map_engine_error)
             })
             .await?;
-        Ok(Box::new(TokioRead(reader)))
+        Ok(Box::new(super::prefetch::IdleReader::new(TokioRead(
+            reader,
+        ))))
+    }
+
+    async fn open_entry(
+        &self,
+        conn: &ResolvedAccess,
+        entry: &RemoteEntry,
+    ) -> Result<FileReader, ConnectorError> {
+        let reader = self
+            .with_client(conn, |client| async move {
+                client
+                    .open_sized(&entry.path, Some(entry.size))
+                    .await
+                    .map_err(map_engine_error)
+            })
+            .await?;
+        Ok(Box::new(super::prefetch::IdleReader::new(TokioRead(
+            reader,
+        ))))
+    }
+
+    fn prepare_entries(
+        &self,
+        conn: &ResolvedAccess,
+        entries: Arc<[RemoteEntry]>,
+        cancel: &CancellationToken,
+    ) -> Option<PreparedEntries> {
+        Some(super::prefetch::prepare(
+            Arc::new(self.clone()),
+            conn.clone(),
+            entries,
+            cancel,
+        ))
+    }
+
+    async fn invalidate(&self, conn: &ResolvedAccess) {
+        self.evict(conn);
     }
 }
 

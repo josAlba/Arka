@@ -290,6 +290,37 @@ fn a_broken_listing_fails() {
 // --- Errors and retries -------------------------------------------------------------------
 
 #[test]
+fn a_transient_file_read_retries_only_that_file() {
+    let (env, plan) = files_env();
+    env.files.fail_read_once("/var/www/index.php");
+    let (id, outcome) = run_ok(&env, &plan);
+    assert!(matches!(outcome, RunOutcome::Succeeded { warnings: 0, .. }));
+    assert_eq!(env.run(id).attempt(), 1);
+    assert_eq!(env.files.opened("/var/www/assets/app.css"), 1);
+    assert_eq!(env.files.opened("/var/www/assets/app.js"), 1);
+    assert_eq!(env.files.opened("/var/www/index.php"), 2);
+    assert_eq!(env.events_named("RunRetrying"), 0);
+    assert_clean(&env);
+}
+
+#[test]
+fn a_server_that_rejects_prefetch_is_copied_sequentially() {
+    let (env, plan) = files_env();
+    env.files.reject_prefetch();
+    let (id, outcome) = run_ok(&env, &plan);
+    assert!(matches!(outcome, RunOutcome::Succeeded { warnings: 0, .. }));
+    assert_eq!(env.run(id).attempt(), 1);
+    for path in [
+        "/var/www/assets/app.css",
+        "/var/www/assets/app.js",
+        "/var/www/index.php",
+    ] {
+        assert_eq!(env.files.opened(path), 1);
+    }
+    assert_clean(&env);
+}
+
+#[test]
 fn transient_failure_is_retried_and_succeeds() {
     let (env, plan) = db_env();
     env.dumper.fail_next_dump(ConnectorError::new(

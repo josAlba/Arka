@@ -26,6 +26,7 @@ mod health;
 mod local;
 mod mysql;
 mod postgres;
+mod prefetch;
 mod remote_fs;
 mod restore_archive;
 mod restore_db;

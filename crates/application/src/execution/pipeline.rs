@@ -176,6 +176,7 @@ struct Meter {
     /// Bytes processed by finished phases.
     base: u64,
     total: Option<u64>,
+    phase_total: Option<u64>,
 }
 
 /// State of one execution.
@@ -240,9 +241,10 @@ struct IndexContent {
 /// Result of Extracting + Compressing.
 struct Packed {
     original: ByteSize,
-    stored: ByteSize,
     contents: ContentsSummary,
     warnings: u32,
+    /// CRC reads every uncompressed entry, including manifest and index, plus ZIP hashing.
+    verification_work: u64,
 }
 
 /// Closes the progress registration of a run when the execution ends (even on panic).
@@ -541,6 +543,7 @@ impl BackupPipeline {
             // read-and-compress + verify (≤ read).
             Work::Files { total, .. } => total.saturating_mul(2),
         });
+        exec.meter.phase_total = Some(needed.bytes());
         // The script before the copy, at the end of Preparing (SDD §10.12).
         self.before_hook(exec).await?;
         check(exec)?;
@@ -594,6 +597,7 @@ impl BackupPipeline {
                 check(exec)?;
                 exec.meter.base = stats.bytes;
                 exec.meter.total = Some(stats.bytes.saturating_mul(3));
+                exec.meter.phase_total = Some(stats.bytes);
                 self.complete(
                     exec,
                     RunPhase::Extracting,
@@ -650,8 +654,11 @@ impl BackupPipeline {
                 )
                 .await?;
                 Packed {
+                    verification_work: summary
+                        .original_size
+                        .bytes()
+                        .saturating_add(summary.stored_size.bytes()),
                     original: ByteSize::new(stats.bytes),
-                    stored: summary.stored_size,
                     contents: ContentsSummary::Database {
                         tables: stats.tables,
                         rows: stats.rows,
@@ -676,7 +683,7 @@ impl BackupPipeline {
                     exec,
                     &conn,
                     &*source,
-                    (&files, &others),
+                    (files, others),
                     (directories, total, skipped),
                     ignore,
                     &zip_path,
@@ -689,18 +696,29 @@ impl BackupPipeline {
         check(exec)?;
 
         // --- Verifying -------------------------------------------------------------------
+        exec.meter.phase_total = Some(packed.verification_work);
+        exec.meter.total = Some(exec.meter.base.saturating_add(packed.verification_work));
         self.begin(exec, RunPhase::Verifying).await?;
-        exec.meter.total = Some(exec.meter.base.saturating_add(packed.stored.bytes()));
         let ctx = self.transfer(exec, RunPhase::Verifying, 0, None);
         let verified = self.d.archiver.verify(&zip_path, &ctx).await?;
-        exec.meter.base = exec.meter.total.unwrap_or(exec.meter.base);
+        exec.meter.base = exec.meter.base.saturating_add(packed.verification_work);
         self.complete(exec, RunPhase::Verifying, verified.size, verified.entries)
             .await?;
         check(exec)?;
 
         // --- Storing ---------------------------------------------------------------------
+        let destinations = if self.storage.is_some() {
+            u64::try_from(snapshot.targets().copies().count() + 1).unwrap_or(u64::MAX)
+        } else {
+            1
+        };
+        exec.meter.phase_total = Some(verified.size.bytes().saturating_mul(destinations));
+        exec.meter.total = Some(
+            exec.meter
+                .base
+                .saturating_add(exec.meter.phase_total.unwrap_or(0)),
+        );
         self.begin(exec, RunPhase::Storing).await?;
-        exec.meter.total = Some(exec.meter.base.saturating_add(verified.size.bytes()));
         check(exec)?; // Last cancellation point: after the delivery the version exists.
         exec.committing.store(true, Ordering::SeqCst);
         let (primary_id, primary_stored, primary_key, copies) = if let Some(storage) = &self.storage
@@ -726,7 +744,17 @@ impl BackupPipeline {
             )
         };
         let stored_size = primary_stored.0;
-        exec.meter.base = exec.meter.total.unwrap_or(exec.meter.base);
+        let delivered_bytes =
+            copies
+                .iter()
+                .fold(stored_size.bytes(), |bytes, outcome| match outcome {
+                    CopyOutcome::Stored(_, delivered) => {
+                        bytes.saturating_add(delivered.size.bytes())
+                    }
+                    _ => bytes,
+                });
+        exec.meter.base = exec.meter.base.saturating_add(delivered_bytes);
+        exec.meter.total = Some(exec.meter.base);
         let delivered = 1 + copies
             .iter()
             .filter(|c| matches!(c, CopyOutcome::Stored(..)))
@@ -894,7 +922,7 @@ impl BackupPipeline {
         exec: &mut Exec,
         conn: &ResolvedAccess,
         source: &dyn crate::ports::FileSource,
-        entries_in: (&[RemoteEntry], &[RemoteEntry]),
+        entries_in: (Vec<RemoteEntry>, Vec<RemoteEntry>),
         listed: (u64, u64, u32),
         ignore: IgnoreReport,
         zip_path: &std::path::Path,
@@ -902,6 +930,7 @@ impl BackupPipeline {
         version: (VersionId, DateTime<Utc>),
     ) -> Result<Packed, Failure> {
         let (files, others) = entries_in;
+        let files: Arc<[RemoteEntry]> = files.into();
         let (version_id, created_at) = version;
         let snapshot = exec.run.plan().clone();
         let Source::Files {
@@ -927,7 +956,7 @@ impl BackupPipeline {
         let mut rows: Vec<IndexFile> = Vec::new();
         if indexing {
             rows.reserve(files.len() + others.len());
-            for other in others {
+            for other in &others {
                 let mut row = file_row(other, IndexFileStatus::Stored);
                 if row.kind == IndexFileKind::Symlink {
                     row.status = IndexFileStatus::Skipped;
@@ -936,37 +965,39 @@ impl BackupPipeline {
                 rows.push(row);
             }
         }
-        for file in files {
+        let prefetched = source.prepare_entries(conn, files.clone(), &exec.cancel);
+        let mut prefetching = prefetched.is_some();
+        let mut processed = 0usize;
+        let mut prepared = match prefetched {
+            Some(stream) => stream.map(|(entry, reader)| (entry, Some(reader))).boxed(),
+            None => futures::stream::iter(files.iter().cloned().map(|entry| (entry, None))).boxed(),
+        };
+        while let Some((file, mut reader)) = prepared.next().await {
+            processed += 1;
             check(exec)?;
-            let row = |status| indexing.then(|| file_row(file, status));
-            let reader = match source.open(conn, &file.path).await {
-                Ok(reader) => reader,
-                Err(e) if e.is_not_found() => {
-                    tracing::warn!(path = %file.path, "file vanished before it was copied");
-                    exec.journal.warn(
-                        self.now(),
-                        "FileVanished",
-                        Some(&file.relative),
-                        "Desapareció antes de copiarse",
-                    );
-                    rows.extend(row(IndexFileStatus::Vanished));
-                    warnings += 1;
-                    continue;
-                }
-                Err(e) if e.kind == ConnectorErrorKind::PermissionDenied => {
-                    tracing::warn!(path = %file.path, error = %e, "file skipped: it cannot be read");
-                    exec.journal.warn(
-                        self.now(),
-                        "FileUnreadable",
-                        Some(&file.relative),
-                        format!("No se puede leer: {}", e.message),
-                    );
-                    rows.extend(row(IndexFileStatus::Unreadable));
-                    warnings += 1;
-                    continue;
-                }
-                Err(e) => return Err(e.into()),
-            };
+            if prefetching
+                && reader.as_ref().is_some_and(|result| {
+                    result
+                        .as_ref()
+                        .is_err_and(|e| e.is_transient() || e.kind == ConnectorErrorKind::Protocol)
+                })
+            {
+                // Some servers limit open handles or requests. Drop all prefetched
+                // readers and try this entry sequentially on a fresh transport once.
+                prepared = futures::stream::iter(
+                    files
+                        .iter()
+                        .skip(processed)
+                        .cloned()
+                        .map(|entry| (entry, None)),
+                )
+                .boxed();
+                prefetching = false;
+                reader = None;
+                source.invalidate(conn).await;
+                tracing::warn!(path = %file.relative, "SFTP prefetch failed; continuing sequentially");
+            }
+            let row = |status| indexing.then(|| file_row(&file, status));
             let name = format!("files/{}", file.relative);
             let meta = EntryMeta {
                 size: Some(file.size),
@@ -975,7 +1006,10 @@ impl BackupPipeline {
             };
             let ctx = self.transfer(exec, RunPhase::Extracting, done, Some(files_total));
             let ctx = with_item(ctx, copied, &file.relative);
-            match writer.add_entry(&name, meta, reader, &ctx).await {
+            match self
+                .copy_file(exec, source, conn, &file, &mut *writer, meta, reader, &ctx)
+                .await
+            {
                 Ok(stats) => {
                     done = done.saturating_add(stats.bytes);
                     copied += 1;
@@ -1040,14 +1074,17 @@ impl BackupPipeline {
                 }
                 Err(e) => return Err(e.into()),
             }
-            exec.sink.publish(ProgressUpdate {
-                phase: RunPhase::Extracting,
-                bytes_done: clamp(done, exec.meter.total),
-                bytes_total: exec.meter.total,
-                items_done: copied,
-                items_total: Some(files_total),
-                current_item: Some(file.relative.clone()),
-            });
+            exec.sink.publish_completion(
+                ProgressUpdate {
+                    phase: RunPhase::Extracting,
+                    bytes_done: clamp(done, exec.meter.total),
+                    bytes_total: exec.meter.total,
+                    items_done: copied,
+                    items_total: Some(files_total),
+                    current_item: Some(file.relative.clone()),
+                },
+                super::completion::completion(RunPhase::Extracting, true, done, Some(total)),
+            );
         }
         check(exec)?;
         exec.meter.base = done;
@@ -1091,8 +1128,11 @@ impl BackupPipeline {
         )
         .await?;
         Ok(Packed {
+            verification_work: summary
+                .original_size
+                .bytes()
+                .saturating_add(summary.stored_size.bytes()),
             original: ByteSize::new(done),
-            stored: summary.stored_size,
             contents: ContentsSummary::Files {
                 files: copied,
                 directories,
@@ -1100,6 +1140,57 @@ impl BackupPipeline {
             },
             warnings,
         })
+    }
+
+    /// Retry only the failed entry; the archiver discards a partial entry before returning
+    /// a source error. Completed entries of this attempt remain intact.
+    #[allow(clippy::too_many_arguments)]
+    async fn copy_file(
+        &self,
+        exec: &Exec,
+        source: &dyn crate::ports::FileSource,
+        conn: &ResolvedAccess,
+        file: &RemoteEntry,
+        writer: &mut dyn ArchiveWriter,
+        meta: EntryMeta,
+        mut prepared: Option<Result<crate::ports::FileReader, crate::ports::ConnectorError>>,
+        ctx: &TransferContext,
+    ) -> Result<EntryStats, ArchiveError> {
+        let retries = exec.run.plan().options().max_retries().min(2);
+        for retry in 0..=retries {
+            if exec.cancel.is_cancelled() {
+                return Err(ArchiveError::Cancelled);
+            }
+            let reader = match prepared.take() {
+                Some(reader) => reader,
+                None => source.open_entry(conn, file).await,
+            };
+            let result = match reader {
+                Ok(reader) => {
+                    writer
+                        .add_entry(
+                            &format!("files/{}", file.relative),
+                            meta.clone(),
+                            reader,
+                            ctx,
+                        )
+                        .await
+                }
+                Err(error) => Err(ArchiveError::Source(error)),
+            };
+            match &result {
+                Err(ArchiveError::Source(error)) if error.is_transient() && retry < retries => {
+                    tracing::warn!(path = %file.relative, retry = retry + 1, error = %error, "retrying file, keeping completed entries");
+                    source.invalidate(conn).await;
+                    let delay = Duration::from_millis(250 * (1u64 << retry));
+                    if self.wait_or_cancel(delay, &exec.cancel).await {
+                        return Err(ArchiveError::Cancelled);
+                    }
+                }
+                _ => return result,
+            }
+        }
+        Err(ArchiveError::Io("file retry budget exhausted".into()))
     }
 
     /// The ignore files of the listing in the log of the version, and their problems as
@@ -1391,6 +1482,7 @@ impl BackupPipeline {
             &ctx,
         )
         .await?;
+        let mut delivered_bytes = stored.size.bytes();
         exec.scratch
             .committed
             .push((store.clone(), stored.path.clone()));
@@ -1468,7 +1560,7 @@ impl BackupPipeline {
             let ctx = self.transfer(
                 exec,
                 RunPhase::Storing,
-                0,
+                delivered_bytes,
                 Some(total.saturating_sub(u64::try_from(i + 1).unwrap_or(0))),
             );
             match deliver(
@@ -1484,6 +1576,7 @@ impl BackupPipeline {
             .await
             {
                 Ok(stored) => {
+                    delivered_bytes = delivered_bytes.saturating_add(stored.size.bytes());
                     exec.scratch
                         .committed
                         .push((store.clone(), stored.path.clone()));
@@ -1595,12 +1688,15 @@ impl BackupPipeline {
                 }
                 Err(e) => tracing::warn!(destination = %id, error = %e, "quota skipped"),
             }
-            exec.sink.publish(ProgressUpdate {
-                items_done: u64::from(deleted),
-                bytes_done: exec.meter.total.unwrap_or(exec.meter.base),
-                bytes_total: exec.meter.total,
-                ..ProgressUpdate::phase_start(RunPhase::Retention)
-            });
+            exec.sink.publish_completion(
+                ProgressUpdate {
+                    items_done: u64::from(deleted),
+                    bytes_done: exec.meter.total.unwrap_or(exec.meter.base),
+                    bytes_total: exec.meter.total,
+                    ..ProgressUpdate::phase_start(RunPhase::Retention)
+                },
+                9900,
+            );
         }
         (deleted, freed)
     }
@@ -1704,6 +1800,8 @@ impl BackupPipeline {
         let deleted = retention?;
         exec.run.succeed(version.id(), self.now())?;
         self.save(exec).await?;
+        exec.sink
+            .publish_completion(self.update(exec, RunPhase::Cleanup), 10_000);
         Ok(RunOutcome::Succeeded {
             version: version.id(),
             warnings: version.warnings(),
@@ -1950,7 +2048,15 @@ impl BackupPipeline {
                 exec.run.attempt()
             ),
         );
-        exec.sink.publish(self.update(exec, phase));
+        exec.sink.publish_completion(
+            self.update(exec, phase),
+            super::completion::completion(
+                phase,
+                matches!(exec.run.plan().source(), Source::Files { .. }),
+                0,
+                exec.meter.phase_total,
+            ),
+        );
         Ok(())
     }
 
@@ -1994,15 +2100,26 @@ impl BackupPipeline {
         let sink = exec.sink.clone();
         let base = exec.meter.base.saturating_add(bytes_offset);
         let total = exec.meter.total;
+        let phase_total = exec.meter.phase_total;
+        let files = matches!(exec.run.plan().source(), Source::Files { .. });
         TransferContext::new(exec.cancel.clone(), move |t: Transfer| {
-            sink.publish(ProgressUpdate {
+            let completion = super::completion::completion(
                 phase,
-                bytes_done: clamp(base.saturating_add(t.bytes), total),
-                bytes_total: total,
-                items_done: t.items,
-                items_total,
-                current_item: t.current_item,
-            });
+                files,
+                bytes_offset.saturating_add(t.bytes),
+                phase_total,
+            );
+            sink.publish_completion(
+                ProgressUpdate {
+                    phase,
+                    bytes_done: clamp(base.saturating_add(t.bytes), total),
+                    bytes_total: total,
+                    items_done: t.items,
+                    items_total,
+                    current_item: t.current_item,
+                },
+                completion,
+            );
         })
     }
 }

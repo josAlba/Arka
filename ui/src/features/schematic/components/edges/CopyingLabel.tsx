@@ -35,6 +35,10 @@ export function CopyingLabel({
           throughputBps: active.reduce((sum, p) => sum + p.throughputBps, 0),
           bytesDone: active.reduce((sum, p) => sum + p.bytesDone, 0),
           bytesTotal: active.every((p) => p.bytesTotal) ? active.reduce((sum, p) => sum + (p.bytesTotal ?? 0), 0) : undefined,
+          completion: active.every((p) => p.completion !== undefined)
+            ? active.reduce((sum, p) => sum + progressFraction(p) * Math.max(1, p.bytesTotal ?? 1), 0)
+              / active.reduce((sum, p) => sum + Math.max(1, p.bytesTotal ?? 1), 0) * 10_000
+            : undefined,
         };
   const fraction = progress ? progressFraction(progress) : 0;
   const spring = useSpring(fraction, progressSpring);

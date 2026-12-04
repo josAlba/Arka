@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use arka_domain::inventory::AccessKind;
@@ -216,6 +216,9 @@ struct FilesState {
     listing_errors: Vec<ConnectorError>,
     /// Content served when opened, different from the listed one (changed while copied).
     changed: BTreeMap<String, Vec<u8>>,
+    read_failures: BTreeSet<String>,
+    opened: BTreeMap<String, usize>,
+    reject_prefetch: bool,
 }
 
 /// A file tree in memory (absolute paths).
@@ -225,6 +228,16 @@ pub struct FakeFileSource {
 }
 
 impl FakeFileSource {
+    pub fn reject_prefetch(&self) {
+        lock(&self.state).reject_prefetch = true;
+    }
+    pub fn fail_read_once(&self, path: &str) {
+        lock(&self.state).read_failures.insert(path.to_owned());
+    }
+
+    pub fn opened(&self, path: &str) -> usize {
+        lock(&self.state).opened.get(path).copied().unwrap_or(0)
+    }
     pub fn add_file(&self, path: &str, bytes: &[u8]) {
         lock(&self.state)
             .files
@@ -286,6 +299,27 @@ fn entry(root: &str, path: &str, kind: EntryKind, size: u64) -> RemoteEntry {
 /// A reader that fails with `NotFound` after the first bytes.
 struct VanishingReader(bool);
 
+struct BrokenReader(bool);
+
+impl AsyncRead for BrokenReader {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        if !self.0 {
+            self.0 = true;
+            let n = buf.len().min(3);
+            buf[..n].fill(b'x');
+            return Poll::Ready(Ok(n));
+        }
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::ConnectionReset,
+            "injected source disconnect",
+        )))
+    }
+}
+
 impl AsyncRead for VanishingReader {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -307,6 +341,30 @@ impl AsyncRead for VanishingReader {
 
 #[async_trait]
 impl FileSource for FakeFileSource {
+    fn prepare_entries(
+        &self,
+        _: &ResolvedAccess,
+        entries: Arc<[RemoteEntry]>,
+        _: &CancellationToken,
+    ) -> Option<crate::ports::PreparedEntries> {
+        if !lock(&self.state).reject_prefetch {
+            return None;
+        }
+        let entries = entries
+            .iter()
+            .cloned()
+            .map(|entry| {
+                (
+                    entry,
+                    Err(ConnectorError::new(
+                        ConnectorErrorKind::Protocol,
+                        "server limits open handles",
+                    )),
+                )
+            })
+            .collect::<Vec<_>>();
+        Some(Box::pin(stream::iter(entries)))
+    }
     fn supports(&self, access: AccessKind) -> bool {
         matches!(access, AccessKind::Sftp | AccessKind::Local)
     }
@@ -452,6 +510,7 @@ impl FileSource for FakeFileSource {
         path: &str,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError> {
         let mut state = lock(&self.state);
+        *state.opened.entry(path.to_owned()).or_default() += 1;
         if let Some(error) = state.open_failures.pop_front() {
             return Err(error);
         }
@@ -460,6 +519,9 @@ impl FileSource for FakeFileSource {
         }
         if state.vanish_on_read.contains(path) {
             return Ok(Box::new(VanishingReader(false)));
+        }
+        if state.read_failures.remove(path) {
+            return Ok(Box::new(BrokenReader(false)));
         }
         if let Some(bytes) = state.changed.get(path) {
             return Ok(Box::new(Cursor::new(bytes.clone())));

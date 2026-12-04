@@ -4,6 +4,7 @@
 
 mod backoff;
 pub mod breakdown;
+mod completion;
 mod failure;
 mod index_builder;
 mod manifest;

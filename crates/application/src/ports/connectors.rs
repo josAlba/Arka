@@ -438,6 +438,10 @@ pub struct FileStat {
 /// Stream of entries of a listing.
 pub type EntryStream = BoxStream<'static, Result<RemoteEntry, ConnectorError>>;
 
+/// A prepared source entry. The stream owns its bounded prefetch and cancels it on drop.
+pub type FileReader = Box<dyn AsyncRead + Unpin + Send>;
+pub type PreparedEntries = BoxStream<'static, (RemoteEntry, Result<FileReader, ConnectorError>)>;
+
 #[async_trait]
 pub trait FileSource: Send + Sync {
     fn supports(&self, access: AccessKind) -> bool;
@@ -470,6 +474,28 @@ pub trait FileSource: Send + Sync {
         conn: &ResolvedAccess,
         path: &str,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError>;
+
+    /// Opens a listed entry, allowing size-aware protocol tuning without truncating it.
+    async fn open_entry(
+        &self,
+        conn: &ResolvedAccess,
+        entry: &RemoteEntry,
+    ) -> Result<FileReader, ConnectorError> {
+        self.open(conn, &entry.path).await
+    }
+
+    /// Optional bounded, runtime-owned prefetch. `None` keeps sequential opening.
+    fn prepare_entries(
+        &self,
+        _conn: &ResolvedAccess,
+        _entries: Arc<[RemoteEntry]>,
+        _cancel: &CancellationToken,
+    ) -> Option<PreparedEntries> {
+        None
+    }
+
+    /// Drops a failed cached transport before a per-file retry.
+    async fn invalidate(&self, _conn: &ResolvedAccess) {}
 }
 
 // --- Health and access tests ---------------------------------------------------------------
