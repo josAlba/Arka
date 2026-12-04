@@ -399,7 +399,7 @@ pub fn is_unc_path(path: &str) -> bool {
 #[cfg(any(target_os = "windows", test))]
 #[must_use]
 pub fn unc_key(path: &str) -> String {
-    let trimmed = path.trim_matches('/');
+    let trimmed = path.trim_end_matches(['/', '\\']);
     let mut out = String::new();
     let mut first = true;
     for ch in trimmed.chars() {
@@ -1109,26 +1109,20 @@ mod tests {
 
     #[test]
     fn unc_paths_are_detected() {
-        assert!(is_unc_path("/Volumes/USB"));
-        assert!(is_unc_path("\\\\server\\\\share"));
-        assert!(!is_unc_path("C:\\\\"));
-        assert!(!is_unc_path("/Volumes/USB/"));
+        assert!(is_unc_path("\\\\server\\share"));
         assert!(is_unc_path("\\\\server"));
-        assert!(is_unc_path("/Volumes/\\\\"));
+        assert!(!is_unc_path("\\server"));
+        assert!(!is_unc_path("/Volumes/USB"));
+        assert!(!is_unc_path("C:\\"));
     }
 
     #[test]
     fn unc_keys_are_normalised() {
-        let key1 = unc_key("/Volumes/USB");
-        let key2 = unc_key("/Volumes/USB/");
-        assert_eq!(key1, key2);
-        let key3 = unc_key("\\\\server\\\\share");
-        let key4 = unc_key("/server/share");
-        assert_eq!(key3, key4);
-        let key5 = unc_key("/Volumes/\\\\");
-        let key6 = unc_key("/Volumes/");
-        assert_eq!(key5, key6);
-        assert!(key5.is_empty());
+        assert_eq!(unc_key("\\\\Server\\Share"), unc_key("\\\\server\\share"));
+        assert_eq!(unc_key("\\\\Server\\Share"), "\\server\\share");
+        assert_eq!(unc_key("\\\\Server\\Share\\"), "\\server\\share");
+        assert_eq!(unc_key("\\\\Server/Share"), "\\server\\share");
+        assert!(unc_key("").is_empty());
     }
 
     #[test]
@@ -1137,17 +1131,17 @@ mod tests {
 
 Status       Local     Remote                    Network
 -------------------------------------------------------------------------------
-OK           Z:        \\\\nas\\\\backups             Microsoft Windows Network
-Disconnected Q:        \\\\oldshare                Microsoft Windows Network
+OK           Z:        \\nas\backups             Microsoft Windows Network
+Disconnected Q:        \\oldshare                Microsoft Windows Network
 The command completed successfully."#;
         let records = parse_net_use(output);
         assert_eq!(records.len(), 2);
         let z = &records[0];
         assert_eq!(z.letter, Some('Z'));
-        assert_eq!(z.unc_path, "\\\\nas\\\\backups");
+        assert_eq!(z.unc_path, "\\\\nas\\backups");
         assert!(z.connected);
         let q = &records[1];
-        assert_eq!(q.letter, None);
+        assert_eq!(q.letter, Some('Q'));
         assert_eq!(q.unc_path, "\\\\oldshare");
         assert!(!q.connected);
     }
