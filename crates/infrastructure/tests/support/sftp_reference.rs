@@ -3,6 +3,7 @@ use super::*;
 use arka_domain::inventory::KeyFilePath;
 use std::io::Write;
 use std::process::{Child, Command};
+use tokio::io::AsyncReadExt;
 
 struct TestServer(Child);
 
@@ -173,6 +174,11 @@ async fn reference(files: usize, bytes: usize, max_sessions: usize, rtt_ms: u64)
     let start = Instant::now();
     let run = h.run_with_timeout(&plan, Duration::from_secs(3600)).await;
     let elapsed = start.elapsed().as_secs_f64();
+    eprintln!(
+        "files={files} bytes={} seconds={elapsed:.2} files/s={:.2}",
+        files * bytes,
+        files as f64 / elapsed
+    );
     if rtt_ms == 20 {
         assert!(elapsed <= 1800.0, "30 minute budget: {elapsed}s");
     }
@@ -193,11 +199,6 @@ async fn reference(files: usize, bytes: usize, max_sessions: usize, rtt_ms: u64)
         );
     }
     assert!(h.staging_is_empty());
-    eprintln!(
-        "files={files} bytes={} seconds={elapsed:.2} files/s={:.2}",
-        files * bytes,
-        files as f64 / elapsed
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -228,4 +229,58 @@ async fn web_large() {
 #[ignore = "requires OpenSSH server"]
 async fn refuses_extra_channel() {
     reference(32, 1024, 1, 0).await;
+}
+
+/// A server with `MaxSessions=1` rejects the prefetch channel: the copy must fall back to
+/// normal reads without failing. This asserts the fallback itself, not only that the run ends.
+#[tokio::test]
+#[ignore = "requires OpenSSH server"]
+async fn a_server_that_refuses_a_second_channel_reads_normally() {
+    use arka_engines::sftp::{SftpAuth, SftpConnInfo};
+
+    fn engine_info(access: &Access) -> SftpConnInfo {
+        let Access::Sftp {
+            port,
+            user,
+            auth,
+            host_key,
+        } = access
+        else {
+            panic!("not an SFTP access");
+        };
+        let auth = match auth {
+            SshAuth::PrivateKey { path, .. } => SftpAuth::PrivateKey {
+                path: PathBuf::from(path.as_str()),
+                passphrase: None,
+            },
+            SshAuth::Password(_) => panic!("the reference server uses a key"),
+        };
+        SftpConnInfo {
+            host: "127.0.0.1".into(),
+            port: port.get(),
+            user: user.as_str().to_owned(),
+            auth,
+            expected_host_key: host_key.as_ref().map(|k| k.as_str().to_owned()),
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("site");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("small.txt");
+    std::fs::write(&path, vec![b'x'; 4096]).unwrap();
+    let (_sshd, access) = server(dir.path(), 1, 0).await;
+    let client = arka_engines::sftp::connect(&engine_info(&access))
+        .await
+        .unwrap();
+    let path = path.to_str().unwrap();
+    let fetched = client.prefetch_small(&[path]).await.unwrap();
+    assert!(
+        fetched.is_empty(),
+        "the second channel must be refused, so nothing is prefetched"
+    );
+    let mut reader = client.open(path).await.unwrap();
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes, vec![b'x'; 4096]);
 }

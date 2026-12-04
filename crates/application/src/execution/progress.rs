@@ -260,6 +260,21 @@ mod tests {
     }
 
     #[test]
+    fn a_smaller_revised_total_never_moves_the_percent_backwards() {
+        let registry = MemoryProgressRegistry::new(Arc::new(FixedClock::default()));
+        let sink = registry.open(RunId::new(), PlanId::new(), ServerId::new());
+        sink.publish(update(5000));
+        assert_eq!(registry.snapshot()[0].percent, Some(50));
+        let mut smaller = update(5000);
+        smaller.bytes_total = Some(8000);
+        sink.publish(smaller);
+        assert_eq!(registry.snapshot()[0].percent, Some(50));
+        // An out-of-order sample within the same attempt never rewinds the bar either.
+        sink.publish(update(4000));
+        assert_eq!(registry.snapshot()[0].percent, Some(50));
+    }
+
+    #[test]
     fn computes_throughput_and_eta() {
         let clock = Arc::new(FixedClock::default());
         let registry = MemoryProgressRegistry::new(clock.clone());

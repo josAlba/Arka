@@ -168,9 +168,10 @@ impl SftpConnector {
             let mut sessions = self.lock();
             let now = Instant::now();
             sessions.retain(|_, s| {
-                now.duration_since(s.last_used) < self.idle_timeout
-                    || Arc::strong_count(&s.client) > 1
-                    || s.client.get().is_some_and(SftpClient::in_use)
+                !s.client.get().is_some_and(SftpClient::is_broken)
+                    && (now.duration_since(s.last_used) < self.idle_timeout
+                        || Arc::strong_count(&s.client) > 1
+                        || s.client.get().is_some_and(SftpClient::in_use))
             });
             let session = sessions.entry(key).or_insert_with(|| Session {
                 client: Arc::default(),

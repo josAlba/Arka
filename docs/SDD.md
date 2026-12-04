@@ -1619,7 +1619,8 @@ los grandes mantienen la ventana de transferencia habitual. Un tamaño de listad
 no es una marca de EOF. Si un fichero crece por encima del límite de memoria,
 se vuelve a abrir en streaming. Si el servidor rechaza la concurrencia adicional,
 la copia continúa con el lector normal. El tiempo de espera del lector se mide
-solo mientras se esperan datos, sin contar la contrapresión del ZIP.
+solo mientras se esperan datos, sin contar la contrapresión del ZIP, y exige
+1 KiB de avance útil cada 60 s: una respuesta a cuentagotas también es un bloqueo.
 
 Al cerrar el ZIP se conoce el coste de verificarlo: tamaño del ZIP para SHA-256
 más la suma **de todas** sus entradas descomprimidas para CRC, incluido el índice.

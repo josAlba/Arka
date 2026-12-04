@@ -11,6 +11,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -225,6 +226,8 @@ struct Connection {
     handle: Handle<ClientHandler>,
     sftp: SftpSession,
     prefetch: tokio::sync::Mutex<prefetch::SmallReads>,
+    /// A read failed or stopped making useful progress: reuse would stall again.
+    broken: AtomicBool,
 }
 
 mod prefetch;
@@ -275,6 +278,11 @@ impl SftpClient {
     /// An operation or reader still holds this cached connection.
     pub fn in_use(&self) -> bool {
         Arc::strong_count(&self.conn) > 1
+    }
+
+    /// A read failed or stalled: the cached session must not be reused.
+    pub fn is_broken(&self) -> bool {
+        self.conn.broken.load(Ordering::Relaxed)
     }
 
     pub async fn connect(info: &SftpConnInfo) -> Result<Self> {
@@ -364,6 +372,7 @@ impl SftpClient {
                 handle,
                 sftp,
                 prefetch: Default::default(),
+                broken: AtomicBool::new(false),
             }),
             fingerprint,
             banner,
@@ -553,11 +562,13 @@ impl SftpClient {
             };
             let read = match read {
                 Ok(r) => r,
-                Err(russh_sftp::client::error::Error::Status(s))
-                    if submitted_limit > 1 && s.status_code == StatusCode::Failure =>
-                {
+                // The server may reject any directory request when several are in flight,
+                // not only `Failure`: retry it alone before treating it as a real error, or
+                // the subtree would be skipped silently.
+                Err(e) if submitted_limit > 1 => {
                     if limit > 1 {
                         tracing::warn!(
+                            ?e,
                             "SFTP directory request refused; retrying with one directory at a time"
                         );
                     }
@@ -685,12 +696,15 @@ impl SftpClient {
     pub async fn open(&self, path: &str) -> Result<SftpReader> {
         let file = tokio::time::timeout(READ_WAIT, self.conn.sftp.open(path))
             .await
-            .map_err(|_| EngineError::Timeout(format!("SFTP OPEN {path}")))?
+            .map_err(|_| {
+                self.conn.broken.store(true, Ordering::Relaxed);
+                EngineError::Timeout(format!("SFTP OPEN {path}"))
+            })?
             .map_err(|e| map_sftp_err(e, path))?;
         Ok(SftpReader {
             file,
-            deadline: None,
-            _conn: Arc::clone(&self.conn),
+            watch: StallWatch::new(),
+            conn: Arc::clone(&self.conn),
         })
     }
 }
@@ -748,11 +762,53 @@ fn entry_from(
     }
 }
 
+/// Bytes that count as useful progress within [`READ_WAIT`]. A server that answers with a
+/// trickle of bytes is as stalled as one that never answers.
+const USEFUL_PROGRESS: usize = 1024;
+
+/// Watches a reader for useful progress. The clock starts only while the consumer is waiting
+/// for network data: backpressure from the ZIP writer or the disk never counts.
+struct StallWatch {
+    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    bytes: usize,
+}
+
+impl StallWatch {
+    fn new() -> Self {
+        Self {
+            deadline: None,
+            bytes: 0,
+        }
+    }
+
+    /// Registers the bytes of a completed read (`0` is EOF).
+    fn read(&mut self, bytes: usize) {
+        if bytes == 0 {
+            self.deadline = None;
+            self.bytes = 0;
+            return;
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes >= USEFUL_PROGRESS {
+            self.bytes = 0;
+            self.deadline = None;
+        }
+    }
+
+    /// Returns `true` when [`READ_WAIT`] elapsed without [`USEFUL_PROGRESS`] bytes.
+    fn poll_stalled(&mut self, cx: &mut Context<'_>) -> bool {
+        let timer = self
+            .deadline
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(READ_WAIT)));
+        timer.as_mut().poll(cx).is_ready()
+    }
+}
+
 /// Lector de un fichero remoto (`AsyncRead`). Mantiene viva la conexión SSH.
 pub struct SftpReader {
     file: SftpFile,
-    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
-    _conn: Arc<Connection>,
+    watch: StallWatch,
+    conn: Arc<Connection>,
 }
 
 impl std::fmt::Debug for SftpReader {
@@ -767,19 +823,27 @@ impl AsyncRead for SftpReader {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
         if let Poll::Ready(result) = Pin::new(&mut self.file).poll_read(cx, buf) {
-            self.deadline = None;
+            let read = buf.filled().len().saturating_sub(before);
+            self.watch.read(if result.is_ok() { read } else { 0 });
+            if let Err(e) = &result
+                && !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                )
+            {
+                self.conn.broken.store(true, Ordering::Relaxed);
+            }
             return Poll::Ready(result);
         }
         // Start only when the consumer is waiting for network data. Between
         // successful reads the ZIP writer or disk may apply backpressure indefinitely.
-        let timer = self
-            .deadline
-            .get_or_insert_with(|| Box::pin(tokio::time::sleep(READ_WAIT)));
-        if timer.as_mut().poll(cx).is_ready() {
+        if self.watch.poll_stalled(cx) {
+            self.conn.broken.store(true, Ordering::Relaxed);
             Poll::Ready(Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "SFTP READ: no data in 60s",
+                "SFTP READ: less than 1 KiB of progress in 60s",
             )))
         } else {
             Poll::Pending
@@ -844,5 +908,46 @@ mod tests {
         };
         let err = probe(&info).await.unwrap_err();
         assert!(err.is_transient(), "{err:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_trickle_without_useful_progress_stalls() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut watch = StallWatch::new();
+        assert!(!watch.poll_stalled(&mut cx));
+        // One byte every ten seconds: the server answers, but the copy does not advance.
+        for _ in 0..5 {
+            tokio::time::advance(Duration::from_secs(10)).await;
+            watch.read(1);
+            assert!(!watch.poll_stalled(&mut cx));
+        }
+        tokio::time::advance(Duration::from_secs(11)).await;
+        watch.read(1);
+        assert!(watch.poll_stalled(&mut cx));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_kibibyte_of_progress_restarts_the_window() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut watch = StallWatch::new();
+        assert!(!watch.poll_stalled(&mut cx));
+        tokio::time::advance(Duration::from_secs(50)).await;
+        watch.read(USEFUL_PROGRESS);
+        assert!(!watch.poll_stalled(&mut cx));
+        tokio::time::advance(Duration::from_secs(50)).await;
+        watch.read(USEFUL_PROGRESS - 1);
+        assert!(!watch.poll_stalled(&mut cx));
+        tokio::time::advance(Duration::from_secs(11)).await;
+        assert!(watch.poll_stalled(&mut cx));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn eof_clears_the_stall_window() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut watch = StallWatch::new();
+        assert!(!watch.poll_stalled(&mut cx));
+        watch.read(0);
+        tokio::time::advance(Duration::from_secs(120)).await;
+        assert!(!watch.poll_stalled(&mut cx));
     }
 }

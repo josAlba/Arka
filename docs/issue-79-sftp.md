@@ -28,7 +28,7 @@ cargo test -p arka-engines small_file_costs_one_data_read_and_one_eof
 # Un escenario por proceso para poder medir la memoria de cada uno.
 cargo test -p arka-infrastructure --test runtime_pipeline --no-run
 # BIN es el ejecutable que imprime Cargo, no el propio cargo.
-for caso in web_small web_large sample_20ms web_small_20ms refuses_extra_channel; do
+for caso in web_small web_large sample_20ms web_small_20ms refuses_extra_channel a_server_that_refuses_a_second_channel_reads_normally; do
   /usr/bin/time -f 'RSS máxima: %M KiB' "$BIN" "sftp_reference::$caso" --exact --ignored --nocapture
 done
 ```
@@ -44,6 +44,6 @@ Las líneas de fin de fase indican intento, duración, bytes y elementos. Con
 `ZIP entry including source read` mide la entrada completa en el escritor (para
 entradas anticipadas, la red ya ha terminado). Ante un rechazo del segundo canal
 o de las operaciones simultáneas, se registra el paso a lectura normal. Una
-lectura anticipada que no alcanza 1 KiB ni EOF en 60 s informa de `SFTP READ`
-y de la ruta; esperar al compresor no consume ese plazo. La política de la tarea
-determina los reintentos. Un nuevo intento vuelve a empezar.
+lectura, anticipada o en streaming, que no alcanza 1 KiB ni EOF en 60 s informa
+de `SFTP READ` y de la ruta; esperar al compresor no consume ese plazo. La
+política de la tarea determina los reintentos. Un nuevo intento vuelve a empezar.
