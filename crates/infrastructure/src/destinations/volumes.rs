@@ -814,7 +814,10 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{Path, PathBuf, StoreError, VolumeInfo, WindowsVolume, parse_get_volume, run};
+    use super::{
+        Path, PathBuf, StoreError, VolumeInfo, VolumeKind, WindowsVolume, is_unc_path,
+        parse_get_volume, parse_net_use, run, synthetic_uuid, unc_key,
+    };
     use arka_domain::shared::ByteSize;
     use arka_domain::storage::{FileSystemKind, VolumeUuid};
 
@@ -961,6 +964,7 @@ mod tests {
         StaticVolumeWatcher::volume(uuid, "x", Path::new(mount), VolumeKind::Removable).unwrap()
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn bsd_mount_table() {
         let table = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
@@ -976,6 +980,7 @@ mod tests {
         assert_eq!(entries[3].mount_point, PathBuf::from("/Volumes/Backup SSD"));
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn proc_mounts() {
         let content = "/dev/sda2 / ext4 rw,relatime 0 0\n\
