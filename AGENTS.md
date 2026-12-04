@@ -203,6 +203,8 @@ Una tarea está **hecha** cuando:
 
 ## 8. Git
 
+- Usa GitHub CLI (`gh`) para consultar issues y PR. Antes de implementar una issue, lee también sus comentarios: `gh issue view NUMERO --comments`.
+
 - Rama por tarea: `feat/<tema>`, `fix/<tema>`, `docs/<tema>`, `refactor/<tema>`.
 - Commits con **Conventional Commits** en inglés: `feat(execution): add cancellation to upload phase`.
 - Scopes válidos: `domain`, `application`, `infra`, `connectors`, `storage`, `execution`, `scheduler`, `ipc`, `ui`, `topology`, `design-system`, `docs`, `ci`.

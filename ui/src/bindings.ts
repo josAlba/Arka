@@ -4345,6 +4345,11 @@ export type RunPhaseDto = "preparing" | "extracting" | "compressing" | "verifyin
  *  not the current phase; `items_*` count the items of the current phase.
  */
 export type RunProgressDto = {
+	/**  Present after the first attempt. */
+	retryAttempt?: number | null,
+	/**  Progress of a live attempt after accounting for revised size estimates. */
+	percent?: number | null,
+	filesPerSecond?: number | null,
 	runId: string,
 	planId: string,
 	serverId: string,

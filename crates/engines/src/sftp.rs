@@ -32,6 +32,7 @@ use crate::files::{
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const READ_WAIT: Duration = Duration::from_secs(60);
 /// Profundidad máxima al seguir enlaces (protección extra frente a ciclos).
 const MAX_DEPTH: usize = 256;
 /// Folders read at the same time while listing, on the same session: over the internet each
@@ -223,7 +224,11 @@ pub(crate) fn map_sftp_error(err: &russh_sftp::client::error::Error, path: &str)
 struct Connection {
     handle: Handle<ClientHandler>,
     sftp: SftpSession,
+    prefetch: tokio::sync::Mutex<prefetch::SmallReads>,
 }
+
+mod prefetch;
+pub use prefetch::SMALL_FILE_LIMIT;
 
 /// Cliente SFTP conectado y autenticado.
 #[derive(Clone)]
@@ -262,6 +267,16 @@ pub async fn probe(info: &SftpConnInfo) -> Result<SftpProbe> {
 }
 
 impl SftpClient {
+    /// Identity of a cached connection, including its channels and outstanding readers.
+    pub fn same_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.conn, &other.conn)
+    }
+
+    /// An operation or reader still holds this cached connection.
+    pub fn in_use(&self) -> bool {
+        Arc::strong_count(&self.conn) > 1
+    }
+
     pub async fn connect(info: &SftpConnInfo) -> Result<Self> {
         match tokio::time::timeout(CONNECT_TIMEOUT, Self::connect_inner(info)).await {
             Ok(res) => res,
@@ -345,7 +360,11 @@ impl SftpClient {
         sftp.set_timeout(60);
         tracing::debug!(host = %info.host, %fingerprint, "sftp session ready");
         Ok(Self {
-            conn: Arc::new(Connection { handle, sftp }),
+            conn: Arc::new(Connection {
+                handle,
+                sftp,
+                prefetch: Default::default(),
+            }),
             fingerprint,
             banner,
         })
@@ -518,28 +537,42 @@ impl SftpClient {
         let mut queue: VecDeque<(String, String, usize)> = VecDeque::new();
         queue.push_back((root.to_owned(), String::new(), 0));
         let mut in_flight = FuturesUnordered::new();
+        let mut limit = concurrency.max(1);
 
         loop {
-            while in_flight.len() < concurrency.max(1)
+            while in_flight.len() < limit
                 && let Some((dir, rel_dir, depth)) = queue.pop_front()
             {
                 in_flight.push(async move {
                     let read = sftp.read_dir(dir.as_str()).await;
-                    (dir, rel_dir, depth, read)
+                    (dir, rel_dir, depth, limit, read)
                 });
             }
-            let Some((dir, rel_dir, depth, read)) = in_flight.next().await else {
+            let Some((dir, rel_dir, depth, submitted_limit, read)) = in_flight.next().await else {
                 break;
             };
-            meter.enter(&dir);
             let read = match read {
                 Ok(r) => r,
+                Err(russh_sftp::client::error::Error::Status(s))
+                    if submitted_limit > 1 && s.status_code == StatusCode::Failure =>
+                {
+                    if limit > 1 {
+                        tracing::warn!(
+                            "SFTP directory request refused; retrying with one directory at a time"
+                        );
+                    }
+                    limit = 1;
+                    queue.push_front((dir, rel_dir, depth));
+                    continue;
+                }
                 Err(e) if depth > 0 => {
+                    meter.enter(&dir);
                     listing.warnings.push(map_sftp_err(e, &dir).to_string());
                     continue;
                 }
                 Err(e) => return Err(map_sftp_err(e, &dir)),
             };
+            meter.enter(&dir);
             let read: Vec<_> = read.collect();
             if let Some(hook) = ignore {
                 let found = |name: &str| {
@@ -650,14 +683,13 @@ impl SftpClient {
 
     /// Abre un fichero remoto para lectura. El lector mantiene viva la conexión.
     pub async fn open(&self, path: &str) -> Result<SftpReader> {
-        let file = self
-            .conn
-            .sftp
-            .open(path)
+        let file = tokio::time::timeout(READ_WAIT, self.conn.sftp.open(path))
             .await
+            .map_err(|_| EngineError::Timeout(format!("SFTP OPEN {path}")))?
             .map_err(|e| map_sftp_err(e, path))?;
         Ok(SftpReader {
             file,
+            deadline: None,
             _conn: Arc::clone(&self.conn),
         })
     }
@@ -719,6 +751,7 @@ fn entry_from(
 /// Lector de un fichero remoto (`AsyncRead`). Mantiene viva la conexión SSH.
 pub struct SftpReader {
     file: SftpFile,
+    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     _conn: Arc<Connection>,
 }
 
@@ -734,7 +767,23 @@ impl AsyncRead for SftpReader {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.file).poll_read(cx, buf)
+        if let Poll::Ready(result) = Pin::new(&mut self.file).poll_read(cx, buf) {
+            self.deadline = None;
+            return Poll::Ready(result);
+        }
+        // Start only when the consumer is waiting for network data. Between
+        // successful reads the ZIP writer or disk may apply backpressure indefinitely.
+        let timer = self
+            .deadline
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(READ_WAIT)));
+        if timer.as_mut().poll(cx).is_ready() {
+            Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "SFTP READ: no data in 60s",
+            )))
+        } else {
+            Poll::Pending
+        }
     }
 }
 

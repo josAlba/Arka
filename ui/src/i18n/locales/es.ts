@@ -285,6 +285,9 @@ export const es = {
     speed: 'Velocidad',
     eta: 'Tiempo restante',
     processed: 'Procesado',
+    retryAttempt: 'Reintento · intento {{attempt}}',
+    fileProgress: '{{done}} de {{total}} ficheros',
+    fileRate: '{{rate}} ficheros/s',
     found: 'Encontrado',
     phases: 'Fases de la copia',
     mac: {

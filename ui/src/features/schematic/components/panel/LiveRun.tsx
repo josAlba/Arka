@@ -98,6 +98,13 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
           {folder}
         </p>
       )}
+      {progress.retryAttempt && <p className="text-xs text-fg-2">{t('panel.retryAttempt', { attempt: progress.retryAttempt })}</p>}
+      {progress.phase === 'extracting' && progress.itemsTotal !== undefined && (
+        <p className="num text-xs text-fg-2">
+          {t('panel.fileProgress', { done: progress.itemsDone.toLocaleString(locale), total: progress.itemsTotal.toLocaleString(locale) })}
+          {progress.filesPerSecond !== undefined && ` · ${t('panel.fileRate', { rate: progress.filesPerSecond.toLocaleString(locale) })}`}
+        </p>
+      )}
     </div>
   );
 }

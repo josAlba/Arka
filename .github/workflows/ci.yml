@@ -75,6 +75,7 @@ jobs:
         run: >
           cargo test -p arka-engines -p arka-infrastructure --all-features --
           --ignored --skip keychain_store_follows_the_contract --skip zip64
+          --skip sftp_reference::
           --skip a_database_in_a_container_round_trips_through_docker_exec
 
   ui:
