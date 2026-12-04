@@ -388,6 +388,7 @@ pub fn is_network_fs(fs_type: &str) -> bool {
 }
 
 /// Check if a path looks like a UNC network path (starts with two backslashes).
+#[cfg(any(target_os = "windows", test))]
 #[must_use]
 pub fn is_unc_path(path: &str) -> bool {
     path.starts_with('\\') && path.as_bytes().get(1) == Some(&b'\\')
@@ -395,6 +396,7 @@ pub fn is_unc_path(path: &str) -> bool {
 
 /// A stable key from a UNC path (for matching one volume to another with the same share).
 /// Normalises: lowercases, converts both separators to `\\`, removes trailing slashes.
+#[cfg(any(target_os = "windows", test))]
 #[must_use]
 pub fn unc_key(path: &str) -> String {
     let trimmed = path.trim_matches('/');
@@ -406,7 +408,25 @@ pub fn unc_key(path: &str) -> String {
                 out.push('\\');
             }
             first = false;
-        } else if ch.is_ascii_alphabetic() || ch.is_ascii_digit() || ch == '.' || ch == '-' || ch == '_' || ch == ':' || ch == '+' || ch == '@' || ch == '$' || ch == '!' || ch == '(' || ch == ')' || ch == '^' || ch == '=' || ch == ',' || ch == ';' || ch == '~' || ch == '`' {
+        } else if ch.is_ascii_alphabetic()
+            || ch.is_ascii_digit()
+            || ch == '.'
+            || ch == '-'
+            || ch == '_'
+            || ch == ':'
+            || ch == '+'
+            || ch == '@'
+            || ch == '$'
+            || ch == '!'
+            || ch == '('
+            || ch == ')'
+            || ch == '^'
+            || ch == '='
+            || ch == ','
+            || ch == ';'
+            || ch == '~'
+            || ch == '`'
+        {
             out.push(ch.to_ascii_lowercase());
         }
     }
@@ -414,6 +434,7 @@ pub fn unc_key(path: &str) -> String {
 }
 
 /// A record of a network drive obtained from the `net use` output (Windows).
+#[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Clone)]
 pub struct NetworkDriveRecord {
     /// The local drive letter (e.g., `'Z'`), or `None` if no letter is assigned.
@@ -427,6 +448,7 @@ pub struct NetworkDriveRecord {
 /// Parse the output of `net use`: data rows contain a UNC path; the status is the first
 /// token (`OK` = connected) and the local drive letter, if any, is a two-character token
 /// ending with `:`.
+#[cfg(any(target_os = "windows", test))]
 #[must_use]
 pub fn parse_net_use(output: &str) -> Vec<NetworkDriveRecord> {
     let mut records = Vec::new();
@@ -1081,7 +1103,7 @@ mod tests {
     }
 
     #[test]
-    fn is_unc_path() {
+    fn unc_paths_are_detected() {
         assert!(is_unc_path("/Volumes/USB"));
         assert!(is_unc_path("\\\\server\\\\share"));
         assert!(!is_unc_path("C:\\\\"));
@@ -1091,7 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn unc_key() {
+    fn unc_keys_are_normalised() {
         let key1 = unc_key("/Volumes/USB");
         let key2 = unc_key("/Volumes/USB/");
         assert_eq!(key1, key2);
@@ -1105,7 +1127,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_net_use() {
+    fn net_use_output_is_parsed() {
         let output = r#"New connections will be remembered.
 
 Status       Local     Remote                    Network
@@ -1115,11 +1137,11 @@ Disconnected Q:        \\\\oldshare                Microsoft Windows Network
 The command completed successfully."#;
         let records = parse_net_use(output);
         assert_eq!(records.len(), 2);
-        let z = records[0];
+        let z = &records[0];
         assert_eq!(z.letter, Some('Z'));
         assert_eq!(z.unc_path, "\\\\nas\\\\backups");
         assert!(z.connected);
-        let q = records[1];
+        let q = &records[1];
         assert_eq!(q.letter, None);
         assert_eq!(q.unc_path, "\\\\oldshare");
         assert!(!q.connected);
