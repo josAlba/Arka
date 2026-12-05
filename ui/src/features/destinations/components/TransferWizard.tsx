@@ -132,6 +132,7 @@ export function TransferWizard() {
       }
     >
       <form
+        noValidate
         id={formId}
         className="flex flex-col gap-5"
         data-testid="transfer-wizard"

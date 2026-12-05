@@ -299,6 +299,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                   <IconButton label={t('tasks.wizard.close')} icon={<X size={16} />} onClick={requestClose} tooltip={false} />
                 </div>
                 <form
+                  noValidate
                   id={formId}
                   className="relative min-h-0 flex-1 overflow-hidden"
                   onSubmit={(e) => {

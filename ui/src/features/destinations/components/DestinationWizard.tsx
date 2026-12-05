@@ -274,6 +274,7 @@ export function DestinationWizard() {
       }
     >
       <form
+        noValidate
         id={formId}
         data-testid="destination-wizard"
         onSubmit={(e) => {

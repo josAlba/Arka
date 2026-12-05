@@ -204,6 +204,7 @@ export function RecoveryWizard() {
   return (
     <Dialog open={open} onOpenChange={setOpen} title={t('recovery.title')} description={t(`recovery.steps.${step}`)} size="lg" modalLock footer={footer}>
       <form
+        noValidate
         id={formId}
         data-testid="recovery-wizard"
         data-step={step}

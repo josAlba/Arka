@@ -190,6 +190,7 @@ export function RestoreWizard({ request, onStarted }: { request: WizardRequest; 
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <form
+          noValidate
           id={formId}
           className="relative min-h-0 flex-1 overflow-hidden"
           onSubmit={(e) => {

@@ -56,7 +56,7 @@ test('a step with problems does not let you continue', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Nueva tarea' }).click();
   await next(page);
-  await expect(wizard(page).getByRole('alert')).toHaveText('Elige un servidor.');
+  await expect(wizard(page).getByRole('alert')).toContainText('Elige un servidor.');
 });
 
 test('captures · tasks and wizard', async ({ page }) => {
