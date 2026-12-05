@@ -57,7 +57,7 @@ impl SqliteServerGroupRepository {
     ) -> Result<Vec<ServerGroup>, RepoError> {
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, GroupRow>(&sql);
+                let mut q = sqlx::query_as::<_, GroupRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 if let Some(value) = bind {
                     q = q.bind(value);
                 }
