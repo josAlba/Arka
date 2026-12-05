@@ -24,7 +24,7 @@ use super::dto::{
     EmailSecurityDto, EmailServerInput, HookFailureDto, HookInput, HookStageDto, ReportScheduleDto,
     RunConditionsInput, SshHostStatusDto, SshImportItem, UnmetConditionDto,
 };
-use super::ports::{DailyStore, EmailError, SshConfigScan, SshHostEntry};
+use super::ports::{DailyStore, EmailError, SshConfigScan, SshHostEntry, SshJumpEntry};
 use super::queries::{
     CheckRunConditions, GetCalendar, GetDailySettings, GetWeeklyReport, PreviewRetime,
     PreviewSshImport,
@@ -631,7 +631,13 @@ fn importing_hosts_of_the_ssh_config() {
                 user: Some("deploy".into()),
                 port: Some(2222),
                 identity_file: Some("~/.ssh/id_web".into()),
-                proxy_jump: None,
+                proxy_jump: Some("bastion".into()),
+                jump: Some(SshJumpEntry {
+                    host: "bastion.example.com".into(),
+                    port: 2222,
+                    user: Some("jump".into()),
+                    identity_file: Some("~/.ssh/id_jump".into()),
+                }),
                 file: "~/.ssh/config".into(),
                 line: 1,
             },
@@ -642,6 +648,7 @@ fn importing_hosts_of_the_ssh_config() {
                 port: None,
                 identity_file: None,
                 proxy_jump: Some("bastion".into()),
+                jump: None,
                 file: "~/.ssh/config".into(),
                 line: 7,
             },
@@ -683,7 +690,13 @@ fn importing_hosts_of_the_ssh_config() {
         .find(|s| s.name().as_str() == "web")
         .unwrap();
     let sftp = created.access(AccessKind::Sftp).unwrap();
-    assert!(matches!(sftp, arka_domain::inventory::Access::Sftp { .. }));
+    let jump = sftp
+        .sftp_jump()
+        .expect("the imported access jumps through the bastion");
+    let e = jump.endpoint().unwrap();
+    assert_eq!(e.host.to_string(), "bastion.example.com");
+    assert_eq!(e.port.get(), 2222);
+    assert_eq!(e.user.as_str(), "jump");
     assert_eq!(fakes.ops.activity.keys().len(), 1);
 }
 

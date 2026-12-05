@@ -13,7 +13,9 @@
 
 use std::path::{Path, PathBuf};
 
-use arka_application::daily::ports::{SkippedHost, SshConfigScan, SshConfigSource, SshHostEntry};
+use arka_application::daily::ports::{
+    SkippedHost, SshConfigScan, SshConfigSource, SshHostEntry, SshJumpEntry,
+};
 use arka_application::ports::RepoError;
 use async_trait::async_trait;
 
@@ -222,6 +224,50 @@ fn first<'b>(blocks: &'b [Block], alias: &str, key: &str) -> Option<&'b str> {
         .map(|o| o.value.as_str())
 }
 
+/// `[user@]host[:port]` of a `ProxyJump` hop (IPv6 addresses may be bracketed).
+fn jump_target(raw: &str) -> Option<(Option<&str>, &str, Option<u16>)> {
+    let (user, rest) = match raw.split_once('@') {
+        Some((user, rest)) => (Some(user).filter(|u| !u.is_empty()), rest),
+        None => (None, raw),
+    };
+    if let Some(rest) = rest.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        let port = after.strip_prefix(':').and_then(|p| p.parse().ok());
+        return Some((user, host, port));
+    }
+    match rest.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
+            Some((user, host, port.parse().ok()))
+        }
+        _ => Some((user, rest, None)),
+    }
+}
+
+/// Resolves the first `ProxyJump` hop against the config, as OpenSSH does: the alias may have
+/// its own `Host` block (`HostName`, `User`, `Port`, `IdentityFile`), and explicit
+/// `user@`/`:port` in the option win.
+fn resolve_jump(blocks: &[Block], raw: &str) -> Option<SshJumpEntry> {
+    let (explicit_user, alias, explicit_port) = jump_target(raw)?;
+    if alias.is_empty() {
+        return None;
+    }
+    let host_name = first(blocks, alias, "hostname")
+        .map(|h| h.replace("%h", alias))
+        .unwrap_or_else(|| alias.to_owned());
+    Some(SshJumpEntry {
+        host: host_name,
+        port: explicit_port
+            .or_else(|| first(blocks, alias, "port").and_then(|p| p.parse().ok()))
+            .unwrap_or(22),
+        user: explicit_user
+            .map(str::to_owned)
+            .or_else(|| first(blocks, alias, "user").map(str::to_owned)),
+        identity_file: first(blocks, alias, "identityfile")
+            .filter(|f| !f.eq_ignore_ascii_case("none"))
+            .map(|f| f.replace("%h", alias)),
+    })
+}
+
 /// Parses `content` (the file at `path`) with its includes.
 #[must_use]
 pub fn parse_ssh_config(
@@ -266,6 +312,9 @@ pub fn parse_ssh_config(
                 .filter(|p| !p.eq_ignore_ascii_case("none"))
                 .and_then(|p| p.split(',').next())
                 .map(str::to_owned);
+            let jump = proxy_jump
+                .as_deref()
+                .and_then(|raw| resolve_jump(&blocks, raw));
             hosts.push(SshHostEntry {
                 host_name,
                 user: first(&blocks, &alias, "user").map(str::to_owned),
@@ -274,6 +323,7 @@ pub fn parse_ssh_config(
                     .filter(|f| !f.eq_ignore_ascii_case("none"))
                     .map(|f| f.replace("%h", &alias)),
                 proxy_jump,
+                jump,
                 file: block.file.clone(),
                 line: block.line,
                 alias,
@@ -491,6 +541,40 @@ Host *
                 ("*", "wildcard")
             ]
         );
+    }
+
+    #[test]
+    fn proxyjump_resolves_the_bastion_options() {
+        let config = r#"
+Host bastion
+    HostName bastion.example.com
+    Port 2222
+    User jump
+    IdentityFile ~/.ssh/id_jump
+
+Host db
+    HostName db.internal
+    User deploy
+    ProxyJump bastion
+
+Host other
+    ProxyJump ana@10.0.0.9:2200
+"#;
+        let scan = parse_ssh_config("~/.ssh/config", config, &mut no_includes);
+        let db = host(&scan, "db");
+        assert_eq!(db.proxy_jump.as_deref(), Some("bastion"));
+        let jump = db.jump.as_ref().expect("resolved");
+        assert_eq!(jump.host, "bastion.example.com");
+        assert_eq!(jump.port, 2222);
+        assert_eq!(jump.user.as_deref(), Some("jump"));
+        assert_eq!(jump.identity_file.as_deref(), Some("~/.ssh/id_jump"));
+
+        // Explicit user and port in ProxyJump win; no Host block: the name is the host.
+        let other = host(&scan, "other").jump.as_ref().expect("resolved");
+        assert_eq!(other.host, "10.0.0.9");
+        assert_eq!(other.port, 2200);
+        assert_eq!(other.user.as_deref(), Some("ana"));
+        assert_eq!(other.identity_file, None);
     }
 
     #[test]

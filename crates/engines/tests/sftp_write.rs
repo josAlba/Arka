@@ -52,6 +52,7 @@ async fn sftp_atomic_writes() {
                 .await
                 .unwrap(),
         ),
+        jump: None,
     };
     let client = sftp::connect(&info).await.unwrap();
 

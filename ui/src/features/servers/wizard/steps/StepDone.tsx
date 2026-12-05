@@ -69,7 +69,7 @@ export function StepDone({ draft, onEdit, onRemove, onAdd, onCreateTask }: StepD
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-fg-1">{kind}</p>
                     <p className="num text-xs [overflow-wrap:anywhere] text-fg-3">
-                      {accessSummary(a, host, t('serverPanel.thisComputer'))}
+                      {accessSummary(a, host, t('serverPanel.thisComputer'), t('serverPanel.viaBastion'))}
                       {isDatabase(a.kind) && tunnelOn(a.tunnel) && ` · ${t('serverWizard.access.viaTunnel', { host: a.tunnel.mode === 'server' ? host : a.tunnel.host.trim() })}`}
                     </p>
                   </div>

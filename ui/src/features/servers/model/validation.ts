@@ -21,6 +21,12 @@ export interface AccessIssues {
   dockerSftp?: 'missing';
   /** Docker socket: an absolute path. */
   dockerSocket?: 'invalid';
+  /** The SFTP bastion (`ProxyJump`). */
+  jumpHost?: 'required' | 'invalid';
+  jumpPort?: 'range';
+  jumpUser?: 'required';
+  jumpKeyPath?: 'required';
+  jumpPassword?: 'required';
   /** Local folder: an absolute path. */
   folder?: 'invalid';
   /** It borrows the login of an access the server no longer has (or that has no password). */
@@ -71,7 +77,23 @@ export function validateAccess(a: AccessForm, mode: 'create' | 'edit'): AccessIs
     a.kind === 'mysql' || a.kind === 'postgres' || a.kind === 'mongo' || a.kind === 'ftp' || (ssh && a.auth === 'password');
   // A new access needs its secret; an existing one keeps the keychain entry.
   if (needsPassword && !a.password && !(mode === 'edit' && a.hasSecret)) issues.password = 'required';
+  if (a.kind === 'sftp') Object.assign(issues, validateJump(a, mode));
   return { ...issues, ...validateTunnel(a, mode) };
+}
+
+/** The bastion of an SFTP access (`ProxyJump`). */
+function validateJump(a: AccessForm, mode: 'create' | 'edit'): AccessIssues {
+  const issues: AccessIssues = {};
+  const j = a.jump;
+  if (!j.enabled) return issues;
+  const host = validateHost(j.host);
+  if (host) issues.jumpHost = host;
+  if (!Number.isInteger(j.port) || j.port < 1 || j.port > 65_535) issues.jumpPort = 'range';
+  if (!j.user.trim()) issues.jumpUser = 'required';
+  // The bastion never borrows the SFTP login: it always has its own credentials.
+  if (j.auth === 'key' && !j.privateKeyPath.trim()) issues.jumpKeyPath = 'required';
+  if (j.auth === 'password' && !j.password && !(mode === 'edit' && j.hasSecret)) issues.jumpPassword = 'required';
+  return issues;
 }
 
 /** The SSH tunnel of a database access. */

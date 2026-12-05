@@ -2,7 +2,7 @@
 
 use arka_domain::inventory::{Host, Server};
 
-use super::dto::{SshHostPreviewDto, SshHostStatusDto, SshSkippedDto};
+use super::dto::{SshHostPreviewDto, SshHostStatusDto, SshJumpPreviewDto, SshSkippedDto};
 use super::ports::{SshConfigScan, SshHostEntry};
 
 /// The key used when a `Host` names none: missing keys fall back to the SSH agent.
@@ -65,8 +65,8 @@ pub fn preview_host(
     if entry.identity_file.is_none() {
         warnings.push("keyMissing".to_owned());
     }
-    if entry.proxy_jump.is_some() {
-        warnings.push("proxyJump".to_owned());
+    if entry.proxy_jump.is_some() && entry.jump.is_none() {
+        warnings.push("proxyJumpUnresolved".to_owned());
     }
     let by_name = servers
         .iter()
@@ -81,6 +81,13 @@ pub fn preview_host(
         (None, None) => (SshHostStatusDto::New, None),
     };
     let importable = parsed.is_ok() && user.as_ref().is_some_and(|u| !u.is_empty());
+    let jump = entry.jump.as_ref().map(|j| SshJumpPreviewDto {
+        host: j.host.clone(),
+        port: j.port,
+        // The bastion logs in as itself, or as this computer's user (like OpenSSH).
+        user: j.user.clone().or_else(|| default_user.map(str::to_owned)),
+        identity_file: Some(key_path(j.identity_file.as_deref())),
+    });
     SshHostPreviewDto {
         alias: entry.alias.clone(),
         host,
@@ -88,6 +95,7 @@ pub fn preview_host(
         port: entry.port.unwrap_or(22),
         identity_file: Some(key_path(entry.identity_file.as_deref())),
         proxy_jump: entry.proxy_jump.clone(),
+        jump,
         status,
         existing_server_id: existing,
         suggested_name: free_name(&entry.alias, taken),
@@ -128,6 +136,7 @@ pub fn preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daily::ports::SshJumpEntry;
 
     fn entry(alias: &str, host: Option<&str>) -> SshHostEntry {
         SshHostEntry {
@@ -137,6 +146,7 @@ mod tests {
             port: None,
             identity_file: None,
             proxy_jump: Some("bastion".into()),
+            jump: None,
             file: "~/.ssh/config".into(),
             line: 3,
         }
@@ -156,9 +166,45 @@ mod tests {
         assert_eq!(p.status, SshHostStatusDto::New);
         assert_eq!(p.user.as_deref(), Some("ana"));
         assert_eq!(p.port, 22);
-        assert!(p.warnings.contains(&"proxyJump".to_owned()));
+        assert!(p.warnings.contains(&"proxyJumpUnresolved".to_owned()));
         assert!(p.warnings.contains(&"defaultUser".to_owned()));
         assert!(p.importable);
+        // A resolved jump travels with the host and its own (default) credentials.
+        let resolved = preview_host(
+            &SshHostEntry {
+                proxy_jump: Some("bastion".into()),
+                jump: Some(SshJumpEntry {
+                    host: "bastion.example.com".into(),
+                    port: 2222,
+                    user: Some("jump".into()),
+                    identity_file: Some("id_jump".into()),
+                }),
+                ..entry("web", Some("10.0.0.5"))
+            },
+            &[],
+            Some("ana"),
+            &[],
+        );
+        assert!(
+            !resolved
+                .warnings
+                .contains(&"proxyJumpUnresolved".to_owned())
+        );
+        assert_eq!(
+            resolved.jump.as_ref().map(|j| j.host.as_str()),
+            Some("bastion.example.com")
+        );
+        assert_eq!(
+            resolved.jump.as_ref().and_then(|j| j.user.as_deref()),
+            Some("jump")
+        );
+        assert_eq!(
+            resolved
+                .jump
+                .as_ref()
+                .and_then(|j| j.identity_file.as_deref()),
+            Some("~/.ssh/id_jump")
+        );
         let bad = preview_host(&entry("x", Some("not a host!")), &[], Some("ana"), &[]);
         assert!(!bad.importable);
         let nouser = preview_host(&entry("y", Some("y.example.com")), &[], None, &[]);

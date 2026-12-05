@@ -933,6 +933,27 @@ export class MockEngine {
         delayMs,
       };
     }
+    if (a.kind === 'sftp' && a.jump) {
+      const bastion = a.jump.host.trim().toLowerCase();
+      if (!bastion || bastion.endsWith('.invalid') || bastion.startsWith('nohost')) {
+        return fail('dns', `No se encuentra el host SSH «${a.jump.host}» del bastión.`);
+      }
+      if (a.jump.user.trim().toLowerCase() === 'wrong' || a.jump.password === 'wrong') {
+        return fail('auth', `El bastión rechazó las credenciales de «${a.jump.user}».`);
+      }
+      const fingerprint = hostKeyOf(`bastion:${bastion}`);
+      const knownJump = this.world.knownHosts[`${bastion}:${a.jump.port}`];
+      if (knownJump !== fingerprint) {
+        return {
+          result: {
+            ok: true,
+            authenticated: false,
+            hostKey: { subject: 'bastion', algorithm: 'ED25519', fingerprint, trusted: false, changed: knownJump !== undefined },
+          },
+          delayMs,
+        };
+      }
+    }
     const fingerprint = hostKeyOf(host);
     const known = this.world.knownHosts[`${host}:${a.port}`];
     return {
@@ -955,7 +976,8 @@ export class MockEngine {
     if (server) {
       const kind = input.access ?? 'sftp';
       for (const c of server.accessConfigs) {
-        if (kind === 'sftp' && c.kind === 'sftp' && c.port === input.port) c.hostKey = input.fingerprint;
+        if (kind === 'sftp' && c.kind === 'sftp' && input.jump && c.jump) c.jump.hostKey = input.fingerprint;
+        else if (kind === 'sftp' && c.kind === 'sftp' && c.port === input.port) c.hostKey = input.fingerprint;
         if (kind === 'ftp' && c.kind === 'ftp') c.certificate = input.fingerprint;
         if ((c.kind === 'mysql' || c.kind === 'postgres' || c.kind === 'mongo') && c.kind === kind) {
           // The tunnel's host key or, reached directly, the TLS certificate of the database.
@@ -1706,6 +1728,18 @@ export class MockEngine {
       };
     }
     const known = this.world.knownHosts[`${host.toLowerCase()}:${a.port}`];
+    const jump = a.jump
+      ? {
+          host: a.jump.host.trim(),
+          port: a.jump.port,
+          user: a.jump.user.trim(),
+          auth: a.jump.auth,
+          ...(a.jump.auth === 'key' ? { privateKeyPath: a.jump.privateKeyPath } : {}),
+          ...(this.world.knownHosts[`${a.jump.host.trim().toLowerCase()}:${a.jump.port}`]
+            ? { hostKey: this.world.knownHosts[`${a.jump.host.trim().toLowerCase()}:${a.jump.port}`] }
+            : {}),
+        }
+      : undefined;
     return {
       kind: 'sftp',
       port: a.port,
@@ -1714,6 +1748,7 @@ export class MockEngine {
       ...(a.auth === 'key' ? { privateKeyPath: a.privateKeyPath } : {}),
       hasSecret: a.auth === 'password' ? (a.password ? true : prevSecret) : Boolean(a.passphrase),
       ...(known ? { hostKey: known } : {}),
+      ...(jump ? { jump } : {}),
     };
   }
 

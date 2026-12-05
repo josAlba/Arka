@@ -88,7 +88,7 @@ export const commands = {
 	 *  `TrustHostKey` (TOFU): the SSH host key of an SFTP access (`kind` absent or `sftp`), of
 	 *  the tunnel of a database (`mysql`/`postgres`) or the certificate of FTPS (`ftp`).
 	 */
-	trustHostKey: (serverId: string, fingerprint: string, kind: AccessKindDto | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("trust_host_key", { serverId, fingerprint, kind }, options),
+	trustHostKey: (serverId: string, fingerprint: string, kind: AccessKindDto | null, jump: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("trust_host_key", { serverId, fingerprint, kind, jump }, options),
 	/**  `BrowseSource` (live): databases → tables, or a remote directory. */
 	browseSource: (input: BrowseSource, options?: InvokeOptions) => __TAURI_INVOKE<BrowseDto>("browse_source", { input }, options),
 	/**  `PreviewFileSelection` (live): files and bytes the globs select under a root. */
@@ -595,6 +595,8 @@ export type AccessDetailDto = {
 	ftpSecurity?: string | null,
 	/**  The SSH tunnel of a database (MySQL / PostgreSQL). */
 	tunnel?: TunnelDetailDto | null,
+	/**  The bastion an SFTP access jumps through (`ProxyJump`, SDD §6.2). */
+	jump?: SftpJumpDetailDto | null,
 	/**
 	 *  The Docker access: transport, socket and monitoring mode (its SSH login, if it has
 	 *  its own, fills `port`, `user`, `authMethod`, `keyPath` and `hostKey`).
@@ -630,7 +632,9 @@ tunnel?: SshTunnelInput | null } | { kind: "postgres";
  *  Log in with the user and password of this other access of the server (SFTP, or
  *  FTP): a reference to its keychain item, not a copy. `password` is then ignored.
  */
-loginFrom?: AccessKindDto | null; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null } | { kind: "sftp"; port?: number | null; user: string; auth: SshAuthInput } | { kind: "ftp"; 
+loginFrom?: AccessKindDto | null; port?: number | null; user: string; password?: string | null; tls?: TlsModeInput | null; tunnel?: SshTunnelInput | null } | { kind: "sftp"; port?: number | null; user: string; auth: SshAuthInput; 
+/**  The bastion it jumps through; `None` reaches the server directly. */
+jump?: SftpJumpInput | null } | { kind: "ftp"; 
 /**
  *  Log in with the user and password of this other access of the server (SFTP, or
  *  FTP): a reference to its keychain item, not a copy. `password` is then ignored.
@@ -701,6 +705,8 @@ export type AccessTestDto = {
 	 *  to the server (TOFU, SDD §16); trust `host_key` and the test runs again.
 	 */
 	authenticated: boolean,
+	/**  `host_key` is the bastion of an SFTP jump (`ProxyJump`), not the target. */
+	jump?: boolean,
 };
 
 /**  `'done' | 'alreadyInState'`. */
@@ -4671,6 +4677,29 @@ export type SettingsDto = {
 
 export type SeverityDto = "info" | "warning" | "critical";
 
+/**  The bastion an SFTP access jumps through (`ProxyJump`), without secrets. */
+export type SftpJumpDetailDto = {
+	host: string,
+	port: number,
+	user: string,
+	/**  `'password' | 'privateKey'`. */
+	authMethod: string,
+	keyPath?: string | null,
+	/**  Trusted SSH host key of the bastion (TOFU). */
+	hostKey?: string | null,
+};
+
+/**
+ *  The bastion an SFTP access jumps through (`ProxyJump`, SDD §6.2). Its own host key is
+ *  trusted with `TrustHostKey` (`jump: true`) after a `TestAccess`, like a tunnel's.
+ */
+export type SftpJumpInput = {
+	host?: string | null,
+	port?: number | null,
+	user?: string | null,
+	auth?: SshAuthInput | null,
+};
+
 /**
  *  A pattern of an earlier group that keeps a moved container ("La regla *db-** de *Bases
  *  de datos* tiene prioridad").
@@ -4814,11 +4843,16 @@ export type SshHostPreviewDto = {
 	port: number,
 	identityFile: string | null,
 	proxyJump: string | null,
+	/**
+	 *  The bastion, when `ProxyJump` resolves to one (the imported SFTP access jumps
+	 *  through it).
+	 */
+	jump: SshJumpPreviewDto | null,
 	status: SshHostStatusDto,
 	existingServerId: string | null,
 	/**  A free server name. */
 	suggestedName: string,
-	/**  `noUser`, `proxyJump`, `keyMissing`, `invalid`. */
+	/**  `noUser`, `proxyJumpUnresolved`, `keyMissing`, `invalid`. */
 	warnings: string[],
 	/**  Can be imported (has a user and a valid host). */
 	importable: boolean,
@@ -4860,6 +4894,14 @@ export type SshImportPreviewDto = {
 export type SshImportResultDto = {
 	created: SshImportCreatedDto[],
 	skipped: SshSkippedDto[],
+};
+
+/**  The certified `ProxyJump` of an imported host, resolved against the config. */
+export type SshJumpPreviewDto = {
+	host: string,
+	port: number,
+	user: string | null,
+	identityFile: string | null,
 };
 
 export type SshSkippedDto = {

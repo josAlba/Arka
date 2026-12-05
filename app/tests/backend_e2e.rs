@@ -287,6 +287,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
                 auth: SshAuthInput::Password {
                     password: Some(SFTP_PASSWORD.into()),
                 },
+                jump: None,
             }],
         })
         .await
@@ -305,6 +306,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
             server_id: web_server.clone(),
             fingerprint: tested.host_key.expect("host key presented"),
             kind: None,
+            jump: false,
         })
         .await
         .unwrap();

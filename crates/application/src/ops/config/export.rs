@@ -300,6 +300,7 @@ impl Writer<'_> {
                 user,
                 auth,
                 host_key,
+                jump,
                 ..
             } => {
                 node.user = Some(user.as_str().to_owned());
@@ -309,6 +310,24 @@ impl Writer<'_> {
                 node.auth = Some(method);
                 node.key_path = key_path;
                 node.host_key = host_key.as_ref().map(|k| k.as_str().to_owned());
+                if let Some(jump) = jump
+                    && let Some(e) = jump.endpoint()
+                {
+                    let mut jump_secrets = Vec::new();
+                    let (auth, key_path) =
+                        self.ssh_auth(e.auth, "jump-", &mut jump_secrets).await?;
+                    node.secrets.extend(jump_secrets);
+                    node.tunnel = Some(TunnelNode {
+                        via: Some("bastion".to_owned()),
+                        host: Some(e.host.to_string()),
+                        port: Some(e.port.get().to_string()),
+                        user: Some(e.user.as_str().to_owned()),
+                        auth: Some(auth),
+                        key_path,
+                        host_key: e.host_key.map(|k| k.as_str().to_owned()),
+                        ..TunnelNode::default()
+                    });
+                }
             }
             Access::Ftp {
                 user,

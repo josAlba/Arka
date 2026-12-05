@@ -3,8 +3,8 @@
 //! items, wrong password and all-or-nothing.
 
 use arka_domain::inventory::{
-    Access, FtpSecurity, HostKeyFingerprint, KeyFilePath, Port, SecretRef, ServerName, SshAuth,
-    SshTunnel, TlsMode, Username,
+    Access, FtpSecurity, Host, HostKeyFingerprint, KeyFilePath, Port, SecretRef, ServerName,
+    SftpJump, SshAuth, SshTunnel, TlsMode, Username,
 };
 use arka_domain::shared::{Appearance, IconRef, IdentityColor, PaletteColor};
 use futures::executor::block_on;
@@ -572,6 +572,7 @@ mod storage {
                     user: Username::new("arka").unwrap(),
                     auth: SshAuth::Password(SecretRef::new(&nas_ref).unwrap()),
                     host_key: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
+                    jump: None,
                 },
                 root: RemotePath::new("/backups/arka").unwrap(),
             },
@@ -1001,6 +1002,7 @@ fn a_shared_login_is_exported_as_a_reference_and_imported_as_one() {
         user: Username::new("deploy").unwrap(),
         auth: SshAuth::Password(SecretRef::new("k/sftp").unwrap()),
         host_key: None,
+        jump: None,
     };
     let mysql = mysql_access().sharing_login_of(&sftp).unwrap();
     a.seed_server("web-01", vec![sftp, mysql]);
@@ -1039,4 +1041,68 @@ fn a_shared_login_is_exported_as_a_reference_and_imported_as_one() {
         .and_then(Access::password_login)
         .unwrap();
     assert_eq!(user.as_str(), "deploy");
+}
+
+#[test]
+fn an_sftp_jump_round_trips_through_the_xml() {
+    let (a, b) = (TestEnv::new(), TestEnv::new());
+    let ops = OpsFakes::new();
+    let jump = SftpJump::new(
+        Host::parse("bastion.example.com").unwrap(),
+        Port::new(2222).unwrap(),
+        Username::new("jump").unwrap(),
+        SshAuth::Password(SecretRef::new("k/jump").unwrap()),
+        Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
+    );
+    let sftp = Access::Sftp {
+        port: Port::SSH,
+        user: Username::new("deploy").unwrap(),
+        auth: SshAuth::Password(SecretRef::new("k/sftp").unwrap()),
+        host_key: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
+        jump: Some(jump),
+    };
+    a.seed_server("web-01", vec![sftp]);
+    a.secrets.insert("k/sftp", "sftp-pw");
+    a.secrets.insert("k/jump", "jump-pw");
+    let xml = export(
+        &a,
+        &ops,
+        SecretsModeInput::Encrypt {
+            password: pw("una contraseña muy larga"),
+        },
+    );
+    let doc = ops.codec.last().unwrap();
+    let node = doc.servers[0]
+        .accesses
+        .iter()
+        .find(|n| n.kind == "sftp")
+        .unwrap();
+    let tunnel = node.tunnel.as_ref().expect("the jump is in the XML");
+    assert_eq!(tunnel.host.as_deref(), Some("bastion.example.com"));
+    assert_eq!(tunnel.port.as_deref(), Some("2222"));
+    assert_eq!(tunnel.user.as_deref(), Some("jump"));
+    assert!(node.secrets.iter().any(|s| s.name == "jump-password"));
+
+    let result = import(
+        &b,
+        &ops,
+        &xml,
+        Some("una contraseña muy larga"),
+        ImportActionDto::Replace,
+    )
+    .unwrap();
+    assert!(result.missing_secrets.is_empty());
+    let server = &b.servers.all()[0];
+    let jump = server
+        .access(arka_domain::inventory::AccessKind::Sftp)
+        .and_then(Access::sftp_jump)
+        .expect("the imported access jumps");
+    let e = jump.endpoint().unwrap();
+    assert_eq!(e.host.to_string(), "bastion.example.com");
+    assert_eq!(e.port.get(), 2222);
+    assert_eq!(e.user.as_str(), "jump");
+    assert_eq!(
+        e.host_key.map(ToString::to_string),
+        Some(FINGERPRINT.to_owned())
+    );
 }

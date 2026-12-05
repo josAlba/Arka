@@ -102,6 +102,7 @@ impl CommandHandler<TestTunnel> for TestTunnelHandler {
             host_key: report.host_key.map(|k| k.to_string()),
             host_key_trusted: trusted,
             authenticated: report.authenticated,
+            jump: report.jump,
         })
     }
 }

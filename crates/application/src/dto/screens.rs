@@ -115,6 +115,13 @@ pub struct AccessDetailDto {
         specta(optional)
     )]
     pub tunnel: Option<TunnelDetailDto>,
+    /// The bastion an SFTP access jumps through (`ProxyJump`, SDD §6.2).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub jump: Option<SftpJumpDetailDto>,
     /// The Docker access: transport, socket and monitoring mode (its SSH login, if it has
     /// its own, fills `port`, `user`, `authMethod`, `keyPath` and `hostKey`).
     #[cfg_attr(
@@ -197,6 +204,34 @@ pub struct TunnelDetailDto {
     pub db_host: String,
 }
 
+/// The bastion an SFTP access jumps through (`ProxyJump`), without secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct SftpJumpDetailDto {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// `'password' | 'privateKey'`.
+    pub auth_method: String,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub key_path: Option<String>,
+    /// Trusted SSH host key of the bastion (TOFU).
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub host_key: Option<String>,
+}
+
 /// Output of `GetServer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
@@ -240,6 +275,9 @@ pub struct AccessTestDto {
     /// Whether the test logged in. `false`: the key was never confirmed, so nothing was sent
     /// to the server (TOFU, SDD §16); trust `host_key` and the test runs again.
     pub authenticated: bool,
+    /// `host_key` is the bastion of an SFTP jump (`ProxyJump`), not the target.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub jump: bool,
 }
 
 // --- Tasks ---------------------------------------------------------------------------------

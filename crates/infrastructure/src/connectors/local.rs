@@ -276,6 +276,7 @@ impl AccessTester for LocalConnector {
             server_version: None,
             host_key: None,
             authenticated: true,
+            jump: false,
         })
     }
 }

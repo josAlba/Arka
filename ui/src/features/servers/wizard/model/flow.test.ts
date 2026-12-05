@@ -30,7 +30,7 @@ const current = (d: WizardDraft): AccessForm => {
 describe('server wizard · steps', () => {
   it('a server step, the choice, the steps of the access and the end', () => {
     expect(stepsOf(server())).toEqual(['server', 'kind', 'done']);
-    expect(stepsOf(startAccess(server(), 'sftp'))).toEqual(['server', 'kind', 'connection', 'test', 'done']);
+    expect(stepsOf(startAccess(server(), 'sftp'))).toEqual(['server', 'kind', 'connection', 'jump', 'test', 'done']);
     expect(stepsOf(startAccess(server(), 'ftp'))).toEqual(['server', 'kind', 'connection', 'security', 'test', 'done']);
     expect(stepsOf(startAccess(server(), 'local'))).toEqual(['server', 'kind', 'folder', 'test', 'done']);
   });

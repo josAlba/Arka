@@ -141,8 +141,8 @@ function HostRow({
 }) {
   const { t } = useTranslation('daily');
   const warning = (w: string) =>
-    w === 'proxyJump'
-      ? t('ssh.warnings.proxyJump', { via: host.proxyJump ?? '' })
+    w === 'proxyJumpUnresolved'
+      ? t('ssh.warnings.proxyJumpUnresolved', { via: host.proxyJump ?? '' })
       : w === 'defaultUser'
         ? t('ssh.warnings.defaultUser', { user: host.user ?? '' })
         : w === 'keyMissing'
@@ -165,6 +165,7 @@ function HostRow({
       <td className="px-2 py-2 align-top font-mono text-xs text-fg-2">
         {host.host}
         {host.port !== 22 && `:${host.port}`}
+        {host.jump && <span className="block text-[11px] text-fg-3">{t('ssh.viaBastion', { host: host.jump.host })}</span>}
       </td>
       <td className="px-2 py-2 align-top text-xs text-fg-2">{host.user ?? '—'}</td>
       <td className="px-2 py-2 align-top font-mono text-[11px] text-fg-3">{host.identityFile ?? '—'}</td>

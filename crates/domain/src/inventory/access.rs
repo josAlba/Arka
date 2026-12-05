@@ -4,7 +4,7 @@ use std::fmt;
 
 use super::{
     DockerTransport, FtpSecurity, HostKeyFingerprint, LocalFolder, MonitoringMode, Port, SecretRef,
-    SshAuth, SshTunnel, TlsMode,
+    SftpJump, SshAuth, SshTunnel, TlsMode,
 };
 use crate::shared::DomainError;
 use crate::shared::text::text_newtype;
@@ -47,6 +47,9 @@ pub enum Access {
         user: Username,
         auth: SshAuth,
         host_key: Option<HostKeyFingerprint>,
+        /// The bastion it jumps through (`ProxyJump`, SDD §6.2), with its own TOFU key.
+        /// `None`: the target is reached directly.
+        jump: Option<SftpJump>,
     },
     Ftp {
         port: Port,
@@ -346,6 +349,15 @@ impl Access {
             Self::MySql { tunnel, .. }
             | Self::Postgres { tunnel, .. }
             | Self::Mongo { tunnel, .. } => tunnel.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The bastion an SFTP access jumps through (`ProxyJump`).
+    #[must_use]
+    pub const fn sftp_jump(&self) -> Option<&SftpJump> {
+        match self {
+            Self::Sftp { jump, .. } => jump.as_ref(),
             _ => None,
         }
     }

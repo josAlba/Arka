@@ -425,6 +425,28 @@ export interface TunnelConfigDto {
 export type TunnelVia = 'server' | 'bastion';
 export type TunnelCredentials = 'own' | 'sftp';
 
+/** The bastion an SFTP access jumps through (`ProxyJump`), as stored. */
+export interface SftpJumpConfigDto {
+  host: string;
+  port: number;
+  user: string;
+  auth: 'password' | 'key';
+  privateKeyPath?: string;
+  /** Trusted host key of the bastion (TOFU). Absent until trusted. */
+  hostKey?: string;
+}
+
+/** The SFTP jump as sent by the form. A missing secret keeps the stored one. */
+export interface SftpJumpInputDto {
+  host: string;
+  port: number;
+  user: string;
+  auth: 'password' | 'key';
+  password?: string;
+  privateKeyPath?: string;
+  passphrase?: string;
+}
+
 interface TunnelInputBase {
   via: TunnelVia;
   /** The bastion (only with `via: 'bastion'`). */
@@ -469,6 +491,8 @@ export type AccessConfigDto =
       privateKeyPath?: string; hasSecret: boolean;
       /** Trusted host key (TOFU), e.g. `SHA256:9f2c…`. Absent until trusted. */
       hostKey?: string;
+      /** The bastion it jumps through (`ProxyJump`). */
+      jump?: SftpJumpConfigDto;
     }
   | {
       kind: 'ftp'; port: number; user: string; security: FtpSecurity; hasSecret: boolean;
@@ -492,8 +516,8 @@ export type RedisCopy = 'ssh' | 'network';
 export type AccessInputDto =
   | DbAccessInputDto<'mysql'>
   | DbAccessInputDto<'postgres'>
-  | { kind: 'sftp'; port: number; user: string; auth: 'password'; password?: string }
-  | { kind: 'sftp'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string }
+  | { kind: 'sftp'; port: number; user: string; auth: 'password'; password?: string; jump?: SftpJumpInputDto }
+  | { kind: 'sftp'; port: number; user: string; auth: 'key'; privateKeyPath: string; passphrase?: string; jump?: SftpJumpInputDto }
   | { kind: 'ftp'; port: number; user: string; security: FtpSecurity; password?: string; loginFrom?: LoginLender }
   | { kind: 'local'; folder?: LocalFolderDto }
   | DockerAccessInputDto
@@ -526,8 +550,8 @@ export interface TestAccessInputDto {
 export interface SftpLoginDto { port: number; user: string; auth: 'password' | 'key'; password?: string; privateKeyPath?: string }
 
 export interface HostKeyDto {
-  /** What the key identifies: the SSH server, the bastion of a tunnel or a TLS certificate. */
-  subject?: 'ssh' | 'tunnel' | 'certificate';
+  /** What the key identifies: the SSH server, the bastion of a jump/tunnel or a TLS certificate. */
+  subject?: 'ssh' | 'tunnel' | 'bastion' | 'certificate';
   /** Key algorithm ("ED25519"), when the backend reports it. */
   algorithm?: string;
   fingerprint: string;         // "SHA256:…"
@@ -558,6 +582,8 @@ export interface TrustHostKeyInputDto {
    * the certificate of the database), or `ftp` (certificate).
    */
   access?: AccessKind;
+  /** The key is the bastion of the SFTP jump (`ProxyJump`), not the target. */
+  jump?: boolean;
 }
 
 // --- BrowseSource (live, through the connector) ---

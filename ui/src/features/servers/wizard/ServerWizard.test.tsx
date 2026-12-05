@@ -76,6 +76,7 @@ describe('server wizard', () => {
     await expectStep('SFTP / SSH · Cómo entra Arka');
     expect((field('Puerto') as HTMLInputElement).value).toBe('22');
     type('Usuario', 'deploy');
+    await go('Siguiente', 'SFTP / SSH · Saltar por un bastión');
     await go('Siguiente', 'SFTP / SSH · Prueba la conexión');
     await act(async () => click('Probar'));
     await waitFor(() => expect(testAccess).toHaveBeenCalledTimes(1));
@@ -175,6 +176,31 @@ describe('server wizard', () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('SFTP: an optional bastion carries its own login to the test', async () => {
+    const { testAccess } = setup();
+    await createServer();
+    await choose('SFTP / SSH');
+    type('Usuario', 'deploy');
+    await go('Siguiente', 'SFTP / SSH · Saltar por un bastión');
+    fireEvent.click(within(wizard()).getByRole('switch', { name: 'Saltar por un bastión' }));
+    type('Bastión SSH', 'bastion.lan');
+    type('Usuario en el bastión', 'jump');
+    await go('Siguiente', 'SFTP / SSH · Prueba la conexión');
+    await act(async () => click('Probar'));
+    await waitFor(() => expect(testAccess).toHaveBeenCalledTimes(1));
+    expect(testAccess).toHaveBeenLastCalledWith({
+      host: 'web01.lan',
+      access: {
+        kind: 'sftp',
+        port: 22,
+        user: 'deploy',
+        auth: 'key',
+        privateKeyPath: '~/.ssh/id_ed25519',
+        jump: { host: 'bastion.lan', port: 22, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/id_ed25519' },
+      },
+    });
   });
 
   it('going back keeps what was typed, also in another access', async () => {
