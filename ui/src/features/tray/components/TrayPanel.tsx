@@ -21,6 +21,7 @@ import {
 import { motion, useSpring } from 'motion/react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 import { cx } from '@/design-system/cx';
 import { progressSpring, quick, reduced as reducedPreset, stagger } from '@/design-system/motion';
 import { Button, IconButton, IndeterminateBar, Menu, Skeleton } from '@/design-system/primitives';
@@ -298,7 +299,7 @@ function RunRow({ run }: { run: TrayRunDto }) {
 
 function RestoreRow({ restore }: { restore: TrayRestoreDto }) {
   const { t } = useTranslation('tray');
-  const items = useRestoreLive((s) => Object.values(s.progressByItem).filter((p) => p.restoreId === restore.restoreId));
+  const items = useRestoreLive(useShallow((s) => Object.values(s.progressByItem).filter((p) => p.restoreId === restore.restoreId)));
   const cancelling = useRestoreLive((s) => s.jobs[restore.restoreId]?.cancelling === true);
   const cancel = useCancelRestore();
   const fraction = items.length > 0 ? items.reduce((sum, p) => sum + restoreFraction(p), 0) / items.length : 0;
