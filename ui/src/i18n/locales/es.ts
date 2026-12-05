@@ -285,6 +285,9 @@ export const es = {
     speed: 'Velocidad',
     eta: 'Tiempo restante',
     processed: 'Procesado',
+    retryAttempt: 'Reintento · intento {{attempt}}',
+    fileProgress: '{{done}} de {{total}} ficheros',
+    fileRate: '{{rate}} ficheros/s',
     found: 'Encontrado',
     phases: 'Fases de la copia',
     mac: {
@@ -482,7 +485,6 @@ export const es = {
     all: 'Todo',
     none: 'Ninguno',
     more: 'Más acciones',
-    phase2: 'Llega en la fase 2',
     desktopOnly: 'Disponible en la app de escritorio',
     increase: 'Aumentar',
     decrease: 'Reducir',

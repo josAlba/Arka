@@ -11,7 +11,6 @@ export const catalogEs = {
     failures_one: 'fallo en 7 días',
     failures_other: 'fallos en 7 días',
   },
-  export: 'Exportar',
   tabs: {
     label: 'Vistas del registro',
     versions: 'Copias',
@@ -213,7 +212,6 @@ export const catalogEn: DeepString<typeof catalogEs> = {
     failures_one: 'failure in 7 days',
     failures_other: 'failures in 7 days',
   },
-  export: 'Export',
   tabs: {
     label: 'Log views',
     versions: 'Copies',

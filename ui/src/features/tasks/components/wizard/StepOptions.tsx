@@ -1,7 +1,7 @@
 /** Step 5 — name, compression (speed ↔ size, with live estimate), method, timeout, retries. */
-import { Lock, Power, RotateCcw, Timer } from 'lucide-react';
+import { Power, RotateCcw, Timer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Badge, Field, NumberField, Segmented, Slider, Switch, TextInput } from '@/design-system/primitives';
+import { Field, NumberField, Segmented, Slider, Switch, TextInput } from '@/design-system/primitives';
 import type { AccessKind, ResourceKind } from '@/lib/contracts';
 import { TaskConditions } from '@/features/daily/components/ConditionsEditor';
 import { HooksEditor } from '@/features/daily/components/HooksEditor';
@@ -118,9 +118,6 @@ export function StepOptions({
           </OptionRow>
           <OptionRow icon={<RotateCcw size={16} />} title={t('tasks.wizard.options.retries')} hint={t('tasks.wizard.options.retriesHint')} error={err('retries')}>
             <NumberField value={o.retries} min={0} max={5} onChange={(v) => dispatch({ type: 'options', options: { retries: v } })} label={t('tasks.wizard.options.retries')} />
-          </OptionRow>
-          <OptionRow icon={<Lock size={16} />} title={t('tasks.wizard.options.encryption')} hint={t('tasks.wizard.options.encryptionHint')} muted>
-            <Badge tone="neutral">{t('common.phase2')}</Badge>
           </OptionRow>
           <OptionRow icon={<Power size={16} />} title={t('tasks.wizard.options.enabled')} hint={t('tasks.wizard.options.enabledHint')}>
             <Switch checked={draft.enabled} onCheckedChange={(v) => dispatch({ type: 'enabled', enabled: v })} label={t('tasks.wizard.options.enabled')} />

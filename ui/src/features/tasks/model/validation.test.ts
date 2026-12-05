@@ -35,6 +35,18 @@ describe('resource step', () => {
     expect(validateResourceStep(files({}), { accesses: ['sftp'], selectedFiles: 0 })).toEqual(['noFiles']);
     expect(validateResourceStep(files({}), { accesses: ['sftp'], selectedFiles: 12 })).toEqual([]);
   });
+  it('files: accepts Windows drive roots', () => {
+    const files = (root: string) => draft({ kind: 'files', root, include: [], exclude: [] });
+    expect(validateResourceStep(files('C:\\datos'), { accesses: ['local'], selectedFiles: 12 })).toEqual([]);
+    expect(validateResourceStep(files('C:/datos'), { accesses: ['local'], selectedFiles: 12 })).toEqual([]);
+    expect(validateResourceStep(files('C:'), { accesses: ['local'], selectedFiles: 12 })).toEqual(['rootRelative']);
+  });
+  it('sqlite: accepts Windows drive paths and rejects relative ones', () => {
+    const sqlite = (path: string) => draft({ kind: 'database', sqlite: true, sqlitePath: path, allTables: true });
+    expect(validateResourceStep(sqlite('C:\\datos\\app.db'), { accesses: ['local'] })).toEqual([]);
+    expect(validateResourceStep(sqlite('C:/datos/app.db'), { accesses: ['local'] })).toEqual([]);
+    expect(validateResourceStep(sqlite('datos\\app.db'), { accesses: ['local'] })).toEqual(['rootRelative']);
+  });
 });
 
 describe('schedule step', () => {

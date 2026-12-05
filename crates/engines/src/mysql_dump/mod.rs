@@ -26,8 +26,15 @@ use crate::common::{CancellationToken, EngineError, Progress, ProgressSink, Resu
 use conn::{connect, kill_connection, map_err};
 use escape::{ValueEncoding, classify, quote_ident, quote_str, strip_definer, write_value};
 
-/// Esquemas del sistema que `list_databases` no devuelve.
-const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "performance_schema", "mysql", "sys"];
+/// A database visible to the user, with its size and table count (`information_schema`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MySqlDatabase {
+    pub name: String,
+    /// `DATA_LENGTH + INDEX_LENGTH` over its tables (0 when empty).
+    pub size_bytes: u64,
+    /// Tables and views visible to the user (0 when empty).
+    pub table_count: u32,
+}
 
 /// Resultado de `probe`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,17 +206,34 @@ pub async fn data_dir(conn: &MySqlConnInfo) -> Result<Option<String>> {
     Ok(dir.flatten().filter(|d| !d.trim().is_empty()))
 }
 
-/// Bases de datos visibles para el usuario, sin los esquemas del sistema.
-pub async fn list_databases(conn: &MySqlConnInfo) -> Result<Vec<String>> {
+/// Databases visible to the user (system schemas excluded), with their size
+/// (`DATA_LENGTH + INDEX_LENGTH`) and their number of tables and views.
+pub async fn list_databases(conn: &MySqlConnInfo) -> Result<Vec<MySqlDatabase>> {
     let (mut c, _) = connect(conn, conn.database.as_deref()).await?;
-    let names: Vec<String> = c.query("SHOW DATABASES").await.map_err(map_err)?;
+    // `SUM` over `information_schema` returns DECIMAL: cast to `UNSIGNED` so the driver
+    // delivers a number, not its text.
+    type Row = (String, u64, u64);
+    let rows: Vec<Row> = c
+        .query(
+            "SELECT s.schema_name, \
+             CAST(COALESCE(SUM(t.data_length + t.index_length), 0) AS UNSIGNED), \
+             COUNT(t.table_name) \
+             FROM information_schema.schemata s \
+             LEFT JOIN information_schema.tables t ON t.table_schema = s.schema_name \
+             WHERE s.schema_name NOT IN ('information_schema','performance_schema','mysql','sys') \
+             GROUP BY s.schema_name ORDER BY s.schema_name",
+        )
+        .await
+        .map_err(map_err)?;
     let _ = c.disconnect().await;
-    let mut out: Vec<String> = names
+    Ok(rows
         .into_iter()
-        .filter(|n| !SYSTEM_SCHEMAS.iter().any(|s| s.eq_ignore_ascii_case(n)))
-        .collect();
-    out.sort();
-    Ok(out)
+        .map(|(name, size_bytes, table_count)| MySqlDatabase {
+            name,
+            size_bytes,
+            table_count: u32::try_from(table_count).unwrap_or(u32::MAX),
+        })
+        .collect())
 }
 
 /// Catálogo de tablas y vistas de `db`.

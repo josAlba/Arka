@@ -15,7 +15,8 @@ import { useLocale } from '@/lib/hooks';
 import { useBrowseSource } from '@/lib/ipc';
 import type { DraftAction } from '../../hooks/useWizardDraft';
 import { fileNameOf, type WizardDraft } from '../../model/draft';
-import { looksLikeSqlite, parentOf } from '../../model/sqlite';
+import { looksLikeSqlite } from '../../model/sqlite';
+import { isAbsolutePath, normalizeRoot, parentOf } from '../../model/paths';
 import { Tables } from './DbExplorer';
 
 export function SqliteSource({
@@ -31,8 +32,8 @@ export function SqliteSource({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const path = draft.sqlitePath.trim();
-  const [dir, setDir] = useState(() => (path.startsWith('/') ? parentOf(path) : '/'));
+  const path = normalizeRoot(draft.sqlitePath.trim());
+  const [dir, setDir] = useState(() => (isAbsolutePath(path) ? parentOf(path) : '/'));
   const listing = useBrowseSource({ serverId, access, path: dir });
   const entries = listing.data?.kind === 'directory' ? listing.data.entries : [];
   const name = fileNameOf(path);
@@ -86,7 +87,7 @@ export function SqliteSource({
           </ul>
         </div>
         <div className="flex min-h-0 flex-col">
-          {path.startsWith('/') && name ? (
+          {isAbsolutePath(path) && name ? (
             <Tables
               key={path}
               serverId={serverId}

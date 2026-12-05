@@ -728,6 +728,7 @@ pub fn verify_with_cancel(
     let sha256_hex = crate::common::to_hex(&hasher.finalize());
 
     // 2. Descomprimir cada entrada; el lector de `zip` valida el CRC al final.
+    let mut last_report = done;
     for i in 0..archive.len() {
         crate::common::check_cancelled(cancel)?;
         let mut f = archive.by_index(i).map_err(|e| zip_read_err(e, &ctx))?;
@@ -756,7 +757,8 @@ pub fn verify_with_cancel(
             };
             read += n as u64;
             done += n as u64;
-            if read % (4 * CHUNK_SIZE as u64) < n as u64 {
+            if done - last_report >= 4 * CHUNK_SIZE as u64 {
+                last_report = done;
                 crate::common::check_cancelled(cancel)?;
                 progress.report(Progress {
                     bytes_done: done,

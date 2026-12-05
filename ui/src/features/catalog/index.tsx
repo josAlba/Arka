@@ -3,12 +3,12 @@
  * Copias (every version, ghosts included) and Actividad (the journal) — with
  * shared chip filters and search. A run opens its detail (Gantt + log).
  */
-import { Download, FileBarChart, History, ListTree } from 'lucide-react';
+import { FileBarChart, History, ListTree } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
-import { Button, CountUp, Tabs, Tooltip } from '@/design-system/primitives';
+import { CountUp, Tabs } from '@/design-system/primitives';
 import { cx } from '@/design-system/cx';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { formatBytes, formatNumber } from '@/lib/format';
@@ -85,13 +85,6 @@ export default function CatalogScreen() {
                   { value: 'report', label: tDaily('report.tab'), icon: <FileBarChart size={15} aria-hidden /> },
                 ]}
               />
-              <Tooltip content={t('common.phase2')}>
-                <span tabIndex={0} className="mb-2 inline-flex rounded-sm">
-                  <Button size="sm" icon={<Download size={13} aria-hidden />} disabled>
-                    {t('catalog.export')}
-                  </Button>
-                </span>
-              </Tooltip>
             </div>
           </div>
           <div className="mb-4 shrink-0">

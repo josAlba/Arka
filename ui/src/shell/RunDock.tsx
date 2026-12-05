@@ -182,6 +182,7 @@ function RunRow({ progress: p, dto }: { progress: RunProgressDto; dto: Schematic
         <LoaderCircle size={14} className={cx('shrink-0 text-ok', !cancelling && 'loop-spin')} aria-hidden />
         <span className={cx('truncate font-medium text-fg-1', resource?.kind === 'files' && 'num text-[13px]')}>{title}</span>
         <span className="truncate text-fg-3">{server?.name}</span>
+        {p.retryAttempt && <span className="shrink-0 text-xs text-fg-2">{t('panel.retryAttempt', { attempt: p.retryAttempt })}</span>}
       </span>
       {preparing ? (
         <IndeterminateBar label={`${title}: ${summary ?? ''}`} />

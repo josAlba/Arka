@@ -120,7 +120,7 @@ impl SessionKey {
 }
 
 struct Session {
-    client: SftpClient,
+    client: Arc<tokio::sync::OnceCell<SftpClient>>,
     last_used: Instant,
 }
 
@@ -164,33 +164,44 @@ impl SftpConnector {
     pub(crate) async fn client(&self, conn: &ResolvedAccess) -> Result<SftpClient, ConnectorError> {
         let info = conn_info(conn, HostKeyPolicy::RequireTrusted)?;
         let key = SessionKey::of(conn, &info);
-        {
+        let client = {
             let mut sessions = self.lock();
             let now = Instant::now();
-            sessions.retain(|_, s| now.duration_since(s.last_used) < self.idle_timeout);
-            if let Some(session) = sessions.get_mut(&key) {
-                session.last_used = now;
-                return Ok(session.client.clone());
-            }
-        }
-        let client = with_timeout(conn.connect_timeout, "sftp", async {
-            sftp::connect(&info).await.map_err(map_engine_error)
-        })
-        .await?;
-        self.lock().insert(
-            key,
-            Session {
-                client: client.clone(),
-                last_used: Instant::now(),
-            },
-        );
-        Ok(client)
+            sessions.retain(|_, s| {
+                !s.client.get().is_some_and(SftpClient::is_broken)
+                    && (now.duration_since(s.last_used) < self.idle_timeout
+                        || Arc::strong_count(&s.client) > 1
+                        || s.client.get().is_some_and(SftpClient::in_use))
+            });
+            let session = sessions.entry(key).or_insert_with(|| Session {
+                client: Arc::default(),
+                last_used: now,
+            });
+            session.last_used = now;
+            session.client.clone()
+        };
+        client
+            .get_or_try_init(|| {
+                with_timeout(conn.connect_timeout, "sftp", async {
+                    sftp::connect(&info).await.map_err(map_engine_error)
+                })
+            })
+            .await
+            .cloned()
     }
 
     /// Forgets the cached session of an access (after a connection error).
-    fn evict(&self, conn: &ResolvedAccess) {
+    fn evict(&self, conn: &ResolvedAccess, failed: &SftpClient) {
         if let Ok(info) = conn_info(conn, HostKeyPolicy::RequireTrusted) {
-            self.lock().remove(&SessionKey::of(conn, &info));
+            let key = SessionKey::of(conn, &info);
+            let mut sessions = self.lock();
+            if sessions
+                .get(&key)
+                .and_then(|s| s.client.get())
+                .is_some_and(|client| client.same_session(failed))
+            {
+                sessions.remove(&key);
+            }
         }
     }
 
@@ -198,7 +209,9 @@ impl SftpConnector {
     pub async fn close_all(&self) {
         let sessions: Vec<Session> = self.lock().drain().map(|(_, s)| s).collect();
         for session in sessions {
-            session.client.close().await;
+            if let Some(client) = session.client.get() {
+                client.clone().close().await;
+            }
         }
     }
 
@@ -213,7 +226,7 @@ impl SftpConnector {
         Fut: Future<Output = Result<T, ConnectorError>>,
     {
         let client = self.client(conn).await?;
-        match op(client).await {
+        match op(client.clone()).await {
             Err(e)
                 if matches!(
                     e.kind,
@@ -221,7 +234,7 @@ impl SftpConnector {
                 ) =>
             {
                 tracing::debug!(error = %e, "sftp session broken, reconnecting");
-                self.evict(conn);
+                self.evict(conn, &client);
                 let client = self.client(conn).await?;
                 op(client).await
             }
@@ -263,6 +276,32 @@ impl SftpConnector {
 
 #[async_trait]
 impl FileSource for SftpConnector {
+    async fn prefetch(
+        &self,
+        conn: &ResolvedAccess,
+        files: &[RemoteEntry],
+        cancel: &CancellationToken,
+    ) -> Result<HashMap<String, Vec<u8>>, ConnectorError> {
+        let paths: Vec<_> = files
+            .iter()
+            .filter(|file| file.size <= sftp::SMALL_FILE_LIMIT)
+            .map(|file| file.path.as_str())
+            .collect();
+        if paths.is_empty() {
+            return Ok(HashMap::new());
+        }
+        cancellable(cancel, async {
+            let client = self.client(conn).await?;
+            client.prefetch_small(&paths).await.map_err(|error| {
+                if error.is_transient() {
+                    self.evict(conn, &client);
+                }
+                map_engine_error(error)
+            })
+        })
+        .await
+    }
+
     fn supports(&self, access: AccessKind) -> bool {
         access == AccessKind::Sftp
     }

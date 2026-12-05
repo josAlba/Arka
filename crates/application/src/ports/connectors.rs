@@ -628,6 +628,16 @@ pub trait ListingObserver: Send + Sync {
 #[async_trait]
 pub trait FileSource: Send + Sync {
     fn supports(&self, access: AccessKind) -> bool;
+    /// Opportunistically reads complete files from a bounded batch. Missing keys are
+    /// streamed normally, including files that grew beyond the connector's buffer limit.
+    async fn prefetch(
+        &self,
+        _conn: &ResolvedAccess,
+        _files: &[RemoteEntry],
+        _cancel: &CancellationToken,
+    ) -> Result<std::collections::HashMap<String, Vec<u8>>, ConnectorError> {
+        Ok(Default::default())
+    }
     /// Recursive listing of `root` with the filters: files and the directories that contain
     /// them, depth first. A path the listing could not read (a folder without permission, an
     /// entry that vanished, a name that is not UTF-8) is an `Err` item of kind
