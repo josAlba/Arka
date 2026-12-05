@@ -1,6 +1,6 @@
 //! In-memory staging area + destination, and a fake archiver that writes into the staging.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,9 @@ struct StoreState {
     orphans: Vec<String>,
     /// Streams written with [`StagingArea::writer`].
     staging: BTreeMap<(RunId, String), Buffer>,
+    /// Names ever opened with [`StagingArea::writer`] (they survive `cleanup`, so a test
+    /// can check that a temporary file was used without keeping it alive).
+    staging_written: BTreeSet<(RunId, String)>,
     /// Files written by the archiver at a [`StagingArea::path`], by absolute path.
     staged: BTreeMap<PathBuf, Vec<u8>>,
     unmounted: bool,
@@ -109,6 +112,18 @@ impl MemoryStorage {
         lock(&self.state)
             .staging
             .insert((run, name.to_owned()), Arc::new(Mutex::new(bytes.to_vec())));
+    }
+
+    /// Names ever opened with [`StagingArea::writer`] for `run`, in order (they survive
+    /// `cleanup`: this is how a test sees that a temporary file was used).
+    #[must_use]
+    pub fn staging_written(&self, run: RunId) -> Vec<String> {
+        lock(&self.state)
+            .staging_written
+            .iter()
+            .filter(|(r, _)| *r == run)
+            .map(|(_, name)| name.clone())
+            .collect()
     }
 
     /// Simulates a `.partial` left in a plan folder by a crash.
@@ -248,9 +263,9 @@ impl StagingArea for MemoryStorage {
         name: &str,
     ) -> Result<Box<dyn AsyncWrite + Unpin + Send>, StoreError> {
         let buffer: Buffer = Arc::default();
-        lock(&self.state)
-            .staging
-            .insert((run, name.to_owned()), buffer.clone());
+        let mut state = lock(&self.state);
+        state.staging.insert((run, name.to_owned()), buffer.clone());
+        state.staging_written.insert((run, name.to_owned()));
         Ok(Box::new(BufferWriter(buffer)))
     }
 

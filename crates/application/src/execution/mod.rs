@@ -6,6 +6,7 @@ mod backoff;
 pub mod breakdown;
 mod failure;
 mod index_builder;
+mod listing_spill;
 mod manifest;
 mod pipeline;
 mod progress;

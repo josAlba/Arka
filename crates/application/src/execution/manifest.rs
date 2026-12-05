@@ -61,7 +61,20 @@ fn string(out: &mut String, value: &str) {
 
 impl Manifest<'_> {
     pub(crate) fn to_json(&self) -> Vec<u8> {
-        let mut o = String::with_capacity(512 + self.entries.len() * 64);
+        let original: u64 = self.entries.iter().map(|(_, s)| *s).sum();
+        let mut o = self.head_json(original);
+        for (i, (path, size)) in self.entries.iter().enumerate() {
+            o.push_str(&Self::entry_json(path, *size, i == 0));
+        }
+        o.push_str(Self::tail_json(self.entries.is_empty()));
+        o.into_bytes()
+    }
+
+    /// Everything before the list of entries of a files version, with the original size
+    /// already known. The caller streams the entries (they can be millions) from a
+    /// temporary row file (issue #57).
+    pub(crate) fn head_json(&self, original: u64) -> String {
+        let mut o = String::with_capacity(512);
         let p = self.plan;
         o.push_str(
             "{\n  \"format\": \"arka-backup\",\n  \"format_version\": 1,\n  \"app_version\": ",
@@ -148,20 +161,65 @@ impl Manifest<'_> {
         string(&mut o, self.options.method.as_str());
         let _ = write!(o, ", \"level\": {} }},", self.options.level.get());
         o.push_str("\n  \"encryption\": null,");
-        let original: u64 = self.entries.iter().map(|(_, s)| *s).sum();
         let _ = write!(o, "\n  \"original_size\": {original},\n  \"entries\": [");
-        for (i, (path, size)) in self.entries.iter().enumerate() {
-            o.push_str(if i == 0 { "\n    " } else { ",\n    " });
-            o.push_str("{ \"path\": ");
-            string(&mut o, path);
-            let _ = write!(o, ", \"size\": {size} }}");
+        o
+    }
+
+    /// One entry of the list, ready to be appended to [`Self::head_json`].
+    pub(crate) fn entry_json(path: &str, size: u64, first: bool) -> String {
+        let mut o = String::with_capacity(path.len() + 48);
+        o.push_str(if first { "\n    " } else { ",\n    " });
+        o.push_str("{ \"path\": ");
+        string(&mut o, path);
+        let _ = write!(o, ", \"size\": {size} }}");
+        o
+    }
+
+    /// Closes the list of entries and the document.
+    pub(crate) const fn tail_json(empty: bool) -> &'static str {
+        if empty { "]\n}\n" } else { "\n  ]\n}\n" }
+    }
+}
+
+/// Writes the `entries` list of a files manifest to a temporary row file of the staging
+/// area, so neither the manifest nor its list has to stay in memory (issue #57).
+pub(crate) struct ManifestEntries {
+    inner: Box<dyn futures::io::AsyncWrite + Unpin + Send>,
+    buffer: Vec<u8>,
+    entries: u64,
+}
+
+impl ManifestEntries {
+    pub(crate) fn new(inner: Box<dyn futures::io::AsyncWrite + Unpin + Send>) -> Self {
+        Self {
+            inner,
+            buffer: Vec::with_capacity(64 * 1024),
+            entries: 0,
         }
-        o.push_str(if self.entries.is_empty() {
-            "]\n}\n"
-        } else {
-            "\n  ]\n}\n"
-        });
-        o.into_bytes()
+    }
+
+    pub(crate) async fn add(&mut self, path: &str, size: u64) -> std::io::Result<()> {
+        use futures::io::AsyncWriteExt as _;
+        let first = self.entries == 0;
+        self.buffer
+            .extend_from_slice(Manifest::entry_json(path, size, first).as_bytes());
+        self.entries = self.entries.saturating_add(1);
+        if self.buffer.len() >= 64 * 1024 {
+            self.inner.write_all(&self.buffer).await?;
+            self.buffer.clear();
+        }
+        Ok(())
+    }
+
+    /// Writes what is left and closes the temporary file. Returns how many entries it holds.
+    pub(crate) async fn finish(mut self) -> std::io::Result<u64> {
+        use futures::io::AsyncWriteExt as _;
+        if !self.buffer.is_empty() {
+            self.inner.write_all(&self.buffer).await?;
+            self.buffer.clear();
+        }
+        self.inner.close().await?;
+        Ok(self.entries)
     }
 }
 
