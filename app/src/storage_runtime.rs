@@ -11,6 +11,7 @@ use arka_application::ops::ports::Notifier;
 use arka_application::ports::{Clock, PowerGuard, SecretStore, StagingArea};
 use arka_application::space::commands::CheckSpaceNow;
 use arka_application::space::dto::SpaceSubjectRefDto;
+use arka_application::storage::commands::{DestinationObservation, ObserveDestination};
 use arka_application::storage::crypto::{DestinationKeys, Encryptor};
 use arka_application::storage::dto::{DeliveryProgressDto, TransferProgressDto};
 use arka_application::storage::ports::{
@@ -65,12 +66,24 @@ impl DeliveryObserver for SpaceAfterDelivery {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        // *Este Mac* is measured by the monitor of the repository every minute.
-        if destination == THIS_MAC_DESTINATION {
-            return;
-        }
-        let subject = SpaceSubject::Destination(destination);
         runtime.spawn(async move {
+            // A correct delivery is the strongest proof that the destination works: it clears
+            // a sticky `Unavailable` (a failed test, a write error) even when the volume never
+            // unmounted and the monitor gets no mount event.
+            if let Err(e) = bus
+                .dispatch(ObserveDestination {
+                    destination,
+                    observation: DestinationObservation::Connected,
+                })
+                .await
+            {
+                tracing::debug!(%destination, error = %e, "destination status after delivery not recorded");
+            }
+            // *Este Mac* is measured by the monitor of the repository every minute.
+            if destination == THIS_MAC_DESTINATION {
+                return;
+            }
+            let subject = SpaceSubject::Destination(destination);
             if let Err(e) = bus
                 .dispatch(CheckSpaceNow {
                     subject: SpaceSubjectRefDto::of(subject),

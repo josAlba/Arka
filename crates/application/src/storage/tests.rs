@@ -18,8 +18,8 @@ use pretty_assertions::assert_eq;
 use tokio_util::sync::CancellationToken;
 
 use super::commands::{
-    AddDestination, ChangePlanTargets, DeliverPendingCopies, EjectDestination, RemoveDestination,
-    TestDestination,
+    AddDestination, ChangePlanTargets, DeliverPendingCopies, DestinationObservation,
+    EjectDestination, ObserveDestination, RemoveDestination, TestDestination,
 };
 use super::dto::{DestinationKindDto, DestinationLocationInput};
 use super::queries::{DetectVolumes, GetDestinationDetail, ListDestinations, LocateVolume};
@@ -276,6 +276,45 @@ fn retention_runs_per_destination_and_waits_for_disconnected_ones() {
             .filter(|v| v.copy(usb.id()).is_some_and(|c| c.state().is_deleted()))
             .count(),
         2
+    );
+}
+
+#[test]
+fn a_working_destination_clears_a_sticky_error() {
+    let (env, fakes, _) = env_with_plan();
+    let (usb, _) = fakes.seed_usb(&env, "Pendrive azul", "1234-ABCD");
+    let bus = fakes.commands(&env);
+    let queries = fakes.queries(&env);
+    block_on(bus.dispatch(ObserveDestination {
+        destination: usb.id(),
+        observation: DestinationObservation::Unavailable {
+            code: "DestinationUnavailable".into(),
+            message: "No se pudo escribir".into(),
+        },
+    }))
+    .unwrap();
+    let list = block_on(queries.ask(ListDestinations {})).unwrap();
+    assert_eq!(
+        list.iter()
+            .find(|d| d.id == usb.id().to_string())
+            .unwrap()
+            .line_state,
+        LineState::Error
+    );
+    // A correct delivery (or a periodic reconcile of the mounted volume) marks it connected
+    // again: the error must not stay sticky.
+    block_on(bus.dispatch(ObserveDestination {
+        destination: usb.id(),
+        observation: DestinationObservation::Connected,
+    }))
+    .unwrap();
+    let list = block_on(queries.ask(ListDestinations {})).unwrap();
+    assert_eq!(
+        list.iter()
+            .find(|d| d.id == usb.id().to_string())
+            .unwrap()
+            .line_state,
+        LineState::Healthy
     );
 }
 
