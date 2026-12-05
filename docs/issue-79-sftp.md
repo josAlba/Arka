@@ -37,6 +37,29 @@ La RSS del proceso de prueba incluye también la comprobación de integridad.
 No es el tamaño de los buffers de red: el inventario, el índice y el directorio
 central del ZIP también consumen memoria (seguimiento en #57).
 
+## Resultados
+
+Medición del 5 de diciembre de 2026 en el equipo de referencia (12 núcleos, SSD
+local, OpenSSH 9, build `--release`). «Antes» es la rama base `9b359dc`;
+«después», esta rama. El presupuesto de 30 minutos aplica a la fila de 100.000
+ficheros con 20 ms de RTT.
+
+| Escenario | Antes | Después | Mejora | Ficheros/s | RSS máxima |
+|---|---:|---:|---:|---:|---:|
+| 1.000 × 10 KB, 20 ms RTT | 66,20 s | 11,72 s | 5,6× | 85,3 | 25 MB |
+| 100.000 × 10 KB, 0 ms | 44,38 s | 43,72 s | ≈1× | 2.287,5 | 231 MB |
+| 100.000 × 10 KB, 20 ms RTT | ≈1,8 h (extrapolado) | **1.205,3 s (20,1 min)** | — | 83,0 | 228 MB |
+| 8 × 125 MB, 0 ms | — | 9,27 s | — | 0,9 | 31 MB |
+
+A 0 ms de RTT la latencia por fichero no es el coste dominante y la mejora es
+marginal; el cambio se nota en redes reales. El escenario de 100.000 ficheros a
+20 ms no se ejecutó en la rama base porque, extrapolando el de 1.000 (misma ruta
+de código), supera 1,8 horas; el presupuesto exige 30 minutos.
+
+Los escenarios de 100.000 ficheros restauraron el ZIP y compararon el
+SHA-256 de cada fichero. El de 20 ms de RTT terminó por debajo del presupuesto
+de 30 minutos sin exclusiones ni ejecución remota.
+
 ## Interpretación del registro
 
 Las líneas de fin de fase indican intento, duración, bytes y elementos. Con
