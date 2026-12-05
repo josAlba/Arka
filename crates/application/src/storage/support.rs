@@ -1130,6 +1130,7 @@ mod location_tests {
             port: Some(2222),
             user: "arka".into(),
             auth,
+            jump: None,
         })
     }
 
