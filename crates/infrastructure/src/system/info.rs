@@ -5,15 +5,19 @@
 //! - Windows: `%COMPUTERNAME%` and the family [`MacModel::WindowsPc`].
 //! - Elsewhere (only built by the CI): the host name and [`MacModel::Other`].
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use arka_application::dto::MacModel;
 use arka_application::ports::SystemInfo;
 
 /// [`SystemInfo`] of this computer. The values are read once by [`HostSystemInfo::detect`]
 /// (on macOS it runs `scutil` and `sysctl`, so call it at start-up or in `spawn_blocking`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The model is shared: `detect_async` resolves unknown Apple models in the background, so
+/// `system_profiler` (about a second) never delays the backend start.
+#[derive(Debug, Clone)]
 pub struct HostSystemInfo {
     host_name: String,
-    model: MacModel,
+    model: Arc<Mutex<MacModel>>,
 }
 
 /// The name the adapter had while Arka only ran on macOS.
@@ -59,28 +63,49 @@ impl HostSystemInfo {
     pub fn new(host_name: impl Into<String>, model: MacModel) -> Self {
         Self {
             host_name: host_name.into(),
-            model,
+            model: Arc::new(Mutex::new(model)),
         }
     }
 
-    /// Reads the computer name (`scutil --get ComputerName`, falling back to the host name)
-    /// and the model (`sysctl hw.model`, falling back to `system_profiler` for model
-    /// identifiers this table does not know).
     #[cfg(target_os = "macos")]
-    #[must_use]
-    pub fn detect() -> Self {
+    fn set_model(&self, model: MacModel) {
+        *self.model.lock().unwrap_or_else(PoisonError::into_inner) = model;
+    }
+
+    /// The fast half of the macOS detection: the computer name and `hw.model` only.
+    #[cfg(target_os = "macos")]
+    fn quick() -> (String, MacModel) {
         let host_name = run("scutil", &["--get", "ComputerName"])
             .or_else(unix_host_name)
             .unwrap_or_else(|| "Mac".to_owned());
         let identifier = run("sysctl", &["-n", "hw.model"]).unwrap_or_default();
-        let model = model_from_identifier(&identifier)
-            .or_else(|| {
-                run("system_profiler", &["SPHardwareDataType"])
-                    .as_deref()
-                    .and_then(model_from_profiler)
-            })
-            .unwrap_or(MacModel::Other);
-        Self { host_name, model }
+        let model = model_from_identifier(&identifier).unwrap_or(MacModel::Other);
+        (host_name, model)
+    }
+
+    /// The model from `system_profiler` (about a second): only for identifiers the table
+    /// does not know.
+    #[cfg(target_os = "macos")]
+    fn profiled_model() -> Option<MacModel> {
+        run("system_profiler", &["SPHardwareDataType"])
+            .as_deref()
+            .and_then(model_from_profiler)
+    }
+
+    /// Reads the computer name (`scutil --get ComputerName`, falling back to the host name)
+    /// and the model (`sysctl hw.model`, falling back to `system_profiler` for model
+    /// identifiers this table does not know). Blocking: prefer [`Self::detect_async`].
+    #[cfg(target_os = "macos")]
+    #[must_use]
+    pub fn detect() -> Self {
+        let (host_name, model) = Self::quick();
+        let info = Self::new(host_name, model);
+        if model == MacModel::Other
+            && let Some(profiled) = Self::profiled_model()
+        {
+            info.set_model(profiled);
+        }
+        info
     }
 
     /// `%COMPUTERNAME%` and [`MacModel::WindowsPc`].
@@ -102,7 +127,31 @@ impl HostSystemInfo {
         Self::new(name.unwrap_or_else(|| "PC".to_owned()), MacModel::Other)
     }
 
+    /// [`Self::detect`] off the async runtime. On macOS an unknown model is resolved with
+    /// `system_profiler` in the background: start-up does not wait for it.
+    #[cfg(target_os = "macos")]
+    pub async fn detect_async() -> Self {
+        let (host_name, model) = tokio::task::spawn_blocking(Self::quick)
+            .await
+            .unwrap_or_else(|_| (fallback_name().to_owned(), MacModel::Other));
+        let info = Self::new(host_name, model);
+        if model == MacModel::Other {
+            let shared = info.model.clone();
+            tokio::spawn(async move {
+                let profiled = tokio::task::spawn_blocking(Self::profiled_model)
+                    .await
+                    .ok()
+                    .flatten();
+                if let Some(profiled) = profiled {
+                    *shared.lock().unwrap_or_else(PoisonError::into_inner) = profiled;
+                }
+            });
+        }
+        info
+    }
+
     /// [`Self::detect`] off the async runtime.
+    #[cfg(not(target_os = "macos"))]
     pub async fn detect_async() -> Self {
         tokio::task::spawn_blocking(Self::detect)
             .await
@@ -124,7 +173,7 @@ impl SystemInfo for HostSystemInfo {
     }
 
     fn model(&self) -> MacModel {
-        self.model
+        *self.model.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

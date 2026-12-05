@@ -114,6 +114,8 @@ import type {
 } from './contracts-ops';
 import { useLiveStore } from './live-store';
 import { TERMINAL_RESTORE, useRestoreLive } from './restore-live';
+import { isAppVisible, subscribeAppVisibility } from './visibility';
+import { useServerHealth } from './server-health';
 import type { MockBackendOptions } from './mock';
 import { createTauriBackend, isTauri } from './tauri';
 
@@ -769,9 +771,16 @@ export function useBackendEvents(): void {
   useEffect(() => {
     const backend = getBackend();
     const live = useLiveStore.getState();
+    // A hidden window keeps the latest sample and applies it when it is shown: no renders
+    // (and no particle work) in the background, and nothing stale on return.
+    let hiddenRun: RunProgressDto[] | null = null;
+    let hiddenRestore: RestoreProgressDto[] | null = null;
 
     const offs = [
-      backend.onRunProgress((progress) => live.applyProgress(progress)),
+      backend.onRunProgress((progress) => {
+        if (isAppVisible()) live.applyProgress(progress);
+        else hiddenRun = progress;
+      }),
       backend.onRunState((event) => {
         live.applyRunState(event);
         // The backend invalidates neither the heatmap outcomes nor the run detail.
@@ -781,25 +790,30 @@ export function useBackendEvents(): void {
         }
       }),
       backend.onServerHealth((event) => {
-        queryClient.setQueryData<ServerDto[]>(queryKeys.servers, (prev) =>
-          prev?.map((s) =>
-            s.id === event.serverId
-              ? { ...s, health: event.health, latencyMs: event.latencyMs, offlineSince: event.offlineSince, lastCheckedAt: new Date().toISOString() }
-              : s,
-          ),
-        );
-        queryClient.setQueryData<SchematicDto>(queryKeys.schematic, (prev) =>
-          prev
-            ? {
-                ...prev,
-                servers: prev.servers.map((s) =>
-                  s.id === event.serverId
-                    ? { ...s, health: event.health, latencyMs: event.latencyMs, offlineSince: event.offlineSince }
-                    : s,
-                ),
-              }
-            : prev,
-        );
+        // The schematic reads the live values from this store; its query cache is untouched,
+        // so a probe never rebuilds the graph. The Servers screen reads the read model: update
+        // it only when a value really changed (a probe with the same health is a no-op).
+        useServerHealth.getState().apply({
+          serverId: event.serverId,
+          health: event.health,
+          ...(event.latencyMs !== undefined ? { latencyMs: event.latencyMs } : {}),
+          ...(event.offlineSince !== undefined ? { offlineSince: event.offlineSince } : {}),
+        });
+        queryClient.setQueryData<ServerDto[]>(queryKeys.servers, (prev) => {
+          const index = prev?.findIndex((s) => s.id === event.serverId) ?? -1;
+          if (!prev || index < 0) return prev;
+          const current = prev[index];
+          if (!current) return prev;
+          if (current.health === event.health && current.latencyMs === event.latencyMs && current.offlineSince === event.offlineSince) return prev;
+          const updated: ServerDto = { ...current, health: event.health, lastCheckedAt: new Date().toISOString() };
+          if (event.latencyMs !== undefined) updated.latencyMs = event.latencyMs;
+          else delete updated.latencyMs;
+          if (event.offlineSince !== undefined) updated.offlineSince = event.offlineSince;
+          else delete updated.offlineSince;
+          const next = prev.slice();
+          next[index] = updated;
+          return next;
+        });
       }),
       backend.onRepositoryStatus((event) => {
         queryClient.setQueryData<SchematicDto>(queryKeys.schematic, (prev) =>
@@ -817,7 +831,10 @@ export function useBackendEvents(): void {
         );
       }),
       backend.onReadModelInvalidated((event) => invalidateReadModels(queryClient, event.keys)),
-      backend.onRestoreProgress((progress) => useRestoreLive.getState().applyProgress(progress)),
+      backend.onRestoreProgress((progress) => {
+        if (isAppVisible()) useRestoreLive.getState().applyProgress(progress);
+        else hiddenRestore = progress;
+      }),
       backend.onRestoreState((event) => {
         useRestoreLive.getState().applyState(event);
         // Phase changes are not projected: the open detail (Gantt) refetches on its own.
@@ -829,7 +846,21 @@ export function useBackendEvents(): void {
         }
       }),
     ];
-    return () => offs.forEach((off) => off());
+    const offVisibility = subscribeAppVisibility((visibleNow) => {
+      if (!visibleNow) return;
+      if (hiddenRun) {
+        useLiveStore.getState().applyProgress(hiddenRun);
+        hiddenRun = null;
+      }
+      if (hiddenRestore) {
+        useRestoreLive.getState().applyProgress(hiddenRestore);
+        hiddenRestore = null;
+      }
+    });
+    return () => {
+      offs.forEach((off) => off());
+      offVisibility();
+    };
   }, [queryClient]);
 }
 

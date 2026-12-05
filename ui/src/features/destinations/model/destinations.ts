@@ -9,6 +9,7 @@ import {
   type DestinationGroupDto,
   type DestinationKindDto,
   type DestinationTestDto,
+  type SchematicVolume,
   type VolumeDto,
 } from '@/lib/contracts-destinations';
 import type { Tone } from '@/design-system/tone';
@@ -34,7 +35,7 @@ export function hasFourthColumn(list: readonly DestinationDto[] | undefined): bo
 }
 
 /** Volumes mounted now that no destination uses (the ghost node "¿Usar X como destino?"). */
-export function unknownVolumes(volumes: readonly VolumeDto[] | undefined): VolumeDto[] {
+export function unknownVolumes(volumes: readonly SchematicVolume[] | undefined): SchematicVolume[] {
   return (volumes ?? []).filter((v) => !v.isSystem && !v.readOnly && v.destinationId === undefined);
 }
 

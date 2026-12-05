@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { SchematicDto } from '@/lib/contracts';
-import { useVolumes } from '@/lib/ipc-destinations';
+import { useSchematicVolumes } from '@/lib/ipc-destinations';
 import {
   ADD_ID,
   GROUP_PADDING,
@@ -73,7 +73,7 @@ function handlesFor(node: GraphNode, width: number, height: number, fourth: bool
 export function useSchematicFlow(dto: SchematicDto | undefined, reducedMotion: boolean): SchematicFlow {
   const { t } = useTranslation();
   const { t: td } = useTranslation('destinations');
-  const volumes = useVolumes().data;
+  const volumes = useSchematicVolumes().data;
   const collapsed = useSchematicUi((s) => s.collapsed);
   const closing = useSchematicUi((s) => s.closing);
   const personal = useSchematicUi((s) => s.layout);

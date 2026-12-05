@@ -32,6 +32,40 @@ const MAX_RESET_STEPS = 12;
 
 const EPS = 0.25;
 
+/** What the last spring run used, to know whether a new target needs one. */
+export interface TweenRun {
+  positions: Positions;
+  epoch?: number;
+  kick: number;
+  reduced: boolean;
+}
+
+/** Same nodes at the same coordinates (a new map with the same values is a no-op). */
+export function samePositions(a: Positions, b: Positions): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, point] of a) {
+    const other = b.get(id);
+    if (!other || point.x !== other.x || point.y !== other.y) return false;
+  }
+  return true;
+}
+
+/**
+ * A new target restarts the spring only when the positions really changed (or the reduced
+ * motion / "Restablecer" run changed). A live read model update that produces the same
+ * positions (a probe, a volume's free space) does not restart the tween nor resubscribe the rAF.
+ */
+export function shouldRestartTween(prev: TweenRun | null, next: TweenRun | null): boolean {
+  if (!next) return prev !== null;
+  if (!prev) return true;
+  return (
+    prev.kick !== next.kick ||
+    prev.reduced !== next.reduced ||
+    prev.epoch !== next.epoch ||
+    !samePositions(prev.positions, next.positions)
+  );
+}
+
 export function stepSpring(body: Body, target: XY, dtS: number): boolean {
   const { stiffness, damping } = spring.soft;
   const ax = -stiffness * (body.x - target.x) - damping * body.vx;
@@ -63,9 +97,17 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
   // Nodes under the pointer (dragged): the spring leaves them alone until `release()`.
   const held = useRef(new Set<string>());
   const epochRef = useRef(target?.epoch);
+  const runRef = useRef<TweenRun | null>(null);
 
   useEffect(() => {
     targetRef.current = target;
+    const run: TweenRun | null = target
+      ? { positions: target.positions, ...(target.epoch !== undefined ? { epoch: target.epoch } : {}), kick, reduced: reducedMotion }
+      : null;
+    // A target with the same positions (a live update, not a layout change): keep the current
+    // spring and do not resubscribe the frame loop.
+    if (!shouldRestartTween(runRef.current, run)) return;
+    runRef.current = run;
     if (!target) return;
     const map = bodies.current;
     // Forget nodes that left the graph.

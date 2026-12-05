@@ -4,9 +4,10 @@
 //! mounted volumes, so `mounted` and `locate` are cheap; mounts and unmounts are broadcast to
 //! every subscriber. Per platform:
 //!
-//! - **macOS**: `/sbin/mount` (the mount table) and, once per new mount point,
-//!   `diskutil info -plist <mount point>` (UUID, name, internal / removable, file system).
-//!   Network shares (`smbfs`, `nfs`, `afpfs`) get a stable id derived from the share URL.
+//! - **macOS**: `getfsstat` (the mount table, in-process: no `/sbin/mount` every 2 s) and,
+//!   once per new mount point, `diskutil info -plist <mount point>` (UUID, name, internal /
+//!   removable, file system). Network shares (`smbfs`, `nfs`, `afpfs`) get a stable id
+//!   derived from the share URL.
 //! - **Linux**: `/proc/mounts` and the `/dev/disk/by-uuid` links.
 //! - **Windows**: the drive letters; when they change, `Get-Volume` (PowerShell, JSON) gives
 //!   the volume GUID (`\\?\Volume{…}\`), the file system and the drive type.
@@ -652,11 +653,26 @@ mod platform {
     }
 
     pub(super) fn scan(probe: &mut Probe) -> Result<Vec<VolumeInfo>, String> {
-        let table = run("/sbin/mount", &[])?;
-        let entries: Vec<MountEntry> = parse_bsd_mount(&table)
-            .into_iter()
-            .filter(|e| e.mount_point == Path::new("/") || e.mount_point.starts_with("/Volumes"))
-            .collect();
+        // `getfsstat` reads the table in-process (no `/sbin/mount` process every 2 s); the
+        // command is only the fallback if the FFI is not available.
+        let entries: Vec<MountEntry> = match arka_platform::mount_table() {
+            Some(table) => table
+                .into_iter()
+                .map(|entry| MountEntry {
+                    device: entry.device,
+                    mount_point: PathBuf::from(entry.mount_point),
+                    fs_type: entry.fs_type,
+                    read_only: entry.read_only,
+                })
+                .collect(),
+            None => {
+                let table = run("/sbin/mount", &[])?;
+                parse_bsd_mount(&table)
+            }
+        }
+        .into_iter()
+        .filter(|e| e.mount_point == Path::new("/") || e.mount_point.starts_with("/Volumes"))
+        .collect();
         probe.known.retain(|mount, (device, _)| {
             entries
                 .iter()

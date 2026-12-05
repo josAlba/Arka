@@ -29,6 +29,8 @@ thiserror = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
+# `getfsstat`: the mount table without spawning `/sbin/mount` every few seconds.
+libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

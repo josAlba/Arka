@@ -465,7 +465,14 @@ impl Backend {
         > = Arc::new(arka_infrastructure::bandwidth::SqliteBandwidthSettings::new(db.clone()));
         let connectors = Arc::new(limited_registry(Some(governor.clone())));
         let archiver = Arc::new(ZipArchiver::new());
-        let progress = Arc::new(MemoryProgressRegistry::new(clock.clone()));
+        // The live sampler sleeps on these until there is work (no idle 10 Hz timer).
+        let progress_wake = Arc::new(Notify::new());
+        let progress = Arc::new(
+            MemoryProgressRegistry::new(clock.clone()).with_activity_notifier({
+                let wake = progress_wake.clone();
+                move || wake.notify_one()
+            }),
+        );
 
         // 4. Executor (bound to the pipeline below: the handlers need it first).
         let executor = TokioRunExecutor::from_settings(
@@ -841,7 +848,12 @@ impl Backend {
         git.bind(command_bus.clone());
 
         // 6. Pipelines, then the runs and restores a previous process left unfinished.
-        let restore_progress = Arc::new(RestoreProgress::new(clock.clone()));
+        let restore_wake = Arc::new(Notify::new());
+        let restore_progress =
+            Arc::new(RestoreProgress::new(clock.clone()).with_activity_notifier({
+                let wake = restore_wake.clone();
+                move || wake.notify_one()
+            }));
         let restore_pipeline = Arc::new(RestorePipeline::new(RestoreDeps {
             space: Some(space.measurer.clone()),
             restores: p.restores.clone(),
@@ -955,7 +967,7 @@ impl Backend {
         let health = Arc::new(
             HealthMonitor::new(
                 p.servers.clone(),
-                Arc::new(CompositeHealthProbe::standard(&secrets)),
+                Arc::new(CompositeHealthProbe::standard()),
                 clock.clone(),
             )
             .with_interval(config.health_interval)
@@ -981,13 +993,18 @@ impl Backend {
         // 10. Live progress.
         let emitter = config.emitter.clone();
         let registry: Arc<dyn ProgressRegistry> = progress.clone();
-        let sampler = spawn_progress_sampler(registry, PROGRESS_INTERVAL, cancel.clone(), {
-            move |sample| emitter.emit(UiEvent::RunProgress(sample))
-        });
+        let sampler = spawn_progress_sampler(
+            registry,
+            PROGRESS_INTERVAL,
+            Some(progress_wake),
+            cancel.clone(),
+            move |sample| emitter.emit(UiEvent::RunProgress(sample)),
+        );
         let restore_sampler = spawn_restore_progress_sampler(
             restore_progress.clone(),
             config.emitter.clone(),
             PROGRESS_INTERVAL,
+            Some(restore_wake),
             cancel.clone(),
         );
 

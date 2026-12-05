@@ -33,6 +33,8 @@ type Runs = Arc<Mutex<HashMap<RunId, Entry>>>;
 pub struct MemoryProgressRegistry {
     clock: Arc<dyn Clock>,
     runs: Runs,
+    /// Called when a run opens, so the sampler can wake only when there is work.
+    activity: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl MemoryProgressRegistry {
@@ -41,7 +43,15 @@ impl MemoryProgressRegistry {
         Self {
             clock,
             runs: Arc::default(),
+            activity: None,
         }
+    }
+
+    /// Calls `notify` when a run is registered (the sampler sleeps until then).
+    #[must_use]
+    pub fn with_activity_notifier(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.activity = Some(Arc::new(notify));
+        self
     }
 }
 
@@ -155,6 +165,9 @@ impl ProgressRegistry for MemoryProgressRegistry {
                     limit_bps: None,
                 },
             );
+        if let Some(notify) = &self.activity {
+            notify();
+        }
         Arc::new(Sink {
             run,
             clock: self.clock.clone(),
