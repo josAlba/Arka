@@ -123,6 +123,15 @@ impl SecretStore for CachingSecretStore {
         slot.failure = None;
         self.inner.delete(reference).await
     }
+
+    async fn exists(&self, reference: &SecretRef) -> Result<bool, SecretError> {
+        let slot = self.slot(reference);
+        let slot = slot.lock().await;
+        if slot.value.is_some() {
+            return Ok(true);
+        }
+        self.inner.exists(reference).await
+    }
 }
 
 #[cfg(test)]

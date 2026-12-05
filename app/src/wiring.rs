@@ -60,6 +60,8 @@ use arka_infrastructure::repository::{
 };
 use arka_infrastructure::scheduling::{FileFireLog, HealthMonitor, RunDispatcher, Scheduler};
 use arka_infrastructure::secrets::{CachingSecretStore, MemorySecretStore, OsSecretStore};
+#[cfg(target_os = "macos")]
+use arka_infrastructure::secrets::{KEYCHAIN_SERVICE, KeyringVault, VaultSecretStore};
 use arka_infrastructure::system::{HostPowerGuard, HostSystemInfo, SystemClock, TokioSleeper};
 use arka_infrastructure::version_index::{SqliteIndexReader, SqliteIndexWriter, index_host};
 use chrono::Utc;
@@ -221,6 +223,24 @@ pub fn locate_restore_tool() -> Option<PathBuf> {
     tool.is_file().then_some(tool)
 }
 
+/// The OS secret store of this platform.
+///
+/// macOS: every secret in one keychain item (one permission sheet). The rest of the
+/// platforms keep one item per secret: they do not ask per item.
+fn os_secret_store() -> Arc<dyn SecretStore> {
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(VaultSecretStore::new(
+            Arc::new(KeyringVault::new(KEYCHAIN_SERVICE)),
+            Arc::new(OsSecretStore::new()),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Arc::new(OsSecretStore::new())
+    }
+}
+
 impl BackendConfig {
     /// The app on this computer: the folders of [`AppPaths`] and the OS secret store (or the
     /// memory store with [`SECRETS_ENV`]` = memory`).
@@ -230,8 +250,9 @@ impl BackendConfig {
             tracing::warn!("secrets are kept in memory ({SECRETS_ENV}=memory)");
             Arc::new(MemorySecretStore::new())
         } else {
-            // Each secret is read from the OS at most once per session (no repeated keychain prompts).
-            Arc::new(CachingSecretStore::new(Arc::new(OsSecretStore::new())))
+            // Each secret is read from the OS at most once per session, and on macOS all of
+            // them live in one keychain item: the system asks for permission once.
+            Arc::new(CachingSecretStore::new(os_secret_store()))
         };
         Self {
             database: paths.data_dir.join("arka.db"),

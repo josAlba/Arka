@@ -407,11 +407,15 @@ impl DestinationKeys {
     }
 
     /// The password is in the keychain.
+    ///
+    /// Asks for the presence of the item, not for its secret: macOS does not prompt when an
+    /// app only reads the attributes of a keychain item, so listing destinations never asks
+    /// for the keychain.
     pub async fn is_remembered(&self, destination: DestinationId) -> bool {
         let Ok(reference) = remembered_ref(destination) else {
             return false;
         };
-        self.secrets.get(&reference).await.is_ok()
+        self.secrets.exists(&reference).await.unwrap_or(false)
     }
 
     /// The unlocked identity of `destination`, if the user unlocked it or asked to remember
