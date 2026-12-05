@@ -1365,7 +1365,7 @@ pub trait QueryHandler<Q: Query>: Send + Sync {
 | `GetLocalNode` | `rm_local_node` + sistema | Nodo del Mac: nombre del equipo, volumen, espacio y versiones totales |
 | `GetPlanDetail` | `rm_plan_detail` | Panel lateral del recurso: datos, próximas ejecuciones y versiones |
 | `ListVersions(filter, page)` | `rm_versions` | Registro de copias |
-| `ListActivity(filter, page)` | `rm_activity` | Registro de actividad |
+| `ListActivity(filter, cursor, limit)` | `rm_activity` | Registro de actividad, paginado por `(ts, id)` (sin `OFFSET` ni `COUNT(*)`) |
 | `GetRunDetail` | `runs` + `run_phases` + log | Detalle de una ejecución (Gantt de fases) |
 | `ListPlans` · `ListServers` | `rm_plan_list` · `rm_servers` | Pantallas Tareas y Servidores (ambas aceptan el filtro `group`) |
 | `ListDatabases` | agregados `Server` y `BackupPlan` + `rm_resources` | Pestaña Bases de datos (§14.4): los accesos de BD de cada servidor (MySQL/MariaDB, PostgreSQL, MongoDB y Redis) y las bases de datos que copia cada tarea (también en contenedores y los ficheros SQLite, con su ruta), con sus tareas y el tamaño que midió su última copia. El tamaño en vivo lo da `BrowseSource` |
@@ -1445,6 +1445,8 @@ flowchart LR
 
 - Los proyectores son idempotentes (`projection_offsets`) y se pueden reconstruir.
 - Tras cada proyección, el `UiBridge` emite `readmodel://invalidated { keys }` y la UI invalida esas *query keys*. La UI no calcula estado de dominio.
+- **Agrupación de invalidaciones**: las claves de una ráfaga (retención, sincronizador, `RebuildCatalog`, importación…) se acumulan durante 150 ms y se emite **un solo** `readmodel://invalidated` con la unión, sin duplicados y sin claves que ya cubre un prefijo más corto (`['plan']` invalida `['plan', id]`; `plan` y `plans` nunca se confunden). `run://state`, `restore://state`, `server://health`, el planificador y el aviso al monitor del repositorio siguen siendo inmediatos. Si el *bridge* se retrasa (`Lagged`), invalida todas las claves de una vez.
+- La UI invalida con `refetchType: 'active'` y `cancelRefetch: false`: solo se refetchean las consultas montadas y una petición en vuelo no se cancela.
 - **Compactación del outbox**: al terminar cada `catch_up`, y solo hasta el menor `projection_offsets.last_event_id` (todos los proyectores lo aplicaron) y con `dispatched_at` no nulo, se borra la telemetría que ya no hace falta reconstruir: `SpaceObserved`, una por sujeto (`subject_kind`, `subject_id`); `ContainerInventoryObserved`, una por servidor; y `DestinationSpeedMeasured`, las 40 más nuevas por destino (las mismas que conserva `DestinationStatsProjector`). No se borra nada más, para que reconstruir siga dando el mismo estado. Un índice `outbox (event_type, id)` hace barata la compactación y la búsqueda del `RetentionChanged` inicial de la actividad.
 - `rm_resources` guarda también el tránsito, los destinos y el volumen de origen de cada recurso (`transit_json`, `targets_json`, `source_volume_json`), así `GetSchematic` no carga los agregados de servidores ni de tareas ni hace `statvfs` (usa `rm_space`). La tarjeta de `GetDedupRepository` tiene su propia clave (`['dedupRepository', destino]`) y solo se invalida cuando cambia el repositorio.
 
@@ -3371,7 +3373,7 @@ async fn run_plan_now(state: State<'_, AppState>, plan_id: PlanId) -> Result<Run
 | `destination://status` | `{ destination_id, status, free?, used_by_arka?, pending }` | en cada cambio / cada 60 s |
 | `destination://progress` | `DeliveryProgress[]` | ≤ 10 Hz, solo con entregas del sincronizador en curso (las de una ejecución van en `run://progress`) |
 | `transfer://progress` | `TransferProgressDto[]` (`transferId`, origen, destino, estado, versiones y bytes hechos, velocidad, ETA, fichero actual) | ≤ 10 Hz, solo con transferencias entre destinos en curso (§6.11.2); sus dos líneas reciben además muestras en `destination://progress` |
-| `readmodel://invalidated` | `{ keys: QueryKey[] }` | tras cada proyección |
+| `readmodel://invalidated` | `{ keys: QueryKey[] }` | tras cada proyección; las ráfagas se agrupan en una ventana de 150 ms |
 | `app://notification` | `{ kind, level, title, body, target? }` (texto ya en español; `target` = `run` \| `restore` \| `version` \| `server` \| `settings`) | puntual (§10.8) |
 | `app://navigate` | `{ target }` | al hacer clic en una notificación del sistema |
 | `containers://metrics` | `{ server_id, sampled_at, containers: ContainerMetrics[] }` | ≤ 1 cada 2 s por servidor, solo con servidores mirados y monitorización activa |

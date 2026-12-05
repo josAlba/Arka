@@ -10,9 +10,11 @@
  * is always one query.
  */
 import type {
+  ActivityCursor as BActivityCursor,
   ActivityDto as BActivityDto,
   ActivityFilterInput,
   ActivityLevel,
+  ActivityPage as BActivityPage,
   FinishedRunDto,
   ListRunOutcomes,
   Page,
@@ -25,8 +27,10 @@ import type {
   VersionStatusDto,
 } from '@/bindings';
 import type {
+  ActivityCursorDto,
   ActivityDto,
   ActivityFilterDto,
+  ActivityPageDto,
   PageDto,
   PageRequestDto,
   PlanDetailDto,
@@ -78,6 +82,19 @@ export function versionFromBackend(v: BVersionDto): VersionDto {
 
 export function activityFromBackend(a: BActivityDto): ActivityDto {
   return dropNulls(a);
+}
+
+function activityCursorFromBackend(cursor: BActivityCursor): ActivityCursorDto {
+  return { ts: cursor.ts, id: cursor.id };
+}
+
+export function activityPageFromBackend(page: BActivityPage): ActivityPageDto {
+  const nextCursor = page.nextCursor ? activityCursorFromBackend(page.nextCursor) : undefined;
+  return {
+    items: page.items.map(activityFromBackend),
+    hasMore: page.hasMore,
+    ...(nextCursor ? { nextCursor } : {}),
+  };
 }
 
 /** `FinishedRunDto` is the `RunOutcomeDto` of the heatmap. */
@@ -192,6 +209,23 @@ export function mergePages<T>(parts: readonly { items: readonly T[]; total: numb
 }
 
 const desc = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+
+/**
+ * Merges the cursor pages of several disjoint backend queries (each already newest first)
+ * and cuts one page. The next cursor is the last item shown: all parts compare against the
+ * same `(ts, id)`, so no item is skipped or repeated.
+ */
+export function mergeActivityPages(parts: readonly ActivityPageDto[], limit: number): ActivityPageDto {
+  const seen = new Set<number>();
+  const all = parts
+    .flatMap((part) => part.items)
+    .filter((a) => (seen.has(a.id) ? false : (seen.add(a.id), true)))
+    .sort(newerActivityFirst);
+  const items = all.slice(0, Math.max(0, limit));
+  const last = items.at(-1);
+  const hasMore = all.length > items.length || parts.some((part) => part.hasMore);
+  return { items, hasMore, ...(hasMore && last ? { nextCursor: { ts: last.ts, id: last.id } } : {}) };
+}
 
 export const newerVersionFirst = (a: VersionDto, b: VersionDto) => desc(a.createdAt, b.createdAt) || desc(a.id, b.id);
 export const newerActivityFirst = (a: ActivityDto, b: ActivityDto) => desc(a.ts, b.ts) || b.id - a.id;

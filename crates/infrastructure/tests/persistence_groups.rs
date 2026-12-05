@@ -9,8 +9,8 @@ use arka_application::bus::CommandBus;
 use arka_application::commands::DeleteServerGroup;
 use arka_application::dto::{ActivityCategory, ActivityDto};
 use arka_application::ports::{
-    ActivityFilter, ActivityReader, CatalogReader, PageRequest, RepoError, SchematicReader,
-    ServerGroupRepository, ServerRepository, VersionFilter,
+    ActivityFilter, ActivityPageRequest, ActivityReader, CatalogReader, PageRequest, RepoError,
+    SchematicReader, ServerGroupRepository, ServerRepository, VersionFilter,
 };
 use arka_application::testing::{FixedClock, mysql_access};
 use arka_application::{AppContext, AppError};
@@ -200,7 +200,7 @@ async fn activity(p: &Persistence) -> Vec<ActivityDto> {
                 categories: vec![ActivityCategory::Config],
                 ..ActivityFilter::default()
             },
-            PageRequest::first(500),
+            ActivityPageRequest::first(500),
         )
         .await
         .unwrap()
@@ -221,22 +221,22 @@ async fn readers_filter_by_a_list_of_servers() {
     };
     let page = p
         .activity
-        .list_activity(&only_web, PageRequest::first(50))
+        .list_activity(&only_web, ActivityPageRequest::first(50))
         .await
         .unwrap();
-    assert_eq!(page.total, 1);
+    assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].server_id, Some(web.id().to_string()));
     let nobody = ActivityFilter {
         server_ids: Some(vec![]),
         ..ActivityFilter::default()
     };
-    assert_eq!(
+    assert!(
         p.activity
-            .list_activity(&nobody, PageRequest::first(50))
+            .list_activity(&nobody, ActivityPageRequest::first(50))
             .await
             .unwrap()
-            .total,
-        0
+            .items
+            .is_empty()
     );
     let versions = VersionFilter {
         server_ids: Some(vec![]),

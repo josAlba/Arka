@@ -366,7 +366,7 @@ async fn real_responses_for_the_ui_mappers() {
             &backend
                 .ask(input::<ListActivity>(json!({
                     "filter": { "categories": ["run", "config", "system"], "minLevel": "info" },
-                    "page": { "page": 0, "pageSize": 200 },
+                    "page": { "limit": 200 },
                 })))
                 .await
                 .unwrap(),

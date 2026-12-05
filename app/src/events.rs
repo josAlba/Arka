@@ -17,7 +17,7 @@
 //! The [`UiEmitter`] is the port: the Tauri app emits to the webview (and the tray), the
 //! tests record.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -50,6 +50,8 @@ pub const SERVER_HEALTH: &str = "server://health";
 pub const REPOSITORY_STATUS: &str = "repository://status";
 /// `readmodel://invalidated`.
 pub const READMODEL_INVALIDATED: &str = "readmodel://invalidated";
+/// Window over which the `readmodel://invalidated` keys of a burst are coalesced.
+pub const INVALIDATION_COALESCE: Duration = Duration::from_millis(150);
 /// `restore://progress`.
 pub const RESTORE_PROGRESS: &str = "restore://progress";
 /// `restore://state`.
@@ -278,23 +280,55 @@ pub struct BridgeTargets {
 }
 
 /// `EventBus` subscriber → `run://state` + `readmodel://invalidated`; `Plan*` →
-/// `scheduler.refresh()`. Ends when the bus closes or `cancel` fires.
+/// `scheduler.refresh()`. Bursts of invalidation keys are coalesced for
+/// [`INVALIDATION_COALESCE`]; run/restore state, health, scheduler and repository
+/// notifications stay immediate. Ends when the bus closes or `cancel` fires.
 pub fn spawn_domain_bridge(
-    mut events: broadcast::Receiver<EventEnvelope>,
+    events: broadcast::Receiver<EventEnvelope>,
     targets: BridgeTargets,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
+    spawn_domain_bridge_with_window(events, targets, cancel, INVALIDATION_COALESCE)
+}
+
+fn spawn_domain_bridge_with_window(
+    mut events: broadcast::Receiver<EventEnvelope>,
+    targets: BridgeTargets,
+    cancel: CancellationToken,
+    window: Duration,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let mut pending: BTreeSet<Vec<String>> = BTreeSet::new();
+        let mut flush_at: Option<tokio::time::Instant> = None;
         loop {
+            let deadline = flush_at;
             let received = tokio::select! {
                 biased;
-                () = cancel.cancelled() => break,
+                () = cancel.cancelled() => {
+                    flush_invalidations(&targets.emitter, &mut pending);
+                    break;
+                }
                 received = events.recv() => received,
+                () = sleep_until_opt(deadline) => {
+                    flush_invalidations(&targets.emitter, &mut pending);
+                    flush_at = None;
+                    continue;
+                }
             };
             match received {
-                Ok(envelope) => forward(&envelope.event, &targets),
+                Ok(envelope) => {
+                    let keys = forward(&envelope.event, &targets);
+                    if !keys.is_empty() {
+                        pending.extend(keys);
+                        if flush_at.is_none() {
+                            flush_at = Some(tokio::time::Instant::now() + window);
+                        }
+                    }
+                }
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
                     tracing::warn!(missed, "UI bridge lagged; invalidating every read model");
+                    pending.clear();
+                    flush_at = None;
                     targets.emitter.emit(UiEvent::ReadModelInvalidated(
                         ReadModelInvalidatedEvent {
                             keys: all_query_keys(),
@@ -303,27 +337,62 @@ pub fn spawn_domain_bridge(
                     targets.scheduler.refresh();
                     targets.repository.notify_one();
                 }
-                Err(broadcast::error::RecvError::Closed) => break,
+                Err(broadcast::error::RecvError::Closed) => {
+                    flush_invalidations(&targets.emitter, &mut pending);
+                    break;
+                }
             }
         }
         tracing::debug!("UI bridge stopped");
     })
 }
 
-fn forward(event: &DomainEvent, targets: &BridgeTargets) {
+async fn sleep_until_opt(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Emits the union of the keys collected in the window (one event, no duplicates and no
+/// key already covered by a shorter prefix).
+fn flush_invalidations(emitter: &Arc<dyn UiEmitter>, pending: &mut BTreeSet<Vec<String>>) {
+    if pending.is_empty() {
+        return;
+    }
+    let keys = coalesce_keys(std::mem::take(pending));
+    emitter.emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
+        keys,
+    }));
+}
+
+/// Exact duplicates collapse; a key also collapses into a shorter key that is its prefix
+/// (`['plan']` covers `['plan', id]`) because react-query invalidates by prefix. Different
+/// keys are never merged (`plan` is not a prefix of `plans`).
+#[must_use]
+pub fn coalesce_keys<I>(keys: I) -> Vec<Vec<String>>
+where
+    I: IntoIterator<Item = Vec<String>>,
+{
+    let mut keys: Vec<Vec<String>> = keys.into_iter().collect();
+    keys.sort();
+    keys.dedup();
+    let all = keys.clone();
+    keys.into_iter()
+        .filter(|key| {
+            !all.iter()
+                .any(|candidate| candidate.len() < key.len() && key.starts_with(candidate))
+        })
+        .collect()
+}
+
+/// Emits the state events that are not coalesced and returns the read-model keys to batch.
+fn forward(event: &DomainEvent, targets: &BridgeTargets) -> Vec<Vec<String>> {
     if let Some(state) = RunStateEvent::from_event(event) {
         targets.emitter.emit(UiEvent::RunState(state));
     }
     if let Some(state) = RestoreStateEvent::from_event(event) {
         targets.emitter.emit(UiEvent::RestoreState(state));
-    }
-    let keys = invalidated_keys(event);
-    if !keys.is_empty() {
-        targets
-            .emitter
-            .emit(UiEvent::ReadModelInvalidated(ReadModelInvalidatedEvent {
-                keys,
-            }));
     }
     if changes_schedules(event) {
         targets.scheduler.refresh();
@@ -339,6 +408,7 @@ fn forward(event: &DomainEvent, targets: &BridgeTargets) {
             }
         });
     }
+    invalidated_keys(event)
 }
 
 /// Observer of the `HealthMonitor`: stores the latency in the schematic read model and emits
@@ -482,7 +552,7 @@ pub fn spawn_repository_monitor(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
 
     use super::*;
 
@@ -581,5 +651,152 @@ mod tests {
         assert_eq!(a.count(RUN_PROGRESS), 1);
         assert_eq!(b.events().len(), 1);
         assert!(all_query_keys().contains(&vec!["plan".to_owned()]));
+    }
+
+    #[test]
+    fn coalesce_keys_dedupes_and_collapses_prefixes_but_not_similar_keys() {
+        let keys = coalesce_keys(vec![
+            vec!["plan".to_owned(), "p1".to_owned()],
+            vec!["plan".to_owned()],
+            vec!["plan".to_owned(), "p1".to_owned()],
+            vec!["plans".to_owned()],
+            vec!["schematic".to_owned()],
+            vec!["schematic".to_owned()],
+        ]);
+        assert_eq!(
+            keys,
+            vec![
+                vec!["plan".to_owned()],
+                vec!["plans".to_owned()],
+                vec!["schematic".to_owned()],
+            ]
+        );
+    }
+
+    struct OnlineProbe;
+
+    #[async_trait::async_trait]
+    impl arka_application::ports::HealthProbe for OnlineProbe {
+        async fn probe(&self, _server: &arka_domain::inventory::Server) -> HealthReport {
+            HealthReport {
+                health: ServerHealth::Online,
+                latency_ms: Some(1),
+            }
+        }
+    }
+
+    fn bridge_targets(emitter: Arc<RecordingEmitter>) -> BridgeTargets {
+        use arka_application::testing::TestEnv;
+        use arka_infrastructure::scheduling::MemoryFireLog;
+
+        let env = TestEnv::new();
+        BridgeTargets {
+            emitter,
+            scheduler: Arc::new(Scheduler::new(
+                env.plans.clone(),
+                Arc::new(env.commands()),
+                env.clock.clone(),
+                Arc::new(MemoryFireLog::default()),
+            )),
+            health: Arc::new(HealthMonitor::new(
+                env.servers.clone(),
+                Arc::new(OnlineProbe),
+                env.clock.clone(),
+            )),
+            repository: Arc::new(Notify::new()),
+        }
+    }
+
+    fn envelope(id: u64, event: DomainEvent) -> EventEnvelope {
+        EventEnvelope {
+            id,
+            event: Arc::new(event),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn invalidations_are_coalesced_per_window() {
+        use arka_domain::shared::VersionId;
+        use arka_infrastructure::events::EventBus;
+
+        let bus = EventBus::new(16);
+        let emitter = Arc::new(RecordingEmitter::new());
+        let cancel = CancellationToken::new();
+        let task = spawn_domain_bridge_with_window(
+            bus.subscribe(),
+            bridge_targets(emitter.clone()),
+            cancel.clone(),
+            Duration::from_millis(100),
+        );
+        let at = Utc::now();
+
+        // Two events inside one window → one event with the union, exact duplicates removed.
+        let server = ServerId::new();
+        let plan = arka_domain::shared::PlanId::new();
+        bus.publish(envelope(
+            1,
+            DomainEvent::ServerRemoved {
+                server_id: server,
+                occurred_at: at,
+            },
+        ));
+        bus.publish(envelope(
+            2,
+            DomainEvent::VersionPinned {
+                version_id: VersionId::new(),
+                plan_id: plan,
+                occurred_at: at,
+            },
+        ));
+        tokio::task::yield_now().await;
+        assert_eq!(
+            emitter.count(READMODEL_INVALIDATED),
+            0,
+            "still in the window"
+        );
+        tokio::time::sleep(Duration::from_millis(99)).await;
+        assert_eq!(emitter.count(READMODEL_INVALIDATED), 0);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            emitter.count(READMODEL_INVALIDATED),
+            1,
+            "one coalesced event"
+        );
+        let events = emitter.events();
+        let UiEvent::ReadModelInvalidated(invalidated) = &events[0] else {
+            panic!("expected the invalidation");
+        };
+        for key in ["schematic", "servers", "versions", "activity"] {
+            assert!(
+                invalidated.keys.contains(&vec![key.to_owned()]),
+                "{key}: {:?}",
+                invalidated.keys
+            );
+        }
+        assert!(
+            invalidated
+                .keys
+                .contains(&vec!["plan".to_owned(), plan.to_string()])
+        );
+        let mut unique = invalidated.keys.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(invalidated.keys, unique);
+
+        // A second, disjoint window is a second event.
+        bus.publish(envelope(
+            3,
+            DomainEvent::ServerRemoved {
+                server_id: server,
+                occurred_at: at,
+            },
+        ));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(emitter.count(READMODEL_INVALIDATED), 2);
+
+        cancel.cancel();
+        task.await.unwrap();
     }
 }

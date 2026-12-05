@@ -1,11 +1,11 @@
-//! `ActivityReader` over `activity` (filters + pagination).
+//! `ActivityReader` over `activity` (filters + keyset pagination by `(ts, id)`).
 
-use arka_application::dto::{ActivityDto, Page, timestamp};
-use arka_application::ports::{ActivityFilter, ActivityReader, PageRequest, RepoError};
+use arka_application::dto::{ActivityCursor, ActivityDto, ActivityPage, timestamp};
+use arka_application::ports::{ActivityFilter, ActivityPageRequest, ActivityReader, RepoError};
 use async_trait::async_trait;
 use sqlx::{QueryBuilder, Sqlite};
 
-use super::{like_pattern, page_of};
+use super::like_pattern;
 use crate::persistence::Database;
 use crate::persistence::codec::{corrupt, db_err, parse_ts, ts, uint};
 use crate::persistence::projections::messages::{category_of, category_str, level_int, level_of};
@@ -107,44 +107,70 @@ impl ActivityReader for SqliteActivityReader {
     async fn list_activity(
         &self,
         filter: &ActivityFilter,
-        page: PageRequest,
-    ) -> Result<Page<ActivityDto>, RepoError> {
+        page: ActivityPageRequest,
+    ) -> Result<ActivityPage, RepoError> {
         let filter = filter.clone();
-        let (total, rows) = read(&self.db, move |c| {
+        let limit = i64::from(page.limit.clamp(1, ActivityPageRequest::MAX_PAGE_SIZE));
+        let cursor = page.cursor.clone();
+        let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut count = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM activity");
-                push_filters(&mut count, &filter);
-                let total: i64 = count
-                    .build_query_scalar()
-                    .fetch_one(&mut *c)
-                    .await
-                    .map_err(db_err)?;
                 let mut select = QueryBuilder::<Sqlite>::new(
                     "SELECT id, ts, category, level, server_id, plan_id, run_id, version_id,
                             message
                      FROM activity",
                 );
                 push_filters(&mut select, &filter);
+                if let Some(cursor) = cursor {
+                    // `ActivityDto.ts` has second precision: compare and order by the same
+                    // second so a duplicate timestamp still breaks ties by id without gaps.
+                    let second = cursor
+                        .ts
+                        .get(..19)
+                        .map_or_else(|| cursor.ts.clone(), std::borrow::ToOwned::to_owned);
+                    select
+                        .push(" AND (substr(ts, 1, 19) < ")
+                        .push_bind(second.clone())
+                        .push(" OR (substr(ts, 1, 19) = ")
+                        .push_bind(second)
+                        .push(" AND id < ")
+                        .push_bind(i64::try_from(cursor.id).unwrap_or(i64::MAX))
+                        .push("))");
+                }
                 select
-                    .push(" ORDER BY ts DESC, id DESC LIMIT ")
-                    .push_bind(i64::from(page.page_size))
-                    .push(" OFFSET ")
-                    .push_bind(i64::try_from(page.offset()).unwrap_or(i64::MAX));
-                let rows = select
+                    .push(" ORDER BY substr(ts, 1, 19) DESC, id DESC LIMIT ")
+                    .push_bind(limit.saturating_add(1));
+                select
                     .build_query_as::<ActivityRow>()
                     .fetch_all(&mut *c)
                     .await
-                    .map_err(db_err)?;
-                Ok((total, rows))
+                    .map_err(db_err)
             })
         })
         .await?;
-        Ok(page_of(
-            rows.into_iter()
+        let mut rows = rows;
+        let has_more = rows.len() > usize::try_from(limit).unwrap_or(usize::MAX);
+        if has_more {
+            rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        }
+        let next_cursor = if has_more {
+            rows.last()
+                .map(|row| {
+                    Ok(ActivityCursor {
+                        ts: timestamp(parse_ts(&row.ts)?),
+                        id: uint(row.id)?,
+                    })
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        Ok(ActivityPage {
+            items: rows
+                .into_iter()
                 .map(ActivityRow::into_dto)
                 .collect::<Result<_, _>>()?,
-            total,
-            page,
-        ))
+            has_more,
+            next_cursor,
+        })
     }
 }

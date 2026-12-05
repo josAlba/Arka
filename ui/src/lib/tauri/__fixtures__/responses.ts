@@ -19,7 +19,7 @@ export interface Responses {
   getRunDetail: B.RunDetailDto;
   listRunOutcomes: B.FinishedRunDto[];
   listVersions: B.Page<B.VersionDto>;
-  listActivity: B.Page<B.ActivityDto>;
+  listActivity: B.ActivityPage;
   listServers: B.ServerSummaryDto[];
   listServerGroups: B.ServerGroupDto[];
   getServer: B.ServerDetailDto;

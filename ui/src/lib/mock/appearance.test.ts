@@ -73,7 +73,7 @@ describe('mock appearance commands', () => {
     expect(dto.servers.find((s) => s.id === 'srv-web-01')?.identity.hue).toBe(paletteHue('identity-2'));
     // api-02 keeps its own colour.
     expect(dto.servers.find((s) => s.id === 'srv-api-02')?.identity.hue).toBe(paletteHue('identity-5'));
-    expect(engine.listActivity({}, { offset: 0, limit: 5 }).items[0]?.message).toBe('Color del grupo Producción cambiado');
+    expect(engine.listActivity({}, null, 5).items[0]?.message).toBe('Color del grupo Producción cambiado');
   });
 
   it('a new group takes an unused tone of the palette', () => {

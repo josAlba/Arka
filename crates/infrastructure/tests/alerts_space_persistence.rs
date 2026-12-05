@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use arka_application::ops::alerts::ports::{AlertFilter, AlertReader, AlertRepository};
 use arka_application::ports::{
-    ActivityFilter, ActivityReader, OutboxWriter, PageRequest, SettingsRepository,
+    ActivityFilter, ActivityPageRequest, ActivityReader, OutboxWriter, PageRequest,
+    SettingsRepository,
 };
 use arka_application::space::ports::{SpaceReader, SpaceWatchRepository};
 use arka_application::testing::FixedClock;
@@ -78,7 +79,7 @@ async fn the_space_watch_round_trips_and_feeds_rm_space_and_the_activity() {
     );
     let activity = p
         .activity
-        .list_activity(&ActivityFilter::default(), PageRequest::first(10))
+        .list_activity(&ActivityFilter::default(), ActivityPageRequest::first(10))
         .await
         .unwrap();
     assert!(

@@ -36,8 +36,8 @@ use arka_application::containers::ports::{
 use arka_application::containers::queries::GetContainerMap;
 use arka_application::containers::{ContainersContext, register_commands, register_queries};
 use arka_application::ports::{
-    AccessTester, ActivityFilter, ActivityReader, ConnectorError, ConnectorErrorKind, PageRequest,
-    ResolvedAccess, ServerRepository,
+    AccessTester, ActivityFilter, ActivityPageRequest, ActivityReader, ConnectorError,
+    ConnectorErrorKind, ResolvedAccess, ServerRepository,
 };
 use arka_application::testing::{FixedClock, MemorySecretStore};
 use arka_domain::containers::{
@@ -275,13 +275,7 @@ async fn inventories_groups_and_read_models_over_sqlite() {
     let page = lab
         .p
         .activity
-        .list_activity(
-            &ActivityFilter::default(),
-            PageRequest {
-                page: 0,
-                page_size: 50,
-            },
-        )
+        .list_activity(&ActivityFilter::default(), ActivityPageRequest::first(50))
         .await
         .unwrap();
     let messages: Vec<_> = page.items.iter().map(|a| a.message.clone()).collect();

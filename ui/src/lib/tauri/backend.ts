@@ -25,7 +25,7 @@ import {
   accessTestFailure,
   accessTestFromBackend,
   activityFiltersToBackend,
-  activityFromBackend,
+  activityPageFromBackend,
   appearanceToBackend,
   browseRequestToBackend,
   browseResultFromBackend,
@@ -40,8 +40,8 @@ import {
   groupRunFromBackend,
   isIpcError,
   MAX_PAGE_SIZE,
+  mergeActivityPages,
   mergePages,
-  newerActivityFirst,
   newerVersionFirst,
   pageFromBackend,
   pageToBackend,
@@ -375,8 +375,15 @@ export function createTauriBackend(): Backend {
     // --- Registro ----------------------------------------------------------------------
     listVersions: (filter, req) =>
       page(versionFiltersToBackend(filter), req, (f, p) => call(commands.listVersions(f, p)), versionFromBackend, newerVersionFirst),
-    listActivity: (filter, req) =>
-      page(activityFiltersToBackend(filter), req, (f, p) => call(commands.listActivity(f, p)), activityFromBackend, newerActivityFirst),
+    listActivity: async (filter, cursor, limit) => {
+      const filters = activityFiltersToBackend(filter);
+      if (filters.length === 0) return { items: [], hasMore: false };
+      const parts = await Promise.all(
+        filters.map(async (f) => activityPageFromBackend(await call(commands.listActivity(f, { limit, cursor })))),
+      );
+      const single = parts.length === 1 ? parts[0] : undefined;
+      return single ?? mergeActivityPages(parts, limit);
+    },
     listRunOutcomes: async (filter) => (await call(commands.listRunOutcomes(runOutcomeFilterToBackend(filter)))).map(runOutcomeFromBackend),
     getRunDetail: async (runId) => runDetailFromBackend(await call(commands.getRunDetail(runId)), Date.now()),
 

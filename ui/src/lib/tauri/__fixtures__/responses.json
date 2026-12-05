@@ -1133,9 +1133,7 @@
         "ts": "2026-11-28T19:40:22Z"
       }
     ],
-    "page": 0,
-    "pageSize": 200,
-    "total": 32
+    "hasMore": false
   },
   "listPlans": [
     {
