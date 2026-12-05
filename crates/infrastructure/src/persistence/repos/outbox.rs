@@ -171,6 +171,97 @@ impl SqliteOutbox {
         .await
     }
 
+    /// Removes the telemetry events that are no longer needed to rebuild the read models,
+    /// returning how many rows were deleted (SDD §9.4).
+    ///
+    /// Only rows with `id <= up_to` **and** `dispatched_at IS NOT NULL` are candidates, so
+    /// the caller must pass an id every projector has already applied and the relay has
+    /// already published. For every telemetry type the newest rows are kept:
+    ///
+    /// - `SpaceObserved`: one per `(subject_kind, subject_id)`.
+    /// - `ContainerInventoryObserved`: one per `server_id`.
+    /// - `DestinationSpeedMeasured`: the newest 40 per `destination_id` (the projector keeps
+    ///   only the last 40 samples, so a rebuild stays equivalent).
+    ///
+    /// Nothing else is deleted.
+    pub async fn compact(&self, up_to: u64) -> Result<u64, RepoError> {
+        let up_to = i64::try_from(up_to).unwrap_or(i64::MAX);
+        let removed = write(&self.db, move |c| {
+            Box::pin(async move {
+                // The window functions keep the newest rows of each partition and the `DELETE`
+                // removes the rest, so a first purge of a bloated outbox never compares every
+                // row with every newer one.
+                let mut removed = 0;
+                // One `SpaceObserved` per subject: the newest row of each subject replaces
+                // the previous ones when the read model is replayed.
+                removed += sqlx::query(
+                    "DELETE FROM outbox WHERE id IN (
+                       SELECT id FROM (
+                         SELECT id, ROW_NUMBER() OVER (
+                           PARTITION BY json_extract(payload_json, '$.event.subject_kind'),
+                                        json_extract(payload_json, '$.event.subject_id')
+                           ORDER BY id DESC
+                         ) AS rn
+                         FROM outbox
+                         WHERE id <= ? AND dispatched_at IS NOT NULL
+                           AND event_type = 'SpaceObserved'
+                       ) WHERE rn > 1
+                     )",
+                )
+                .bind(up_to)
+                .execute(&mut *c)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+                // One `ContainerInventoryObserved` per server: the projector refreshes the
+                // inventory of the server from the write tables.
+                removed += sqlx::query(
+                    "DELETE FROM outbox WHERE id IN (
+                       SELECT id FROM (
+                         SELECT id, ROW_NUMBER() OVER (
+                           PARTITION BY json_extract(payload_json, '$.event.server_id')
+                           ORDER BY id DESC
+                         ) AS rn
+                         FROM outbox
+                         WHERE id <= ? AND dispatched_at IS NOT NULL
+                           AND event_type = 'ContainerInventoryObserved'
+                       ) WHERE rn > 1
+                     )",
+                )
+                .bind(up_to)
+                .execute(&mut *c)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+                // The newest 40 speed samples per destination (`KEEP_SAMPLES`).
+                removed += sqlx::query(
+                    "DELETE FROM outbox WHERE id IN (
+                       SELECT id FROM (
+                         SELECT id, ROW_NUMBER() OVER (
+                           PARTITION BY json_extract(payload_json, '$.event.destination_id')
+                           ORDER BY id DESC
+                         ) AS rn
+                         FROM outbox
+                         WHERE id <= ? AND dispatched_at IS NOT NULL
+                           AND event_type = 'DestinationSpeedMeasured'
+                       ) WHERE rn > 40
+                     )",
+                )
+                .bind(up_to)
+                .execute(&mut *c)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+                Ok(removed)
+            })
+        })
+        .await?;
+        if removed > 0 {
+            tracing::debug!(removed, "outbox telemetry compacted");
+        }
+        Ok(removed)
+    }
+
     /// Id of the newest event (0 when empty).
     pub async fn last_id(&self) -> Result<u64, RepoError> {
         let id = read(&self.db, |c| {

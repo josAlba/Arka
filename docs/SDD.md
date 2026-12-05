@@ -1445,6 +1445,7 @@ flowchart LR
 
 - Los proyectores son idempotentes (`projection_offsets`) y se pueden reconstruir.
 - Tras cada proyección, el `UiBridge` emite `readmodel://invalidated { keys }` y la UI invalida esas *query keys*. La UI no calcula estado de dominio.
+- **Compactación del outbox**: al terminar cada `catch_up`, y solo hasta el menor `projection_offsets.last_event_id` (todos los proyectores lo aplicaron) y con `dispatched_at` no nulo, se borra la telemetría que ya no hace falta reconstruir: `SpaceObserved`, una por sujeto (`subject_kind`, `subject_id`); `ContainerInventoryObserved`, una por servidor; y `DestinationSpeedMeasured`, las 40 más nuevas por destino (las mismas que conserva `DestinationStatsProjector`). No se borra nada más, para que reconstruir siga dando el mismo estado. Un índice `outbox (event_type, id)` hace barata la compactación y la búsqueda del `RetentionChanged` inicial de la actividad.
 
 ---
 
