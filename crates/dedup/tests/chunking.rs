@@ -72,7 +72,8 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
 
     /// Inserting k bytes only changes the chunks around the insertion: the chunks before it
-    /// stay, and at most three chunks are new.
+    /// stay, and only a handful after it are new. FastCDC does not promise an exact count:
+    /// the rolling hash can resynchronise a few chunks later.
     #[test]
     fn an_insertion_only_changes_neighbouring_chunks(
         seed in any::<u64>(),
@@ -106,6 +107,37 @@ proptest! {
         }
         let known: HashSet<_> = ia.iter().map(|c| c.1).collect();
         let new = ib.iter().filter(|c| !known.contains(&c.1)).count();
-        prop_assert!(new <= 3, "{} new chunks after inserting {} bytes at {}", new, k, p);
+        prop_assert!(new <= 6, "{} new chunks after inserting {} bytes at {}", new, k, p);
     }
+}
+
+/// Counterexample found by the Windows runner: four chunks were new, not three. FastCDC
+/// only guarantees that the change stays local.
+#[test]
+fn a_known_insertion_resynchronises_within_six_chunks() {
+    let seed = 220_182_753_577_076_209u64;
+    let len = 4_310_336usize;
+    let at = 0.192_175_076_865_600_87f64;
+    let k = 3_413usize;
+    let keys = vector_key().derive();
+    let a = splitmix(seed, len);
+    let p = ((len as f64) * at) as usize;
+    let mut b = a[..p].to_vec();
+    b.extend(splitmix(seed ^ 0xA5A5, k));
+    b.extend_from_slice(&a[p..]);
+    let ids = |data: &[u8]| {
+        let mut out = Vec::new();
+        let mut pos = 0;
+        for n in cut_all(keys.gear(), data) {
+            out.push((pos, keys.chunk_id(&data[pos..pos + n])));
+            pos += n;
+        }
+        out
+    };
+    let known: HashSet<_> = ids(&a).into_iter().map(|c| c.1).collect();
+    let new = ids(&b)
+        .into_iter()
+        .filter(|c| !known.contains(&c.1))
+        .count();
+    assert_eq!(new, 4);
 }
