@@ -75,7 +75,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # La acción exige el grafo de dependencias del repositorio. Si está
+      # desactivado, se avisa y se omite en vez de fallar todas las PR.
+      - name: ¿Está disponible el grafo de dependencias?
+        id: graph
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" >/dev/null 2>&1; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::El grafo de dependencias está desactivado; actívalo en Settings → Code security and analysis."
+          fi
       - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        if: steps.graph.outputs.available == 'true'
         with:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
