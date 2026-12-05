@@ -5,19 +5,19 @@ use chrono::{Datelike, NaiveDateTime, NaiveTime, Weekday};
 
 use super::DomainError;
 
-/// A rate in bytes per second, at least 64 KiB/s (below that, transfers time out).
+/// A rate in bytes per second, at least 64 KB/s (below that, transfers time out).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RateLimit(u64);
 
 impl RateLimit {
-    /// 64 KiB/s.
-    pub const MIN_BYTES_PER_SEC: u64 = 64 * 1024;
+    /// 64 KB/s (10³ bytes per second, like the rest of the UI).
+    pub const MIN_BYTES_PER_SEC: u64 = 64_000;
 
     pub fn new(bytes_per_sec: u64) -> Result<Self, DomainError> {
         if bytes_per_sec < Self::MIN_BYTES_PER_SEC {
             return Err(DomainError::invalid(
                 "rate_limit",
-                "must be at least 64 KiB/s",
+                "must be at least 64 KB/s",
             ));
         }
         Ok(Self(bytes_per_sec))
@@ -295,8 +295,8 @@ mod tests {
 
     #[test]
     fn rate_limit_has_a_minimum() {
-        assert!(RateLimit::new(64 * 1024 - 1).is_err());
-        assert!(RateLimit::new(64 * 1024).is_ok());
+        assert!(RateLimit::new(64_000 - 1).is_err());
+        assert!(RateLimit::new(64_000).is_ok());
     }
 
     #[test]
