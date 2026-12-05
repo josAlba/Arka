@@ -446,7 +446,7 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
             />
           </div>
           <div
-            className={`relative min-h-0 flex-1 overflow-auto ${dropDir && dropDir === path ? 'bg-tint-info' : ''}`}
+            className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${dropDir && dropDir === path ? 'bg-tint-info' : ''}`}
             data-drop-dir={path ?? undefined}
             data-testid="files-drop-zone"
             {...drop.handlers}
@@ -484,7 +484,7 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
               />
             )}
             {dropDir && (
-              <div aria-live="polite" className="pointer-events-none sticky bottom-3 mx-auto w-fit rounded-full bg-info px-3 py-1 text-xs font-medium text-accent-fg shadow-float">
+              <div aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-fit rounded-full bg-info px-3 py-1 text-xs font-medium text-accent-fg shadow-float">
                 {dropDir === path ? t('list.dropHere', { path: dropDir }) : t('list.dropFolder', { name: nameOf(dropDir) })}
               </div>
             )}
