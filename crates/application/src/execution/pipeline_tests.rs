@@ -1009,3 +1009,72 @@ fn files_listing_is_observed_while_preparing() {
     assert_eq!(reports[0].current_dir, "/var/www");
     assert_clean(&env);
 }
+
+/// Issue #57: a source of many files goes through the temporary listing (never a
+/// `Vec<RemoteEntry>`) and its index rows are written to the sink in bounded batches while
+/// the zip is compressed.
+#[test]
+fn many_files_use_the_listing_spill_and_write_the_index_in_batches() {
+    let (env, plan) = files_env();
+    for i in 0..20_000 {
+        env.files.add_file(
+            &format!("/var/www/bulk/file-{i:05}.txt"),
+            format!("content {i}").as_bytes(),
+        );
+    }
+    let (id, outcome) = run_ok(&env, &plan);
+    assert!(
+        matches!(outcome, RunOutcome::Succeeded { .. }),
+        "{outcome:?}"
+    );
+    let written = env.store.staging_written(id);
+    assert!(
+        written.iter().any(|name| name == "listing.rows"),
+        "the listing was spilled to the staging area: {written:?}"
+    );
+    assert!(
+        written.iter().any(|name| name == "manifest.entries"),
+        "the manifest list was streamed too: {written:?}"
+    );
+    let batches = env.restore.index.write_batches();
+    let sizes: Vec<usize> = batches.iter().flat_map(|(_, b)| b.clone()).collect();
+    assert!(
+        sizes.len() > 1,
+        "the index was written in more than one batch: {sizes:?}"
+    );
+    assert!(
+        sizes.iter().all(|n| *n <= super::pipeline::INDEX_BATCH),
+        "no batch exceeds the limit: {sizes:?}"
+    );
+    assert!(
+        sizes.contains(&super::pipeline::INDEX_BATCH),
+        "a full batch was streamed: {sizes:?}"
+    );
+    assert_clean(&env);
+}
+
+/// Issue #57: cancelling during the copy removes the listing and every other staging file.
+#[test]
+fn cancelling_during_the_copy_removes_the_listing_spill() {
+    let (env, plan) = files_env();
+    env.files.add_file("/var/www/bulk/hang.bin", b"stuck");
+    env.files.hang_on_open("/var/www/bulk/hang.bin");
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        trigger.cancel();
+    });
+    let (id, outcome) = execute(&env, &plan, cancel);
+    canceller.join().unwrap();
+    assert_eq!(outcome.unwrap(), RunOutcome::Cancelled);
+    assert_eq!(env.run(id).state(), RunState::Cancelled);
+    assert!(
+        env.store
+            .staging_written(id)
+            .iter()
+            .any(|name| name == "listing.rows"),
+        "the listing spill was created before the cancellation"
+    );
+    assert_clean(&env);
+}

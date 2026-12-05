@@ -28,6 +28,8 @@ pub struct IndexData {
 #[derive(Default)]
 struct State {
     written: HashMap<PathBuf, IndexData>,
+    /// Size of every `add_files` batch, by staging path (issue #57: rows stream).
+    batches: HashMap<PathBuf, Vec<usize>>,
     stored: BTreeMap<RepositoryPath, IndexData>,
     /// Versions whose sidecar is missing (the reader "regenerates" it from the zip).
     without_sidecar: Vec<RepositoryPath>,
@@ -54,6 +56,16 @@ impl MemoryVersionIndex {
             .written
             .iter()
             .map(|(p, d)| (p.clone(), d.clone()))
+            .collect()
+    }
+
+    /// Sizes of the `add_files` batches of every index written, by staging path.
+    #[must_use]
+    pub fn write_batches(&self) -> Vec<(PathBuf, Vec<usize>)> {
+        lock(&self.state)
+            .batches
+            .iter()
+            .map(|(p, b)| (p.clone(), b.clone()))
             .collect()
     }
 
@@ -112,8 +124,27 @@ impl VersionIndexWriter for MemoryVersionIndex {
 #[async_trait]
 impl VersionIndexSink for MemorySink {
     async fn add_files(&mut self, files: Vec<IndexFile>) -> Result<(), IndexError> {
-        if let Some(data) = lock(&self.state).written.get_mut(&self.path) {
+        let mut state = lock(&self.state);
+        state
+            .batches
+            .entry(self.path.clone())
+            .or_default()
+            .push(files.len());
+        if let Some(data) = state.written.get_mut(&self.path) {
             data.files.extend(files);
+        }
+        Ok(())
+    }
+
+    async fn set_stored_sizes(&mut self, sizes: &[(String, u64)]) -> Result<(), IndexError> {
+        if let Some(data) = lock(&self.state).written.get_mut(&self.path) {
+            for (name, size) in sizes {
+                for row in &mut data.files {
+                    if row.zip_entry.as_deref() == Some(name.as_str()) {
+                        row.stored_size = Some(*size);
+                    }
+                }
+            }
         }
         Ok(())
     }

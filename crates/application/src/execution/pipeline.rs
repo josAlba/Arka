@@ -45,16 +45,19 @@ use arka_domain::tasks::{
 use arka_domain::{DomainError, DomainEvent};
 use chrono::{DateTime, Utc};
 use futures::future::{Either, select};
-use futures::io::AsyncWriteExt;
+use futures::io::{AsyncReadExt, AsyncWriteExt};
 use futures::{StreamExt, pin_mut};
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 use super::backoff::BackoffPolicy;
-use super::breakdown::{file_type_breakdown, table_breakdown};
+use super::breakdown::{BreakdownAccumulator, table_breakdown};
 use super::failure::{Failure, code, insufficient_space};
 use super::index_builder::{Journal, file_row, phases, plan_row, with_stats};
-use super::manifest::{Manifest, ManifestSource};
+use super::listing_spill::{
+    LISTING_BATCH, LISTING_STAGING_NAME, ListingSpillReader, ListingSpillWriter,
+};
+use super::manifest::{Manifest, ManifestEntries, ManifestSource};
 use crate::daily::hooks::{HookRun, HookRunner};
 use crate::daily::ports::{SnapshotGuard, SnapshotOutcome, SourceSnapshots};
 use crate::dto::{EntryKind, PreparingStepDto};
@@ -65,8 +68,8 @@ use crate::ports::{
     FileListing, INDEX_FORMAT_VERSION, INDEX_STAGING_NAME, INDEX_ZIP_ENTRY, IgnoreReport,
     IndexBackup, IndexFile, IndexFileKind, IndexFileStatus, IndexHost, IndexIgnoreFile, IndexMeta,
     IndexObject, IndexServer, IndexTable, ListingObserver, ListingProgress, OutboxWriter,
-    PowerGuard, ProgressRegistry, ProgressSink, ProgressUpdate, RemoteEntry, ResolvedAccess,
-    RunRepository, SecretStore, Sleeper, StagingArea, StoreError, Transfer, TransferContext,
+    PowerGuard, ProgressRegistry, ProgressSink, ProgressUpdate, ResolvedAccess, RunRepository,
+    SecretStore, Sleeper, StagingArea, StoreError, Transfer, TransferContext, VersionIndexSink,
     VersionIndexWriter, VersionRepository,
 };
 use crate::storage::StorageContext;
@@ -137,7 +140,10 @@ struct StorageDeps {
 }
 
 /// Rows of files streamed to the index in batches of this size.
-const INDEX_BATCH: usize = 2000;
+pub(crate) const INDEX_BATCH: usize = 2000;
+/// The `entries` list of a files manifest, written to this file of the staging area while
+/// the zip is built (issue #57).
+const MANIFEST_ENTRIES_STAGING_NAME: &str = "manifest.entries";
 
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,9 +255,11 @@ enum Work {
     },
     Files {
         source: Arc<dyn crate::ports::FileSource>,
-        files: Vec<RemoteEntry>,
-        /// Directories and symbolic links (only for the index).
-        others: Vec<RemoteEntry>,
+        /// The listing, spilled to a temporary row file of the staging area while the
+        /// source was walked (issue #57): never a `Vec<RemoteEntry>` of the whole tree.
+        listing: ListingSpill,
+        /// Files found.
+        files: u64,
         directories: u64,
         total: u64,
         /// Paths the listing could not read (warnings of the version).
@@ -261,9 +269,13 @@ enum Work {
     },
 }
 
-/// What the content of a version adds to its index.
+/// A files listing written to `staging/<run>/listing.rows`.
+struct ListingSpill {
+    path: std::path::PathBuf,
+}
+
+/// What the content of a version adds to its index (the rows are already in the sink).
 struct IndexContent {
-    files: Vec<IndexFile>,
     tables: Vec<IndexTable>,
     objects: Vec<IndexObject>,
     server_version: Option<String>,
@@ -272,6 +284,180 @@ struct IndexContent {
     content_sha256: Option<String>,
     /// The ignore files applied (files versions).
     ignore: Option<IgnoreReport>,
+}
+
+/// The index being written while the version is compressed (issue #57): rows go to the
+/// sink in batches of [`INDEX_BATCH`], never as one `Vec<IndexFile>` of the whole tree.
+#[derive(Default)]
+struct IndexBuild {
+    sink: Option<Box<dyn VersionIndexSink>>,
+    path: Option<std::path::PathBuf>,
+    pending: Vec<IndexFile>,
+    rows: u64,
+}
+
+impl IndexBuild {
+    /// Creates the index of the staging area, or an empty (disabled) builder.
+    async fn create(pipeline: &BackupPipeline, run_id: RunId) -> Result<Self, Failure> {
+        let Some(index) = &pipeline.index else {
+            return Ok(Self::default());
+        };
+        let path = pipeline.d.staging.path(run_id, INDEX_STAGING_NAME).await?;
+        let sink = index.writer.create(&path).await?;
+        Ok(Self {
+            sink: Some(sink),
+            path: Some(path),
+            pending: Vec::with_capacity(INDEX_BATCH),
+            rows: 0,
+        })
+    }
+
+    const fn is_enabled(&self) -> bool {
+        self.sink.is_some()
+    }
+
+    fn add(&mut self, row: IndexFile) {
+        self.rows = self.rows.saturating_add(1);
+        self.pending.push(row);
+    }
+
+    async fn flush_if_full(&mut self) -> Result<(), Failure> {
+        if self.pending.len() >= INDEX_BATCH {
+            self.flush().await?;
+        }
+        Ok(())
+    }
+
+    async fn flush(&mut self) -> Result<(), Failure> {
+        let Some(sink) = self.sink.as_mut() else {
+            self.pending.clear();
+            return Ok(());
+        };
+        if !self.pending.is_empty() {
+            sink.add_files(std::mem::take(&mut self.pending)).await?;
+        }
+        Ok(())
+    }
+
+    /// Completes the compressed sizes, writes the remaining rows and the tables, and adds
+    /// the index to the zip as its last entry.
+    async fn finish(
+        mut self,
+        pipeline: &BackupPipeline,
+        exec: &mut Exec,
+        writer: &mut dyn ArchiveWriter,
+        version_id: VersionId,
+        created_at: DateTime<Utc>,
+        content: IndexContent,
+    ) -> Result<(), Failure> {
+        let Some(mut sink) = self.sink.take() else {
+            return Ok(());
+        };
+        let Some(path) = self.path.take() else {
+            return Err(Failure::Internal(AppError::Internal(
+                "index sink without a file".into(),
+            )));
+        };
+        let run_id = exec.run.id();
+        let sizes: Vec<(String, u64)> = writer.entry_sizes().await?;
+        let stored_bytes = (!sizes.is_empty()).then(|| {
+            sizes
+                .iter()
+                .filter(|(name, _)| name.as_str() != "manifest.json")
+                .map(|(_, b)| *b)
+                .sum()
+        });
+        if !self.pending.is_empty() {
+            sink.add_files(std::mem::take(&mut self.pending)).await?;
+        }
+        sink.set_stored_sizes(&sizes).await?;
+        let snapshot = exec.run.plan().clone();
+        let options = snapshot.options();
+        exec.journal
+            .log(pipeline.now(), "info", "Índice: escribiendo");
+        let IndexContent {
+            tables,
+            objects,
+            server_version,
+            original,
+            content_sha256,
+            ignore,
+        } = content;
+        let meta = IndexMeta {
+            backup: IndexBackup {
+                version_id: version_id.to_string(),
+                run_id: run_id.to_string(),
+                created_at: Some(created_at),
+                finished_at: Some(pipeline.now()),
+                kind: snapshot.source().kind().as_str().to_owned(),
+                trigger: exec.run.trigger().as_str().to_owned(),
+                app_version: env!("CARGO_PKG_VERSION").to_owned(),
+                format_version: INDEX_FORMAT_VERSION,
+                compression: format!(
+                    "{}:{}",
+                    options.compression().as_str(),
+                    options.level().get()
+                ),
+                encryption: None,
+                original_bytes: original,
+                stored_bytes,
+                sha256_of_content: content_sha256,
+                warnings: u32::try_from(exec.journal.warnings.len()).unwrap_or(u32::MAX),
+                ignored_files: ignore.as_ref().map_or(0, |i| i.ignored_files),
+                ignored_bytes: ignore.as_ref().map_or(0, |i| i.ignored_bytes),
+                ignored_dirs: ignore.as_ref().map_or(0, |i| i.ignored_dirs),
+            },
+            host: pipeline
+                .index
+                .as_ref()
+                .map(|i| i.host.clone())
+                .unwrap_or_default(),
+            server: IndexServer {
+                id: snapshot.server_id().to_string(),
+                name: snapshot.server_name().as_str().to_owned(),
+                host: snapshot.host().to_string(),
+                group_name: None,
+                access_kind: snapshot.access().kind().as_str().to_owned(),
+                server_version,
+                latency_ms: None,
+            },
+            plan: plan_row(&snapshot),
+            phases: phases(&exec.run),
+            tables,
+            objects,
+            warnings: exec.journal.warnings.clone(),
+            log: exec.journal.log.clone(),
+            ignore_files: ignore
+                .map(|i| {
+                    i.files
+                        .into_iter()
+                        .map(|f| IndexIgnoreFile {
+                            path: f.path,
+                            sha256: f.sha256,
+                            rules: f.rules.join("\n"),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        let bytes = sink.finish(meta).await?;
+        tracing::info!(rows = self.rows, bytes, "version index written");
+        let index = pipeline.index.as_ref().ok_or_else(|| {
+            Failure::Internal(AppError::Internal("index writer disappeared".into()))
+        })?;
+        let reader = index.writer.open(&path).await?;
+        let ctx = TransferContext::detached(exec.cancel.clone());
+        let meta = EntryMeta {
+            size: Some(bytes),
+            modified: Some(pipeline.now()),
+            unix_mode: Some(0o644),
+        };
+        writer
+            .add_entry(INDEX_ZIP_ENTRY, meta, reader, &ctx)
+            .await?;
+        exec.scratch.index = Some(path);
+        Ok(())
+    }
 }
 
 /// Result of Extracting + Compressing.
@@ -639,10 +825,7 @@ impl BackupPipeline {
         }
         let (needed, items) = match &work {
             Work::Database { estimate, .. } => (*estimate, 0),
-            Work::Files { files, total, .. } => (
-                ByteSize::new(*total),
-                u64::try_from(files.len()).unwrap_or(u64::MAX),
-            ),
+            Work::Files { files, total, .. } => (ByteSize::new(*total), *files),
         };
         // The destination first: an unreachable destination is the clearer error.
         exec.sink.publish(match &work {
@@ -777,7 +960,19 @@ impl BackupPipeline {
                     .add_bytes("manifest.json", manifest.to_json())
                     .await?;
                 let content = db_index_content(database.as_str(), &entry, &entry_stats, &stats);
-                self.write_index(exec, &mut *writer, version_id, created_at, content)
+                let mut index = IndexBuild::create(self, run_id).await?;
+                if index.is_enabled() {
+                    index.add(content.row);
+                }
+                index
+                    .finish(
+                        self,
+                        exec,
+                        &mut *writer,
+                        version_id,
+                        created_at,
+                        content.content,
+                    )
                     .await?;
                 let summary = writer.finish().await?;
                 exec.meter.base = stats.bytes.saturating_mul(2);
@@ -805,8 +1000,8 @@ impl BackupPipeline {
             }
             Work::Files {
                 source,
+                listing,
                 files,
-                others,
                 directories,
                 skipped,
                 ignore,
@@ -816,8 +1011,8 @@ impl BackupPipeline {
                     exec,
                     &conn,
                     &*source,
-                    (&files, &others),
-                    (directories, skipped),
+                    &listing,
+                    (files, directories, skipped),
                     ignore,
                     &zip_path,
                     options,
@@ -1002,9 +1197,13 @@ impl BackupPipeline {
                 } = source
                     .list_observed(conn, &root, &filter, &exec.cancel, observer)
                     .await?;
-                let (mut files, mut directories, mut total) = (Vec::new(), 0u64, 0u64);
-                let mut others = Vec::new();
+                let run_id = exec.run.id();
+                let listing_path = self.d.staging.path(run_id, LISTING_STAGING_NAME).await?;
+                let listing_sink = self.d.staging.writer(run_id, LISTING_STAGING_NAME).await?;
+                let mut spill = ListingSpillWriter::new(listing_sink);
+                let (mut files, mut directories, mut total) = (0u64, 0u64, 0u64);
                 let mut skipped = 0u32;
+                let mut batch = Vec::with_capacity(LISTING_BATCH);
                 self.journal_ignore(exec, &ignore);
                 skipped = skipped
                     .saturating_add(u32::try_from(ignore.warnings.len()).unwrap_or(u32::MAX));
@@ -1026,24 +1225,34 @@ impl BackupPipeline {
                         Err(e) => return Err(e.into()),
                     };
                     match entry.kind {
-                        EntryKind::Directory => {
-                            directories += 1;
-                            others.push(entry);
-                        }
+                        EntryKind::Directory => directories = directories.saturating_add(1),
                         EntryKind::File => {
                             total = total.saturating_add(entry.size);
-                            files.push(entry);
+                            files = files.saturating_add(1);
                         }
                         EntryKind::Symlink => {
                             tracing::debug!(path = %entry.path, "symlink skipped");
-                            others.push(entry);
                         }
                     }
+                    batch.push(entry);
+                    if batch.len() >= LISTING_BATCH {
+                        spill.add(&batch).await?;
+                        batch.clear();
+                    }
                 }
+                if !batch.is_empty() {
+                    spill.add(&batch).await?;
+                }
+                let spilled = spill.finish().await?;
+                tracing::debug!(
+                    path = %listing_path.display(),
+                    entries = spilled,
+                    "file listing spilled to the staging area"
+                );
                 Ok(Work::Files {
                     source,
+                    listing: ListingSpill { path: listing_path },
                     files,
-                    others,
                     directories,
                     total,
                     skipped,
@@ -1248,15 +1457,17 @@ impl BackupPipeline {
         exec: &mut Exec,
         conn: &ResolvedAccess,
         source: &dyn crate::ports::FileSource,
-        entries_in: (&[RemoteEntry], &[RemoteEntry]),
-        listed: (u64, u32),
+        listing: &ListingSpill,
+        listed: (u64, u64, u32),
         ignore: IgnoreReport,
         zip_path: &std::path::Path,
         options: ArchiveOptions,
         version: (VersionId, DateTime<Utc>),
     ) -> Result<Packed, Failure> {
-        let (files, others) = entries_in;
+        let (files_total, directories, skipped) = listed;
         let (version_id, created_at) = version;
+        let run_id = exec.run.id();
+        tracing::debug!(path = %listing.path.display(), "reading the spilled listing");
         let snapshot = exec.run.plan().clone();
         let Source::Files {
             access,
@@ -1272,30 +1483,196 @@ impl BackupPipeline {
         self.begin(exec, RunPhase::Extracting).await?;
         self.begin(exec, RunPhase::Compressing).await?;
         let mut writer = self.d.archiver.begin(zip_path, &options).await?;
-        let (directories, skipped) = listed;
-        let files_total = u64::try_from(files.len()).unwrap_or(u64::MAX);
+        let mut index = IndexBuild::create(self, run_id).await?;
+        let indexing = index.is_enabled();
+        let mut manifest_entries = ManifestEntries::new(
+            self.d
+                .staging
+                .writer(run_id, MANIFEST_ENTRIES_STAGING_NAME)
+                .await?,
+        );
+        let mut listing_reader =
+            ListingSpillReader::new(self.d.staging.reader(run_id, LISTING_STAGING_NAME).await?);
+        let mut breakdown = BreakdownAccumulator::default();
         let (mut done, mut copied, mut warnings) = (0u64, 0u64, skipped);
-        let mut entries = Vec::with_capacity(files.len());
-        let mut copied_files: Vec<(String, u64)> = Vec::with_capacity(files.len());
-        let indexing = self.index.is_some();
-        let mut rows: Vec<IndexFile> = Vec::new();
-        if indexing {
-            rows.reserve(files.len() + others.len());
-            for other in others {
-                let mut row = file_row(other, IndexFileStatus::Stored);
-                if row.kind == IndexFileKind::Symlink {
-                    row.status = IndexFileStatus::Skipped;
-                    row.note = Some("Enlace simbólico: no se copia".into());
-                }
-                rows.push(row);
-            }
-        }
-        const BATCH: usize = 8;
-        let mut prefetched = std::collections::HashMap::new();
-        for (i, file) in files.iter().enumerate() {
+        const PREFETCH: usize = 8;
+        while let Some(batch) = listing_reader.next_batch(LISTING_BATCH).await? {
             check(exec)?;
-            if i % BATCH == 0 {
+            let mut file_batch = Vec::with_capacity(batch.len());
+            for entry in batch {
+                if indexing {
+                    match entry.kind {
+                        EntryKind::Directory => {
+                            index.add(file_row(&entry, IndexFileStatus::Stored));
+                            index.flush_if_full().await?;
+                        }
+                        EntryKind::Symlink => {
+                            let mut row = file_row(&entry, IndexFileStatus::Stored);
+                            row.status = IndexFileStatus::Skipped;
+                            row.note = Some("Enlace simbólico: no se copia".into());
+                            index.add(row);
+                            index.flush_if_full().await?;
+                        }
+                        EntryKind::File => {}
+                    }
+                }
+                if entry.kind == EntryKind::File {
+                    file_batch.push(entry);
+                }
+            }
+            let mut prefetched = std::collections::HashMap::new();
+            for (i, file) in file_batch.iter().enumerate() {
+                check(exec)?;
+                if i % PREFETCH == 0 {
+                    exec.sink.publish(ProgressUpdate {
+                        bytes_done: clamp(done, exec.meter.total),
+                        bytes_total: exec.meter.total,
+                        items_done: copied,
+                        items_total: Some(files_total),
+                        current_item: Some(file.relative.clone()),
+                        ..ProgressUpdate::phase_start(RunPhase::Extracting)
+                    });
+                    prefetched = source
+                        .prefetch(
+                            conn,
+                            &file_batch[i..(i + PREFETCH).min(file_batch.len())],
+                            &exec.cancel,
+                        )
+                        .await?;
+                }
+                let opened = match prefetched.remove(&file.path) {
+                    Some(bytes) => Ok(Box::new(futures::io::Cursor::new(bytes))
+                        as Box<dyn futures::io::AsyncRead + Unpin + Send>),
+                    None => exec
+                        .cancel
+                        .run_until_cancelled(source.open(conn, &file.path))
+                        .await
+                        .ok_or(Failure::Cancelled)?,
+                };
+                let reader = match opened {
+                    Ok(reader) => reader,
+                    Err(e) if e.is_not_found() => {
+                        tracing::warn!(path = %file.path, "file vanished before it was copied");
+                        exec.journal.warn(
+                            self.now(),
+                            "FileVanished",
+                            Some(&file.relative),
+                            "Desapareció antes de copiarse",
+                        );
+                        if indexing {
+                            index.add(file_row(file, IndexFileStatus::Vanished));
+                            index.flush_if_full().await?;
+                        }
+                        warnings += 1;
+                        continue;
+                    }
+                    Err(e) if e.kind == ConnectorErrorKind::PermissionDenied => {
+                        tracing::warn!(path = %file.path, error = %e, "file skipped: it cannot be read");
+                        exec.journal.warn(
+                            self.now(),
+                            "FileUnreadable",
+                            Some(&file.relative),
+                            format!("No se puede leer: {}", e.message),
+                        );
+                        if indexing {
+                            index.add(file_row(file, IndexFileStatus::Unreadable));
+                            index.flush_if_full().await?;
+                        }
+                        warnings += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                let name = format!("files/{}", file.relative);
+                let meta = EntryMeta {
+                    size: Some(file.size),
+                    modified: file.modified,
+                    unix_mode: if *preserve_metadata { file.mode } else { None },
+                };
+                let ctx = self.transfer(exec, RunPhase::Extracting, done, Some(files_total));
+                let ctx = with_item(ctx, copied, &file.relative);
+                match writer.add_entry(&name, meta, reader, &ctx).await {
+                    Ok(stats) => {
+                        done = done.saturating_add(stats.bytes);
+                        copied += 1;
+                        breakdown.add(&file.relative, stats.bytes);
+                        let changed = stats.bytes != file.size;
+                        if changed {
+                            tracing::warn!(path = %file.path, listed = file.size, copied = stats.bytes, "file changed during the copy");
+                            exec.journal.warn(
+                                self.now(),
+                                "FileChanged",
+                                Some(&file.relative),
+                                format!(
+                                    "Cambió mientras se copiaba ({} → {} bytes)",
+                                    file.size, stats.bytes
+                                ),
+                            );
+                        }
+                        if indexing {
+                            let row = file_row(
+                                file,
+                                if changed {
+                                    IndexFileStatus::Changed
+                                } else {
+                                    IndexFileStatus::Stored
+                                },
+                            );
+                            index.add(with_stats(row, &name, &stats));
+                            index.flush_if_full().await?;
+                        }
+                        manifest_entries.add(&name, stats.bytes).await?;
+                    }
+                    Err(ArchiveError::Source(e)) if e.is_not_found() => {
+                        tracing::warn!(path = %file.path, "file vanished during the copy");
+                        exec.journal.warn(
+                            self.now(),
+                            "FileVanished",
+                            Some(&file.relative),
+                            "Desapareció mientras se copiaba",
+                        );
+                        if indexing {
+                            index.add(file_row(file, IndexFileStatus::Vanished));
+                            index.flush_if_full().await?;
+                        }
+                        warnings += 1;
+                    }
+                    Err(ArchiveError::Source(e))
+                        if e.kind == ConnectorErrorKind::PermissionDenied =>
+                    {
+                        tracing::warn!(path = %file.path, error = %e, "file skipped: it cannot be read");
+                        exec.journal.warn(
+                            self.now(),
+                            "FileUnreadable",
+                            Some(&file.relative),
+                            format!("No se puede leer: {}", e.message),
+                        );
+                        if indexing {
+                            index.add(file_row(file, IndexFileStatus::Unreadable));
+                            index.flush_if_full().await?;
+                        }
+                        warnings += 1;
+                    }
+                    Err(ArchiveError::Source(e)) if e.kind == ConnectorErrorKind::InvalidInput => {
+                        tracing::warn!(path = %file.path, error = %e, "file skipped: its name cannot be stored in a zip");
+                        exec.journal.warn(
+                            self.now(),
+                            "NameNotStorable",
+                            Some(&file.relative),
+                            "Su nombre no cabe en un zip",
+                        );
+                        if indexing {
+                            let mut row = file_row(file, IndexFileStatus::Skipped);
+                            row.note = Some("Su nombre no se puede guardar en un zip".into());
+                            index.add(row);
+                            index.flush_if_full().await?;
+                        }
+                        warnings += 1;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
                 exec.sink.publish(ProgressUpdate {
+                    phase: RunPhase::Extracting,
                     bytes_done: clamp(done, exec.meter.total),
                     bytes_total: exec.meter.total,
                     items_done: copied,
@@ -1303,130 +1680,7 @@ impl BackupPipeline {
                     current_item: Some(file.relative.clone()),
                     ..ProgressUpdate::phase_start(RunPhase::Extracting)
                 });
-                prefetched = source
-                    .prefetch(conn, &files[i..(i + BATCH).min(files.len())], &exec.cancel)
-                    .await?;
             }
-            let row = |status| indexing.then(|| file_row(file, status));
-            let opened = match prefetched.remove(&file.path) {
-                Some(bytes) => Ok(Box::new(futures::io::Cursor::new(bytes))
-                    as Box<dyn futures::io::AsyncRead + Unpin + Send>),
-                None => exec
-                    .cancel
-                    .run_until_cancelled(source.open(conn, &file.path))
-                    .await
-                    .ok_or(Failure::Cancelled)?,
-            };
-            let reader = match opened {
-                Ok(reader) => reader,
-                Err(e) if e.is_not_found() => {
-                    tracing::warn!(path = %file.path, "file vanished before it was copied");
-                    exec.journal.warn(
-                        self.now(),
-                        "FileVanished",
-                        Some(&file.relative),
-                        "Desapareció antes de copiarse",
-                    );
-                    rows.extend(row(IndexFileStatus::Vanished));
-                    warnings += 1;
-                    continue;
-                }
-                Err(e) if e.kind == ConnectorErrorKind::PermissionDenied => {
-                    tracing::warn!(path = %file.path, error = %e, "file skipped: it cannot be read");
-                    exec.journal.warn(
-                        self.now(),
-                        "FileUnreadable",
-                        Some(&file.relative),
-                        format!("No se puede leer: {}", e.message),
-                    );
-                    rows.extend(row(IndexFileStatus::Unreadable));
-                    warnings += 1;
-                    continue;
-                }
-                Err(e) => return Err(e.into()),
-            };
-            let name = format!("files/{}", file.relative);
-            let meta = EntryMeta {
-                size: Some(file.size),
-                modified: file.modified,
-                unix_mode: if *preserve_metadata { file.mode } else { None },
-            };
-            let ctx = self.transfer(exec, RunPhase::Extracting, done, Some(files_total));
-            let ctx = with_item(ctx, copied, &file.relative);
-            match writer.add_entry(&name, meta, reader, &ctx).await {
-                Ok(stats) => {
-                    done = done.saturating_add(stats.bytes);
-                    copied += 1;
-                    copied_files.push((file.relative.clone(), stats.bytes));
-                    let changed = stats.bytes != file.size;
-                    if changed {
-                        tracing::warn!(path = %file.path, listed = file.size, copied = stats.bytes, "file changed during the copy");
-                        exec.journal.warn(
-                            self.now(),
-                            "FileChanged",
-                            Some(&file.relative),
-                            format!(
-                                "Cambió mientras se copiaba ({} → {} bytes)",
-                                file.size, stats.bytes
-                            ),
-                        );
-                    }
-                    if let Some(r) = row(if changed {
-                        IndexFileStatus::Changed
-                    } else {
-                        IndexFileStatus::Stored
-                    }) {
-                        rows.push(with_stats(r, &name, &stats));
-                    }
-                    entries.push((name, stats.bytes));
-                }
-                Err(ArchiveError::Source(e)) if e.is_not_found() => {
-                    tracing::warn!(path = %file.path, "file vanished during the copy");
-                    exec.journal.warn(
-                        self.now(),
-                        "FileVanished",
-                        Some(&file.relative),
-                        "Desapareció mientras se copiaba",
-                    );
-                    rows.extend(row(IndexFileStatus::Vanished));
-                    warnings += 1;
-                }
-                Err(ArchiveError::Source(e)) if e.kind == ConnectorErrorKind::PermissionDenied => {
-                    tracing::warn!(path = %file.path, error = %e, "file skipped: it cannot be read");
-                    exec.journal.warn(
-                        self.now(),
-                        "FileUnreadable",
-                        Some(&file.relative),
-                        format!("No se puede leer: {}", e.message),
-                    );
-                    rows.extend(row(IndexFileStatus::Unreadable));
-                    warnings += 1;
-                }
-                Err(ArchiveError::Source(e)) if e.kind == ConnectorErrorKind::InvalidInput => {
-                    tracing::warn!(path = %file.path, error = %e, "file skipped: its name cannot be stored in a zip");
-                    exec.journal.warn(
-                        self.now(),
-                        "NameNotStorable",
-                        Some(&file.relative),
-                        "Su nombre no cabe en un zip",
-                    );
-                    if let Some(mut r) = row(IndexFileStatus::Skipped) {
-                        r.note = Some("Su nombre no se puede guardar en un zip".into());
-                        rows.push(r);
-                    }
-                    warnings += 1;
-                }
-                Err(e) => return Err(e.into()),
-            }
-            exec.sink.publish(ProgressUpdate {
-                phase: RunPhase::Extracting,
-                bytes_done: clamp(done, exec.meter.total),
-                bytes_total: exec.meter.total,
-                items_done: copied,
-                items_total: Some(files_total),
-                current_item: Some(file.relative.clone()),
-                ..ProgressUpdate::phase_start(RunPhase::Extracting)
-            });
         }
         check(exec)?;
         exec.meter.base = done;
@@ -1434,7 +1688,7 @@ impl BackupPipeline {
             .await?;
         exec.sink.publish(self.update(exec, RunPhase::Compressing));
         let manifest = Manifest {
-            run_id: exec.run.id(),
+            run_id,
             plan: &snapshot,
             created_at,
             source: ManifestSource::Files {
@@ -1445,13 +1699,28 @@ impl BackupPipeline {
                 warnings,
             },
             options,
-            entries: &entries,
+            entries: &[],
         };
+        let manifest_rows = manifest_entries.finish().await?;
+        let entries_reader = self
+            .d
+            .staging
+            .reader(run_id, MANIFEST_ENTRIES_STAGING_NAME)
+            .await?;
+        let head = manifest.head_json(done);
+        let tail = Manifest::tail_json(manifest_rows == 0);
+        let manifest_reader = futures::io::Cursor::new(head.into_bytes())
+            .chain(entries_reader)
+            .chain(futures::io::Cursor::new(tail.as_bytes().to_vec()));
         writer
-            .add_bytes("manifest.json", manifest.to_json())
+            .add_entry(
+                "manifest.json",
+                EntryMeta::default(),
+                Box::new(manifest_reader),
+                &self.transfer(exec, RunPhase::Compressing, done, None),
+            )
             .await?;
         let content = IndexContent {
-            files: rows,
             tables: Vec::new(),
             objects: Vec::new(),
             server_version: None,
@@ -1459,7 +1728,8 @@ impl BackupPipeline {
             content_sha256: None,
             ignore: Some(ignore),
         };
-        self.write_index(exec, &mut *writer, version_id, created_at, content)
+        index
+            .finish(self, exec, &mut *writer, version_id, created_at, content)
             .await?;
         let summary = writer.finish().await?;
         self.complete(
@@ -1476,7 +1746,7 @@ impl BackupPipeline {
             contents: ContentsSummary::Files {
                 files: copied,
                 directories,
-                breakdown: file_type_breakdown(copied_files.iter().map(|(p, b)| (p.as_str(), *b))),
+                breakdown: breakdown.finish(),
             },
             warnings,
         })
@@ -1518,126 +1788,6 @@ impl BackupPipeline {
                 ignore.ignored_dirs
             ),
         );
-    }
-
-    /// Writes the index of the version in the staging area and adds it to the zip as its last
-    /// entry (SDD §12.3). Without an index writer, nothing.
-    async fn write_index(
-        &self,
-        exec: &mut Exec,
-        writer: &mut dyn ArchiveWriter,
-        version_id: VersionId,
-        created_at: DateTime<Utc>,
-        mut content: IndexContent,
-    ) -> Result<(), Failure> {
-        let Some(index) = &self.index else {
-            return Ok(());
-        };
-        check(exec)?;
-        let run_id = exec.run.id();
-        // Compressed size of every entry (all of them are closed once the manifest is in).
-        let sizes: std::collections::HashMap<String, u64> =
-            writer.entry_sizes().await?.into_iter().collect();
-        for row in &mut content.files {
-            if let Some(entry) = &row.zip_entry {
-                row.stored_size = sizes.get(entry).copied();
-            }
-        }
-        let stored_bytes = (!sizes.is_empty()).then(|| {
-            sizes
-                .iter()
-                .filter(|(name, _)| name.as_str() != "manifest.json")
-                .map(|(_, b)| *b)
-                .sum()
-        });
-        let snapshot = exec.run.plan().clone();
-        let options = snapshot.options();
-        exec.journal.log(self.now(), "info", "Índice: escribiendo");
-        let path = self.d.staging.path(run_id, INDEX_STAGING_NAME).await?;
-        let mut sink = index.writer.create(&path).await?;
-        let IndexContent {
-            files,
-            tables,
-            objects,
-            server_version,
-            original,
-            content_sha256,
-            ignore,
-        } = content;
-        let rows = files.len();
-        let mut files = files.into_iter().peekable();
-        while files.peek().is_some() {
-            check(exec)?;
-            sink.add_files(files.by_ref().take(INDEX_BATCH).collect())
-                .await?;
-        }
-        let meta = IndexMeta {
-            backup: IndexBackup {
-                version_id: version_id.to_string(),
-                run_id: run_id.to_string(),
-                created_at: Some(created_at),
-                finished_at: Some(self.now()),
-                kind: snapshot.source().kind().as_str().to_owned(),
-                trigger: exec.run.trigger().as_str().to_owned(),
-                app_version: env!("CARGO_PKG_VERSION").to_owned(),
-                format_version: INDEX_FORMAT_VERSION,
-                compression: format!(
-                    "{}:{}",
-                    options.compression().as_str(),
-                    options.level().get()
-                ),
-                encryption: None,
-                original_bytes: original,
-                stored_bytes,
-                sha256_of_content: content_sha256,
-                warnings: u32::try_from(exec.journal.warnings.len()).unwrap_or(u32::MAX),
-                ignored_files: ignore.as_ref().map_or(0, |i| i.ignored_files),
-                ignored_bytes: ignore.as_ref().map_or(0, |i| i.ignored_bytes),
-                ignored_dirs: ignore.as_ref().map_or(0, |i| i.ignored_dirs),
-            },
-            host: index.host.clone(),
-            server: IndexServer {
-                id: snapshot.server_id().to_string(),
-                name: snapshot.server_name().as_str().to_owned(),
-                host: snapshot.host().to_string(),
-                group_name: None,
-                access_kind: snapshot.access().kind().as_str().to_owned(),
-                server_version,
-                latency_ms: None,
-            },
-            plan: plan_row(&snapshot),
-            phases: phases(&exec.run),
-            tables,
-            objects,
-            warnings: exec.journal.warnings.clone(),
-            log: exec.journal.log.clone(),
-            ignore_files: ignore
-                .map(|i| {
-                    i.files
-                        .into_iter()
-                        .map(|f| IndexIgnoreFile {
-                            path: f.path,
-                            sha256: f.sha256,
-                            rules: f.rules.join("\n"),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        };
-        let bytes = sink.finish(meta).await?;
-        tracing::info!(rows, bytes, "version index written");
-        let reader = index.writer.open(&path).await?;
-        let ctx = TransferContext::detached(exec.cancel.clone());
-        let meta = EntryMeta {
-            size: Some(bytes),
-            modified: Some(self.now()),
-            unix_mode: Some(0o644),
-        };
-        writer
-            .add_entry(INDEX_ZIP_ENTRY, meta, reader, &ctx)
-            .await?;
-        exec.scratch.index = Some(path);
-        Ok(())
     }
 
     /// Delivers the index next to the version, before the version itself. A failure is only
@@ -2436,13 +2586,20 @@ impl BackupPipeline {
     }
 }
 
+/// The index of a dump: the `.sql` row (added while the zip closes), its tables (and views)
+/// and its objects.
+struct DbIndexContent {
+    row: IndexFile,
+    content: IndexContent,
+}
+
 /// The index rows of a dump: the `.sql` itself, its tables (and views) and its objects.
 fn db_index_content(
     database: &str,
     entry: &str,
     entry_stats: &EntryStats,
     stats: &DumpStats,
-) -> IndexContent {
+) -> DbIndexContent {
     let sql = with_stats(
         IndexFile {
             size: stats.bytes,
@@ -2490,23 +2647,26 @@ fn db_index_content(
                 ..IndexTable::default()
             }),
     );
-    IndexContent {
-        content_sha256: sql.sha256.clone(),
-        ignore: None,
-        files: vec![sql],
-        tables,
-        objects: stats
-            .objects
-            .iter()
-            .map(|o| IndexObject {
-                kind: o.kind.clone(),
-                name: o.name.clone(),
-                definition_sha256: o.definition_sha256.clone(),
-                definer: o.definer.clone(),
-            })
-            .collect(),
-        server_version: Some(stats.server_version.clone()).filter(|v| !v.trim().is_empty()),
-        original: stats.bytes,
+    let content_sha256 = sql.sha256.clone();
+    DbIndexContent {
+        row: sql,
+        content: IndexContent {
+            content_sha256,
+            ignore: None,
+            tables,
+            objects: stats
+                .objects
+                .iter()
+                .map(|o| IndexObject {
+                    kind: o.kind.clone(),
+                    name: o.name.clone(),
+                    definition_sha256: o.definition_sha256.clone(),
+                    definer: o.definer.clone(),
+                })
+                .collect(),
+            server_version: Some(stats.server_version.clone()).filter(|v| !v.trim().is_empty()),
+            original: stats.bytes,
+        },
     }
 }
 

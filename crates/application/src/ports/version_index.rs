@@ -363,6 +363,14 @@ pub trait VersionIndexWriter: Send + Sync {
 pub trait VersionIndexSink: Send {
     /// Appends rows of `files` (call it with batches of a few thousand).
     async fn add_files(&mut self, files: Vec<IndexFile>) -> Result<(), IndexError>;
+    /// Completes the compressed size of rows already appended, once the archiver knows it
+    /// (the entry is only closed when the next one starts). The pipeline appends rows while
+    /// it compresses (issue #57), so this is what fills `files.stored_size`. The default
+    /// implementation is a no-op for sinks that do not need it.
+    async fn set_stored_sizes(&mut self, sizes: &[(String, u64)]) -> Result<(), IndexError> {
+        let _ = sizes;
+        Ok(())
+    }
     /// Writes the remaining tables and closes the file. Returns its size in bytes.
     async fn finish(self: Box<Self>, meta: IndexMeta) -> Result<u64, IndexError>;
 }

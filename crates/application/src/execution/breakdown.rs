@@ -57,16 +57,38 @@ fn file_type(relative: &str) -> String {
 pub fn file_type_breakdown<'a>(
     files: impl IntoIterator<Item = (&'a str, u64)>,
 ) -> Vec<ContentsItem> {
-    let mut groups: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut accumulator = BreakdownAccumulator::default();
     for (path, bytes) in files {
-        let entry = groups.entry(file_type(path)).or_default();
+        accumulator.add(path, bytes);
+    }
+    accumulator.finish()
+}
+
+/// Accumulates the file-type breakdown while the copy runs. It keeps one counter per
+/// extension (not one entry per file), so a source of millions of files does not grow
+/// linearly with the tree (issue #57).
+#[derive(Debug, Default)]
+pub struct BreakdownAccumulator {
+    groups: HashMap<String, (u64, u64)>,
+}
+
+impl BreakdownAccumulator {
+    pub fn add(&mut self, path: &str, bytes: u64) {
+        let entry = self.groups.entry(file_type(path)).or_default();
         entry.0 = entry.0.saturating_add(bytes);
         entry.1 += 1;
     }
-    top(groups
-        .into_iter()
-        .map(|(label, (bytes, count))| ContentsItem::new(label, ByteSize::new(bytes), Some(count)))
-        .collect())
+
+    #[must_use]
+    pub fn finish(self) -> Vec<ContentsItem> {
+        top(self
+            .groups
+            .into_iter()
+            .map(|(label, (bytes, count))| {
+                ContentsItem::new(label, ByteSize::new(bytes), Some(count))
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]

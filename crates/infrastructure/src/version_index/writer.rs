@@ -313,10 +313,57 @@ pub(crate) async fn write_meta(
     Ok(())
 }
 
+/// Fills `files.stored_size` for the rows already inserted, in batches (the index is
+/// written while the zip is built, before the archiver knows the compressed size of the
+/// last closed entry; issue #57).
+pub(crate) async fn update_stored_sizes(
+    conn: &mut SqliteConnection,
+    sizes: &[(String, u64)],
+) -> Result<(), IndexError> {
+    if sizes.is_empty() {
+        return Ok(());
+    }
+    let mut tx = conn.begin().await.map_err(|e| db_error(&e))?;
+    sqlx::query(
+        "CREATE TEMP TABLE IF NOT EXISTS _stored_sizes (zip_entry TEXT PRIMARY KEY, size INTEGER)",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db_error(&e))?;
+    sqlx::query("DELETE FROM _stored_sizes")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db_error(&e))?;
+    for chunk in sizes.chunks(ROWS_PER_INSERT) {
+        let mut q: QueryBuilder<Sqlite> =
+            QueryBuilder::new("INSERT OR REPLACE INTO _stored_sizes (zip_entry, size) ");
+        q.push_values(chunk, |mut b, (name, size)| {
+            b.push_bind(name.as_str()).push_bind(to_i64(*size));
+        });
+        q.build()
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db_error(&e))?;
+    }
+    sqlx::query(
+        "UPDATE files SET stored_size = \
+         (SELECT size FROM _stored_sizes WHERE zip_entry = files.zip_entry) \
+         WHERE zip_entry IN (SELECT zip_entry FROM _stored_sizes)",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db_error(&e))?;
+    tx.commit().await.map_err(|e| db_error(&e))
+}
+
 #[async_trait]
 impl VersionIndexSink for SqliteIndexSink {
     async fn add_files(&mut self, files: Vec<IndexFile>) -> Result<(), IndexError> {
         insert_files(&mut self.conn, &files).await
+    }
+
+    async fn set_stored_sizes(&mut self, sizes: &[(String, u64)]) -> Result<(), IndexError> {
+        update_stored_sizes(&mut self.conn, sizes).await
     }
 
     async fn finish(mut self: Box<Self>, meta: IndexMeta) -> Result<u64, IndexError> {

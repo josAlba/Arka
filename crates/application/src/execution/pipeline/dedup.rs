@@ -29,10 +29,12 @@ use arka_domain::tasks::{Source, TargetRole};
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{BackupPipeline, Exec, StorageDeps, Work, check, clamp, with_item};
+use crate::dto::EntryKind;
 use crate::error::AppError;
-use crate::execution::breakdown::file_type_breakdown;
+use crate::execution::breakdown::BreakdownAccumulator;
 use crate::execution::failure::{Failure, code, insufficient_space};
 use crate::execution::index_builder::{file_row, phases, plan_row};
+use crate::execution::listing_spill::{LISTING_BATCH, LISTING_STAGING_NAME, ListingSpillReader};
 use crate::ports::{
     ArchiveError, ConnectorErrorKind, INDEX_FORMAT_VERSION, IndexBackup, IndexFileKind,
     IndexFileStatus, IndexIgnoreFile, IndexMeta, IndexServer, ProgressUpdate, RemoteEntry,
@@ -173,8 +175,8 @@ impl BackupPipeline {
         let run_id = exec.run.id();
         let Work::Files {
             source,
+            listing,
             files,
-            others,
             directories,
             total: _,
             skipped,
@@ -265,28 +267,32 @@ impl BackupPipeline {
             listing_started_at: listed_at,
             full_read,
         };
-        let mut reuse = Vec::with_capacity(files.len());
+        tracing::debug!(path = %listing.path.display(), "reading the spilled listing");
         let mut reasons: std::collections::BTreeMap<String, u64> =
             std::collections::BTreeMap::new();
         let mut to_read = 0u64;
         let mut to_read_files = 0u64;
-        for file in &files {
-            let observed = ObservedFile {
-                size: ByteSize::new(file.size),
-                mtime: file.modified,
-                local: local_identity(file),
-            };
-            let decision = ChangeDetector::decide(
-                &context,
-                &observed,
-                writer.previous(&file.relative).as_ref(),
-            );
-            if let arka_domain::services::ChangeDecision::Read(reason) = decision {
-                to_read = to_read.saturating_add(file.size);
-                to_read_files += 1;
-                *reasons.entry(format!("{reason:?}")).or_default() += 1;
+        let mut reader =
+            ListingSpillReader::new(self.d.staging.reader(run_id, LISTING_STAGING_NAME).await?);
+        while let Some(batch) = reader.next_batch(LISTING_BATCH).await? {
+            check(exec)?;
+            for file in batch.iter().filter(|e| e.kind == EntryKind::File) {
+                let observed = ObservedFile {
+                    size: ByteSize::new(file.size),
+                    mtime: file.modified,
+                    local: local_identity(file),
+                };
+                let decision = ChangeDetector::decide(
+                    &context,
+                    &observed,
+                    writer.previous(&file.relative).as_ref(),
+                );
+                if let arka_domain::services::ChangeDecision::Read(reason) = decision {
+                    to_read = to_read.saturating_add(file.size);
+                    to_read_files += 1;
+                    *reasons.entry(format!("{reason:?}")).or_default() += 1;
+                }
             }
-            reuse.push(decision.is_reuse());
         }
         let needed = ByteSize::new(to_read);
         let free = free.min(self.d.staging.free_space().await?);
@@ -294,19 +300,17 @@ impl BackupPipeline {
             return Err(insufficient_space(needed.saturating_sub(free)));
         }
         tracing::info!(
-            files = files.len(),
+            files,
             to_read = to_read_files,
             bytes = to_read,
             reasons = ?reasons,
-            "Detección de cambios: {to_read_files} de {} ficheros por leer",
-            files.len()
+            "Detección de cambios: {to_read_files} de {files} ficheros por leer",
         );
         exec.journal.log(
             self.now(),
             "info",
             format!(
-                "Copia incremental: {to_read_files} de {} ficheros cambiados o nuevos ({})",
-                files.len(),
+                "Copia incremental: {to_read_files} de {files} ficheros cambiados o nuevos ({})",
                 crate::format::bytes(needed)
             ),
         );
@@ -314,7 +318,7 @@ impl BackupPipeline {
         exec.meter.total = Some(to_read.saturating_mul(2));
         self.before_hook(exec).await?;
         check(exec)?;
-        let files_total = u64::try_from(files.len()).unwrap_or(u64::MAX);
+        let files_total = files;
         self.complete(exec, RunPhase::Preparing, needed, files_total)
             .await?;
         check(exec)?;
@@ -332,98 +336,119 @@ impl BackupPipeline {
         // --- Extracting + Compressing (packs uploaded as they close) -----------------------
         self.begin(exec, RunPhase::Extracting).await?;
         self.begin(exec, RunPhase::Compressing).await?;
-        for other in &others {
-            let mut row = file_row(other, IndexFileStatus::Stored);
-            if row.kind == IndexFileKind::Symlink {
-                row.status = IndexFileStatus::Skipped;
-                row.note = Some("Enlace simbólico: no se copia".into());
-            }
-            writer.add_entry(row).await.map_err(store_failure)?;
-        }
         let (mut read_bytes, mut read_files, mut reused_files) = (0u64, 0u64, 0u64);
         let mut warnings = skipped;
-        let mut stored: Vec<(String, u64)> = Vec::with_capacity(files.len());
-        for (file, reuse) in files.iter().zip(&reuse) {
-            check(exec)?;
-            let mut row = file_row(file, IndexFileStatus::Stored);
-            if !*preserve_metadata {
-                row.mode = None;
-            }
-            let local = local_identity(file);
-            if *reuse {
-                writer.reuse(row, local).await.map_err(store_failure)?;
-                reused_files += 1;
-                stored.push((file.relative.clone(), file.size));
-                continue;
-            }
-            let reader = match source.open(conn, &file.path).await {
-                Ok(reader) => reader,
-                Err(e) if e.is_not_found() => {
-                    self.vanished(exec, file, "Desapareció antes de copiarse");
-                    row.status = IndexFileStatus::Vanished;
-                    writer.add_entry(row).await.map_err(store_failure)?;
-                    warnings += 1;
-                    continue;
-                }
-                Err(e) if e.kind == ConnectorErrorKind::PermissionDenied => {
-                    self.unreadable(exec, file, &e.message);
-                    row.status = IndexFileStatus::Unreadable;
-                    writer.add_entry(row).await.map_err(store_failure)?;
-                    warnings += 1;
-                    continue;
-                }
-                Err(e) => return Err(e.into()),
-            };
-            let ctx = self.transfer(exec, RunPhase::Extracting, read_bytes, Some(to_read_files));
-            let ctx = with_item(ctx, read_files, &file.relative);
-            let added_row = row.clone();
-            match writer.add_file(row, local, reader, &ctx).await {
-                Ok(added) => {
-                    read_bytes = read_bytes.saturating_add(added.size);
-                    read_files += 1;
-                    stored.push((file.relative.clone(), added.size));
-                    if added.size != file.size {
-                        tracing::warn!(path = %file.path, listed = file.size, copied = added.size, "file changed during the copy");
-                        exec.journal.warn(
-                            self.now(),
-                            "FileChanged",
-                            Some(&file.relative),
-                            format!(
-                                "Cambió mientras se copiaba ({} → {} bytes)",
-                                file.size, added.size
-                            ),
-                        );
+        let mut stored_files = 0u64;
+        let mut breakdown = BreakdownAccumulator::default();
+        let mut reader =
+            ListingSpillReader::new(self.d.staging.reader(run_id, LISTING_STAGING_NAME).await?);
+        while let Some(batch) = reader.next_batch(LISTING_BATCH).await? {
+            for file in batch {
+                check(exec)?;
+                if file.kind != EntryKind::File {
+                    let mut row = file_row(&file, IndexFileStatus::Stored);
+                    if row.kind == IndexFileKind::Symlink {
+                        row.status = IndexFileStatus::Skipped;
+                        row.note = Some("Enlace simbólico: no se copia".into());
                     }
-                }
-                Err(ArchiveError::Source(e)) if e.is_not_found() => {
-                    self.vanished(exec, file, "Desapareció mientras se copiaba");
-                    let mut row = added_row;
-                    row.status = IndexFileStatus::Vanished;
                     writer.add_entry(row).await.map_err(store_failure)?;
-                    warnings += 1;
+                    continue;
                 }
-                Err(ArchiveError::Source(e)) if e.kind == ConnectorErrorKind::PermissionDenied => {
-                    self.unreadable(exec, file, &e.message);
-                    let mut row = added_row;
-                    row.status = IndexFileStatus::Unreadable;
-                    writer.add_entry(row).await.map_err(store_failure)?;
-                    warnings += 1;
+                let mut row = file_row(&file, IndexFileStatus::Stored);
+                if !*preserve_metadata {
+                    row.mode = None;
                 }
-                Err(e) => return Err(e.into()),
+                let local = local_identity(&file);
+                let observed = ObservedFile {
+                    size: ByteSize::new(file.size),
+                    mtime: file.modified,
+                    local,
+                };
+                let decision = ChangeDetector::decide(
+                    &context,
+                    &observed,
+                    writer.previous(&file.relative).as_ref(),
+                );
+                if decision.is_reuse() {
+                    writer.reuse(row, local).await.map_err(store_failure)?;
+                    reused_files += 1;
+                    stored_files += 1;
+                    breakdown.add(&file.relative, file.size);
+                    continue;
+                }
+                let reader = match source.open(conn, &file.path).await {
+                    Ok(reader) => reader,
+                    Err(e) if e.is_not_found() => {
+                        self.vanished(exec, &file, "Desapareció antes de copiarse");
+                        row.status = IndexFileStatus::Vanished;
+                        writer.add_entry(row).await.map_err(store_failure)?;
+                        warnings += 1;
+                        continue;
+                    }
+                    Err(e) if e.kind == ConnectorErrorKind::PermissionDenied => {
+                        self.unreadable(exec, &file, &e.message);
+                        row.status = IndexFileStatus::Unreadable;
+                        writer.add_entry(row).await.map_err(store_failure)?;
+                        warnings += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                let ctx =
+                    self.transfer(exec, RunPhase::Extracting, read_bytes, Some(to_read_files));
+                let ctx = with_item(ctx, read_files, &file.relative);
+                let added_row = row.clone();
+                match writer.add_file(row, local, reader, &ctx).await {
+                    Ok(added) => {
+                        read_bytes = read_bytes.saturating_add(added.size);
+                        read_files += 1;
+                        stored_files += 1;
+                        breakdown.add(&file.relative, added.size);
+                        if added.size != file.size {
+                            tracing::warn!(path = %file.path, listed = file.size, copied = added.size, "file changed during the copy");
+                            exec.journal.warn(
+                                self.now(),
+                                "FileChanged",
+                                Some(&file.relative),
+                                format!(
+                                    "Cambió mientras se copiaba ({} → {} bytes)",
+                                    file.size, added.size
+                                ),
+                            );
+                        }
+                    }
+                    Err(ArchiveError::Source(e)) if e.is_not_found() => {
+                        self.vanished(exec, &file, "Desapareció mientras se copiaba");
+                        let mut row = added_row;
+                        row.status = IndexFileStatus::Vanished;
+                        writer.add_entry(row).await.map_err(store_failure)?;
+                        warnings += 1;
+                    }
+                    Err(ArchiveError::Source(e))
+                        if e.kind == ConnectorErrorKind::PermissionDenied =>
+                    {
+                        self.unreadable(exec, &file, &e.message);
+                        let mut row = added_row;
+                        row.status = IndexFileStatus::Unreadable;
+                        writer.add_entry(row).await.map_err(store_failure)?;
+                        warnings += 1;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+                let stats = writer.stats();
+                exec.sink.publish(ProgressUpdate {
+                    phase: RunPhase::Extracting,
+                    bytes_done: clamp(
+                        read_bytes.saturating_add(stats.uploaded_bytes),
+                        exec.meter.total,
+                    ),
+                    bytes_total: exec.meter.total,
+                    items_done: read_files + reused_files,
+                    items_total: Some(files_total),
+                    current_item: Some(file.relative.clone()),
+                    ..ProgressUpdate::phase_start(RunPhase::Extracting)
+                });
             }
-            let stats = writer.stats();
-            exec.sink.publish(ProgressUpdate {
-                phase: RunPhase::Extracting,
-                bytes_done: clamp(
-                    read_bytes.saturating_add(stats.uploaded_bytes),
-                    exec.meter.total,
-                ),
-                bytes_total: exec.meter.total,
-                items_done: read_files + reused_files,
-                items_total: Some(files_total),
-                current_item: Some(file.relative.clone()),
-                ..ProgressUpdate::phase_start(RunPhase::Extracting)
-            });
         }
         check(exec)?;
         let ctx = self.transfer(exec, RunPhase::Compressing, read_bytes, None);
@@ -521,9 +546,9 @@ impl BackupPipeline {
             stored_size: committed.stats.new_stored_bytes(),
             sha256: committed.sha256.clone(),
             contents: ContentsSummary::Files {
-                files: u64::try_from(stored.len()).unwrap_or(u64::MAX),
+                files: stored_files,
                 directories,
-                breakdown: file_type_breakdown(stored.iter().map(|(p, b)| (p.as_str(), *b))),
+                breakdown: breakdown.finish(),
             },
             warnings: warnings.saturating_add(exec.run_warnings),
             dedup: Some(committed.stats),

@@ -213,6 +213,8 @@ struct FilesState {
     vanish_on_read: BTreeSet<String>,
     /// Network failures on open, one per call.
     open_failures: VecDeque<ConnectorError>,
+    /// Opens that never answer: the run can only end by cancellation or timeout.
+    hang_on_open: BTreeSet<String>,
     /// Paths the listing cannot read: yielded as error items after the entries.
     listing_errors: Vec<ConnectorError>,
     /// Content served when opened, different from the listed one (changed while copied).
@@ -265,6 +267,11 @@ impl FakeFileSource {
 
     pub fn fail_next_open(&self, error: ConnectorError) {
         lock(&self.state).open_failures.push_back(error);
+    }
+
+    /// Opening `path` never answers (a connector stuck until the run is cancelled).
+    pub fn hang_on_open(&self, path: &str) {
+        lock(&self.state).hang_on_open.insert(path.to_owned());
     }
 
     /// The listing meets a path it cannot read (e.g. a folder without permission): the
@@ -501,6 +508,9 @@ impl FileSource for FakeFileSource {
         _conn: &ResolvedAccess,
         path: &str,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, ConnectorError> {
+        if lock(&self.state).hang_on_open.contains(path) {
+            return futures::future::pending().await;
+        }
         let mut state = lock(&self.state);
         if let Some(error) = state.open_failures.pop_front() {
             return Err(error);
