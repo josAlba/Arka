@@ -769,3 +769,56 @@ fn cloud_destinations_keep_their_secrets_in_the_keychain() {
         None
     );
 }
+
+/// Issue #56: `GetDedupRepository` has its own query key. Only a change of the repository
+/// (a new copy, a deletion, a compaction, encryption) invalidates it; a status change does
+/// not.
+#[test]
+fn only_repository_changes_invalidate_the_dedup_card() {
+    use arka_domain::shared::{ByteSize, DestinationId, PlanId, VersionId};
+    use arka_domain::storage::{DestinationKind, DestinationName, StorageEvent};
+    use chrono::Utc;
+
+    let id = DestinationId::new();
+    let at = Utc::now();
+    let connected = StorageEvent::DestinationConnected {
+        destination_id: id,
+        name: DestinationName::new("USB").unwrap(),
+        kind: DestinationKind::UsbStick,
+        occurred_at: at,
+    };
+    let keys = super::invalidated_keys(&connected);
+    assert!(
+        !keys
+            .iter()
+            .any(|k| k.first().is_some_and(|p| p == "dedupRepository")),
+        "a connection does not change the repository: {keys:?}"
+    );
+
+    let stored = StorageEvent::VersionCopyStored {
+        version_id: VersionId::new(),
+        plan_id: PlanId::new(),
+        destination_id: id,
+        stored_size: ByteSize::new(10),
+        occurred_at: at,
+    };
+    let keys = super::invalidated_keys(&stored);
+    assert!(
+        keys.contains(&vec!["dedupRepository".to_owned(), id.to_string()]),
+        "a new copy changes the repository: {keys:?}"
+    );
+
+    let pruned = StorageEvent::DedupRepositoryPruned {
+        destination_id: id,
+        name: DestinationName::new("USB").unwrap(),
+        packs_deleted: 1,
+        packs_repacked: 0,
+        bytes_freed: ByteSize::new(10),
+        bytes_rewritten: ByteSize::ZERO,
+        occurred_at: at,
+    };
+    assert!(
+        super::invalidated_keys(&pruned)
+            .contains(&vec!["dedupRepository".to_owned(), id.to_string()])
+    );
+}

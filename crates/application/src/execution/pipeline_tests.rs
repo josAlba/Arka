@@ -750,6 +750,18 @@ fn a_version_pinned_while_retention_runs_is_not_deleted() {
             }
             Ok(listed)
         }
+        async fn list_by_destination(
+            &self,
+            destination: arka_domain::shared::DestinationId,
+        ) -> Result<Vec<BackupVersion>, RepoError> {
+            self.inner.list_by_destination(destination).await
+        }
+        async fn has_dedup_versions(
+            &self,
+            destination: arka_domain::shared::DestinationId,
+        ) -> Result<bool, RepoError> {
+            self.inner.has_dedup_versions(destination).await
+        }
         async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
             self.inner.save(version).await
         }

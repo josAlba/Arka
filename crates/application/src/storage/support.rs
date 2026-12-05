@@ -680,7 +680,6 @@ pub(crate) async fn quota_inputs_of(
 > {
     let plans = plans_repo.list().await?;
     let mut min_keep = std::collections::BTreeMap::new();
-    let mut versions = Vec::new();
     for plan in &plans {
         if let Some(target) = plan.targets().get(destination) {
             min_keep.insert(
@@ -688,14 +687,9 @@ pub(crate) async fn quota_inputs_of(
                 target.retention_or(plan.retention()).min_keep().get(),
             );
         }
-        versions.extend(
-            versions_repo
-                .list_by_plan(plan.id())
-                .await?
-                .into_iter()
-                .filter(|v| v.copy(destination).is_some()),
-        );
     }
+    // One query filtered by destination, without deleted versions: never one listing per plan.
+    let versions = versions_repo.list_by_destination(destination).await?;
     Ok((versions, min_keep))
 }
 

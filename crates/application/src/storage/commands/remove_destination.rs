@@ -61,6 +61,7 @@ impl CommandHandler<RemoveDestination> for RemoveDestinationHandler {
         secrets.extend(crate::storage::crypto::remembered_ref(id).ok());
         secrets.extend(crate::storage::crypto::mac_key_ref(id).ok());
         forget_secrets(&*self.ctx.secrets, &secrets).await;
+        self.ctx.keys.forget_remembered(id);
         self.ctx.stores.forget(id);
         Ok(())
     }

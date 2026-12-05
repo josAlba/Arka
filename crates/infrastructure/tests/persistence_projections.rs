@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use arka_application::dto::{
-    ActivityCategory, ActivityDto, ActivityLevel, DbEngine, FinishedOutcomeDto, TriggerDto,
+    ActivityCategory, ActivityDto, ActivityLevel, DbEngine, FinishedOutcomeDto, TransitChannelDto,
+    TransitDto, TransitSecurityDto, TriggerDto,
 };
 use arka_application::ports::{
     ActivityFilter, ActivityReader, CatalogReader, FinishedRunFilter, OutboxWriter, PageRequest,
@@ -283,6 +284,17 @@ async fn a_realistic_sequence_projects_the_expected_read_models() {
     assert_eq!(r.schedule, *plan.schedule());
     assert_eq!(r.retention, RetentionPolicy::basic());
     assert!(r.enabled);
+    // The transit lock is projected (no server aggregate is loaded by `GetSchematic`).
+    assert_eq!(
+        r.transit,
+        Some(TransitDto {
+            encrypted: false,
+            security: TransitSecurityDto::Open,
+            channel: TransitChannelDto::TlsIfOffered,
+        })
+    );
+    assert!(r.targets.is_empty(), "no targets = Este Mac only");
+    assert_eq!(r.source_volume, None);
     let last = r.last_run.clone().unwrap();
     assert_eq!(last.run_id, run_id);
     assert!(last.succeeded);
@@ -518,6 +530,17 @@ async fn rebuild_is_idempotent_and_keeps_names_of_removed_servers() {
         .unwrap();
     w.plans.save(&mut plan).await.unwrap();
     w.runner.catch_up().await.unwrap();
+    let before_transit = w
+        .schematic
+        .resource(plan.id())
+        .await
+        .unwrap()
+        .unwrap()
+        .transit;
+    assert!(
+        before_transit.is_some(),
+        "the projector wrote the transit lock"
+    );
     let before = w.snapshot().await;
     assert!(before.contains("Retención de tienda: Últimas 7 copias → GFS 7 · 4 · 6 · 1"));
 
@@ -526,6 +549,9 @@ async fn rebuild_is_idempotent_and_keeps_names_of_removed_servers() {
     let replayed = w.runner.rebuild().await.unwrap();
     assert!(replayed > 20);
     assert_eq!(w.snapshot().await, before);
+    // The schematic read model (transit, targets, source volume included) is reconstructible.
+    let rebuilt = w.schematic.resource(plan.id()).await.unwrap().unwrap();
+    assert_eq!(rebuilt.transit, before_transit);
     w.runner.rebuild().await.unwrap();
     assert_eq!(w.snapshot().await, before);
     assert_eq!(w.runner.catch_up().await.unwrap(), 0);

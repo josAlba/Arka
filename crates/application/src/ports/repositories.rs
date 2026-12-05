@@ -29,7 +29,7 @@ use arka_domain::execution::BackupRun;
 use arka_domain::inventory::{
     SecretRef, Server, ServerGroup, ServerGroupName, ServerGroupParts, ServerName, ServerParts,
 };
-use arka_domain::shared::{PlanId, RunId, ServerGroupId, ServerId, VersionId};
+use arka_domain::shared::{DestinationId, PlanId, RunId, ServerGroupId, ServerId, VersionId};
 use arka_domain::tasks::{BackupPlan, PlanName, PlanParts, RepoSubdir};
 use async_trait::async_trait;
 
@@ -212,6 +212,15 @@ pub trait VersionRepository: Send + Sync {
     async fn get(&self, id: VersionId) -> Result<Option<BackupVersion>, RepoError>;
     /// Every version of a plan, any status (rows are never deleted).
     async fn list_by_plan(&self, plan: PlanId) -> Result<Vec<BackupVersion>, RepoError>;
+    /// The versions (not deleted) with a copy in `destination`, filtered in one query: the
+    /// maximum space and `GetDedupRepository` never list every plan to find them.
+    async fn list_by_destination(
+        &self,
+        destination: DestinationId,
+    ) -> Result<Vec<BackupVersion>, RepoError>;
+    /// Whether `destination` keeps any incremental version (the cheap check before reading a
+    /// deduplicated repository).
+    async fn has_dedup_versions(&self, destination: DestinationId) -> Result<bool, RepoError>;
     /// See the module docs.
     async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError>;
 }

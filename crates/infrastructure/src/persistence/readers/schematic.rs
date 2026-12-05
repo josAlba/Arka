@@ -4,10 +4,13 @@
 use std::sync::Arc;
 
 use arka_application::FireCalendar;
-use arka_application::dto::{BreakdownItemDto, DbEngine};
+use arka_application::dto::{
+    BreakdownItemDto, DbEngine, ResourceTargetDto, TransitChannelDto, TransitDto,
+    TransitSecurityDto,
+};
 use arka_application::ports::{
     ActiveRunRow, Clock, LastRunRow, RepoError, RepositoryUsage, ResourceRow, SchematicReader,
-    ServerGroupRow, ServerRow,
+    ServerGroupRow, ServerRow, SourceVolumeRow,
 };
 use arka_domain::shared::{ByteSize, PlanId, ServerId};
 use arka_domain::tasks::Schedule;
@@ -15,7 +18,7 @@ use async_trait::async_trait;
 
 use crate::persistence::Database;
 use crate::persistence::codec::{
-    corrupt, db_err, from_json, parse, parse_opt_ts, parse_ts, u32_of, uint,
+    corrupt, db_err, from_json, parse, parse_opt_ts, parse_ts, u32_of, uint, valid,
 };
 use crate::persistence::model::appearance::{appearance_from_db, color_from_db};
 use crate::persistence::model::enums;
@@ -92,6 +95,9 @@ struct ResourceRmRow {
     damaged_versions: i64,
     /// From the options of the plan (absent: a zip).
     format: Option<String>,
+    transit_json: Option<String>,
+    targets_json: String,
+    source_volume_json: Option<String>,
 }
 
 fn engine(raw: &str) -> Result<DbEngine, RepoError> {
@@ -149,8 +155,87 @@ impl ResourceRmRow {
                 Some("dedup") => arka_domain::shared::VersionFormat::Dedup,
                 _ => arka_domain::shared::VersionFormat::Zip,
             },
+            transit: transit_of(self.transit_json.as_deref())?,
+            targets: targets_of(&self.targets_json)?,
+            source_volume: source_volume_of(self.source_volume_json.as_deref())?,
         })
     }
+}
+
+#[derive(serde::Deserialize)]
+struct TransitRow {
+    encrypted: bool,
+    security: String,
+    channel: String,
+}
+
+fn transit_of(raw: Option<&str>) -> Result<Option<TransitDto>, RepoError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let row: TransitRow = from_json(raw)?;
+    let security = match row.security.as_str() {
+        "verified" => TransitSecurityDto::Verified,
+        "unverified" => TransitSecurityDto::Unverified,
+        "open" => TransitSecurityDto::Open,
+        other => return Err(corrupt(format!("unknown transit security '{other}'"))),
+    };
+    let channel = match row.channel.as_str() {
+        "ssh" => TransitChannelDto::Ssh,
+        "sshTunnel" => TransitChannelDto::SshTunnel,
+        "tls" => TransitChannelDto::Tls,
+        "tlsIfOffered" => TransitChannelDto::TlsIfOffered,
+        "ftps" => TransitChannelDto::Ftps,
+        "plainFtp" => TransitChannelDto::PlainFtp,
+        "plainDatabase" => TransitChannelDto::PlainDatabase,
+        other => return Err(corrupt(format!("unknown transit channel '{other}'"))),
+    };
+    Ok(Some(TransitDto {
+        encrypted: row.encrypted,
+        security,
+        channel,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct TargetRow {
+    destination: String,
+    role: String,
+}
+
+fn targets_of(raw: &str) -> Result<Vec<ResourceTargetDto>, RepoError> {
+    let rows: Vec<TargetRow> = from_json(raw)?;
+    // `PlanTargets::this_mac()` (the default) is stored as its only primary: the node keeps
+    // the empty list of the old query (the UI draws Este Mac without a target).
+    if rows.len() == 1
+        && rows[0].destination == arka_domain::storage::THIS_MAC_DESTINATION.to_string()
+        && rows[0].role == "primary"
+    {
+        return Ok(Vec::new());
+    }
+    Ok(rows
+        .into_iter()
+        .map(|t| ResourceTargetDto {
+            destination_id: t.destination,
+            role: t.role,
+        })
+        .collect())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceVolumeJson {
+    uuid: String,
+    label: String,
+    when_connected: bool,
+}
+
+fn source_volume_of(raw: Option<&str>) -> Result<Option<SourceVolumeRow>, RepoError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let row: SourceVolumeJson = from_json(raw)?;
+    Ok(Some(SourceVolumeRow {
+        uuid: valid(arka_domain::storage::VolumeUuid::new(row.uuid))?,
+        label: row.label,
+        when_connected: row.when_connected,
+    }))
 }
 
 const SERVER_COLUMNS: &str =
@@ -161,7 +246,8 @@ const RESOURCE_COLUMNS: &str = "plan_id, plan_name, server_id, kind, access, tit
     engine_version, size_bytes, item_count, schedule_json, retention_json, enabled, last_run_id,
     last_run_finished_at, last_run_succeeded, last_run_duration_ms, last_run_error,
     last_run_warnings, last_success_at, active_run_id, active_run_state, versions_kept,
-    stored_bytes, quota_exceeded, damaged_versions,
+    stored_bytes, quota_exceeded, damaged_versions, transit_json, targets_json,
+    source_volume_json,
     (SELECT json_extract(p.options_json, '$.format') FROM plans p
       WHERE p.id = rm_resources.plan_id) AS format";
 

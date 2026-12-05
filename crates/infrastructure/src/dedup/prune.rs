@@ -121,6 +121,7 @@ impl DedupService {
         repo.objects
             .delete(&key(&format!("{}.sha256", tree.as_str()))?)
             .await?;
+        self.space_cache.forget(destination.id()).await;
         self.forget_cached_tree(destination.id(), tree.as_str())
             .await;
         let (cache, name) = (repo.cache.clone(), tree.as_str().to_owned());
@@ -228,9 +229,15 @@ impl DedupService {
         destination: &Destination,
         known: &HashMap<String, (VersionId, PlanId)>,
     ) -> Result<Option<RepositorySpace>, StoreError> {
+        if let Some(cached) = self.space_cache.get(destination.id()).await {
+            return Ok(cached);
+        }
         let repo = match self.open(destination, false).await {
             Ok(Some(repo)) => repo,
-            Ok(None) => return Ok(None),
+            Ok(None) => {
+                self.space_cache.put(destination.id(), None).await;
+                return Ok(None);
+            }
             Err(e) => return Err(io(e.to_string())),
         };
         let listing = Listing::of(repo.objects.list(&ObjectPrefix::root()).await?);
@@ -240,7 +247,7 @@ impl DedupService {
         let present: BTreeSet<PackId> = listing.packs.keys().copied().collect();
         let known = known.clone();
         let cache = repo.cache.clone();
-        blocking(move || {
+        let space = blocking(move || {
             let cache = lock(&cache);
             let mut space = RepositorySpace::new();
             let mut seen: HashSet<ChunkId> = HashSet::new();
@@ -285,7 +292,11 @@ impl DedupService {
             );
             Ok(Some(space))
         })
-        .await
+        .await;
+        if let Ok(space) = &space {
+            self.space_cache.put(destination.id(), space.clone()).await;
+        }
+        space
     }
 
     /// See [`arka_application::storage::dedup::DedupRepositories::compaction_due`].

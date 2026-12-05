@@ -207,13 +207,19 @@ pub fn register_query_overrides(
     ))
 }
 
-/// React-query keys to refetch after a storage event (`['destinations']`, the schematic and
-/// the registry of copies).
+/// React-query keys to refetch after a storage event (`['destinations']`, the schematic, the
+/// registry of copies and, only when the repository changes, `['dedupRepository', id]`).
 #[must_use]
 pub fn invalidated_keys(event: &StorageEvent) -> Vec<Vec<String>> {
     let key = |k: &str| vec![k.to_owned()];
-    let destination = vec!["destination".to_owned(), event.destination_id().to_string()];
+    let destination =
+        |id: arka_domain::shared::DestinationId| vec!["destination".to_owned(), id.to_string()];
+    let dedup =
+        |id: arka_domain::shared::DestinationId| vec!["dedupRepository".to_owned(), id.to_string()];
+    let id = event.destination_id();
     match event {
+        // A change of status, quota or speed does not touch the repository: the dedup card
+        // keeps its data (it has its own key, not the whole `destinations` list).
         StorageEvent::DestinationAdded { .. }
         | StorageEvent::DestinationUpdated { .. }
         | StorageEvent::DestinationRemoved { .. }
@@ -223,42 +229,62 @@ pub fn invalidated_keys(event: &StorageEvent) -> Vec<Vec<String>> {
         | StorageEvent::DestinationQuotaChanged { .. }
         | StorageEvent::DestinationQuotaExceeded { .. }
         | StorageEvent::DestinationQuotaRestored { .. }
-        | StorageEvent::DestinationEncryptionEnabled { .. }
-        | StorageEvent::DestinationEncryptionDisabled { .. }
-        | StorageEvent::DestinationPasswordChanged { .. }
-        | StorageEvent::DestinationKeyRotated { .. }
-        | StorageEvent::DestinationBandwidthChanged { .. }
-        | StorageEvent::DedupRepositoryInitialized { .. }
-        | StorageEvent::DedupRepositoryPruned { .. }
-        | StorageEvent::DedupRepositoryDamaged { .. } => vec![
+        | StorageEvent::DestinationBandwidthChanged { .. } => vec![
             key("destinations"),
-            destination,
+            destination(id),
             key("schematic"),
             key("activity"),
             key("space"),
         ],
+        // Encryption changes what the next writes put in the repository.
+        StorageEvent::DestinationEncryptionEnabled { .. }
+        | StorageEvent::DestinationEncryptionDisabled { .. }
+        | StorageEvent::DestinationPasswordChanged { .. }
+        | StorageEvent::DestinationKeyRotated { .. }
+        | StorageEvent::DedupRepositoryInitialized { .. }
+        | StorageEvent::DedupRepositoryPruned { .. }
+        | StorageEvent::DedupRepositoryDamaged { .. } => vec![
+            key("destinations"),
+            destination(id),
+            key("schematic"),
+            key("activity"),
+            key("space"),
+            dedup(id),
+        ],
+        // A transfer writes the target repository and may delete trees from the source.
         StorageEvent::DestinationTransferStarted { to, .. }
         | StorageEvent::DestinationTransferCompleted { to, .. }
         | StorageEvent::DestinationTransferFailed { to, .. }
         | StorageEvent::DestinationTransferCancelled { to, .. } => vec![
             key("destinations"),
-            destination,
-            vec!["destination".to_owned(), to.to_string()],
+            destination(id),
+            destination(*to),
             key("transfers"),
             key("schematic"),
             key("plans"),
             key("versions"),
             key("activity"),
+            dedup(id),
+            dedup(*to),
         ],
         StorageEvent::DestinationSpeedMeasured { .. } => {
-            vec![key("destinations"), destination, key("schematic")]
+            vec![key("destinations"), destination(id), key("schematic")]
         }
         StorageEvent::VersionCopyStored { plan_id, .. }
-        | StorageEvent::VersionCopyPending { plan_id, .. }
-        | StorageEvent::VersionCopyFailed { plan_id, .. }
         | StorageEvent::VersionCopyDeleted { plan_id, .. } => vec![
             key("destinations"),
-            destination,
+            destination(id),
+            key("schematic"),
+            key("versions"),
+            vec!["plan".to_owned(), plan_id.to_string()],
+            key("activity"),
+            dedup(id),
+        ],
+        // Pending or failed: the copy is not in the repository yet.
+        StorageEvent::VersionCopyPending { plan_id, .. }
+        | StorageEvent::VersionCopyFailed { plan_id, .. } => vec![
+            key("destinations"),
+            destination(id),
             key("schematic"),
             key("versions"),
             vec!["plan".to_owned(), plan_id.to_string()],

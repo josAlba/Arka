@@ -923,7 +923,7 @@ export class MockDestinations {
     };
     this.transfers.unshift(dto);
     this.runTransfer(dto, req, versions);
-    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['activity']]);
+    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['activity'], ['dedupRepository', dto.fromId], ['dedupRepository', dto.toId]]);
     return id;
   }
 
@@ -1008,7 +1008,7 @@ export class MockDestinations {
     if (to) to.dto.lastDeliveryAt = dto.finishedAt;
     this.transferProgress.emit([]);
     this.progress.emit([]);
-    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['versions'], ['plans'], ['destination', dto.toId], ['destination', dto.fromId], ['activity']]);
+    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['versions'], ['plans'], ['destination', dto.toId], ['destination', dto.fromId], ['activity'], ['dedupRepository', dto.fromId], ['dedupRepository', dto.toId]]);
   }
 
   cancelTransfer(id: string): void {
@@ -1023,7 +1023,7 @@ export class MockDestinations {
     dto.finishedAt = new Date().toISOString();
     this.transferProgress.emit([]);
     this.progress.emit([]);
-    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['activity']]);
+    this.invalidate([['destinations'], ['transfers'], ['schematic'], ['activity'], ['dedupRepository', dto.fromId], ['dedupRepository', dto.toId]]);
   }
 
   resumeTransfer(id: string, versions: readonly VersionDto[]): void {
@@ -1146,7 +1146,7 @@ export class MockDestinations {
     });
     this.leftKeys.delete(id);
     d.encrypted = true;
-    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity']]);
+    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity'], ['dedupRepository', id]]);
   }
 
   private opens(c: MockCrypto, credential: Credential): boolean {
@@ -1166,7 +1166,7 @@ export class MockDestinations {
     c.password = newPassword;
     c.unlocked = true;
     c.remembered = remember;
-    this.invalidate([['destinations'], ['destination', id], ['activity']]);
+    this.invalidate([['destinations'], ['destination', id], ['activity'], ['dedupRepository', id]]);
   }
 
   rotateKey(id: string, password: string, recoveryKey: string): void {
@@ -1178,7 +1178,7 @@ export class MockDestinations {
     c.previous += 1;
     c.recovery = normalizeWords(recoveryKey);
     c.unlocked = true;
-    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity']]);
+    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity'], ['dedupRepository', id]]);
   }
 
   disableEncryption(id: string): void {
@@ -1186,7 +1186,7 @@ export class MockDestinations {
     // The keys stay in the destination (they open the older copies).
     this.leftKeys.set(id, { password: c.password, previous: c.previous });
     this.crypto.delete(id);
-    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity']]);
+    this.invalidate([['destinations'], ['destination', id], ['schematic'], ['activity'], ['dedupRepository', id]]);
   }
 
   unlock(id: string, credential: Credential, remember: boolean): void {
@@ -1403,7 +1403,7 @@ export class MockDestinations {
       for (const x of versions) stored.delivered.add(x.id);
       stored.dto.lastDeliveryAt = new Date().toISOString();
       this.progress.emit([]);
-      this.invalidate([['destinations'], ['schematic'], ['versions'], ['destination', destinationId], ['activity']]);
+      this.invalidate([['destinations'], ['schematic'], ['versions'], ['destination', destinationId], ['activity'], ['dedupRepository', destinationId]]);
     }, 100);
   }
 }

@@ -259,6 +259,46 @@ impl VersionRepository for SqliteVersionRepository {
         self.query(sql, plan.to_string()).await
     }
 
+    async fn list_by_destination(
+        &self,
+        destination: arka_domain::shared::DestinationId,
+    ) -> Result<Vec<BackupVersion>, RepoError> {
+        // The index `version_copies_by_destination` narrows the copies first; deleted
+        // versions never count for the maximum space or the shared repository.
+        let sql = format!(
+            "SELECT {COLUMNS} FROM versions
+             WHERE status <> 'deleted'
+               AND EXISTS (SELECT 1 FROM version_copies c
+                           WHERE c.version_id = versions.id AND c.destination_id = ?)
+             ORDER BY created_at, id"
+        );
+        self.query(sql, destination.to_string()).await
+    }
+
+    async fn has_dedup_versions(
+        &self,
+        destination: arka_domain::shared::DestinationId,
+    ) -> Result<bool, RepoError> {
+        let wanted = destination.to_string();
+        let found = read(&self.db, move |c| {
+            Box::pin(async move {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM versions v
+                        JOIN version_copies c ON c.version_id = v.id
+                        WHERE c.destination_id = ? AND v.format = 'dedup'
+                          AND v.status <> 'deleted')",
+                )
+                .bind(wanted)
+                .fetch_one(&mut *c)
+                .await
+                .map_err(db_err)
+            })
+        })
+        .await?;
+        Ok(found != 0)
+    }
+
     async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
         let expected = version.version();
         let events = encode_all(&version.pull_events())?;

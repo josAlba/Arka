@@ -14,7 +14,7 @@ use crate::bus::{Query, QueryHandler};
 use crate::error::AppError;
 use crate::storage::StorageContext;
 use crate::storage::dto::{DedupPlanSpaceDto, DedupRepositoryDto};
-use crate::storage::support::{load_destination, quota_inputs, shared_space};
+use crate::storage::support::{load_destination, shared_space};
 use crate::support::parse_id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +58,12 @@ impl QueryHandler<GetDedupRepository> for GetDedupRepositoryHandler {
     async fn handle(&self, q: GetDedupRepository) -> Result<Option<DedupRepositoryDto>, AppError> {
         let id: DestinationId = parse_id(&q.destination_id)?;
         let destination = load_destination(&*self.ctx.destinations, id).await?;
-        let (versions, _) = quota_inputs(&self.ctx, id).await?;
+        // Nothing to show for a destination without incremental versions: no version
+        // listing and no repository read (a cheap SQL check first).
+        if !self.ctx.versions.has_dedup_versions(id).await? {
+            return Ok(None);
+        }
+        let versions = self.ctx.versions.list_by_destination(id).await?;
         let mut totals: BTreeMap<PlanId, PlanTotals> = BTreeMap::new();
         for v in &versions {
             if v.format().is_dedup() && v.copy(id).is_some_and(|c| c.state().is_available()) {

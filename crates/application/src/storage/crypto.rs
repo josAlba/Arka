@@ -11,7 +11,7 @@
 //!   memory for a while after the user typed the password (or reads the password from the
 //!   keychain when the user asked to remember it).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -304,6 +304,10 @@ pub struct DestinationKeys {
     secrets: Arc<dyn SecretStore>,
     clock: Arc<dyn Clock>,
     unlocked: Mutex<HashMap<DestinationId, (UnlockedIdentity, DateTime<Utc>)>>,
+    /// Destinations whose password is in the keychain. Kept in memory so `ListDestinations`
+    /// never asks the keychain (the commands that remember or forget update it; it is seeded
+    /// once at start-up).
+    remembered: Mutex<HashSet<DestinationId>>,
 }
 
 impl std::fmt::Debug for DestinationKeys {
@@ -324,6 +328,7 @@ impl DestinationKeys {
             secrets,
             clock,
             unlocked: Mutex::new(HashMap::new()),
+            remembered: Mutex::new(HashSet::new()),
         }
     }
 
@@ -406,16 +411,43 @@ impl DestinationKeys {
         }
     }
 
-    /// The password is in the keychain.
-    ///
-    /// Asks for the presence of the item, not for its secret: macOS does not prompt when an
-    /// app only reads the attributes of a keychain item, so listing destinations never asks
-    /// for the keychain.
-    pub async fn is_remembered(&self, destination: DestinationId) -> bool {
-        let Ok(reference) = remembered_ref(destination) else {
-            return false;
-        };
-        self.secrets.exists(&reference).await.unwrap_or(false)
+    /// The password is in the keychain. In memory: listing destinations never asks the
+    /// keychain or reads the password (the commands that remember or forget it keep this set
+    /// up to date, and [`Self::seed_remembered`] fills it once at start-up).
+    #[must_use]
+    pub fn is_remembered(&self, destination: DestinationId) -> bool {
+        self.remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&destination)
+    }
+
+    /// Forgets the in-memory flag (the secret itself is deleted by the caller).
+    pub fn forget_remembered(&self, destination: DestinationId) {
+        self.remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&destination);
+    }
+
+    /// Fills the in-memory set from the keychain once (at start-up): only the presence of the
+    /// item is asked, never its secret. Best effort.
+    pub async fn seed_remembered(&self, destinations: &[DestinationId]) {
+        let mut seen = HashSet::new();
+        for destination in destinations.iter().copied() {
+            if !seen.insert(destination) {
+                continue;
+            }
+            let Ok(reference) = remembered_ref(destination) else {
+                continue;
+            };
+            if self.secrets.exists(&reference).await.unwrap_or(false) {
+                self.remembered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(destination);
+            }
+        }
     }
 
     /// The unlocked identity of `destination`, if the user unlocked it or asked to remember
@@ -505,11 +537,75 @@ impl DestinationKeys {
         remember: bool,
     ) -> Result<(), AppError> {
         let reference = remembered_ref(destination)?;
-        if remember && !password.expose_secret().is_empty() {
+        let keep = remember && !password.expose_secret().is_empty();
+        if keep {
             self.secrets.put(&reference, password).await?;
         } else {
             self.secrets.delete(&reference).await?;
         }
+        let mut remembered = self
+            .remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if keep {
+            remembered.insert(destination);
+        } else {
+            remembered.remove(&destination);
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use secrecy::{ExposeSecret, SecretString};
+
+    use super::*;
+    use crate::storage::testing::FakeEncryptor;
+    use crate::testing::{FixedClock, MemorySecretStore, MemoryStorage};
+
+    #[test]
+    fn remembered_is_kept_in_memory_and_seeded_once() {
+        futures::executor::block_on(async {
+            let secrets = Arc::new(MemorySecretStore::default());
+            let keys = DestinationKeys::new(
+                Arc::new(FakeEncryptor::new(Arc::new(MemoryStorage::default()))),
+                secrets.clone(),
+                Arc::new(FixedClock::default()),
+            );
+            let id = DestinationId::new();
+            assert!(!keys.is_remembered(id));
+            keys.remember(id, &SecretString::from("pw"), true)
+                .await
+                .unwrap();
+            assert!(keys.is_remembered(id), "no keychain read is needed");
+            assert_eq!(
+                secrets
+                    .get(&remembered_ref(id).unwrap())
+                    .await
+                    .unwrap()
+                    .expose_secret(),
+                "pw"
+            );
+
+            // A password of a previous session is seeded from the keychain once.
+            let other = DestinationId::new();
+            secrets
+                .put(&remembered_ref(other).unwrap(), &SecretString::from("old"))
+                .await
+                .unwrap();
+            assert!(!keys.is_remembered(other), "not seeded yet");
+            keys.seed_remembered(&[id, other]).await;
+            assert!(keys.is_remembered(id));
+            assert!(keys.is_remembered(other));
+
+            // Forgetting clears the in-memory flag and the secret.
+            keys.remember(id, &SecretString::from(""), false)
+                .await
+                .unwrap();
+            assert!(!keys.is_remembered(id));
+        });
     }
 }

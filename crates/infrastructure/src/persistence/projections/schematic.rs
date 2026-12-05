@@ -5,6 +5,7 @@
 //! The engine version and the breakdown of a resource come from the contents of the version
 //! produced by its last successful run (`versions.contents_json`).
 
+use arka_application::dto::{TransitChannelDto, TransitDto, TransitSecurityDto};
 use arka_application::ports::RepoError;
 use arka_application::projections::Projector;
 use arka_domain::DomainEvent;
@@ -21,7 +22,7 @@ use crate::persistence::Database;
 use crate::persistence::codec::{db_err, from_json, parse_ts, to_json, ts};
 use crate::persistence::model::execution::{ContentsJson, RunErrorJson};
 use crate::persistence::model::inventory::AccessJson;
-use crate::persistence::model::tasks::SourceJson;
+use crate::persistence::model::tasks::{ScheduleJson, SourceJson};
 use crate::persistence::tx::write;
 
 const NAME: &str = "schematic";
@@ -408,6 +409,7 @@ struct PlanSource {
     source_json: String,
     schedule_json: String,
     retention_json: String,
+    targets_json: String,
     enabled: bool,
     deleted: bool,
     created_at: String,
@@ -434,8 +436,8 @@ fn duration_ms(started: Option<&str>, finished: &str) -> Result<i64, RepoError> 
 #[allow(clippy::too_many_lines)]
 async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(), RepoError> {
     let plan = sqlx::query_as::<_, PlanSource>(
-        "SELECT server_id, name, source_json, schedule_json, retention_json, enabled, deleted,
-                created_at
+        "SELECT server_id, name, source_json, schedule_json, retention_json, targets_json,
+                enabled, deleted, created_at
          FROM plans WHERE id = ?",
     )
     .bind(plan_id)
@@ -459,6 +461,22 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
         (_, "mysql" | "postgres") => Some(access.to_owned()),
         _ => None,
     };
+    let schedule = from_json::<ScheduleJson>(&plan.schedule_json)?.into_domain()?;
+    let source_volume_json = match &source {
+        SourceJson::Files {
+            volume: Some(volume),
+            ..
+        } => {
+            let volume = volume.clone().into_domain()?;
+            Some(to_json(&SourceVolumeProjection {
+                uuid: volume.uuid().as_str().to_owned(),
+                label: volume.label().to_owned(),
+                when_connected: schedule.is_when_connected(),
+            })?)
+        }
+        _ => None,
+    };
+    let transit_json = transit_json(c, &plan.server_id, access).await?;
 
     // Last finished run (succeeded or failed).
     let last = sqlx::query_as::<_, FinishedRun>(
@@ -570,8 +588,10 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
             size_bytes, item_count, schedule_json, retention_json, enabled,
             last_run_id, last_run_finished_at, last_run_succeeded, last_run_duration_ms,
             last_run_error, last_run_warnings, last_success_at, active_run_id, active_run_state,
-            versions_kept, stored_bytes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            versions_kept, stored_bytes, transit_json, targets_json, source_volume_json,
+            created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 ?, ?, ?)
          ON CONFLICT (plan_id) DO UPDATE SET
             plan_name = excluded.plan_name, server_id = excluded.server_id,
             kind = excluded.kind, access = excluded.access, title = excluded.title,
@@ -589,6 +609,8 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
             active_run_id = excluded.active_run_id,
             active_run_state = excluded.active_run_state,
             versions_kept = excluded.versions_kept, stored_bytes = excluded.stored_bytes,
+            transit_json = excluded.transit_json, targets_json = excluded.targets_json,
+            source_volume_json = excluded.source_volume_json,
             updated_at = excluded.updated_at",
     )
     .bind(plan_id)
@@ -615,6 +637,9 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
     .bind(active.map(|(_, state)| state))
     .bind(kept)
     .bind(stored)
+    .bind(transit_json)
+    .bind(&plan.targets_json)
+    .bind(source_volume_json)
     .bind(&plan.created_at)
     .bind(ts(Utc::now()))
     .execute(&mut *c)
@@ -632,6 +657,63 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
     .await
     .map_err(db_err)?;
     replace_breakdown(c, plan_id, &breakdown).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceVolumeProjection {
+    uuid: String,
+    label: String,
+    when_connected: bool,
+}
+
+#[derive(serde::Serialize)]
+struct TransitProjection {
+    encrypted: bool,
+    security: &'static str,
+    channel: &'static str,
+}
+
+/// The transit lock of the plan's line, from the access of its server it uses (SDD §14.3).
+async fn transit_json(
+    c: &mut SqliteConnection,
+    server_id: &str,
+    access_kind: &str,
+) -> Result<Option<String>, RepoError> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT accesses_json FROM servers WHERE id = ?")
+        .bind(server_id)
+        .fetch_optional(&mut *c)
+        .await
+        .map_err(db_err)?;
+    let Some(raw) = raw else { return Ok(None) };
+    let Some(access) = from_json::<Vec<AccessJson>>(&raw)?
+        .into_iter()
+        .find(|a| a.kind().as_str() == access_kind)
+    else {
+        return Ok(None);
+    };
+    let Some(transit) = TransitDto::of(&access.into_domain()?) else {
+        return Ok(None);
+    };
+    let security = match transit.security {
+        TransitSecurityDto::Verified => "verified",
+        TransitSecurityDto::Unverified => "unverified",
+        TransitSecurityDto::Open => "open",
+    };
+    let channel = match transit.channel {
+        TransitChannelDto::Ssh => "ssh",
+        TransitChannelDto::SshTunnel => "sshTunnel",
+        TransitChannelDto::Tls => "tls",
+        TransitChannelDto::TlsIfOffered => "tlsIfOffered",
+        TransitChannelDto::Ftps => "ftps",
+        TransitChannelDto::PlainFtp => "plainFtp",
+        TransitChannelDto::PlainDatabase => "plainDatabase",
+    };
+    Ok(Some(to_json(&TransitProjection {
+        encrypted: transit.encrypted,
+        security,
+        channel,
+    })?))
 }
 
 /// Replaces the `rm_plan_breakdown` rows of a plan (labels repeated by mistake are merged).

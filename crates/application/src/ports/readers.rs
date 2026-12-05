@@ -15,9 +15,11 @@ use chrono::{DateTime, Utc};
 use super::RepoError;
 use crate::dto::{
     AccessKindDto, ActivityCategory, ActivityDto, ActivityLevel, BreakdownItemDto, DbEngine,
-    FinishedRunDto, IdentityDto, Page, SourceKindDto, VersionDto, VersionStatusDto,
+    FinishedRunDto, IdentityDto, Page, ResourceTargetDto, SourceKindDto, TransitDto, VersionDto,
+    VersionStatusDto,
 };
 use arka_domain::inventory::AccessKind;
+use arka_domain::storage::VolumeUuid;
 
 /// A server as projected in `rm_schematic_nodes` / `rm_servers`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,16 @@ pub struct ActiveRunRow {
     pub state: RunState,
 }
 
+/// The removable volume a source lives on, as the read model keeps it (the mount state is
+/// live: the queries compare it with the `VolumeWatcher`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceVolumeRow {
+    pub uuid: VolumeUuid,
+    pub label: String,
+    /// «Al conectarlo».
+    pub when_connected: bool,
+}
+
 /// A plan with everything the schematic, the task list and the side panel need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceRow {
@@ -104,6 +116,12 @@ pub struct ResourceRow {
     pub damaged_versions: u32,
     /// How the plan stores its versions (ADR-013).
     pub format: arka_domain::shared::VersionFormat,
+    /// The lock of the server → Mac line (SDD §14.3), projected from the access the plan uses.
+    pub transit: Option<TransitDto>,
+    /// The destinations of the plan (`[]` = *Este Mac* only).
+    pub targets: Vec<ResourceTargetDto>,
+    /// The removable volume of its source, if any.
+    pub source_volume: Option<SourceVolumeRow>,
 }
 
 /// Totals of the repository (Mac node).

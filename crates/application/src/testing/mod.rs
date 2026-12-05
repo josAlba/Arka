@@ -156,6 +156,21 @@ pub fn resource_row(server: &ServerRow, title: &str) -> ResourceRow {
         quota_exceeded: false,
         damaged_versions: 0,
         format: arka_domain::shared::VersionFormat::Zip,
+        transit: if files {
+            Some(crate::dto::TransitDto {
+                encrypted: true,
+                security: crate::dto::TransitSecurityDto::Verified,
+                channel: crate::dto::TransitChannelDto::Ssh,
+            })
+        } else {
+            Some(crate::dto::TransitDto {
+                encrypted: false,
+                security: crate::dto::TransitSecurityDto::Open,
+                channel: crate::dto::TransitChannelDto::PlainDatabase,
+            })
+        },
+        targets: Vec::new(),
+        source_volume: None,
     }
 }
 
