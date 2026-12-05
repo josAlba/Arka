@@ -156,6 +156,7 @@ test('Destinos · an SFTP server: confirm its fingerprint, then add it', async (
   await page.getByLabel('Nombre del destino').fill('Backup remoto');
   await page.getByLabel('Servidor', { exact: true }).fill('backup.example.net');
   await page.getByLabel('Usuario').fill('arka');
+  await page.getByLabel('Contraseña').fill('secreto');
   await wizard.getByRole('button', { name: 'Probar' }).click();
   // TOFU like a server: the fingerprint is shown and must be confirmed.
   const tofu = page.getByRole('dialog', { name: /backup\.example\.net/ });
