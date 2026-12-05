@@ -34,7 +34,7 @@ describe('RunDock', () => {
     setBackend({ ...mock, cancelRun });
     useLiveStore.setState({
       progressByPlan: {
-        'plan-crm': { runId: 'run-x', planId: 'plan-crm', serverId: 'srv-crm-db', phase: 'extracting', bytesDone: 1, bytesTotal: 10, itemsDone: 0, throughputBps: 1 },
+        'plan-crm': { runId: 'run-x', planId: 'plan-crm', serverId: 'srv-crm-db', phase: 'extracting', retryAttempt: 2, bytesDone: 1, bytesTotal: 10, itemsDone: 0, throughputBps: 1 },
       },
     });
     render(
@@ -45,6 +45,7 @@ describe('RunDock', () => {
       </QueryClientProvider>,
     );
     const button = await screen.findByRole('button', { name: /Cancelar copia de/ });
+    expect(screen.getByText('Reintento · intento 2')).toBeTruthy();
     await act(async () => {
       fireEvent.click(button);
     });

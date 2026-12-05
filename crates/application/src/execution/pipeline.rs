@@ -277,6 +277,7 @@ struct IndexContent {
 /// Result of Extracting + Compressing.
 struct Packed {
     original: ByteSize,
+    uncompressed_entries: ByteSize,
     stored: ByteSize,
     contents: ContentsSummary,
     warnings: u32,
@@ -479,6 +480,7 @@ impl BackupPipeline {
         exec.run.start(self.now())?;
         self.save(exec).await?;
         loop {
+            exec.sink.begin_attempt(exec.run.attempt());
             exec.scratch = Scratch::default();
             exec.meter = Meter::default();
             exec.journal = Journal::default();
@@ -540,6 +542,10 @@ impl BackupPipeline {
                 return Ok(RunOutcome::Cancelled);
             }
             exec.run.retry(self.now())?;
+            tracing::info!(
+                attempt = exec.run.attempt(),
+                "Se reinicia la copia desde el principio"
+            );
             self.save(exec).await?;
         }
     }
@@ -660,11 +666,12 @@ impl BackupPipeline {
         if needed > free {
             return Err(insufficient_space(needed.saturating_sub(free)));
         }
+        let deliveries = 1u64.saturating_add(snapshot.targets().copies().count() as u64);
+        // Until ZIP close assume no compression: one SHA pass, one CRC pass and one
+        // delivery per destination, in addition to the source reads.
         exec.meter.total = Some(match &work {
-            // dump + compress (re-read) + verify (≤ dump).
-            Work::Database { estimate, .. } => estimate.bytes().saturating_mul(3),
-            // read-and-compress + verify (≤ read).
-            Work::Files { total, .. } => total.saturating_mul(2),
+            Work::Database { estimate, .. } => estimate.bytes().saturating_mul(4 + deliveries),
+            Work::Files { total, .. } => total.saturating_mul(3 + deliveries),
         });
         // The script before the copy, at the end of Preparing (SDD §10.12).
         self.before_hook(exec).await?;
@@ -725,7 +732,7 @@ impl BackupPipeline {
                         .warn(now, &warning.code, None, warning.message.clone());
                 }
                 exec.meter.base = stats.bytes;
-                exec.meter.total = Some(stats.bytes.saturating_mul(3));
+                exec.meter.total = Some(stats.bytes.saturating_mul(4 + deliveries));
                 self.complete(
                     exec,
                     RunPhase::Extracting,
@@ -783,6 +790,7 @@ impl BackupPipeline {
                 .await?;
                 Packed {
                     original: ByteSize::new(stats.bytes),
+                    uncompressed_entries: summary.original_size,
                     stored: summary.stored_size,
                     contents: ContentsSummary::Database {
                         tables: stats.tables,
@@ -800,16 +808,16 @@ impl BackupPipeline {
                 files,
                 others,
                 directories,
-                total,
                 skipped,
                 ignore,
+                ..
             } => {
                 self.pack_files(
                     exec,
                     &conn,
                     &*source,
                     (&files, &others),
-                    (directories, total, skipped),
+                    (directories, skipped),
                     ignore,
                     &zip_path,
                     options,
@@ -823,18 +831,25 @@ impl BackupPipeline {
         check(exec)?;
 
         // --- Verifying -------------------------------------------------------------------
+        let verified_base = exec
+            .meter
+            .base
+            .saturating_add(packed.stored.bytes())
+            .saturating_add(packed.uncompressed_entries.bytes());
+        let estimated_bytes = exec.meter.total;
+        exec.meter.total =
+            Some(verified_base.saturating_add(packed.stored.bytes().saturating_mul(deliveries)));
+        tracing::info!(?estimated_bytes, measured_bytes = ?exec.meter.total, "ZIP cerrado: se actualiza el trabajo de verificación y entrega");
         self.begin(exec, RunPhase::Verifying).await?;
-        exec.meter.total = Some(exec.meter.base.saturating_add(packed.stored.bytes()));
         let ctx = self.transfer(exec, RunPhase::Verifying, 0, None);
         let verified = self.d.archiver.verify(&zip_path, &ctx).await?;
-        exec.meter.base = exec.meter.total.unwrap_or(exec.meter.base);
+        exec.meter.base = verified_base;
         self.complete(exec, RunPhase::Verifying, verified.size, verified.entries)
             .await?;
         check(exec)?;
 
         // --- Storing ---------------------------------------------------------------------
         self.begin(exec, RunPhase::Storing).await?;
-        exec.meter.total = Some(exec.meter.base.saturating_add(verified.size.bytes()));
         check(exec)?; // Last cancellation point: after the delivery the version exists.
         exec.committing.store(true, Ordering::SeqCst);
         let (primary_id, primary_stored, primary_key, copies) = if let Some(storage) = &self.storage
@@ -860,7 +875,14 @@ impl BackupPipeline {
             )
         };
         let stored_size = primary_stored.0;
-        exec.meter.base = exec.meter.total.unwrap_or(exec.meter.base);
+        exec.meter.base = copies.iter().fold(
+            verified_base.saturating_add(stored_size.bytes()),
+            |done, copy| match copy {
+                CopyOutcome::Stored(_, stored) => done.saturating_add(stored.size.bytes()),
+                _ => done,
+            },
+        );
+        exec.meter.total = Some(exec.meter.base);
         let delivered = 1 + copies
             .iter()
             .filter(|c| matches!(c, CopyOutcome::Stored(..)))
@@ -1218,7 +1240,7 @@ impl BackupPipeline {
     }
 
     /// Files: every file is streamed straight into the zip (Extracting ⇉ Compressing).
-    /// `entries` = (files, directories and links); `listed` = (directories, bytes, paths the
+    /// `entries` = (files, directories and links); `listed` = (directories, paths the
     /// listing skipped).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn pack_files(
@@ -1227,7 +1249,7 @@ impl BackupPipeline {
         conn: &ResolvedAccess,
         source: &dyn crate::ports::FileSource,
         entries_in: (&[RemoteEntry], &[RemoteEntry]),
-        listed: (u64, u64, u32),
+        listed: (u64, u32),
         ignore: IgnoreReport,
         zip_path: &std::path::Path,
         options: ArchiveOptions,
@@ -1250,7 +1272,7 @@ impl BackupPipeline {
         self.begin(exec, RunPhase::Extracting).await?;
         self.begin(exec, RunPhase::Compressing).await?;
         let mut writer = self.d.archiver.begin(zip_path, &options).await?;
-        let (directories, total, skipped) = listed;
+        let (directories, skipped) = listed;
         let files_total = u64::try_from(files.len()).unwrap_or(u64::MAX);
         let (mut done, mut copied, mut warnings) = (0u64, 0u64, skipped);
         let mut entries = Vec::with_capacity(files.len());
@@ -1268,10 +1290,34 @@ impl BackupPipeline {
                 rows.push(row);
             }
         }
-        for file in files {
+        const BATCH: usize = 8;
+        let mut prefetched = std::collections::HashMap::new();
+        for (i, file) in files.iter().enumerate() {
             check(exec)?;
+            if i % BATCH == 0 {
+                exec.sink.publish(ProgressUpdate {
+                    bytes_done: clamp(done, exec.meter.total),
+                    bytes_total: exec.meter.total,
+                    items_done: copied,
+                    items_total: Some(files_total),
+                    current_item: Some(file.relative.clone()),
+                    ..ProgressUpdate::phase_start(RunPhase::Extracting)
+                });
+                prefetched = source
+                    .prefetch(conn, &files[i..(i + BATCH).min(files.len())], &exec.cancel)
+                    .await?;
+            }
             let row = |status| indexing.then(|| file_row(file, status));
-            let reader = match source.open(conn, &file.path).await {
+            let opened = match prefetched.remove(&file.path) {
+                Some(bytes) => Ok(Box::new(futures::io::Cursor::new(bytes))
+                    as Box<dyn futures::io::AsyncRead + Unpin + Send>),
+                None => exec
+                    .cancel
+                    .run_until_cancelled(source.open(conn, &file.path))
+                    .await
+                    .ok_or(Failure::Cancelled)?,
+            };
+            let reader = match opened {
                 Ok(reader) => reader,
                 Err(e) if e.is_not_found() => {
                     tracing::warn!(path = %file.path, "file vanished before it was copied");
@@ -1384,9 +1430,9 @@ impl BackupPipeline {
         }
         check(exec)?;
         exec.meter.base = done;
-        exec.meter.total = Some(done.saturating_add(total.max(done)));
         self.complete(exec, RunPhase::Extracting, ByteSize::new(done), copied)
             .await?;
+        exec.sink.publish(self.update(exec, RunPhase::Compressing));
         let manifest = Manifest {
             run_id: exec.run.id(),
             plan: &snapshot,
@@ -1425,6 +1471,7 @@ impl BackupPipeline {
         .await?;
         Ok(Packed {
             original: ByteSize::new(done),
+            uncompressed_entries: summary.original_size,
             stored: summary.stored_size,
             contents: ContentsSummary::Files {
                 files: copied,
@@ -1741,6 +1788,7 @@ impl BackupPipeline {
         )
         .await;
         let mut outcomes = Vec::with_capacity(copies.len());
+        let mut delivered_bytes = stored.size.bytes();
         for (i, copy) in copies.iter().enumerate() {
             let id = copy.destination();
             // The primary is already stored: an error of the registry of Arka only leaves
@@ -1821,7 +1869,7 @@ impl BackupPipeline {
             let ctx = self.transfer(
                 exec,
                 RunPhase::Storing,
-                0,
+                delivered_bytes,
                 Some(total.saturating_sub(u64::try_from(i + 1).unwrap_or(0))),
             );
             match deliver(
@@ -1837,6 +1885,7 @@ impl BackupPipeline {
             .await
             {
                 Ok(stored) => {
+                    delivered_bytes = delivered_bytes.saturating_add(stored.size.bytes());
                     exec.scratch
                         .committed
                         .push((store.clone(), stored.path.clone()));
@@ -2325,7 +2374,8 @@ impl BackupPipeline {
         bytes: ByteSize,
         items: u64,
     ) -> Result<(), Failure> {
-        exec.run.complete_phase(phase, bytes, items, self.now())?;
+        let finished = self.now();
+        exec.run.complete_phase(phase, bytes, items, finished)?;
         self.save(exec).await?;
         exec.journal.log(
             self.now(),
@@ -2338,6 +2388,16 @@ impl BackupPipeline {
             ),
         );
         tracing::info!(
+            attempt = exec.run.attempt(),
+            bytes = bytes.bytes(),
+            items,
+            elapsed_ms = exec
+                .run
+                .phases()
+                .iter()
+                .rev()
+                .find(|p| p.phase() == phase)
+                .map(|p| (finished - p.started_at()).num_milliseconds()),
             "{}: completada · {} · {} elementos",
             phase_label(phase),
             crate::format::bytes(bytes),

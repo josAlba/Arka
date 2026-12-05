@@ -16,6 +16,26 @@ use crate::ports::{RunLogLevel, RunLogLine};
     serde(rename_all = "camelCase")
 )]
 pub struct RunProgressDto {
+    /// Present after the first attempt.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub retry_attempt: Option<u8>,
+    /// Progress of a live attempt after accounting for revised size estimates.
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub percent: Option<u8>,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub files_per_second: Option<u64>,
     pub run_id: String,
     pub plan_id: String,
     pub server_id: String,

@@ -86,6 +86,7 @@ impl Archiver for ZipArchiver {
             sender,
             handle,
             entries: 0,
+            buffer: vec![0; CHUNK],
         }))
     }
 
@@ -122,6 +123,7 @@ struct ZipArchiveWriter {
     sender: ZipSender,
     handle: JoinHandle<arka_engines::Result<archive::ArchiveSummary>>,
     entries: u64,
+    buffer: Vec<u8>,
 }
 
 impl ZipArchiveWriter {
@@ -132,19 +134,23 @@ impl ZipArchiveWriter {
         reader: &mut (dyn AsyncRead + Unpin + Send),
         ctx: &TransferContext,
     ) -> Result<u64, ArchiveError> {
-        let mut buf = vec![0u8; CHUNK];
         let mut done = 0u64;
         loop {
             if ctx.is_cancelled() {
                 return Err(ArchiveError::Cancelled);
             }
-            let n = match reader.read(&mut buf).await {
+            let n = match ctx
+                .cancel
+                .run_until_cancelled(reader.read(&mut self.buffer))
+                .await
+                .ok_or(ArchiveError::Cancelled)?
+            {
                 Ok(0) => return Ok(done),
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(ArchiveError::Source(map_io_error(&e, name))),
             };
-            let chunk = Bytes::copy_from_slice(buf.get(..n).unwrap_or_default());
+            let chunk = Bytes::copy_from_slice(&self.buffer[..n]);
             self.sender
                 .send_chunk(chunk)
                 .await
@@ -176,6 +182,7 @@ impl ArchiveWriter for ZipArchiveWriter {
             unix_mode: meta.unix_mode,
             size_hint: meta.size,
         };
+        let started = std::time::Instant::now();
         self.sender
             .start_entry(name, engine_meta)
             .await
@@ -190,6 +197,11 @@ impl ArchiveWriter for ZipArchiveWriter {
         match self.pump(name, &mut *reader, ctx).await {
             Ok(bytes) => {
                 let summary = self.sender.end_entry().await.map_err(map_archive_error)?;
+                tracing::trace!(
+                    elapsed_us = started.elapsed().as_micros(),
+                    bytes,
+                    "ZIP entry including source read"
+                );
                 self.entries += 1;
                 Ok(EntryStats {
                     bytes,
@@ -394,11 +406,22 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(path.exists(), "the writer created the archive");
-        token.cancel();
-        let err = writer
-            .add_entry("a", EntryMeta::default(), reader(b"a"), &ctx)
-            .await
-            .unwrap_err();
+        use futures::TryStreamExt;
+        // The socket never produces a byte or wakes the reader. Cancellation must
+        // interrupt the pending read, even without the outer pipeline guard.
+        let stalled = futures::stream::pending::<std::io::Result<Vec<u8>>>().into_async_read();
+        let err = {
+            let add = writer.add_entry("a", EntryMeta::default(), Box::new(stalled), &ctx);
+            tokio::pin!(add);
+            tokio::select! {
+                result = &mut add => panic!("stalled source returned: {result:?}"),
+                () = tokio::time::sleep(std::time::Duration::from_millis(20)) => token.cancel(),
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(2), add)
+                .await
+                .unwrap()
+                .unwrap_err()
+        };
         assert_eq!(err, ArchiveError::Cancelled);
         assert_eq!(
             ZipArchiver.verify(&path, &ctx).await.unwrap_err(),

@@ -91,7 +91,8 @@ export function useRunProgress(planId: string | undefined): RunProgressDto | und
 }
 
 /** Fraction 0..1 of a run (the mock reports bytes over the whole pipeline). */
-export function progressFraction(p: Pick<RunProgressDto, 'bytesDone' | 'bytesTotal'>): number {
+export function progressFraction(p: Pick<RunProgressDto, 'bytesDone' | 'bytesTotal' | 'percent'>): number {
+  if (p.percent !== undefined) return p.percent / 100;
   if (!p.bytesTotal || p.bytesTotal <= 0) return 0;
   return Math.min(1, Math.max(0, p.bytesDone / p.bytesTotal));
 }

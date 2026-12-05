@@ -1,6 +1,6 @@
 /** Live state: a late progress sample does not resurrect a finished run. */
 import { afterEach, describe, expect, it } from 'vitest';
-import { useLiveStore } from './live-store';
+import { progressFraction, useLiveStore } from './live-store';
 import type { RunProgressDto } from './contracts';
 
 const sample: RunProgressDto = { runId: 'run-1', planId: 'plan-1', serverId: 'srv-1', phase: 'cleanup', bytesDone: 10, bytesTotal: 10, itemsDone: 1, throughputBps: 1 };
@@ -8,6 +8,10 @@ const sample: RunProgressDto = { runId: 'run-1', planId: 'plan-1', serverId: 'sr
 afterEach(() => useLiveStore.setState({ progressByPlan: {}, cancelling: {} }));
 
 describe('live store', () => {
+  it('uses the percentage of the attempt after a revised ZIP estimate', () => {
+    expect(progressFraction({ bytesDone: 10, bytesTotal: 10, percent: 99 })).toBe(0.99);
+    expect(progressFraction({ bytesDone: 5, bytesTotal: 10 })).toBe(0.5);
+  });
   it('ignores a progress sample of a run that already ended', () => {
     const live = useLiveStore.getState();
     live.applyProgress([sample]);

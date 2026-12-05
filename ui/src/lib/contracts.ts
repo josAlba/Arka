@@ -86,6 +86,7 @@ export interface SchematicDto {
 /** What Preparing is doing now (SDD §10.4). */
 export type PreparingStep = 'connecting' | 'listing' | 'estimatingDatabase' | 'checkingDestination' | 'runningHook';
 export interface RunProgressDto {
+  retryAttempt?: number; percent?: number; filesPerSecond?: number;
   runId: string; planId: string; serverId: string; phase: RunPhase;
   bytesDone: number; bytesTotal?: number; itemsDone: number; itemsTotal?: number;
   throughputBps: number; etaS?: number; currentItem?: string;

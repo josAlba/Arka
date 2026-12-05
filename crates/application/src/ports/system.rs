@@ -108,6 +108,8 @@ impl ProgressUpdate {
 
 /// Where a run publishes its ephemeral progress (not a domain event, never persisted).
 pub trait ProgressSink: Send + Sync {
+    /// Reset counters at the start of each attempt of the same run.
+    fn begin_attempt(&self, _attempt: u8) {}
     fn publish(&self, update: ProgressUpdate);
     /// The bandwidth limit slowing the current phase down (SDD §10.17; `None` = none). It
     /// lasts until the phase changes.

@@ -79,6 +79,30 @@ impl ThrottledFileSource {
 
 #[async_trait]
 impl FileSource for ThrottledFileSource {
+    async fn prefetch(
+        &self,
+        conn: &ResolvedAccess,
+        files: &[RemoteEntry],
+        cancel: &CancellationToken,
+    ) -> Result<std::collections::HashMap<String, Vec<u8>>, ConnectorError> {
+        let throttle = self
+            .governor
+            .throttle(&file_scopes(conn), BandwidthDirection::Download);
+        if throttle.as_ref().is_some_and(|t| t.limit_bps().is_some()) {
+            // Pace the network reader itself under an active limit.
+            return Ok(Default::default());
+        }
+        let files = self.inner.prefetch(conn, files, cancel).await?;
+        if let Some(throttle) = throttle {
+            let bytes = files.values().map(|b| b.len() as u64).sum();
+            cancel
+                .run_until_cancelled(throttle.acquire(bytes))
+                .await
+                .ok_or_else(ConnectorError::cancelled)?;
+        }
+        Ok(files)
+    }
+
     fn supports(&self, access: AccessKind) -> bool {
         self.inner.supports(access)
     }

@@ -387,6 +387,99 @@ pub fn is_network_fs(fs_type: &str) -> bool {
     )
 }
 
+/// Check if a path looks like a UNC network path (starts with two backslashes).
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub fn is_unc_path(path: &str) -> bool {
+    path.starts_with('\\') && path.as_bytes().get(1) == Some(&b'\\')
+}
+
+/// A stable key from a UNC path (for matching one volume to another with the same share).
+/// Normalises: lowercases, converts both separators to `\\`, removes trailing slashes.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub fn unc_key(path: &str) -> String {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let mut out = String::new();
+    let mut first = true;
+    for ch in trimmed.chars() {
+        if ch == '\\' || ch == '/' {
+            if !first {
+                out.push('\\');
+            }
+            first = false;
+        } else if ch.is_ascii_alphabetic()
+            || ch.is_ascii_digit()
+            || ch == '.'
+            || ch == '-'
+            || ch == '_'
+            || ch == ':'
+            || ch == '+'
+            || ch == '@'
+            || ch == '$'
+            || ch == '!'
+            || ch == '('
+            || ch == ')'
+            || ch == '^'
+            || ch == '='
+            || ch == ','
+            || ch == ';'
+            || ch == '~'
+            || ch == '`'
+        {
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// A record of a network drive obtained from the `net use` output (Windows).
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone)]
+pub struct NetworkDriveRecord {
+    /// The local drive letter (e.g., `'Z'`), or `None` if no letter is assigned.
+    pub letter: Option<char>,
+    /// The UNC path (e.g., `\\nas\backups`).
+    pub unc_path: String,
+    /// Whether the connection is currently active (`OK`).
+    pub connected: bool,
+}
+
+/// Parse the output of `net use`: data rows contain a UNC path; the status is the first
+/// token (`OK` = connected) and the local drive letter, if any, is a two-character token
+/// ending with `:`.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub fn parse_net_use(output: &str) -> Vec<NetworkDriveRecord> {
+    let mut records = Vec::new();
+    for line in output.lines() {
+        let t = line.trim();
+        if let Some(start) = t.find("\\\\") {
+            let after = &t[start..];
+            let end = after.find(char::is_whitespace).unwrap_or(after.len());
+            let unc = &after[..end];
+            if unc.starts_with("\\\\") && unc.len() >= 2 {
+                let before = &t[..start];
+                let parts: Vec<&str> = before.split_whitespace().collect();
+                let connected = parts.first().is_some_and(|s| s.eq_ignore_ascii_case("ok"));
+                let letter = parts.iter().find_map(|p| {
+                    if p.len() == 2 && p.ends_with(':') {
+                        p.chars().next()
+                    } else {
+                        None
+                    }
+                });
+                records.push(NetworkDriveRecord {
+                    letter,
+                    unc_path: unc.to_owned(),
+                    connected,
+                });
+            }
+        }
+    }
+    records
+}
+
 /// What `diskutil info -plist` says of a volume.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiskutilInfo {
@@ -721,7 +814,10 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{Path, PathBuf, StoreError, VolumeInfo, WindowsVolume, parse_get_volume, run};
+    use super::{
+        Path, PathBuf, StoreError, VolumeInfo, VolumeKind, WindowsVolume, is_unc_path,
+        parse_get_volume, parse_net_use, run, synthetic_uuid, unc_key,
+    };
     use arka_domain::shared::ByteSize;
     use arka_domain::storage::{FileSystemKind, VolumeUuid};
 
@@ -736,6 +832,7 @@ mod platform {
     const SCRIPT: &str = "Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter,FileSystemLabel,FileSystem,DriveType,UniqueId,Size,SizeRemaining | ConvertTo-Json -Compress";
 
     pub(super) fn scan(probe: &mut Probe) -> Result<Vec<VolumeInfo>, String> {
+        // 1. Volumes with a drive letter (Get-Volume): the existing behaviour.
         let letters: Vec<char> = ('A'..='Z')
             .filter(|l| Path::new(&format!("{l}:\\")).exists())
             .collect();
@@ -751,7 +848,7 @@ mod platform {
             .ok()
             .and_then(|d| d.chars().next())
             .unwrap_or('C');
-        Ok(probe
+        let mut volumes: Vec<VolumeInfo> = probe
             .volumes
             .iter()
             .filter_map(|v| {
@@ -775,7 +872,62 @@ mod platform {
                     is_system: v.letter.eq_ignore_ascii_case(&system),
                 })
             })
-            .collect())
+            .collect();
+
+        // 2. Network drives without a volume GUID (mapped drives, SDD §11.1).
+        // `net use` lists every mapped network drive with its UNC path and its status.
+        let output = run("net", &["use"]).unwrap_or_default();
+        let records = parse_net_use(&output);
+        // A network drive whose UNC is already a volume is kept once.
+        let known: std::collections::HashSet<String> = volumes
+            .iter()
+            .filter(|v| is_unc_path(&v.mount_point.to_string_lossy()))
+            .map(|v| unc_key(&v.mount_point.to_string_lossy()))
+            .collect();
+        for rec in &records {
+            if !rec.connected {
+                tracing::debug!(
+                    drive = ?rec.letter,
+                    unc = %rec.unc_path,
+                    "network drive is disconnected"
+                );
+                continue;
+            }
+            if known.contains(&unc_key(&rec.unc_path)) {
+                continue;
+            }
+            let mount_point = if let Some(letter) = rec.letter {
+                PathBuf::from(format!("{letter}:\\"))
+            } else {
+                PathBuf::from(&rec.unc_path)
+            };
+            let (total, free) = match rec.letter {
+                Some(letter) => {
+                    let mount = PathBuf::from(format!("{letter}:\\"));
+                    fs4::statvfs(&mount).map_or((0, 0), |s| (s.total_space(), s.available_space()))
+                }
+                None => (0, 0),
+            };
+            let name = rec
+                .unc_path
+                .rsplit('\\')
+                .next()
+                .map_or_else(|| "Network".to_owned(), str::to_owned);
+            if let Some(info) = synthetic_uuid("NET", &rec.unc_path) {
+                volumes.push(VolumeInfo {
+                    uuid: info,
+                    name,
+                    mount_point,
+                    kind: VolumeKind::Network,
+                    file_system: FileSystemKind::Ntfs,
+                    total: ByteSize::new(total),
+                    free: ByteSize::new(free),
+                    read_only: false,
+                    is_system: false,
+                });
+            }
+        }
+        Ok(volumes)
     }
 
     pub(super) fn eject(mount: &Path) -> Result<(), StoreError> {
@@ -820,6 +972,7 @@ mod tests {
         StaticVolumeWatcher::volume(uuid, "x", Path::new(mount), VolumeKind::Removable).unwrap()
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn bsd_mount_table() {
         let table = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
@@ -835,6 +988,7 @@ mod tests {
         assert_eq!(entries[3].mount_point, PathBuf::from("/Volumes/Backup SSD"));
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn proc_mounts() {
         let content = "/dev/sda2 / ext4 rw,relatime 0 0\n\
@@ -959,5 +1113,44 @@ mod tests {
         assert!(volumes.iter().any(|v| v.is_system), "{volumes:?}");
         assert!(watcher.locate(Path::new("/Users")).is_some());
         shutdown.cancel();
+    }
+
+    #[test]
+    fn unc_paths_are_detected() {
+        assert!(is_unc_path("\\\\server\\share"));
+        assert!(is_unc_path("\\\\server"));
+        assert!(!is_unc_path("\\server"));
+        assert!(!is_unc_path("/Volumes/USB"));
+        assert!(!is_unc_path("C:\\"));
+    }
+
+    #[test]
+    fn unc_keys_are_normalised() {
+        assert_eq!(unc_key("\\\\Server\\Share"), unc_key("\\\\server\\share"));
+        assert_eq!(unc_key("\\\\Server\\Share"), "\\server\\share");
+        assert_eq!(unc_key("\\\\Server\\Share\\"), "\\server\\share");
+        assert_eq!(unc_key("\\\\Server/Share"), "\\server\\share");
+        assert!(unc_key("").is_empty());
+    }
+
+    #[test]
+    fn net_use_output_is_parsed() {
+        let output = r#"New connections will be remembered.
+
+Status       Local     Remote                    Network
+-------------------------------------------------------------------------------
+OK           Z:        \\nas\backups             Microsoft Windows Network
+Disconnected Q:        \\oldshare                Microsoft Windows Network
+The command completed successfully."#;
+        let records = parse_net_use(output);
+        assert_eq!(records.len(), 2);
+        let z = &records[0];
+        assert_eq!(z.letter, Some('Z'));
+        assert_eq!(z.unc_path, "\\\\nas\\backups");
+        assert!(z.connected);
+        let q = &records[1];
+        assert_eq!(q.letter, Some('Q'));
+        assert_eq!(q.unc_path, "\\\\oldshare");
+        assert!(!q.connected);
     }
 }

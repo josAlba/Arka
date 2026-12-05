@@ -288,6 +288,9 @@ export const en: Translation = {
     speed: 'Speed',
     eta: 'Time left',
     processed: 'Processed',
+    retryAttempt: 'Retry · attempt {{attempt}}',
+    fileProgress: '{{done}} of {{total}} files',
+    fileRate: '{{rate}} files/s',
     found: 'Found',
     phases: 'Copy phases',
     mac: {

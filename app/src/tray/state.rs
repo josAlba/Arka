@@ -85,6 +85,9 @@ pub fn until_label<Tz: TimeZone>(pause: &SchedulePauseDto, now: &DateTime<Tz>) -
 
 /// Percentage of a copy in progress, if its size is known.
 fn percent(sample: &RunProgressDto) -> Option<u64> {
+    if let Some(percent) = sample.percent {
+        return Some(u64::from(percent));
+    }
     let total = sample.bytes_total.filter(|t| *t > 0)?;
     Some((sample.bytes_done.min(total) * 100) / total)
 }
@@ -258,6 +261,9 @@ pub(crate) mod tests {
 
     pub(crate) fn sample(run_id: &str, done: u64, total: u64) -> RunProgressDto {
         RunProgressDto {
+            retry_attempt: None,
+            percent: None,
+            files_per_second: None,
             run_id: run_id.to_owned(),
             plan_id: "p".into(),
             server_id: "s".into(),

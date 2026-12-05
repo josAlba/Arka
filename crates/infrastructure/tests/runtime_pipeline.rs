@@ -11,6 +11,9 @@
 //! Requires Docker: `cargo test -p arka-infrastructure -- --include-ignored`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[cfg(target_os = "linux")]
+#[path = "support/sftp_reference.rs"]
+mod sftp_reference;
 mod tofu;
 
 use std::io::Read;
@@ -143,12 +146,16 @@ impl Harness {
 
     /// `RunPlanNow` through the bus and the executor, until the run ends.
     async fn run(&self, plan: &BackupPlan) -> BackupRun {
+        self.run_with_timeout(plan, Duration::from_secs(180)).await
+    }
+
+    async fn run_with_timeout(&self, plan: &BackupPlan, timeout: Duration) -> BackupRun {
         let id = self
             .bus
             .dispatch(RunPlanNow::manual(plan.id()))
             .await
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(180);
+        let deadline = Instant::now() + timeout;
         loop {
             let run = self.env.run(id);
             if run.state().is_terminal() {
@@ -682,6 +689,15 @@ struct VanishingSource {
 
 #[async_trait]
 impl FileSource for VanishingSource {
+    async fn prefetch(
+        &self,
+        conn: &ResolvedAccess,
+        files: &[RemoteEntry],
+        cancel: &CancellationToken,
+    ) -> Result<std::collections::HashMap<String, Vec<u8>>, ConnectorError> {
+        self.inner.prefetch(conn, files, cancel).await
+    }
+
     fn supports(&self, access: AccessKind) -> bool {
         FileSource::supports(&self.inner, access)
     }
