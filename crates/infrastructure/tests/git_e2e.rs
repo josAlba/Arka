@@ -233,6 +233,7 @@ async fn commands_over_ssh_and_read_only_over_ftp_agree() {
             user: Username::new(SSH_USER).unwrap(),
             auth: SshAuth::Password(SecretRef::new("arka/web/sftp").unwrap()),
             host_key: Some(HostKeyFingerprint::new(&fingerprint).unwrap()),
+            jump: None,
         },
     )
     .await;

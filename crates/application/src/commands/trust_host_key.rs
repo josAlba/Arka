@@ -32,6 +32,9 @@ pub struct TrustHostKey {
     /// one, the TLS certificate of the database), `ftp` (its TLS certificate). `None`: SFTP.
     #[cfg_attr(feature = "ipc", serde(default))]
     pub kind: Option<crate::dto::AccessKindDto>,
+    /// The key is the bastion of the SFTP jump (`ProxyJump`), not the target.
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub jump: bool,
 }
 
 impl Command for TrustHostKey {
@@ -143,12 +146,30 @@ impl CommandHandler<TrustHostKey> for TrustHostKeyHandler {
         let missing = || DomainError::AccessNotFound(kind.as_str());
         let updated = match server.access(kind).cloned().ok_or_else(missing)? {
             Access::Sftp {
-                port, user, auth, ..
+                port,
+                user,
+                auth,
+                host_key,
+                jump,
+            } if cmd.jump => Access::Sftp {
+                port,
+                user,
+                auth,
+                host_key,
+                jump: Some(jump.ok_or_else(missing)?.with_host_key(Some(key))),
+            },
+            Access::Sftp {
+                port,
+                user,
+                auth,
+                jump,
+                ..
             } => Access::Sftp {
                 port,
                 user,
                 auth,
                 host_key: Some(key),
+                jump,
             },
             Access::Ftp {
                 port,
@@ -284,6 +305,7 @@ mod tests {
                 server_id: server.id().to_string(),
                 fingerprint: FINGERPRINT.into(),
                 kind: Some(kind),
+                jump: false,
             }))
             .unwrap();
         }
@@ -327,6 +349,7 @@ mod tests {
             server_id: server.id().to_string(),
             fingerprint: FINGERPRINT.into(),
             kind: Some(crate::dto::AccessKindDto::Mysql),
+            jump: false,
         }))
         .unwrap();
         let stored = env.server(server.id());
@@ -344,6 +367,7 @@ mod tests {
             server_id: server.id().to_string(),
             fingerprint: FINGERPRINT.into(),
             kind: None,
+            jump: false,
         }))
         .unwrap();
         assert!(matches!(
@@ -360,6 +384,7 @@ mod tests {
             server_id: server.id().to_string(),
             fingerprint: FINGERPRINT.into(),
             kind: None,
+            jump: false,
         }))
         .unwrap_err();
         assert_eq!(err.message_key(), "errors.validation.accessNotFound");
@@ -368,6 +393,7 @@ mod tests {
             server_id: server.id().to_string(),
             fingerprint: FINGERPRINT.into(),
             kind: Some(crate::dto::AccessKindDto::Mysql),
+            jump: false,
         }))
         .unwrap();
         assert_eq!(
@@ -387,6 +413,7 @@ mod tests {
             server_id: other.id().to_string(),
             fingerprint: FINGERPRINT.into(),
             kind: Some(crate::dto::AccessKindDto::Mysql),
+            jump: false,
         }))
         .unwrap_err();
         assert_eq!(err.message_key(), "errors.validation.accessNotFound");
@@ -394,6 +421,7 @@ mod tests {
             server_id: server.id().to_string(),
             fingerprint: "MD5:aa".into(),
             kind: None,
+            jump: false,
         }))
         .unwrap_err();
         assert_eq!(err.code(), "validation");

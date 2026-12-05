@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::bus::{Command, CommandHandler};
-use crate::commands::inputs::{AccessInput, SshAuthInput};
+use crate::commands::inputs::{AccessInput, SftpJumpInput, SshAuthInput};
 use crate::commands::{RegisterServer, RegisterServerHandler};
 use crate::context::AppContext;
 use crate::daily::DailyContext;
@@ -92,6 +92,15 @@ impl CommandHandler<ImportSshHosts> for ImportSshHostsHandler {
                 result.skipped.push(skip("notImportable"));
                 continue;
             };
+            let jump = host.jump.as_ref().map(|j| SftpJumpInput {
+                host: Some(j.host.clone()),
+                port: Some(j.port),
+                user: Some(j.user.clone().unwrap_or_else(|| user.clone())),
+                auth: Some(SshAuthInput::PrivateKey {
+                    key_path: j.identity_file.clone().unwrap_or_default(),
+                    passphrase: None,
+                }),
+            });
             let register = RegisterServer {
                 name: item.name.trim().to_owned(),
                 host: host.host.clone(),
@@ -103,6 +112,7 @@ impl CommandHandler<ImportSshHosts> for ImportSshHostsHandler {
                         key_path: host.identity_file.clone().unwrap_or_default(),
                         passphrase: None,
                     },
+                    jump,
                 }],
                 group_id: item.group_id.clone(),
             };

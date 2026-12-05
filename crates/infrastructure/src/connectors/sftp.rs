@@ -31,6 +31,7 @@ use super::files::{
     to_port_entry,
 };
 use super::mysql::with_timeout;
+use super::tunnel::tunnel_info;
 
 /// Whether an unknown host key is acceptable (only to test an access).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub(crate) fn conn_info(
         user,
         auth,
         host_key,
+        jump,
     } = &conn.access
     else {
         return Err(ConnectorError::new(
@@ -77,12 +79,18 @@ pub(crate) fn conn_info(
             passphrase: passphrase.as_ref().map(secret).transpose()?,
         },
     };
+    // The jump reuses the database tunnel: a bastion with its own login and its own TOFU key.
+    let jump = jump
+        .as_ref()
+        .map(|j| tunnel_info(conn, j.tunnel(), policy))
+        .transpose()?;
     Ok(SftpConnInfo {
         host: conn.host.to_string(),
         port: port.get(),
         user: user.as_str().to_owned(),
         auth,
         expected_host_key: host_key.as_ref().map(|k| k.as_str().to_owned()),
+        jump,
     })
 }
 
@@ -105,6 +113,7 @@ struct SessionKey {
     port: u16,
     user: String,
     host_key: Option<String>,
+    jump: Option<String>,
 }
 
 impl SessionKey {
@@ -115,6 +124,15 @@ impl SessionKey {
             port: info.port,
             user: info.user.clone(),
             host_key: info.expected_host_key.clone(),
+            jump: info.jump.as_ref().map(|j| {
+                format!(
+                    "{}:{}:{}:{}",
+                    j.host,
+                    j.port,
+                    j.user,
+                    j.expected_host_key.as_deref().unwrap_or("")
+                )
+            }),
         }
     }
 }
@@ -366,22 +384,38 @@ impl AccessTester for SftpConnector {
 
     async fn test(&self, conn: &ResolvedAccess) -> Result<AccessTestReport, ConnectorError> {
         let info = conn_info(conn, HostKeyPolicy::TrustOnFirstUse)?;
+        // An unconfirmed bastion stops the test before the target is reached: report its key
+        // first, then the test is repeated (the target still has its own TOFU).
+        let unconfirmed_is_jump = info
+            .jump
+            .as_ref()
+            .is_some_and(|j| j.expected_host_key.is_none());
         let probe = with_timeout(conn.connect_timeout, "sftp", async {
             sftp::probe(&info).await.map_err(map_engine_error)
         })
-        .await?;
+        .await;
+        let probe = match probe {
+            Err(e) if unconfirmed_is_jump && e.kind == ConnectorErrorKind::HostKeyUnknown => {
+                if let Some(key) = e.presented_key {
+                    return Ok(AccessTestReport::unconfirmed_jump(0, key));
+                }
+                return Err(e);
+            }
+            other => other?,
+        };
         Ok(AccessTestReport {
             latency_ms: u32::try_from(probe.latency.as_millis()).unwrap_or(u32::MAX),
             server_version: Some(probe.banner).filter(|b| !b.is_empty()),
             host_key: HostKeyFingerprint::new(&probe.host_key_fingerprint).ok(),
             authenticated: true,
+            jump: false,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use arka_domain::inventory::{Host, KeyFilePath, Port, SecretRef, Username};
+    use arka_domain::inventory::{Host, KeyFilePath, Port, SecretRef, SftpJump, Username};
     use secrecy::{ExposeSecret, SecretString};
 
     use super::*;
@@ -401,6 +435,7 @@ mod tests {
                 user: Username::new("deploy").unwrap(),
                 auth,
                 host_key: host_key.map(|k| HostKeyFingerprint::new(k).unwrap()),
+                jump: None,
             },
             Duration::from_secs(5),
             secrets,
@@ -420,6 +455,48 @@ mod tests {
         let info = conn_info(&conn, HostKeyPolicy::TrustOnFirstUse).unwrap();
         assert_eq!(info.expected_host_key, None);
         assert!(matches!(info.auth, SftpAuth::Password(ref p) if p.expose_secret() == "pw"));
+    }
+
+    #[test]
+    fn a_jump_resolves_its_own_login_and_tofu_key() {
+        let target_ref = SecretRef::new("arka/web/sftp").unwrap();
+        let jump_ref = SecretRef::new("arka/web/jump").unwrap();
+        let jump = SftpJump::new(
+            Host::parse("bastion.example.com").unwrap(),
+            Port::new(2222).unwrap(),
+            Username::new("jump").unwrap(),
+            SshAuth::Password(jump_ref.clone()),
+            None,
+        );
+        let conn = ResolvedAccess::new(
+            ServerId::new(),
+            Host::parse("127.0.0.1").unwrap(),
+            Access::Sftp {
+                port: Port::new(22).unwrap(),
+                user: Username::new("deploy").unwrap(),
+                auth: SshAuth::Password(target_ref.clone()),
+                host_key: Some(HostKeyFingerprint::new(FP).unwrap()),
+                jump: Some(jump),
+            },
+            Duration::from_secs(5),
+            vec![
+                (target_ref, SecretString::from("pw")),
+                (jump_ref, SecretString::from("jump-pw")),
+            ],
+        );
+        // The target key is trusted, but the bastion's is not: a backup must not start.
+        let err = conn_info(&conn, HostKeyPolicy::RequireTrusted).unwrap_err();
+        assert_eq!(err.kind, ConnectorErrorKind::HostKeyUnknown);
+        // The test reports the bastion first.
+        let info = conn_info(&conn, HostKeyPolicy::TrustOnFirstUse).unwrap();
+        let j = info.jump.as_ref().expect("the jump resolves");
+        assert_eq!(
+            (j.host.as_str(), j.port, j.user.as_str()),
+            ("bastion.example.com", 2222, "jump")
+        );
+        assert_eq!(j.expected_host_key, None);
+        assert!(matches!(j.auth, SftpAuth::Password(ref p) if p.expose_secret() == "jump-pw"));
+        assert_eq!(info.expected_host_key.as_deref(), Some(FP));
     }
 
     #[test]

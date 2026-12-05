@@ -392,7 +392,7 @@ export class MockDaily {
     const hosts = [
       { alias: 'tienda-prod', host: 'tienda.example.com', user: 'deploy', port: 22, identityFile: '~/.ssh/id_ed25519', warnings: [] as string[], line: 4 },
       { alias: 'blog', host: '10.0.4.20', user: 'ana', port: 2222, identityFile: '~/.ssh/id_blog', warnings: [], line: 10 },
-      { alias: 'db-interna', host: 'db.internal', user: 'backup', port: 22, identityFile: '~/.ssh/id_ed25519', proxyJump: 'bastion', warnings: ['proxyJump'], line: 16 },
+      { alias: 'db-interna', host: 'db.internal', user: 'backup', port: 22, identityFile: '~/.ssh/id_ed25519', proxyJump: 'bastion', jump: { host: 'bastion.example.com', port: 22, user: 'jump', identityFile: '~/.ssh/id_ed25519' }, warnings: [], line: 16 },
       { alias: 'raspberry', host: 'raspberrypi.local', user: 'ana', port: 22, identityFile: '~/.ssh/id_ed25519', warnings: ['defaultUser', 'keyMissing'], line: 22 },
       { alias: existing[0]?.name ?? 'web-01', host: existing[0]?.host ?? '10.0.0.12', user: 'deploy', port: 22, identityFile: '~/.ssh/id_ed25519', warnings: [], line: 28 },
     ];

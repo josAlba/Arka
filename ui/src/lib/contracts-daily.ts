@@ -311,6 +311,13 @@ export interface RetimePreviewDto {
 
 export type SshHostStatus = 'new' | 'existsByName' | 'existsByHost';
 
+export interface SshJumpPreviewDto {
+  host: string;
+  port: number;
+  user?: string;
+  identityFile?: string;
+}
+
 export interface SshHostPreviewDto {
   alias: string;
   host: string;
@@ -318,10 +325,12 @@ export interface SshHostPreviewDto {
   port: number;
   identityFile?: string;
   proxyJump?: string;
+  /** The bastion `ProxyJump` resolves to (imported with the SFTP access). */
+  jump?: SshJumpPreviewDto;
   status: SshHostStatus;
   existingServerId?: string;
   suggestedName: string;
-  /** `defaultUser`, `proxyJump`, `keyMissing`, `invalid`. */
+  /** `defaultUser`, `proxyJumpUnresolved`, `keyMissing`, `invalid`. */
   warnings: string[];
   importable: boolean;
   file: string;

@@ -549,6 +549,7 @@ mod tests {
                     user: Username::new("deploy").unwrap(),
                     auth: SshAuth::Password(SecretRef::new("k/sftp").unwrap()),
                     host_key: None,
+                    jump: None,
                 },
             ],
             vec![],

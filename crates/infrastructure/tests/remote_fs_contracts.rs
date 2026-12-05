@@ -63,6 +63,7 @@ async fn sftp_follows_the_remote_fs_contract() {
         user: Username::new("foo").unwrap(),
         auth: SshAuth::Password(SecretRef::new("arka/test/sftp").unwrap()),
         host_key,
+        jump: None,
     };
     let secrets = vec![("arka/test/sftp", "pass-Arka1")];
     let sftp = SftpConnector::new();

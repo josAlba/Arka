@@ -98,6 +98,7 @@ pub fn sftp_access(host_key: Option<&str>) -> Access {
         user: Username::new("deploy").unwrap(),
         auth: SshAuth::Password(SecretRef::new("arka/web-01/sftp").unwrap()),
         host_key: host_key.map(|k| HostKeyFingerprint::new(k).unwrap()),
+        jump: None,
     }
 }
 

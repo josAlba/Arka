@@ -303,6 +303,7 @@ impl AccessTester for MySqlConnector {
             server_version: Some(probe.server_version),
             host_key,
             authenticated: true,
+            jump: false,
         })
     }
 }

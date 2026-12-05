@@ -613,12 +613,17 @@ pub(crate) fn with_host_key(
     };
     match access {
         Access::Sftp {
-            port, user, auth, ..
+            port,
+            user,
+            auth,
+            jump,
+            ..
         } => Access::Sftp {
             port,
             user,
             auth,
             host_key: Some(key),
+            jump,
         },
         Access::Ftp {
             port,

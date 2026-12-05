@@ -74,7 +74,7 @@ export interface ServerWizardProps {
   onClose: () => void;
 }
 
-const ACCESS_STEPS = new Set<StepId>(['connection', 'security', 'reach', 'ssh', 'database', 'folder', 'test']);
+const ACCESS_STEPS = new Set<StepId>(['connection', 'security', 'reach', 'ssh', 'jump', 'database', 'folder', 'test']);
 const isAccessStep = (s: StepId): s is AccessStepId => ACCESS_STEPS.has(s);
 
 /** What "dirty" compares with the last saved state. */

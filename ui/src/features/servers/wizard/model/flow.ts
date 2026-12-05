@@ -33,7 +33,7 @@ import { validateServerForm, type AccessIssues, type ServerFormErrors } from '..
 export type WizardChoice = FormAccessKind | 'sqlite';
 
 /** The steps of one access. */
-export type AccessStepId = 'connection' | 'security' | 'reach' | 'ssh' | 'database' | 'folder' | 'test';
+export type AccessStepId = 'connection' | 'security' | 'reach' | 'ssh' | 'jump' | 'database' | 'folder' | 'test';
 export type StepId = 'server' | 'kind' | AccessStepId | 'done';
 
 export interface ServerFields {
@@ -277,6 +277,7 @@ export function setTunnelMode(d: WizardDraft, mode: TunnelForm['mode']): WizardD
 export function accessSteps(a: AccessForm): AccessStepId[] {
   switch (a.kind) {
     case 'sftp':
+      return ['connection', 'jump', 'test'];
     case 'redis':
     case 'docker':
       return ['connection', 'test'];
@@ -302,6 +303,7 @@ const STEP_KEYS: Record<AccessStepId, readonly (keyof AccessIssues)[]> = {
   security: [],
   reach: ['tunnelHost', 'tunnelDbHost'],
   ssh: ['tunnelSftp', 'tunnelPort', 'tunnelUser', 'tunnelKeyPath', 'tunnelPassword'],
+  jump: ['jumpHost', 'jumpPort', 'jumpUser', 'jumpKeyPath', 'jumpPassword'],
   database: ['port', 'user', 'password', 'loginFrom'],
   folder: ['folder'],
   test: [],
@@ -358,6 +360,17 @@ export function touchedBy(prev: AccessForm, patch: Partial<AccessForm>): (keyof 
   for (const [field, issue] of direct) if (field in patch && patch[field] !== prev[field]) out.push(issue);
   if (patch.docker && patch.docker.socket !== prev.docker.socket) out.push('dockerSocket');
   if (patch.docker && patch.docker.via !== prev.docker.via) out.push('dockerSftp');
+  const j = patch.jump;
+  if (j) {
+    const jump: [keyof typeof j, keyof AccessIssues][] = [
+      ['host', 'jumpHost'],
+      ['port', 'jumpPort'],
+      ['user', 'jumpUser'],
+      ['privateKeyPath', 'jumpKeyPath'],
+      ['password', 'jumpPassword'],
+    ];
+    for (const [field, issue] of jump) if (j[field] !== prev.jump[field]) out.push(issue);
+  }
   const t = patch.tunnel;
   if (t) {
     const tunnel: [keyof TunnelForm, keyof AccessIssues][] = [
@@ -374,13 +387,15 @@ export function touchedBy(prev: AccessForm, patch: Partial<AccessForm>): (keyof 
 }
 
 /** Where an access connects, in one line. */
-export function accessSummary(a: AccessForm, host: string, thisComputer: string): string {
+export function accessSummary(a: AccessForm, host: string, thisComputer: string, viaBastion = 'vía bastión'): string {
   const at = (user: string, port?: number) => `${user.trim() ? `${user.trim()}@` : ''}${host}${port ? `:${port}` : ''}`;
   switch (a.kind) {
     case 'local':
       return a.folder.trim() || thisComputer;
     case 'docker':
       return a.docker.via === 'local' ? thisComputer : a.docker.via === 'sftp' ? `SFTP · ${a.docker.socket}` : at(a.user, a.port);
+    case 'sftp':
+      return a.jump.enabled ? `${at(a.user, a.port)} · ${viaBastion} ${a.jump.host.trim() || '—'}` : at(a.user, a.port);
     default:
       return at(a.user, a.port);
   }

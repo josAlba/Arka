@@ -88,6 +88,7 @@ fn sftp_access(port: u16, user: &str, secret: &str, key: Option<HostKeyFingerpri
         user: Username::new(user).unwrap(),
         auth: SshAuth::Password(SecretRef::new(secret).unwrap()),
         host_key: key,
+        jump: None,
     }
 }
 

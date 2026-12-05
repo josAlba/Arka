@@ -6,8 +6,8 @@ use std::time::Duration;
 use arka_domain::DomainError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, FtpSecurity, Host, HostKeyFingerprint, KeyFilePath,
-    LocalFolder, MonitoringMode, Port, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel,
-    TlsMode, TunnelHost, TunnelLogin, Username,
+    LocalFolder, MonitoringMode, Port, SecretRef, SftpJump, SocketPath, SshAuth, SshLogin,
+    SshTunnel, TlsMode, TunnelHost, TunnelLogin, Username,
 };
 use arka_domain::shared::{ByteSize, ServerId};
 use arka_domain::storage::{RelativePath, VolumeUuid};
@@ -127,6 +127,25 @@ pub struct SshTunnelInput {
     pub db_host: Option<String>,
 }
 
+/// The bastion an SFTP access jumps through (`ProxyJump`, SDD §6.2). Its own host key is
+/// trusted with `TrustHostKey` (`jump: true`) after a `TestAccess`, like a tunnel's.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct SftpJumpInput {
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub host: Option<String>,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub port: Option<u16>,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub user: Option<String>,
+    #[cfg_attr(feature = "ipc", serde(default))]
+    pub auth: Option<SshAuthInput>,
+}
+
 /// An access as typed in the server wizard. Secrets are only [`SecretString`]s: they go
 /// straight to the keychain and the server keeps `SecretRef`s.
 #[derive(Debug, Clone)]
@@ -177,6 +196,9 @@ pub enum AccessInput {
         port: Option<u16>,
         user: String,
         auth: SshAuthInput,
+        /// The bastion it jumps through; `None` reaches the server directly.
+        #[cfg_attr(feature = "ipc", serde(default))]
+        jump: Option<SftpJumpInput>,
     },
     Ftp {
         /// Log in with the user and password of this other access of the server (SFTP, or
@@ -485,6 +507,76 @@ impl SshTunnelInput {
     }
 }
 
+impl SftpJumpInput {
+    fn missing(field: &'static str) -> AppError {
+        AppError::Validation(DomainError::InvalidValue {
+            field,
+            reason: "is required".to_owned(),
+        })
+    }
+
+    fn host(&self) -> Result<Host, AppError> {
+        let host = self
+            .host
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| Self::missing("jump.host"))?;
+        Ok(Host::parse(host)?)
+    }
+
+    fn user(&self) -> Result<Username, AppError> {
+        Username::new(
+            self.user
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .ok_or_else(|| Self::missing("jump.user"))?,
+        )
+        .map_err(Into::into)
+    }
+
+    /// Syntactic validation (no secrets required).
+    fn check(&self) -> Result<(), AppError> {
+        self.host()?;
+        port(self.port, Port::SSH)?;
+        self.user()?;
+        check_ssh_auth(
+            self.auth
+                .as_ref()
+                .ok_or_else(|| Self::missing("jump.auth"))?,
+        )
+    }
+
+    /// The jump for `server`. `old` is the stored one: its secret references are kept, and its
+    /// trusted host key too while the bastion and its port do not change.
+    fn build(
+        &self,
+        server: ServerId,
+        old: Option<&SftpJump>,
+        secrets: &mut Vec<(SecretRef, SecretString)>,
+    ) -> Result<SftpJump, AppError> {
+        let host = self.host()?;
+        let new_port = port(self.port, Port::SSH)?;
+        let old_endpoint = old.and_then(SftpJump::endpoint);
+        let old_auth = old_endpoint.map(|e| e.auth);
+        let host_key = old_endpoint
+            .filter(|e| *e.host == host && e.port == new_port)
+            .and_then(|e| e.host_key.cloned());
+        let auth = ssh_auth(
+            self.auth
+                .as_ref()
+                .ok_or_else(|| Self::missing("jump.auth"))?,
+            old_auth,
+            server,
+            AccessKind::Sftp,
+            "jump-",
+            secrets,
+        )?;
+        Ok(SftpJump::new(host, new_port, self.user()?, auth, host_key))
+    }
+}
+
 /// The fields shared by the MySQL and PostgreSQL accesses.
 struct DbDraft {
     port: Port,
@@ -601,10 +693,14 @@ impl AccessInput {
                 port: p,
                 user,
                 auth,
+                jump,
             } => {
                 port(*p, Port::SSH)?;
                 Username::new(user)?;
                 check_ssh_auth(auth)?;
+                if let Some(j) = jump {
+                    j.check()?;
+                }
             }
             Self::Ftp { port: p, user, .. } => {
                 port(*p, Port::FTP)?;
@@ -777,27 +873,35 @@ impl AccessInput {
                 port: p,
                 user,
                 auth,
+                jump,
             } => {
                 let new_port = port(*p, Port::SSH)?;
-                let (old_auth, host_key) = match existing {
+                let (old_auth, host_key, old_jump) = match existing {
                     // The trusted host key belongs to the old port: a new port resets it.
                     Some(Access::Sftp {
                         auth,
                         host_key,
                         port: old_port,
+                        jump,
                         ..
                     }) => (
                         Some(auth),
                         host_key.clone().filter(|_| *old_port == new_port),
+                        jump.as_ref(),
                     ),
-                    _ => (None, None),
+                    _ => (None, None, None),
                 };
                 let auth = ssh_auth(auth, old_auth, server, AccessKind::Sftp, "", &mut secrets)?;
+                let jump = jump
+                    .as_ref()
+                    .map(|j| j.build(server, old_jump, &mut secrets))
+                    .transpose()?;
                 Access::Sftp {
                     port: new_port,
                     user: Username::new(user)?,
                     auth,
                     host_key,
+                    jump,
                 }
             }
             Self::Ftp {
@@ -2062,12 +2166,14 @@ mod tests {
                 HostKeyFingerprint::new("SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s")
                     .unwrap(),
             ),
+            jump: None,
         };
         // Same port: the trust is kept (a new port or host resets it).
         let input = AccessInput::Sftp {
             port: Some(22),
             user: "deploy".into(),
             auth: SshAuthInput::Password { password: None },
+            jump: None,
         };
         let draft = input.build(id, Some(&existing)).unwrap();
         assert!(matches!(
@@ -2084,8 +2190,93 @@ mod tests {
                 key_path: "relative".into(),
                 passphrase: None,
             },
+            jump: None,
         };
         assert!(key.check().is_err());
+    }
+
+    #[test]
+    fn an_sftp_jump_round_trips_and_keeps_its_own_key() {
+        let id = ServerId::new();
+        let jump = |host: &str, password: Option<&str>| SftpJumpInput {
+            host: Some(host.into()),
+            port: Some(2222),
+            user: Some("jump".into()),
+            auth: Some(SshAuthInput::Password {
+                password: password.map(Into::into),
+            }),
+        };
+        let input = AccessInput::Sftp {
+            port: None,
+            user: "deploy".into(),
+            auth: SshAuthInput::Password {
+                password: Some("pw".into()),
+            },
+            jump: Some(jump("bastion.example.com", Some("jump-pw"))),
+        };
+        assert!(input.check().is_ok());
+        let draft = input.build(id, None).unwrap();
+        let stored = &draft.access;
+        let built = stored.sftp_jump().expect("the access jumps");
+        assert_eq!(
+            built.endpoint().unwrap().host.to_string(),
+            "bastion.example.com"
+        );
+        assert!(
+            draft
+                .secrets
+                .iter()
+                .any(|(r, _)| r.as_str().ends_with("/sftp/jump-password"))
+        );
+
+        // Editing the same bastion without a secret keeps its reference and trusted key.
+        let key = HostKeyFingerprint::new(crate::testing::FINGERPRINT).unwrap();
+        let trusted = match stored {
+            Access::Sftp {
+                port,
+                user,
+                auth,
+                host_key,
+                jump: Some(j),
+            } => Access::Sftp {
+                port: *port,
+                user: user.clone(),
+                auth: auth.clone(),
+                host_key: host_key.clone(),
+                jump: Some(j.with_host_key(Some(key))),
+            },
+            _ => unreachable!(),
+        };
+        let again = AccessInput::Sftp {
+            port: None,
+            user: "deploy".into(),
+            auth: SshAuthInput::Password { password: None },
+            jump: Some(jump("bastion.example.com", None)),
+        }
+        .build(id, Some(&trusted))
+        .unwrap();
+        assert!(again.secrets.is_empty());
+        assert!(again.access.sftp_jump().unwrap().host_key().is_some());
+        // Another bastion is unknown again.
+        let moved = AccessInput::Sftp {
+            port: None,
+            user: "deploy".into(),
+            auth: SshAuthInput::Password { password: None },
+            jump: Some(jump("other.example.com", None)),
+        }
+        .build(id, Some(&trusted))
+        .unwrap();
+        assert!(moved.access.sftp_jump().unwrap().host_key().is_none());
+        // An empty bastion host is refused.
+        let bad = AccessInput::Sftp {
+            port: None,
+            user: "deploy".into(),
+            auth: SshAuthInput::Password {
+                password: Some("pw".into()),
+            },
+            jump: Some(jump("  ", Some("pw"))),
+        };
+        assert!(bad.check().is_err());
     }
 
     #[test]

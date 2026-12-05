@@ -746,6 +746,7 @@ async fn sftp_backup_end_to_end_with_a_vanishing_file() {
         user: Username::new(SFTP_USER).unwrap(),
         auth: SshAuth::Password(secret.clone()),
         host_key,
+        jump: None,
     };
 
     // TOFU: the tester reports the host key, which the user trusts.

@@ -10,8 +10,8 @@ use std::time::Duration;
 use arka_domain::DomainError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, ImageFormat, KeyFilePath,
-    LocalFolder, Port, SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SocketPath,
-    SshAuth, SshLogin, SshTunnel, Tag, TunnelHost, TunnelLogin, Username,
+    LocalFolder, Port, SecretRef, Server, ServerGroup, ServerGroupName, ServerName, SftpJump,
+    SocketPath, SshAuth, SshLogin, SshTunnel, Tag, TunnelHost, TunnelLogin, Username,
 };
 use arka_domain::shared::{
     Appearance, DestinationId, IconRef, IdentityColor, ImageId, PlanId, ServerGroupId, ServerId,
@@ -398,11 +398,44 @@ pub(super) fn build_access(
                 "",
                 &mut needed,
             )?;
+            let jump = node
+                .tunnel
+                .as_ref()
+                .map(|t| -> Result<SftpJump, DomainError> {
+                    match (t.via.as_deref(), t.credentials.as_deref()) {
+                        (Some("server"), _) | (_, Some("sftp")) => {
+                            return Err(DomainError::InvalidValue {
+                                field: "jump",
+                                reason: "an SFTP jump must be a bastion with its own login"
+                                    .to_owned(),
+                            });
+                        }
+                        _ => {}
+                    }
+                    let auth = ssh_auth(
+                        t.auth.as_ref(),
+                        t.key_path.as_ref(),
+                        has("jump-passphrase"),
+                        server,
+                        kind,
+                        "jump-",
+                        &mut needed,
+                    )?;
+                    Ok(SftpJump::new(
+                        Host::parse(required("host", t.host.as_ref())?)?,
+                        port(t.port.as_ref(), Port::SSH)?,
+                        Username::new(required("user", t.user.as_ref())?)?,
+                        auth,
+                        fingerprint(t.host_key.as_ref())?,
+                    ))
+                })
+                .transpose()?;
             Access::Sftp {
                 port: port(node.port.as_ref(), Port::SSH)?,
                 user: user()?,
                 auth,
                 host_key: fingerprint(node.host_key.as_ref())?,
+                jump,
             }
         }
         AccessKind::Ftp => {

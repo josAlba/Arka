@@ -521,6 +521,7 @@ async fn redis_rdb_through_ssh_and_guided_restore() {
         user: Username::new(SSH_USER).unwrap(),
         auth: SshAuth::Password(SecretRef::new("arka/test/sftp").unwrap()),
         host_key: Some(HostKeyFingerprint::new(&key).unwrap()),
+        jump: None,
     };
     let server = h
         .server(

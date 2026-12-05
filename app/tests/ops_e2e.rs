@@ -161,6 +161,7 @@ async fn seed_servers(a: &Arka, group: Option<arka_domain::shared::ServerGroupId
                     passphrase: Some(r("k/web/sftp")),
                 },
                 host_key: fp(),
+                jump: None,
             },
             Access::Docker {
                 transport: DockerTransport::SftpCredentials {
@@ -475,6 +476,7 @@ async fn seed_everything(a: &Arka) {
                 user: user("arka"),
                 auth: SshAuth::Password(r(&format!("arka/{nas}/sftp/password"))),
                 host_key: fp(),
+                jump: None,
             },
             root: RemotePath::new("/backups/arka").unwrap(),
         },
