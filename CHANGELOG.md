@@ -5,6 +5,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-05
+
+### Añadido
+- **Unidades de red en Windows**: Arka lista las unidades asignadas (`Z:\`) y las carpetas compartidas (`\\servidor\recurso`) junto a los volúmenes, sin duplicarlas y sin mostrar las conexiones desconectadas.
+- **Copias de webs por SFTP**: los ficheros pequeños se leen por lotes acotados de hasta ocho, con un solo escritor ZIP y caída a lectura normal si el servidor rechaza la concurrencia. Una web de 1 GB en 100.000 ficheros tarda 20 minutos con 20 ms de RTT (antes, más de 1,8 horas).
+- **Bases de datos MySQL**: las columnas **Tamaño** y **Tablas** de Servidores → Bases de datos muestran el tamaño real y el número de tablas.
+- **Tareas de ficheros**: aceptan rutas de Windows (`C:\datos`) y las normalizan a la forma interna `/C:/datos` para la vista previa, el explorador y la búsqueda del volumen.
+
+### Corregido
+- Una lectura SFTP que deja de avanzar se detecta en 60 segundos y muestra la ruta y el motivo, en lugar de quedarse horas; la sesión se descarta y el reintento abre una nueva.
+- El progreso de una copia no retrocede al cambiar la estimación entre fases, no llega al 100 % antes de terminar y muestra el intento, los ficheros por segundo y la velocidad real.
+- Un directorio rechazado por concurrencia se reintenta en serie en lugar de saltarse su subárbol.
+- Se retiran la tarjeta «Cifrado · fase 2» del asistente y el botón «Exportar» desactivado del Registro: el cifrado se elige en cada destino.
+- Se actualiza `pin-project-lite`, que estaba retirado del registro.
+
 ## [0.3.2] - 2026-11-30
 
 ### Cambiado

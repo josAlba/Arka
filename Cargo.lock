@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "arka-app"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "arka-application",
  "arka-dedup",
@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "arka-application"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "arka-domain",
  "async-trait",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "arka-dedup"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "age",
  "base64 0.22.1",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "arka-domain"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "chrono",
  "croner",
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "arka-engines"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "arka-infrastructure"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "age",
  "arka-application",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "arka-platform"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "block2",
  "chrono",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "arka-restore"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "age",
  "arka-dedup",
