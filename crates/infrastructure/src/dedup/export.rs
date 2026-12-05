@@ -243,8 +243,9 @@ impl DedupService {
         };
         let mut writer = archiver.begin(&partial, &options).await?;
         let mut written: Vec<(String, u64)> = Vec::new();
-        let list = entries.entries().to_vec();
-        for (i, entry) in list.iter().enumerate() {
+        // The entries are read from the tree in place (no clone of the whole list): the
+        // tree itself is the cursor of the version.
+        for (i, entry) in entries.entries().iter().enumerate() {
             if !matches!(entry.kind, ArchiveEntryKind::File) {
                 continue;
             }
@@ -263,16 +264,19 @@ impl DedupService {
         writer
             .add_bytes("manifest.json", manifest(&info, &written))
             .await?;
-        let index_bytes = tokio::fs::read(&index).await.map_err(io)?;
+        // The index is streamed from its file into the zip: it can be hundreds of MB and
+        // never needs to be in memory whole (issue #57).
+        let index_size = tokio::fs::metadata(&index).await.map_err(io)?.len();
+        let index_file = tokio::fs::File::open(&index).await.map_err(io)?;
         writer
             .add_entry(
                 ".arka/index.sqlite",
                 EntryMeta {
-                    size: Some(index_bytes.len() as u64),
+                    size: Some(index_size),
                     modified: None,
                     unix_mode: None,
                 },
-                Box::new(futures::io::Cursor::new(index_bytes)),
+                Box::new(crate::connectors::compat::TokioRead(index_file)),
                 ctx,
             )
             .await?;
