@@ -1297,8 +1297,19 @@ async fn verification_finds_one_changed_byte_and_a_missing_file_at_once() {
     })
     .await;
     assert!(a.emitter.count(APP_NOTIFICATION) >= 1);
-    // "Verificar todo ahora" runs the pass in the background.
-    assert!(backend.ops().start_verification());
+    // "Verificar todo ahora" runs the pass in the background. A previous pass may still
+    // be running on a slow runner; in that case the request is refused but the pass will
+    // finish and publish the same result.
+    if !backend.ops().start_verification() {
+        let running = backend
+            .ask(arka_application::ops::queries::GetVerificationStatus)
+            .await
+            .unwrap();
+        assert!(
+            running.running,
+            "verification refused without a pass in flight"
+        );
+    }
     eventually("the pass", 60, || async {
         let s = backend
             .ask(arka_application::ops::queries::GetVerificationStatus)
