@@ -41,6 +41,8 @@ test('servers · register with SFTP, trust the host key (TOFU) and see it online
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/2x-servers-editor.png` });
   await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(wizard.locator('[data-step-title]')).toHaveText('SFTP / SSH · Saltar por un bastión');
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
 
   await wizard.getByRole('button', { name: 'Probar', exact: true }).click();
   await page.waitForTimeout(650);
