@@ -721,7 +721,12 @@ export class MockDestinations {
       return { ok: true, totalBytes: 1_000 * GB, freeBytes: 640 * GB, latencyMs: 41 };
     }
     if (l.type === 'remote') {
-      if (l.access.password === 'wrong') return { ok: false, code: 'AccessDenied', message: 'Credenciales rechazadas' };
+      if (l.access.kind === 'sftp') {
+        if (l.access.auth.method === 'password' && l.access.auth.password === 'wrong') return { ok: false, code: 'AccessDenied', message: 'Credenciales rechazadas' };
+        if (l.access.auth.method === 'privateKey' && !l.access.auth.keyPath.trim()) return { ok: false, code: 'AccessDenied', message: 'Falta la clave privada' };
+      } else if (l.access.password === 'wrong') {
+        return { ok: false, code: 'AccessDenied', message: 'Credenciales rechazadas' };
+      }
       // TOFU: the first test presents the key; once confirmed it is sent back with the draft.
       const presented = mockHostKey(l.host);
       if (l.access.kind === 'sftp' && l.hostKey !== presented) {

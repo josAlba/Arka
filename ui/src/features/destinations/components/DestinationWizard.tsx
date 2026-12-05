@@ -28,6 +28,9 @@ import {
   useTestDestination,
   useVolumes,
 } from '@/lib/ipc-destinations';
+import { SshAuthFields } from '@/features/servers/components/AccessParts';
+import { ftpPortFor } from '@/features/servers/model/form';
+import { ServerAccessPicker } from './ServerAccessPicker';
 import { EncryptionForm } from './EncryptionForm';
 import { encryptionIssue, NO_ENCRYPTION, type EncryptionDraft } from '../model/crypto';
 import { LockGlyph } from './LockGlyph';
@@ -44,6 +47,13 @@ import { describeCloud, PRESETS, PROVIDER_NAMES, S3_PROVIDERS, forcesPathStyle }
 
 const STEPS = ['type', 'location', 'encryption', 'summary'] as const;
 type Step = (typeof STEPS)[number];
+
+/** `/a/b/c` → `/a/b`; the root stays `/`. */
+function parentOfRemotePath(path: string): string {
+  const clean = path.replace(/\/+$/, '');
+  const cut = clean.lastIndexOf('/');
+  return cut <= 0 ? '/' : clean.slice(0, cut);
+}
 export function DestinationWizard() {
   const { t } = useTranslation('destinations');
   const { t: tr } = useTranslation();
@@ -65,6 +75,8 @@ export function DestinationWizard() {
   const [handshake, setHandshake] = useState<HandshakeState>('idle');
   const [testText, setTestText] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
+  /** Folder being browsed on a remote server (`''`: the login folder). */
+  const [remoteBrowsePath, setRemoteBrowsePath] = useState('');
   const [attempted, setAttempted] = useState(false);
   /** The key the last test presented and the user has not confirmed yet (TOFU). */
   const [presented, setPresented] = useState<HostKeyDto | null>(null);
@@ -102,6 +114,8 @@ export function DestinationWizard() {
       setStep('type');
       setHandshake('idle');
       setTestText(null);
+      setBrowsing(false);
+      setRemoteBrowsePath('');
       setAttempted(false);
       setPresented(null);
       setForm(EMPTY);
@@ -125,7 +139,10 @@ export function DestinationWizard() {
   /** The message of `issue` once the user tried to go on (cloud fields). */
   const issueOf = (issue: (typeof issues)[number]) => (attempted && issues.includes(issue) ? t(`wizard.issues.${issue}`) : null);
   const volume = form.choice?.kind === 'volume' ? volumes.data?.find((v) => v.uuid === (form.choice as { uuid: string }).uuid) : undefined;
-  const browse = useBrowseDestination(browsing && draft ? { draft: { kind: draft.kind, location: draft.location.type === 'volume' ? { ...draft.location, root: '' } : draft.location } } : null, '');
+  const browse = useBrowseDestination(
+    browsing && draft ? { draft: { kind: draft.kind, location: draft.location.type === 'volume' ? { ...draft.location, root: '' } : draft.location } } : null,
+    form.choice?.kind === 'volume' ? '' : remoteBrowsePath,
+  );
   const index = STEPS.indexOf(step);
   const candidates = useMemo(() => (volumes.data ?? []).filter((v) => !v.isSystem), [volumes.data]);
 
@@ -139,6 +156,13 @@ export function DestinationWizard() {
       setAttempted(true);
       return;
     }
+    // A remote destination confirms its key (and its credentials) before going on: "Probar"
+    // runs by itself the first time, so the fingerprint is mandatory without an extra click.
+    if (step === 'location' && remote && handshake !== 'ok') {
+      setAttempted(false);
+      runTest(undefined, () => go('encryption'));
+      return;
+    }
     if (step === 'encryption' && (encryptionIssue(encryption) !== null || (encryption.on && !sheet.data))) {
       setAttempted(true);
       return;
@@ -148,7 +172,7 @@ export function DestinationWizard() {
     if (n) go(n);
   };
 
-  const runTest = (target = draft) => {
+  const runTest = (target = draft, onOk?: () => void) => {
     if (!target) return;
     setHandshake('testing');
     setTestText(null);
@@ -177,6 +201,13 @@ export function DestinationWizard() {
           // The quick measure (SDD §6.11.1): only shown, it is recorded once it is saved.
           const speed = r.ok && r.speedTier ? ` · ${t('speed.measuredNow', { tier: t(`speed.tier.${r.speedTier}`), rate: formatThroughput(r.writeBps ?? 0, locale) })}` : '';
           setTestText(base + speed);
+          if (r.ok && target.location.type === 'remote') {
+            // Explore the folders right away, without saving the destination first (the draft
+            // and its credentials go with `BrowseDestination`).
+            setBrowsing(true);
+            setRemoteBrowsePath(form.remoteRoot.trim().startsWith('/') ? form.remoteRoot.trim() : '');
+          }
+          if (r.ok) onOk?.();
         },
         onError: (e) => {
           setHandshake('error');
@@ -211,9 +242,24 @@ export function DestinationWizard() {
     );
   };
 
-  // A different server (or port) needs its key confirmed again.
-  const set = (patch: Partial<Form>) =>
-    updateForm((f) => ({ ...f, ...patch, ...('host' in patch || 'port' in patch || 'choice' in patch ? { hostKey: null } : {}) }));
+  // A different server (or port) needs its key confirmed again; any connection change makes
+  // the last "Probar" stale.
+  const set = (patch: Partial<Form>) => {
+    const connection = ['host', 'port', 'choice', 'user', 'auth', 'password', 'privateKeyPath', 'passphrase', 'security'].some((key) => key in patch);
+    if (('host' in patch || 'port' in patch || 'choice' in patch) && !('hostKey' in patch)) {
+      patch = { ...patch, hostKey: null };
+    }
+    if ('choice' in patch) {
+      setBrowsing(false);
+      setRemoteBrowsePath('');
+    }
+    updateForm((f) => ({ ...f, ...patch }));
+    if (connection) {
+      setHandshake('idle');
+      setTestText(null);
+      setPresented(null);
+    }
+  };
 
   const trustKey = () => {
     if (!presented || !draft || draft.location.type !== 'remote') return;
@@ -452,6 +498,23 @@ export function DestinationWizard() {
                 )}
                 {remote && (
                   <>
+                    {form.choice?.kind === 'sftp' && (
+                      <ServerAccessPicker
+                        className="col-span-2"
+                        onPick={(server, access) =>
+                          set({
+                            host: server.host,
+                            port: access.port,
+                            user: access.user,
+                            auth: access.auth,
+                            privateKeyPath: access.privateKeyPath ?? (access.auth === 'key' ? '~/.ssh/id_ed25519' : ''),
+                            passphrase: '',
+                            password: '',
+                            hostKey: access.hostKey ?? null,
+                          })
+                        }
+                      />
+                    )}
                     <FormField label={t('wizard.location.host')} error={attempted && !form.host.trim() ? t('wizard.issues.hostRequired') : null}>
                       <TextInput value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="nas.lan" />
                     </FormField>
@@ -461,12 +524,27 @@ export function DestinationWizard() {
                     <FormField label={t('wizard.location.user')} error={attempted && !form.user.trim() ? t('wizard.issues.userRequired') : null}>
                       <TextInput value={form.user} onChange={(e) => set({ user: e.target.value })} autoComplete="off" />
                     </FormField>
-                    <FormField label={t('wizard.location.password')}>
-                      <TextInput type="password" value={form.password} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" />
-                    </FormField>
+                    {form.choice?.kind === 'sftp' ? (
+                      <div className="col-span-2">
+                        <SshAuthFields
+                          auth={form.auth}
+                          password={form.password}
+                          privateKeyPath={form.privateKeyPath}
+                          passphrase={form.passphrase}
+                          kept={false}
+                          onChange={(patch) => set(patch)}
+                          passwordError={issueOf('passwordRequired')}
+                          keyPathError={issueOf('keyPathRequired')}
+                        />
+                      </div>
+                    ) : (
+                      <FormField label={t('wizard.location.password')} error={issueOf('passwordRequired')}>
+                        <TextInput type="password" value={form.password} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" />
+                      </FormField>
+                    )}
                     <FormField
                       label={t('wizard.location.remoteRoot')}
-                      hint={t('wizard.location.browseAfterSave')}
+                      hint={t('wizard.location.browseAfterTest')}
                       error={attempted && !form.remoteRoot.trim().startsWith('/') ? t('wizard.issues.rootAbsolute') : null}
                     >
                       <TextInput mono value={form.remoteRoot} onChange={(e) => set({ remoteRoot: e.target.value })} />
@@ -476,10 +554,59 @@ export function DestinationWizard() {
                         <Segmented
                           label={t('wizard.location.security')}
                           value={form.security}
-                          onChange={(security) => set({ security })}
+                          onChange={(security) => set({ security, port: ftpPortFor(security, form.port) })}
                           options={(['explicitTls', 'implicitTls', 'plain'] as const).map((s) => ({ value: s, label: t(`wizard.location.securities.${s}`) }))}
                         />
                       </FormField>
+                    )}
+                    {browsing && (
+                      <div className="col-span-2 flex flex-col gap-2 rounded-md border border-border-1 bg-bg-1 p-3" data-testid="remote-browse">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="min-w-0 flex-1 truncate text-xs text-fg-2">
+                            {t('wizard.location.remoteCurrent', { path: remoteBrowsePath || t('wizard.location.remoteHome') })}
+                          </p>
+                          <Button size="sm" variant="ghost" onClick={() => setRemoteBrowsePath('')}>
+                            {t('wizard.location.remoteHomeButton')}
+                          </Button>
+                          <Button size="sm" variant="ghost" disabled={!remoteBrowsePath || remoteBrowsePath === '/'} onClick={() => setRemoteBrowsePath(parentOfRemotePath(remoteBrowsePath))}>
+                            {t('wizard.location.remoteUp')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              updateForm((f) => ({ ...f, remoteRoot: remoteBrowsePath || '/' }));
+                              setDirty(true);
+                              setBrowsing(false);
+                            }}
+                          >
+                            {t('wizard.location.useThisFolder')}
+                          </Button>
+                        </div>
+                        {browse.isError ? (
+                          <p role="alert" className="text-xs text-err">
+                            {t('wizard.location.browseError')}
+                          </p>
+                        ) : (
+                          <ul className="flex flex-wrap gap-2" aria-label={t('wizard.location.remoteFolders')}>
+                            {(browse.data?.entries ?? []).filter((e) => e.isDir).map((e) => (
+                              <li key={e.path}>
+                                <button
+                                  type="button"
+                                  className="flex items-center gap-1.5 rounded-md border border-border-1 px-2.5 py-1 text-sm hover:border-border-2"
+                                  onClick={() => setRemoteBrowsePath(e.path)}
+                                >
+                                  <FolderOpen size={13} aria-hidden />
+                                  {e.name}
+                                  {e.isRepository && <Badge tone="info">{t('wizard.location.repository')}</Badge>}
+                                </button>
+                              </li>
+                            ))}
+                            {!browse.isPending && (browse.data?.entries ?? []).every((e) => !e.isDir) && (
+                              <li className="text-xs text-fg-3">{t('wizard.location.remoteEmpty')}</li>
+                            )}
+                          </ul>
+                        )}
+                      </div>
                     )}
                   </>
                 )}

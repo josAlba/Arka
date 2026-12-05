@@ -25,9 +25,17 @@ async function call<T>(promise: Promise<T>): Promise<T> {
 
 export function remoteAccessToBackend(a: RemoteAccessDraft): AccessInput {
   if (a.kind === 'sftp') {
-    return { kind: 'sftp', port: a.port ?? null, user: a.user, auth: { method: 'password', password: a.password ?? null } };
+    return {
+      kind: 'sftp',
+      port: a.port ?? null,
+      user: a.user,
+      auth:
+        a.auth.method === 'password'
+          ? { method: 'password', password: a.auth.password || null }
+          : { method: 'privateKey', keyPath: a.auth.keyPath.trim(), passphrase: a.auth.passphrase || null },
+    };
   }
-  return { kind: 'ftp', port: a.port ?? null, user: a.user, password: a.password ?? null, security: a.security ?? null };
+  return { kind: 'ftp', port: a.port ?? null, user: a.user, password: a.password || null, security: a.security ?? null };
 }
 
 export function locationToBackend(l: DestinationLocationDraft): DestinationLocationInput {
