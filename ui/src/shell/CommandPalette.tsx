@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import { Accessibility, ArrowRight, ArrowRightLeft, CalendarDays, Telescope, DatabaseBackup, FileDown, FileUp, FolderPlus, FolderSearch, GitBranch, Database, History, ListChecks, ListPlus, Moon, Play, PlayCircle, RotateCcw, Search, Server, ServerCog, ShieldCheck, SquareTerminal, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { quick, reduced as reducedPreset, spring } from '@/design-system/motion';
 import { Kbd } from '@/design-system/primitives';
@@ -78,17 +78,6 @@ export function CommandPalette() {
     // Let the layout settle (the group may just have been shown) before centring it.
     setTimeout(() => requestFocus(ui.collapsedGroups[groupId] ? foldedGroupNodeId(groupId) : groupNodeId(groupId)), 120);
   };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setOpen(!useCommandPalette.getState().open);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [setOpen]);
 
   const act = (fn: () => void) => () => {
     setOpen(false);

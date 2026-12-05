@@ -113,7 +113,7 @@ import type {
 } from './contracts-ops';
 import { useLiveStore } from './live-store';
 import { TERMINAL_RESTORE, useRestoreLive } from './restore-live';
-import { createMockBackend } from './mock';
+import type { MockBackendOptions } from './mock';
 import { createTauriBackend, isTauri } from './tauri';
 
 export type Unsubscribe = () => void;
@@ -333,11 +333,29 @@ function selectedBackendKind(): BackendKind {
   return selectBackendKind(import.meta.env.VITE_BACKEND, isTauri());
 }
 
+/**
+ * The backend is chosen once, before the app renders. The simulated backend is a large
+ * development-only chunk: it is imported dynamically and only in mock mode, so a Tauri
+ * build never downloads it (top-level await keeps `getBackend()` synchronous for callers).
+ */
+const backendKind = selectedBackendKind();
+let createMock: ((options: MockBackendOptions) => Backend) | null = null;
+if (backendKind === 'mock') {
+  const mock = await import('./mock');
+  createMock = mock.createMockBackend;
+}
+
 let instance: Backend | null = null;
 
 export function getBackend(): Backend {
   if (!instance) {
-    instance = selectedBackendKind() === 'tauri' ? createTauriBackend() : createMockBackend(mockOptionsFromUrl());
+    if (backendKind === 'tauri') {
+      instance = createTauriBackend();
+    } else if (createMock) {
+      instance = createMock(mockOptionsFromUrl());
+    } else {
+      throw new Error('mock backend requested but its module was not loaded');
+    }
   }
   return instance;
 }

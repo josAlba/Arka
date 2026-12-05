@@ -13,7 +13,7 @@ import { Button, IconButton, Tooltip } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useSchematic } from '@/lib/ipc';
 import { IdentityMark } from '@/shell/IdentityMark';
-import { applyFontSize, closeOrphanSessions, closeTab, reconnect, refreshThemes, setShortcutHandler } from '../session';
+import { applyFontSize, closeTab, reconnect, refreshThemes, setShortcutHandler } from '../session';
 import { FONT_DEFAULT, HEIGHT_MIN, useTerminalUi, type TerminalTab } from '../store';
 import { panelShortcut } from '../model/shortcuts';
 import { TerminalSearch } from './TerminalSearch';
@@ -35,8 +35,6 @@ export function TerminalPanel() {
   const ref = useRef<HTMLElement>(null);
   const visible = tabs.length > 0;
   const current = tabs.find((tab) => tab.key === active) ?? tabs[0];
-
-  useEffect(() => closeOrphanSessions(), []);
 
   useEffect(() => {
     setShortcutHandler((event) => {
