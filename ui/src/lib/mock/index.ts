@@ -444,6 +444,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     previewUpload: (req) => delay(latency, () => files.previewUpload(req)),
     enqueueUpload: (req) => delay(latency, () => files.enqueueUpload(req)),
     pickDownloadFolder: () => delay(latency, () => '/Users/demo/Descargas'),
+    pickPrivateKey: () => delay(latency, () => '/Users/demo/.ssh/id_ed25519'),
     pickUploadFiles: () => delay(latency, () => ['/Users/demo/Escritorio/informe.pdf']),
     enqueueDownload: (req) => delay(latency, () => files.enqueueDownload(req)),
     listTransfers: () => delay(latency / 2, () => files.list_transfers()),
@@ -558,8 +559,10 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     detectVolumes: () => delay(latency, () => destinations.detect()),
     browseDestination: (target, path) =>
       delay(latency, () => {
-        // Like the backend: a remote draft cannot be browsed before it is saved (keychain).
-        if ('draft' in target && target.draft.location.type === 'remote') throw new BackendError('invalid_input');
+        // A remote draft is browsed with the credentials typed in the wizard (in memory).
+        if ('draft' in target && target.draft.location.type === 'remote' && !target.draft.location.host) {
+          throw new BackendError('invalid_input');
+        }
         return destinations.browse(path);
       }),
     locateVolume: (path) => delay(latency, () => destinations.locate(path)),

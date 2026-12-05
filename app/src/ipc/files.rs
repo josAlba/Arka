@@ -157,6 +157,23 @@ pub async fn pick_download_folder(app: AppHandle) -> Result<Option<String>, IpcE
         .map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// "Elegir…" de una clave privada SSH: el diálogo de fichero del sistema (`null` si se cancela).
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_private_key(app: AppHandle) -> Result<Option<String>, IpcError> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_file(move |path| {
+        let _ = tx.send(path);
+    });
+    Ok(rx
+        .await
+        .ok()
+        .flatten()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
 /// "Subir…": the file dialog of the system (several files; empty if cancelled).
 #[tauri::command]
 #[specta::specta]

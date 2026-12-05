@@ -259,6 +259,11 @@ export function usePickFolder() {
   return useMutation({ mutationFn: () => getBackend().pickDownloadFolder() });
 }
 
+/** "Elegir…" de una clave privada SSH (`null` si se cancela el diálogo). */
+export function usePickPrivateKey() {
+  return useMutation({ mutationFn: () => getBackend().pickPrivateKey() });
+}
+
 export function useTransferActions() {
   return {
     cancel: (id: string) => getBackend().cancelTransfer(id),
