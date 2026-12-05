@@ -20,6 +20,12 @@ export function estimateDurationS(bytes: number, options: Pick<BackupOptionsDto,
   return bytes / (base / cost);
 }
 
+/** The maximum time proposed for a copy: three times its estimate, never below an hour. */
+export function suggestedTimeoutMinutes(estimatedSeconds: number | undefined): number {
+  if (estimatedSeconds === undefined || !Number.isFinite(estimatedSeconds) || estimatedSeconds <= 0) return 60;
+  return Math.min(1440, Math.max(60, Math.ceil((estimatedSeconds * 3) / 60)));
+}
+
 export function estimateStoredBytes(kind: ResourceKind, sourceBytes: number, options: Pick<BackupOptionsDto, 'compressionLevel' | 'method'>): number {
   return Math.round(sourceBytes * compressionRatio(kind, options));
 }

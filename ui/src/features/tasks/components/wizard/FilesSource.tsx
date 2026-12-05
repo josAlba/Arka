@@ -19,7 +19,7 @@ import { errorText } from '@/lib/errors';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { useBrowseSource } from '@/lib/ipc';
-import { validateGlob } from '@/lib/mock/glob';
+import { validateGlob } from '@/lib/glob';
 import type { DraftAction } from '../../hooks/useWizardDraft';
 import type { WizardDraft } from '../../model/draft';
 import { isAbsolutePath, normalizeRoot, parentOf } from '../../model/paths';

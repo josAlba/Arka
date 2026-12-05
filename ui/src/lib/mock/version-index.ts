@@ -42,7 +42,7 @@ import type {
 } from '../contracts';
 import { formatBytes, formatNumber } from '../format';
 import { EngineError, type MockEngine } from './engine';
-import { globToRegExp } from './glob';
+import { globToRegExp } from '../glob';
 import { createRandom, hex, type Random } from './random';
 import { listTables } from './sources';
 import { DAY, HOUR, INDEX_DAYS, MINUTE, markPreIndexVersions, type MockPlan, type MockWorld } from './world';

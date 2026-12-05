@@ -516,7 +516,7 @@ export const es = {
       keepLast_other: 'últimas {{count}} copias',
       keepWithin_one: 'último día',
       keepWithin_other: 'últimos {{count}} días',
-      gfs: 'GFS {{daily}} · {{weekly}} · {{monthly}} · {{yearly}}',
+      gfs: '{{daily}} diarias, {{weekly}} semanales, {{monthly}} mensuales y {{yearly}} anuales',
       all: 'conservar todo',
       max: 'máximo {{size}}',
     },

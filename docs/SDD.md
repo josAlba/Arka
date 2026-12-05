@@ -1244,7 +1244,7 @@ Pruebas con `proptest`: para cualquier conjunto de versiones y política, se cum
 | Preset | Configuración |
 |---|---|
 | **Básico** | Mantener las últimas **7** copias |
-| **Recomendado** | GFS: 7 diarias · 4 semanales · 6 mensuales · 1 anual |
+| **Recomendado** | 7 diarias, 4 semanales, 6 mensuales y 1 anual |
 | **Espacio limitado** | Últimas 5 + máximo 20 GB |
 | **Todo** | No borrar nunca |
 | **Personalizado** | Editor completo |
