@@ -61,6 +61,18 @@ pub trait SecretStore: Send + Sync {
     async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError>;
     /// Idempotent.
     async fn delete(&self, reference: &SecretRef) -> Result<(), SecretError>;
+    /// Whether the secret exists, without reading it when the store can tell.
+    ///
+    /// macOS asks for permission when an app reads the data of a keychain item, but not
+    /// when it only asks for its attributes. Callers that need "is a password saved?" (the
+    /// `remembered` flag of a destination) use this so listing destinations does not prompt.
+    async fn exists(&self, reference: &SecretRef) -> Result<bool, SecretError> {
+        match self.get(reference).await {
+            Ok(_) => Ok(true),
+            Err(SecretError::NotFound(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 /// One progress sample published by a pipeline (counters of the current phase).

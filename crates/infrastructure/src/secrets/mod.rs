@@ -10,8 +10,10 @@
 //!   secrets survive a reboot; it must be installed and unlocked.
 
 mod caching;
+mod vault;
 
 pub use caching::{CachingSecretStore, DEFAULT_ERROR_BACKOFF};
+pub use vault::{KeyringVault, VAULT_ACCOUNT, VaultBackend, VaultSecretStore};
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -103,6 +105,46 @@ impl SecretStore for OsSecretStore {
             Err(e) => Err(unavailable(&e)),
         })
         .await
+    }
+
+    /// macOS: look the item up by its attributes, never by its data. The permission sheet
+    /// only appears when the secret is read, so "is a password saved?" is free.
+    async fn exists(&self, reference: &SecretRef) -> Result<bool, SecretError> {
+        #[cfg(target_os = "macos")]
+        {
+            let service = self.service.clone();
+            let account = reference.as_str().to_owned();
+            return tokio::task::spawn_blocking(move || keychain_has_item(&service, &account))
+                .await
+                .map_err(|e| SecretError::Unavailable(format!("secret store task failed: {e}")))?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            match self.get(reference).await {
+                Ok(_) => Ok(true),
+                Err(SecretError::NotFound(_)) => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn keychain_has_item(service: &str, account: &str) -> Result<bool, SecretError> {
+    use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+    let mut query = ItemSearchOptions::new();
+    query
+        .class(ItemClass::generic_password())
+        .service(service)
+        .account(account)
+        .load_attributes(true)
+        .load_data(false)
+        .limit(Limit::Max(1));
+    match query.search() {
+        Ok(items) => Ok(!items.is_empty()),
+        // errSecItemNotFound.
+        Err(e) if e.code() == -25300 => Ok(false),
+        Err(e) => Err(SecretError::Unavailable(e.to_string())),
     }
 }
 
