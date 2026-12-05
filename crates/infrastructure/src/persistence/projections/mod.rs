@@ -111,7 +111,30 @@ impl ProjectionRunner {
                 }
             }
         }
+        // Compact the telemetry of the outbox only once every projector has applied it (the
+        // minimum offset). A compaction failure never fails the projections: it is retried on
+        // the next pass.
+        match self.compact_outbox().await {
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "outbox compaction failed"),
+        }
         first_error.map_or(Ok(applied), Err)
+    }
+
+    /// Compacts the outbox up to the event every projector has applied (0: keep everything).
+    async fn compact_outbox(&self) -> Result<(), RepoError> {
+        if self.projectors.is_empty() {
+            return Ok(());
+        }
+        let mut up_to = u64::MAX;
+        for projector in &self.projectors {
+            let offset = get_offset(&self.db, projector.name().to_owned()).await?;
+            up_to = up_to.min(offset);
+        }
+        if up_to > 0 {
+            self.outbox.compact(up_to).await?;
+        }
+        Ok(())
     }
 
     async fn catch_up_one(&self, projector: &dyn RebuildableProjector) -> Result<u64, RepoError> {
