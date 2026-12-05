@@ -228,8 +228,10 @@ async fn roundtrip(flavor: Flavor) {
         Flavor::MariaDb11 => assert!(probe.server_version.contains("MariaDB"), "{probe:?}"),
     }
     let dbs = mysql_dump::list_databases(info).await.unwrap();
-    assert!(dbs.contains(&"src".to_owned()), "{dbs:?}");
-    assert!(!dbs.contains(&"mysql".to_owned()));
+    let src = dbs.iter().find(|d| d.name == "src").expect("src listed");
+    assert!(src.size_bytes > 0, "size of `src`: {src:?}");
+    assert!(src.table_count > 0, "tables of `src`: {src:?}");
+    assert!(dbs.iter().all(|d| d.name != "mysql"), "{dbs:?}");
     let catalog = mysql_dump::inspect(info, "src").await.unwrap();
     let kinds: Vec<(&str, TableKind)> = catalog
         .tables
