@@ -18,6 +18,7 @@ import { SpaceBadge } from '@/features/alerts/space/SpaceBadge';
 import { IdentityMark } from '@/shell/IdentityMark';
 import { errorText } from '@/lib/errors';
 import { useSetPlanEnabled } from '@/lib/ipc';
+import { useLiveHealth, withLiveHealth } from '@/lib/server-health';
 import { useToasts } from '@/shell/toasts';
 import { formatClock, formatLatency } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
@@ -40,7 +41,10 @@ function ServerNodeImpl({ data }: NodeProps<ServerFlowNode>) {
   const { t } = useTranslation();
   const locale = useLocale();
   const { reduced } = useMotionPreference();
-  const { server, resources, mode, aggregate } = data;
+  const { server: readModel, resources, mode, aggregate } = data;
+  // `server://health` lives in its own per-server store: only this node re-renders on a probe.
+  const liveHealth = useLiveHealth(readModel.id);
+  const server = withLiveHealth(readModel, liveHealth);
   const toggleCollapsed = useSchematicUi((s) => s.toggleCollapsed);
   const setEnabled = useSetPlanEnabled();
   const toast = useToasts((s) => s.push);

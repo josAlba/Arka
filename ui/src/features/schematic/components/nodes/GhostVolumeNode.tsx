@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, spring } from '@/design-system/motion';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { formatBytes } from '@/lib/format';
+import { useVolumeFreeBytes } from '@/lib/ipc-destinations';
 import { useLocale } from '@/lib/hooks';
 import { DestinationIcon } from '@/features/destinations/components/DestinationIcon';
 import { NODE_SIZE, type GhostNodeData } from '../../model/graph';
@@ -22,6 +23,8 @@ function GhostVolumeNodeImpl({ data }: NodeProps<GhostFlowNode>) {
   const locale = useLocale();
   const { reduced } = useMotionPreference();
   const v = data.volume;
+  // Free space changes every few seconds: it lives outside the graph, so it never re-tweens it.
+  const free = useVolumeFreeBytes(v.uuid).data;
   const lit = useOnRoute({ destinationId: `ghost:${v.uuid}` });
   return (
     <motion.div
@@ -42,7 +45,7 @@ function GhostVolumeNodeImpl({ data }: NodeProps<GhostFlowNode>) {
       <span className="flex min-w-0 flex-col">
         <span className="line-clamp-2 text-sm leading-snug font-medium">{t('schematic.ghost', { name: v.name })}</span>
         <span className="num truncate text-xs text-fg-3">
-          {t('schematic.ghostHint', { fs: v.fileSystem.toUpperCase(), free: formatBytes(v.freeBytes, locale) })}
+          {t('schematic.ghostHint', { fs: v.fileSystem.toUpperCase(), free: formatBytes(free ?? 0, locale) })}
         </span>
       </span>
     </motion.div>

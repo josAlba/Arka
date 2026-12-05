@@ -15,7 +15,7 @@ import {
   type ServerNodeDto,
   type TransitDto,
 } from '@/lib/contracts';
-import type { DestinationDto, VolumeDto } from '@/lib/contracts-destinations';
+import type { DestinationDto, SchematicVolume } from '@/lib/contracts-destinations';
 import { ACCENT_HUE } from '@/design-system/identity';
 import { hasFourthColumn, unknownVolumes } from '@/features/destinations/model/destinations';
 import type { LineEnds } from './geometry';
@@ -126,7 +126,7 @@ export interface DestinationNodeData extends Record<string, unknown> {
 }
 
 export interface GhostNodeData extends Record<string, unknown> {
-  volume: VolumeDto;
+  volume: SchematicVolume;
   index: number;
 }
 
@@ -231,7 +231,7 @@ export function serverMode(resourceCount: number, collapsed: boolean): ServerMod
 
 /** What the schematic draws besides the read model: the volumes mounted now (ghost nodes). */
 export interface GraphExtras {
-  volumes?: readonly VolumeDto[];
+  volumes?: readonly SchematicVolume[];
 }
 
 export function buildGraph(dto: SchematicDto, expansion: ExpansionState, extras: GraphExtras = {}): Graph {

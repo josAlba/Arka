@@ -15,6 +15,7 @@ import type { AccessConfigDto, ResourceNodeDto, ServerNodeDto, TransitDto } from
 import { formatLatency, formatRelative } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import { useServer } from '@/lib/ipc';
+import { useLiveHealth, withLiveHealth } from '@/lib/server-health';
 import { IdentityMark } from '@/shell/IdentityMark';
 import { useServerEditor } from '@/features/servers/store';
 import { aggregateLineState } from '../../../model/lineStates';
@@ -71,6 +72,8 @@ export function StatusSection({ node, resources, lastCheckedAt }: { node: Server
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
+  const live = useLiveHealth(node.id);
+  const server = withLiveHealth(node, live);
   const aggregate = aggregateLineState(resources.map((r) => r.lineState));
   const failing = resources.filter((r) => r.lineState === 'error').length;
   return (
@@ -78,17 +81,17 @@ export function StatusSection({ node, resources, lastCheckedAt }: { node: Server
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Fact label={t('serverPanel.health')}>
           <span className="flex items-center gap-1.5">
-            <HealthDot health={node.health} label={t(`health.${node.health}`)} />
-            <span>{t(`health.${node.health}`)}</span>
+            <HealthDot health={server.health} label={t(`health.${server.health}`)} />
+            <span>{t(`health.${server.health}`)}</span>
           </span>
         </Fact>
         <Fact label={t('serverPanel.latency')}>
-          <span className="num">{node.latencyMs !== undefined ? formatLatency(node.latencyMs, locale) : '—'}</span>
+          <span className="num">{server.latencyMs !== undefined ? formatLatency(server.latencyMs, locale) : '—'}</span>
         </Fact>
-        <Fact label={node.health === 'offline' && node.offlineSince ? t('serverPanel.offlineSince') : t('serverPanel.checked')}>
+        <Fact label={server.health === 'offline' && server.offlineSince ? t('serverPanel.offlineSince') : t('serverPanel.checked')}>
           <span className="num">
-            {node.health === 'offline' && node.offlineSince
-              ? formatRelative(node.offlineSince, now, locale)
+            {server.health === 'offline' && server.offlineSince
+              ? formatRelative(server.offlineSince, now, locale)
               : lastCheckedAt
                 ? formatRelative(lastCheckedAt, now, locale)
                 : '—'}

@@ -5,8 +5,9 @@
  * synchronizer (`destination://progress`) in zustand.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
+import { isAppVisible, subscribeAppVisibility } from './visibility';
 import type {
   Credential,
   RecoverySourceInput,
@@ -15,10 +16,12 @@ import type {
   DestinationKindDto,
   DestinationLocationDraft,
   DestinationQuotaDto,
+  SchematicVolume,
   TransferProgressDto,
   TransferRequest,
 } from './contracts-destinations';
 import { getBackend } from './ipc';
+import { schematicVolumeKey, selectSchematicVolumes } from './volume-select';
 
 export const destinationKeys = {
   all: ['destinations'] as const,
@@ -53,9 +56,48 @@ export function useDestinationDetail(id: string | null) {
   });
 }
 
-/** The mounted volumes (live: refetched every few seconds while it is shown). */
+/** The mounted volumes (live: refetched every few seconds while the app is visible). */
 export function useVolumes(refetchMs = 5_000) {
-  return useQuery({ queryKey: destinationKeys.volumes, queryFn: () => getBackend().detectVolumes(), staleTime: 2_000, refetchInterval: refetchMs });
+  return useQuery({
+    queryKey: destinationKeys.volumes,
+    queryFn: () => getBackend().detectVolumes(),
+    staleTime: 2_000,
+    refetchInterval: () => (isAppVisible() ? refetchMs : false),
+  });
+}
+
+/**
+ * The volumes as the schematic graph needs them, with a stable reference while its structure
+ * (mounts, their kind and destination) does not change. The 5-second refetch still updates
+ * `freeBytes` for the ghost node, but never rebuilds the graph because of it.
+ */
+export function useSchematicVolumes() {
+  const cache = useRef<{ key: string; value: SchematicVolume[] } | null>(null);
+  return useQuery({
+    queryKey: destinationKeys.volumes,
+    queryFn: () => getBackend().detectVolumes(),
+    staleTime: 2_000,
+    refetchInterval: () => (isAppVisible() ? 5_000 : false),
+    select: (volumes) => {
+      const next = selectSchematicVolumes(volumes);
+      const key = schematicVolumeKey(next);
+      if (cache.current?.key === key) return cache.current.value;
+      cache.current = { key, value: next };
+      return next;
+    },
+  });
+}
+
+/** Live free space of one volume (the ghost node), without rebuilding the graph. */
+export function useVolumeFreeBytes(uuid: string | undefined) {
+  return useQuery({
+    queryKey: destinationKeys.volumes,
+    queryFn: () => getBackend().detectVolumes(),
+    enabled: uuid !== undefined,
+    staleTime: 2_000,
+    refetchInterval: () => (isAppVisible() ? 5_000 : false),
+    select: (volumes) => (uuid === undefined ? undefined : volumes.find((v) => v.uuid === uuid)?.freeBytes),
+  });
 }
 
 export function useBrowseDestination(target: { destinationId: string } | { draft: DestinationDraft } | null, path: string) {
@@ -302,17 +344,45 @@ export const useDeliveryLive = create<DeliveryLive>((set) => ({
 /** Feeds `useDeliveryLive` (mounted once, at the root). */
 export function useDestinationEvents(): void {
   const queryClient = useQueryClient();
-  useEffect(() => getBackend().onDestinationProgress((progress) => useDeliveryLive.getState().apply(progress)), []);
+  // Hidden: keep the latest sample and apply it on show (no background re-renders).
+  const hiddenDelivery = useRef<DeliveryProgressDto[] | null>(null);
   useEffect(
     () =>
-      getBackend().onTransferProgress((progress) => {
-        const before = Object.keys(useDeliveryLive.getState().transfers).length;
-        useDeliveryLive.getState().applyTransfers(progress);
-        // One ended: the dock and the panels read its final state.
-        if (progress.length < before) void queryClient.invalidateQueries({ queryKey: destinationKeys.transfers });
+      getBackend().onDestinationProgress((progress) => {
+        if (isAppVisible()) useDeliveryLive.getState().apply(progress);
+        else hiddenDelivery.current = progress;
       }),
-    [queryClient],
+    [],
   );
+  useEffect(() => {
+    let hiddenTransfers: TransferProgressDto[] | null = null;
+    const off = getBackend().onTransferProgress((progress) => {
+      if (!isAppVisible()) {
+        hiddenTransfers = progress;
+        return;
+      }
+      const before = Object.keys(useDeliveryLive.getState().transfers).length;
+      useDeliveryLive.getState().applyTransfers(progress);
+      // One ended: the dock and the panels read its final state.
+      if (progress.length < before) void queryClient.invalidateQueries({ queryKey: destinationKeys.transfers });
+    });
+    const offVisibility = subscribeAppVisibility((visible) => {
+      if (!visible) return;
+      if (hiddenDelivery.current) {
+        useDeliveryLive.getState().apply(hiddenDelivery.current);
+        hiddenDelivery.current = null;
+      }
+      if (hiddenTransfers) {
+        useDeliveryLive.getState().applyTransfers(hiddenTransfers);
+        hiddenTransfers = null;
+        void queryClient.invalidateQueries({ queryKey: destinationKeys.transfers });
+      }
+    });
+    return () => {
+      off();
+      offVisibility();
+    };
+  }, [queryClient]);
 }
 
 // --- Encryption (SDD §16.1) ----------------------------------------------------------------

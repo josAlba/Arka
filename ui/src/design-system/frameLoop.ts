@@ -1,43 +1,38 @@
 /**
- * One shared requestAnimationFrame for every JS-driven loop (particles today).
- * It stops when nobody listens and pauses while the document is hidden
- * (`visibilitychange`), as SDD §14.7 requires.
+ * One shared requestAnimationFrame for every JS-driven loop (particles, node tweens).
+ * It stops when nobody listens and pauses while the app is hidden (`visibilitychange` or a
+ * hidden Tauri window, see `lib/visibility`), as SDD §14.7 requires.
  */
+import { isAppVisible, subscribeAppVisibility } from '@/lib/visibility';
+
 type FrameListener = (dtMs: number, now: number) => void;
 
 const listeners = new Set<FrameListener>();
 let rafId: number | null = null;
 let last = 0;
 
-function hidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-}
-
 function frame(now: number) {
   const dt = last === 0 ? 16 : Math.min(64, now - last);
   last = now;
   for (const listener of listeners) listener(dt, now);
-  rafId = listeners.size > 0 && !hidden() ? requestAnimationFrame(frame) : null;
+  rafId = listeners.size > 0 && isAppVisible() ? requestAnimationFrame(frame) : null;
 }
 
 function ensureRunning() {
-  if (rafId === null && listeners.size > 0 && !hidden()) {
+  if (rafId === null && listeners.size > 0 && isAppVisible()) {
     last = 0;
     rafId = requestAnimationFrame(frame);
   }
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    document.documentElement.dataset.hidden = String(hidden());
-    if (hidden()) {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = null;
-    } else {
-      ensureRunning();
-    }
-  });
-}
+subscribeAppVisibility((visible) => {
+  if (visible) {
+    ensureRunning();
+  } else if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+});
 
 export function subscribeFrame(listener: FrameListener): () => void {
   listeners.add(listener);

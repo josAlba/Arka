@@ -25,6 +25,20 @@ export type MoveRootReportDto = NoNulls<B.MoveRootReportDto>;
 export type PendingCopyDto = NoNulls<B.PendingCopyDto>;
 export type VersionCopyDto = NoNulls<B.VersionCopyDto>;
 export type VolumeDto = NoNulls<B.VolumeDto>;
+/** The fields of a volume the schematic graph needs (its free space changes all the time). */
+export type SchematicVolume = Pick<
+  VolumeDto,
+  | 'uuid'
+  | 'name'
+  | 'mountPoint'
+  | 'kind'
+  | 'suggestedKind'
+  | 'fileSystem'
+  | 'totalBytes'
+  | 'readOnly'
+  | 'isSystem'
+  | 'destinationId'
+>;
 export type VolumeKindDto = NoNulls<B.VolumeKindDto>;
 export type VolumeLocationDto = NoNulls<B.VolumeLocationDto>;
 export type S3ProviderDto = NoNulls<B.S3ProviderDto>;

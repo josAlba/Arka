@@ -9,6 +9,7 @@ import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useTheme } from '@/design-system/useTheme';
 import { useBackendEvents } from '@/lib/ipc';
 import { useDestinationEvents } from '@/lib/ipc-destinations';
+import { startVisibilityWatcher } from '@/lib/visibility';
 import { useAppNotifications } from '@/shell/useAppNotifications';
 import { CommandPaletteHost } from '@/shell/CommandPaletteHost';
 import { KpiBar } from '@/shell/KpiBar';
@@ -137,6 +138,8 @@ export function App() {
   const [queryClient] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } }),
   );
+  // Hidden window: pause react-query and the live progress rendering (SDD §14.7).
+  useEffect(() => startVisibilityWatcher(), []);
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={350}>
