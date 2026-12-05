@@ -108,7 +108,20 @@ async fn the_pause_survives_a_restart_and_copiar_ahora_still_works() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let status = backend.ask(GetTrayStatus).await.unwrap();
+    // The plan reaches the tray through the schematic read model: wait for the
+    // projection instead of assuming it ran before the copy finished.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        let status = backend.ask(GetTrayStatus).await.unwrap();
+        if status.plans.total == 1 {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the plan was not projected into the tray status"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert_eq!(status.plans.total, 1);
     assert_eq!(
         backend.active_work().await,
