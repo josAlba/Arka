@@ -210,7 +210,7 @@ impl SqliteDrillReader {
     }
 }
 
-fn push_filter(qb: &mut QueryBuilder<'_, Sqlite>, filter: &DrillFilter) {
+fn push_filter(qb: &mut QueryBuilder<Sqlite>, filter: &DrillFilter) {
     qb.push(" WHERE 1 = 1");
     if let Some(plan) = filter.plan {
         qb.push(" AND plan_id = ").push_bind(plan.to_string());

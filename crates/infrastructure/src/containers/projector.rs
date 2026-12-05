@@ -122,11 +122,13 @@ impl ContainerMapProjector {
                 let Some((via, mode, reachability, observed_at, containers)) = row else {
                     // No Docker access anymore (or the server was removed).
                     for table in ["rm_container_servers", "rm_container_history"] {
-                        sqlx::query(&format!("DELETE FROM {table} WHERE server_id = ?"))
-                            .bind(&id)
-                            .execute(&mut *c)
-                            .await
-                            .map_err(db_err)?;
+                        sqlx::query(sqlx::AssertSqlSafe(format!(
+                            "DELETE FROM {table} WHERE server_id = ?"
+                        )))
+                        .bind(&id)
+                        .execute(&mut *c)
+                        .await
+                        .map_err(db_err)?;
                     }
                     return Ok(());
                 };
@@ -243,7 +245,7 @@ impl RebuildableProjector for ContainerMapProjector {
                     "rm_container_map",
                     "rm_container_history",
                 ] {
-                    sqlx::query(&format!("DELETE FROM {table}"))
+                    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
                         .execute(&mut *c)
                         .await
                         .map_err(db_err)?;

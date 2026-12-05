@@ -112,7 +112,7 @@ impl SqlitePlanRepository {
     async fn query(&self, sql: String, binds: Vec<String>) -> Result<Vec<BackupPlan>, RepoError> {
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, PlanRow>(&sql);
+                let mut q = sqlx::query_as::<_, PlanRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 for value in binds {
                     q = q.bind(value);
                 }

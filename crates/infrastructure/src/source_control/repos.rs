@@ -81,7 +81,7 @@ impl SqliteGitRepositoryRepository {
     ) -> Result<Option<GitRepository>, RepoError> {
         read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, RepoRow>(&sql);
+                let mut q = sqlx::query_as::<_, RepoRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 for b in &binds {
                     q = q.bind(b);
                 }
@@ -111,16 +111,16 @@ impl GitRepositoryRepository for SqliteGitRepositoryRepository {
         read(&self.db, move |c| {
             Box::pin(async move {
                 let rows = match &server {
-                    Some(s) => sqlx::query_as::<_, RepoRow>(&format!(
+                    Some(s) => sqlx::query_as::<_, RepoRow>(sqlx::AssertSqlSafe(format!(
                         "SELECT {COLUMNS} FROM git_repositories WHERE server_id = ? ORDER BY path"
-                    ))
+                    )))
                     .bind(s)
                     .fetch_all(&mut *c)
                     .await,
                     None => {
-                        sqlx::query_as::<_, RepoRow>(&format!(
+                        sqlx::query_as::<_, RepoRow>(sqlx::AssertSqlSafe(format!(
                             "SELECT {COLUMNS} FROM git_repositories ORDER BY server_id, path"
-                        ))
+                        )))
                         .fetch_all(&mut *c)
                         .await
                     }

@@ -208,7 +208,6 @@ fn reading(sql: &str) -> bool {
 
 fn columns(stmt: &rusqlite::Statement<'_>) -> Vec<SandboxColumn> {
     stmt.columns()
-        .iter()
         .map(|c| SandboxColumn {
             name: c.name().to_owned(),
             decl_type: c.decl_type().map(str::to_owned),
@@ -409,7 +408,7 @@ fn query(db: &Path, sql: &str, limits: &QueryLimits) -> Result<QueryResult, Conn
     if !reading(sql) {
         return Ok(done(QueryOutcome::ReadOnly(READ_ONLY_MESSAGE.into())));
     }
-    let conn = open(db)?;
+    let mut conn = open(db)?;
     let deadline = started + limits.timeout;
     let cancel = limits.cancel.clone();
     let reason = std::sync::Arc::new(std::sync::Mutex::new(Interrupt::None));
@@ -430,7 +429,8 @@ fn query(db: &Path, sql: &str, limits: &QueryLimits) -> Result<QueryResult, Conn
                 }
                 true
             }),
-        );
+        )
+        .map_err(|e| sqlite_err(&e))?;
     }
     let interrupted = |e: &rusqlite::Error| -> Option<QueryOutcome> {
         let is_interrupt = matches!(e, rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::OperationInterrupted);

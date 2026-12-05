@@ -165,7 +165,7 @@ impl VersionRmRow {
     }
 }
 
-fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, f: &VersionFilter) {
+fn push_filters(qb: &mut QueryBuilder<Sqlite>, f: &VersionFilter) {
     qb.push(" WHERE 1 = 1");
     if let Some(plan) = f.plan_id {
         qb.push(" AND plan_id = ").push_bind(plan.to_string());

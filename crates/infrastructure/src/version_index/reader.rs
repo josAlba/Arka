@@ -315,11 +315,11 @@ pub(crate) async fn read_meta(conn: &mut SqliteConnection) -> Result<IndexMeta, 
     } else {
         "0, 0, 0"
     };
-    let backup = sqlx::query(&format!(
+    let backup = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT version_id, run_id, created_at, finished_at, kind, \"trigger\", app_version, \
          format_version, compression, encryption, original_bytes, stored_bytes, \
          sha256_of_content, warnings, {ignored} FROM backup LIMIT 1"
-    ))
+    )))
     .fetch_optional(&mut *conn)
     .await
     .map_err(e)?
@@ -552,10 +552,10 @@ async fn tree_stats(conn: &mut SqliteConnection) -> Result<IndexTreeStats, Index
     by_ext.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     stats.by_extension = by_ext;
     stats.by_status = by_status.into_iter().collect();
-    stats.largest = sqlx::query(&format!(
+    stats.largest = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {FILE_COLUMNS} FROM files WHERE kind = 'file' AND {IN_ZIP} \
          ORDER BY size DESC, path LIMIT ?"
-    ))
+    )))
     .bind(LARGEST)
     .fetch_all(&mut *conn)
     .await
@@ -584,7 +584,7 @@ enum Bound {
     Blob(Vec<u8>),
 }
 
-type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
+type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>;
 
 impl Bound {
     fn bind<'q>(&self, q: SqliteQuery<'q>) -> SqliteQuery<'q> {
@@ -627,7 +627,7 @@ async fn list_dir(
          FROM files WHERE path >= ?1 AND path < ?2{scope_sql} GROUP BY name"
     );
     let groups = high_bound
-        .bind(sqlx::query(&aggregate).bind(low.clone()))
+        .bind(sqlx::query(sqlx::AssertSqlSafe((aggregate).as_str())).bind(low.clone()))
         .bind(start)
         .fetch_all(&mut *conn)
         .await
@@ -637,7 +637,7 @@ async fn list_dir(
          AND instr({rest}, '/') = 0{scope_sql}"
     );
     let own: HashMap<String, IndexFile> = high_bound
-        .bind(sqlx::query(&direct).bind(low))
+        .bind(sqlx::query(sqlx::AssertSqlSafe((direct).as_str())).bind(low))
         .bind(start)
         .fetch_all(&mut *conn)
         .await
@@ -675,10 +675,10 @@ async fn search(
 ) -> Result<Vec<IndexFile>, IndexError> {
     let limit = limit as usize;
     match pattern {
-        FilePattern::Contains(text) => Ok(sqlx::query(&format!(
+        FilePattern::Contains(text) => Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {FILE_COLUMNS} FROM files WHERE kind = 'file' \
              AND instr(lower(path), lower(?)) > 0 ORDER BY path LIMIT ?"
-        ))
+        )))
         .bind(text)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(&mut *conn)
@@ -697,7 +697,7 @@ async fn search(
             );
             let mut after = String::new();
             loop {
-                let rows = sqlx::query(&sql)
+                let rows = sqlx::query(sqlx::AssertSqlSafe((sql).as_str()))
                     .bind(&after)
                     .bind(PAGE)
                     .fetch_all(&mut *conn)
@@ -758,10 +758,10 @@ async fn compare(
         .map_err(e)?;
     let result = async {
         let mut out = IndexComparison::default();
-        let counts = sqlx::query(&format!(
+        let counts = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{DIFF_CTE} SELECT change, COUNT(*), SUM(COALESCE(size_a, 0)), \
              SUM(COALESCE(size_b, 0)) FROM d GROUP BY change"
-        ))
+        )))
         .fetch_all(&mut *conn)
         .await
         .map_err(e)?;
@@ -786,11 +786,11 @@ async fn compare(
             Some(FileChange::Modified) => out.modified,
             None => out.added + out.removed + out.modified,
         };
-        out.files = sqlx::query(&format!(
+        out.files = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{DIFF_CTE} SELECT path, change, size_a, size_b, sha_a, sha_b, mtime_a, mtime_b \
              FROM d WHERE change IS NOT NULL AND (?1 IS NULL OR change = ?1) \
              ORDER BY path LIMIT ?2 OFFSET ?3"
-        ))
+        )))
         .bind(change.map(FileChange::as_str))
         .bind(i64::from(page.page_size))
         .bind(to_i64(page.offset()))

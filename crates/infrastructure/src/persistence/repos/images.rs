@@ -125,7 +125,7 @@ impl ImageRepository for SqliteImageRepository {
         write(&self.db, move |c| {
             Box::pin(async move {
                 let sql = format!("DELETE FROM images WHERE id = ? AND {UNREFERENCED}");
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe((sql).as_str()))
                     .bind(id)
                     .execute(&mut *c)
                     .await
@@ -141,7 +141,7 @@ impl ImageRepository for SqliteImageRepository {
         write(&self.db, move |c| {
             Box::pin(async move {
                 let sql = format!("DELETE FROM images WHERE created_at < ? AND {UNREFERENCED}");
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe((sql).as_str()))
                     .bind(before)
                     .execute(&mut *c)
                     .await

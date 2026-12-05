@@ -166,7 +166,7 @@ fn sqlite_rows(db: &Path, table: &str, order: &str) -> (Vec<String>, Vec<Vec<Val
             dump_to_sqlite::quote(table)
         ))
         .unwrap();
-    let names: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let n = names.len();
     let rows = stmt
         .query_map([], |r| (0..n).map(|i| r.get::<_, Value>(i)).collect())
@@ -514,10 +514,10 @@ async fn a_pg_dump_with_copy_converts_value_by_value() {
             _ => format!("\"{c}\"::text"),
         })
         .collect();
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM items ORDER BY id",
         exprs.join(", ")
-    ))
+    )))
     .fetch_all(&mut c)
     .await
     .unwrap();

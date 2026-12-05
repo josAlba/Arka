@@ -42,7 +42,7 @@ impl ActivityRow {
     }
 }
 
-fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, f: &ActivityFilter) {
+fn push_filters(qb: &mut QueryBuilder<Sqlite>, f: &ActivityFilter) {
     qb.push(" WHERE 1 = 1");
     if !f.categories.is_empty() {
         qb.push(" AND category IN (");

@@ -43,22 +43,23 @@ impl RestoreReader for SqliteRestoreReader {
             Box::pin(async move {
                 let filter = "(?1 IS NULL OR id IN
                      (SELECT restore_id FROM rm_restore_servers WHERE server_id = ?1))";
-                let rows: Vec<String> = sqlx::query_scalar(&format!(
+                let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                     "SELECT summary_json FROM rm_restores WHERE {filter}
                      ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3"
-                ))
+                )))
                 .bind(&server)
                 .bind(limit)
                 .bind(offset)
                 .fetch_all(&mut *c)
                 .await
                 .map_err(db_err)?;
-                let total: i64 =
-                    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM rm_restores WHERE {filter}"))
-                        .bind(&server)
-                        .fetch_one(&mut *c)
-                        .await
-                        .map_err(db_err)?;
+                let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT COUNT(*) FROM rm_restores WHERE {filter}"
+                )))
+                .bind(&server)
+                .fetch_one(&mut *c)
+                .await
+                .map_err(db_err)?;
                 Ok((rows, total))
             })
         })
