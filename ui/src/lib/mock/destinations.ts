@@ -339,7 +339,7 @@ export class MockDestinations {
   compact(id: string): void {
     if (!this.items.has(id)) throw new BackendError('not_found');
     this.compacted.add(id);
-    this.invalidate([['destinations']]);
+    this.invalidate([['destinations'], ['destination', id], ['dedupRepository', id]]);
   }
 
   decorateVersions(page: PageDto<VersionDto>, all: readonly VersionDto[]): PageDto<VersionDto> {
