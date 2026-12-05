@@ -71,9 +71,14 @@ export interface TransferRequest {
 /** The id of the default destination (*Este Mac*), fixed in the backend. */
 export const THIS_MAC_DESTINATION = '00000000-0000-7000-8000-000000000001';
 
+/** SSH authentication of a destination, the same shape as a server access (SDD §6.2). */
+export type RemoteSshAuthDraft =
+  | { method: 'password'; password?: string }
+  | { method: 'privateKey'; keyPath: string; passphrase?: string };
+
 /** The SFTP or FTP access of a remote destination, as typed in the wizard. */
 export type RemoteAccessDraft =
-  | { kind: 'sftp'; port?: number; user: string; password?: string }
+  | { kind: 'sftp'; port?: number; user: string; auth: RemoteSshAuthDraft }
   | { kind: 'ftp'; port?: number; user: string; password?: string; security?: 'plain' | 'explicitTls' | 'implicitTls' };
 
 /** Where a destination keeps its versions, as typed in the wizard. */

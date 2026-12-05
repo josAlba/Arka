@@ -110,16 +110,42 @@ describe('destination wizard form', () => {
     expect(formIssues(f)).toEqual([]);
   });
 
-  it('a server needs host, user and an absolute folder', () => {
+  it('a server needs host, user, a login and an absolute folder', () => {
     const f = { ...EMPTY, choice: { kind: 'sftp' as const }, kind: 'sftp' as const, name: 'NAS', remoteRoot: 'backups' };
-    expect(formIssues(f)).toEqual(['hostRequired', 'userRequired', 'rootAbsolute']);
+    expect(formIssues(f)).toEqual(['hostRequired', 'userRequired', 'passwordRequired', 'rootAbsolute']);
     const ok = { ...f, host: ' nas.local ', user: 'arka', password: 'x', remoteRoot: '/backups' };
     expect(formToDraft(ok)).toEqual({
       kind: 'sftp',
-      location: { type: 'remote', host: 'nas.local', access: { kind: 'sftp', port: 22, user: 'arka', password: 'x' }, root: '/backups' },
+      location: { type: 'remote', host: 'nas.local', access: { kind: 'sftp', port: 22, user: 'arka', auth: { method: 'password', password: 'x' } }, root: '/backups' },
     });
     expect(formToDraft(EMPTY)).toBeNull();
     expect(formIssues(EMPTY)).toContain('volumeRequired');
+  });
+
+  it('an SFTP destination can log in with a private key and its passphrase', () => {
+    const f = {
+      ...EMPTY,
+      choice: { kind: 'sftp' as const },
+      kind: 'sftp' as const,
+      name: 'NAS',
+      host: 'nas.local',
+      user: 'arka',
+      auth: 'key' as const,
+      privateKeyPath: ' ~/.ssh/id_ed25519 ',
+      passphrase: 'pp',
+      remoteRoot: '/backups',
+    };
+    expect(formIssues(f)).toEqual([]);
+    expect(formToDraft(f)).toEqual({
+      kind: 'sftp',
+      location: {
+        type: 'remote',
+        host: 'nas.local',
+        access: { kind: 'sftp', port: 22, user: 'arka', auth: { method: 'privateKey', keyPath: '~/.ssh/id_ed25519', passphrase: 'pp' } },
+        root: '/backups',
+      },
+    });
+    expect(formIssues({ ...f, privateKeyPath: ' ' })).toContain('keyPathRequired');
   });
 });
 

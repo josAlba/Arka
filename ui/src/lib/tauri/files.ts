@@ -42,6 +42,7 @@ export function createTauriFiles(subscribe: (listen: () => Promise<() => void>) 
     previewUpload: async (req) => dropNulls(await call(commands.previewUpload(req))),
     enqueueUpload: (req) => call(commands.enqueueUpload(req)),
     pickDownloadFolder: () => call(commands.pickDownloadFolder()),
+    pickPrivateKey: () => call(commands.pickPrivateKey()),
     pickUploadFiles: () => call(commands.pickUploadFiles()),
     enqueueDownload: (req) => call(commands.enqueueDownload(req)),
     listTransfers: async () => dropNulls(await call(commands.listTransfers())),

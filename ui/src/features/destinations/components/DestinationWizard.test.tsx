@@ -42,10 +42,67 @@ describe('DestinationWizard', () => {
     next();
     const footer = screen.getByTestId('destination-wizard-footer');
     const alert = await within(footer).findByRole('alert');
-    expect(alert.textContent).toContain('3 problemas');
+    expect(alert.textContent).toContain('4 problemas');
     expect(alert.textContent).toContain('Escribe un nombre');
     expect(alert.textContent).toContain('Escribe el servidor');
     expect(alert.textContent).toContain('Escribe el usuario');
+    expect(alert.textContent).toContain('Escribe la contraseña');
+  });
+
+  it('offers the SSH key login of a server in an SFTP destination', async () => {
+    setup();
+    await screen.findByRole('heading', { name: '¿Dónde quieres guardar las copias?' });
+    fireEvent.click(screen.getByRole('radio', { name: /Servidor SFTP/ }));
+    next();
+    await screen.findByRole('heading', { name: 'Ubicación y acceso' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Clave privada' }));
+    expect(screen.getByLabelText('Ruta de la clave privada')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Elegir…' })).toBeTruthy();
+    expect(screen.getByText(/agente SSH/)).toBeTruthy();
+  });
+
+  it('can copy the SFTP access of an existing server', async () => {
+    setup();
+    await screen.findByRole('heading', { name: '¿Dónde quieres guardar las copias?' });
+    fireEvent.click(screen.getByRole('radio', { name: /Servidor SFTP/ }));
+    next();
+    await screen.findByRole('heading', { name: 'Ubicación y acceso' });
+    const select = (await screen.findByLabelText('Usar el acceso SFTP de…')) as HTMLSelectElement;
+    const option = [...select.options].find((o) => o.value !== '');
+    expect(option).toBeDefined();
+    fireEvent.change(select, { target: { value: option?.value } });
+    expect((screen.getByLabelText('Servidor') as HTMLInputElement).value).not.toBe('');
+    expect((screen.getByLabelText('Usuario') as HTMLInputElement).value).not.toBe('');
+  });
+
+  it('implicit FTPS moves the port to 990', async () => {
+    setup();
+    await screen.findByRole('heading', { name: '¿Dónde quieres guardar las copias?' });
+    fireEvent.click(screen.getByRole('radio', { name: /Servidor FTP/ }));
+    next();
+    await screen.findByRole('heading', { name: 'Ubicación y acceso' });
+    fireEvent.click(screen.getByRole('radio', { name: 'FTPS implícito' }));
+    expect((screen.getByLabelText('Puerto') as HTMLInputElement).value).toBe('990');
+    fireEvent.click(screen.getByRole('radio', { name: 'FTPS explícito' }));
+    expect((screen.getByLabelText('Puerto') as HTMLInputElement).value).toBe('21');
+  });
+
+  it('tests a remote destination on Next and browses it after trusting the key', async () => {
+    setup();
+    await screen.findByRole('heading', { name: '¿Dónde quieres guardar las copias?' });
+    fireEvent.click(screen.getByRole('radio', { name: /Servidor SFTP/ }));
+    next();
+    await screen.findByRole('heading', { name: 'Ubicación y acceso' });
+    fireEvent.change(screen.getByLabelText('Nombre del destino'), { target: { value: 'NAS' } });
+    fireEvent.change(screen.getByLabelText('Servidor'), { target: { value: 'nas.local' } });
+    fireEvent.change(screen.getByLabelText('Usuario'), { target: { value: 'arka' } });
+    fireEvent.change(screen.getByLabelText('Contraseña'), { target: { value: 'x' } });
+    fireEvent.change(screen.getByLabelText('Carpeta en el servidor'), { target: { value: '/backups' } });
+    next();
+    const tofu = await screen.findByRole('dialog', { name: /Primera conexión con nas.local/ });
+    fireEvent.click(within(tofu).getByRole('button', { name: 'Confiar y probar' }));
+    const browse = await screen.findByTestId('remote-browse', {}, { timeout: 3_000 });
+    expect(await within(browse).findByText('2026', {}, { timeout: 3_000 })).toBeTruthy();
   });
 
   it('asks before discarding a changed destination', async () => {

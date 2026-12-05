@@ -259,6 +259,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::preview_upload,
             files::enqueue_upload,
             files::pick_download_folder,
+            files::pick_private_key,
             files::pick_upload_files,
             files::enqueue_download,
             files::list_transfers,
