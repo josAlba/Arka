@@ -1099,3 +1099,93 @@ pub(crate) async fn ensure_readable(
         None => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod location_tests {
+    use secrecy::{ExposeSecret as _, SecretString};
+
+    use super::*;
+    use crate::commands::inputs::{AccessInput, SshAuthInput};
+    use crate::storage::dto::DestinationLocationInput;
+    use arka_domain::inventory::{Access, SshAuth};
+    use arka_domain::shared::DestinationId;
+    use arka_domain::storage::DestinationLocation;
+
+    fn remote(access: AccessInput) -> DestinationLocationInput {
+        DestinationLocationInput::Remote {
+            host: "nas.local".into(),
+            access,
+            root: "/backups/arka".into(),
+            host_key: None,
+        }
+    }
+
+    fn sftp(auth: SshAuthInput) -> DestinationLocationInput {
+        remote(AccessInput::Sftp {
+            port: Some(2222),
+            user: "arka".into(),
+            auth,
+        })
+    }
+
+    #[test]
+    fn an_sftp_destination_maps_a_password_login() {
+        let id = DestinationId::new();
+        let (location, secrets) = parse_location(
+            &sftp(SshAuthInput::Password {
+                password: Some(SecretString::from("s3cret")),
+            }),
+            id,
+            None,
+        )
+        .unwrap();
+        let DestinationLocation::Remote { access, .. } = location else {
+            panic!("a remote location");
+        };
+        let Access::Sftp { auth, .. } = access else {
+            panic!("an SFTP access");
+        };
+        let SshAuth::Password(reference) = auth else {
+            panic!("a password");
+        };
+        let stored = secrets
+            .iter()
+            .find(|(r, _)| *r == reference)
+            .map(|(_, s)| s)
+            .expect("the password is stored under its reference");
+        assert_eq!(stored.expose_secret(), "s3cret");
+        assert!(reference.as_str().starts_with(&format!("arka/{id}/sftp/")));
+    }
+
+    #[test]
+    fn an_sftp_destination_maps_a_key_login_with_its_passphrase() {
+        let id = DestinationId::new();
+        let (location, secrets) = parse_location(
+            &sftp(SshAuthInput::PrivateKey {
+                key_path: "~/.ssh/id_ed25519".into(),
+                passphrase: Some(SecretString::from("pp")),
+            }),
+            id,
+            None,
+        )
+        .unwrap();
+        let DestinationLocation::Remote { access, .. } = location else {
+            panic!("a remote location");
+        };
+        let Access::Sftp { auth, .. } = access else {
+            panic!("an SFTP access");
+        };
+        let SshAuth::PrivateKey { path, passphrase } = auth else {
+            panic!("a key");
+        };
+        assert_eq!(path.as_str(), "~/.ssh/id_ed25519");
+        let reference = passphrase.expect("the passphrase reference");
+        let stored = secrets
+            .iter()
+            .find(|(r, _)| *r == reference)
+            .map(|(_, s)| s)
+            .expect("the passphrase is stored under its reference");
+        assert_eq!(stored.expose_secret(), "pp");
+        assert!(reference.as_str().starts_with(&format!("arka/{id}/sftp/")));
+    }
+}

@@ -4,12 +4,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use arka_domain::inventory::SecretRef;
 use arka_domain::shared::{ByteSize, DestinationId, TransferId};
 use arka_domain::storage::{
     Destination, DestinationName, DestinationTransfer, FileSystemKind, VolumeUuid,
 };
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use secrecy::SecretString;
 
 use crate::ports::{DestinationStore, RepoError, StoreError};
 
@@ -33,6 +35,18 @@ pub trait DestinationStores: Send + Sync {
         &self,
         destination: &Destination,
     ) -> Result<Arc<dyn DestinationStore>, StoreError>;
+    /// The store of a destination **draft** (not saved yet), reading its credentials from
+    /// `secrets` instead of the keychain: the wizard browses the folders of a remote
+    /// destination right after a successful "Probar" without writing anything (`BrowseDestination`).
+    /// The default ignores the overrides (a store that needs no secret).
+    async fn store_with_secrets(
+        &self,
+        destination: &Destination,
+        secrets: &[(SecretRef, SecretString)],
+    ) -> Result<Arc<dyn DestinationStore>, StoreError> {
+        let _ = secrets;
+        self.store(destination).await
+    }
     /// Forget the cached store (the destination changed or was removed).
     fn forget(&self, destination: DestinationId);
     /// Waits until no write to `destination` is in flight (`EjectDestination`).
