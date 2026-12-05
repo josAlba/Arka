@@ -118,7 +118,8 @@ test('config · export with encrypted passwords, then import with a wrong passwo
   await result.getByRole('button', { name: 'Hecho' }).click();
 
   await page.goto('/#/servers');
-  await expect(page.getByRole('article', { name: /web-01 \(2\)/ })).toBeVisible();
+  // The card may travel between "Sin grupo" and its new group; wait for the single copy.
+  await expect(page.getByRole('article', { name: /web-01 \(2\)/ })).toHaveCount(1);
 });
 
 test('config · "Exportar este grupo…" from the menu of a group', async ({ page }) => {

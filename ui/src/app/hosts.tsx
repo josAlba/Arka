@@ -8,6 +8,7 @@
 import { Suspense, lazy, useState, type ComponentType, type LazyExoticComponent } from 'react';
 import { useCatalogUi } from '@/features/catalog/store';
 import { useDestinationsUi } from '@/features/destinations/store';
+import { useUnlockUi } from '@/features/destinations/unlock';
 import { useExplorerUi } from '@/features/data-explorer/store';
 import { useFilesUi } from '@/features/files/store';
 import { useGitUi } from '@/features/git/store';
@@ -51,7 +52,9 @@ export function RootHosts() {
   const groupDialog = useGroupDialogs((s) => s.dialog !== null);
   const taskWizard = useTasksUi((s) => s.wizard !== null);
   const opsDialog = useOpsDialogs((s) => s.exportWith !== undefined || s.importOpen || s.rebuildOpen);
-  const destinations = useDestinationsUi((s) => s.detailId !== null || s.wizardOpen || s.transferFrom !== null || s.recoveryOpen);
+  const unlock = useUnlockUi((s) => s.request !== null);
+  const destinations =
+    useDestinationsUi((s) => s.detailId !== null || s.wizardOpen || s.transferFrom !== null || s.recoveryOpen) || unlock;
 
   return (
     <>
