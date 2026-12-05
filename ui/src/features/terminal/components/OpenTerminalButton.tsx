@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, IconButton, Tooltip } from '@/design-system/primitives';
 import { useTerminalAvailability } from '../hooks/useTerminalTargets';
 import { reasonKey } from '../model/availability';
-import { openTerminal } from '../session';
+import { openTerminal } from '../open';
 
 export interface OpenTerminalButtonProps {
   serverId: string;

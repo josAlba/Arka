@@ -9,6 +9,7 @@ import { BackendError } from '@/lib/errors';
 import type { TerminalEndDto } from '@/lib/contracts-terminal';
 import { getBackend } from '@/lib/ipc';
 import { useTerminalUi, type TerminalTab } from './store';
+import { addTerminalTab } from './tabs';
 import { createXterm, type XtermFactory, type XtermHandle } from './xterm';
 
 interface Connection {
@@ -22,7 +23,6 @@ interface Connection {
 
 const connections = new Map<string, Connection>();
 let factory: XtermFactory = createXterm;
-let seq = 0;
 
 /** Test seam: jsdom has no canvas. */
 export function setXtermFactory(next: XtermFactory | null): void {
@@ -81,7 +81,8 @@ export function classifyOpenError(error: unknown): { error: string; detail: stri
   return { error: 'generic', detail };
 }
 
-async function connect(key: string): Promise<void> {
+/** Connects the xterm of a tab to the backend (the tab is added by `openTerminal`). */
+export async function connectTab(key: string): Promise<void> {
   const tab = tabOf(key);
   if (!tab) return;
   const conn = connection(key);
@@ -168,11 +169,13 @@ function scheduleResize(key: string, cols: number, rows: number): void {
   }, 80);
 }
 
-/** Opens a terminal tab on a server, optionally in a folder. Returns the key of the tab. */
+/**
+ * Opens a terminal tab and its xterm session synchronously (the UI uses `open.ts` so
+ * xterm.js can load on demand; tests import this one).
+ */
 export function openTerminal({ serverId, cwd, serverName }: { serverId: string; cwd?: string | null; serverName?: string }): string {
-  const key = `tab-${++seq}`;
-  ui().addTab({ key, serverId, serverName: serverName ?? '', cwd: cwd ?? null, kind: null, terminalId: null, status: 'connecting' });
-  void connect(key);
+  const key = addTerminalTab({ serverId, cwd, serverName });
+  void connectTab(key);
   return key;
 }
 
@@ -182,7 +185,7 @@ export function reconnect(key: string): void {
   if (!tab || tab.status === 'open' || tab.status === 'connecting') return;
   connections.get(key)?.xterm.write(`\r\n${DIM}${i18n.t('terminal:output.reconnecting')}${RESET}\r\n`);
   ui().patchTab(key, { status: 'connecting', terminalId: null, error: undefined, detail: undefined, exitCode: undefined });
-  void connect(key);
+  void connectTab(key);
 }
 
 /** Closes a tab and its session. */
@@ -203,14 +206,6 @@ export function closeTab(key: string): void {
 /** Every tab (tests, sign-out of the page). */
 export function closeAllTabs(): void {
   for (const tab of [...ui().tabs]) closeTab(tab.key);
-}
-
-let orphansClosed = false;
-/** Once per page load: sessions of a previous page (a reload) have no tab any more. */
-export function closeOrphanSessions(): void {
-  if (orphansClosed) return;
-  orphansClosed = true;
-  void getBackend().closeAllTerminals().catch(() => undefined);
 }
 
 /** Applies the font size to every terminal. */

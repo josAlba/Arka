@@ -7,8 +7,9 @@
  * - `<OpenTerminalButton serverId=… cwd=… />` is the button, disabled with its reason when the
  *   server cannot open a terminal ("FTP no permite abrir una terminal").
  * - `useTerminalAvailability(serverId)` says whether it can.
+ *
+ * The xterm session and the panel are imported on demand by their own modules.
  */
-export { openTerminal, closeTab as closeTerminalTab } from './session';
+export { openTerminal, closeTerminalTab } from './open';
 export { OpenTerminalButton } from './components/OpenTerminalButton';
 export { useTerminalAvailability, useTerminalTargets } from './hooks/useTerminalTargets';
-export { TerminalPanel } from './components/TerminalPanel';

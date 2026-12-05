@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { ServerPanelAction, type ServerPanelSlotProps } from '@/features/schematic/components/panel/server/slotKit';
 import { useTerminalAvailability } from '../hooks/useTerminalTargets';
 import { reasonKey } from '../model/availability';
-import { openTerminal } from '../session';
+import { openTerminal } from '../open';
 
 export function OpenTerminalAction({ ctx }: ServerPanelSlotProps) {
   const { t } = useTranslation('terminal');

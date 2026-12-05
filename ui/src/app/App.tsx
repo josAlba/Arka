@@ -1,45 +1,36 @@
 import { CopyNowGuard } from '@/features/daily/components/CopyNowGuard';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { useEffect, useState, type ComponentType } from 'react';
+import { Suspense, lazy, useEffect, useState, type ComponentType } from 'react';
+import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
-import { TooltipProvider } from '@/design-system/primitives';
+import { Skeleton, TooltipProvider } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useTheme } from '@/design-system/useTheme';
-import CatalogScreen from '@/features/catalog';
-import ContainersScreen from '@/features/containers';
-import GitScreen from '@/features/git/screen/GitScreen';
-import DatabasesScreen from '@/features/databases/screen/DatabasesScreen';
-import DatabaseDetail from '@/features/databases/detail/DatabaseDetail';
-import SchematicScreen from '@/features/schematic';
-import RestoreScreen from '@/features/restore';
-import ServersScreen from '@/features/servers';
-import SettingsScreen from '@/features/settings';
-import TasksScreen from '@/features/tasks';
-import AlertsScreen from '@/features/alerts';
-import DestinationsScreen from '@/features/destinations';
-import { DestinationsHost } from '@/features/destinations/DestinationsHost';
-import { RunDetailHost } from '@/features/catalog/RunDetailHost';
-import { RestoreDetailHost } from '@/features/restore/RestoreDetailHost';
-import { DataExplorerHost } from '@/features/data-explorer/DataExplorerHost';
-import { FilesHost } from '@/features/files/FilesHost';
-import { GitHost } from '@/features/git/GitHost';
-import { ServerEditorHost } from '@/features/servers/ServerEditorHost';
-import { GroupDialogsHost } from '@/features/servers/components/groups/GroupDialogsHost';
-import { TaskWizardHost } from '@/features/tasks/TaskWizardHost';
 import { useBackendEvents } from '@/lib/ipc';
 import { useDestinationEvents } from '@/lib/ipc-destinations';
-import { OpsDialogsHost } from '@/features/settings/components/OpsDialogsHost';
 import { useAppNotifications } from '@/shell/useAppNotifications';
-import { CommandPalette } from '@/shell/CommandPalette';
+import { CommandPaletteHost } from '@/shell/CommandPaletteHost';
 import { KpiBar } from '@/shell/KpiBar';
 import { RunDock } from '@/shell/RunDock';
-import { TerminalPanel } from '@/features/terminal/entry';
+import { TerminalPanelHost } from '@/features/terminal/TerminalPanelHost';
 import { Toaster } from '@/shell/Toaster';
 import { TopBar } from '@/shell/TopBar';
 import { useRoute, type Route } from './router';
-import TaskDetail from '@/features/tasks/detail/TaskDetail';
-import ServerDetail from '@/features/servers/detail/ServerDetail';
+import { RootHosts } from './hosts';
+// The schematic is the default route: eager so its first paint has no async fallback.
+import SchematicScreen from '@/features/schematic';
+
+const CatalogScreen = lazy(() => import('@/features/catalog'));
+const ContainersScreen = lazy(() => import('@/features/containers'));
+const GitScreen = lazy(() => import('@/features/git/screen/GitScreen'));
+const DatabasesScreen = lazy(() => import('@/features/databases/screen/DatabasesScreen'));
+const RestoreScreen = lazy(() => import('@/features/restore'));
+const ServersScreen = lazy(() => import('@/features/servers'));
+const SettingsScreen = lazy(() => import('@/features/settings'));
+const TasksScreen = lazy(() => import('@/features/tasks'));
+const AlertsScreen = lazy(() => import('@/features/alerts'));
+const DestinationsScreen = lazy(() => import('@/features/destinations'));
 
 const SCREENS: Record<Route, ComponentType> = {
   schematic: SchematicScreen,
@@ -55,12 +46,28 @@ const SCREENS: Record<Route, ComponentType> = {
   notifications: AlertsScreen,
 };
 
+const TaskDetail = lazy(() => import('@/features/tasks/detail/TaskDetail'));
+const ServerDetail = lazy(() => import('@/features/servers/detail/ServerDetail'));
+const DatabaseDetail = lazy(() => import('@/features/databases/detail/DatabaseDetail'));
+
 /** Detail views of a screen (`#/tasks/<id>`, SDD §14.4). */
 const DETAIL_SCREENS: Partial<Record<Route, ComponentType<{ id: string }>>> = {
   tasks: ({ id }) => <TaskDetail planId={id} />,
   servers: ({ id }) => <ServerDetail serverId={id} />,
   databases: ({ id }) => <DatabaseDetail param={id} />,
 };
+
+/** Fixed-size skeleton while a screen chunk arrives (no layout shift under the top bar). */
+function ScreenFallback() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex h-full flex-col gap-3 p-6" role="status" aria-label={t('common.loading')}>
+      <Skeleton className="h-8 w-48" />
+      <Skeleton className="h-4 w-72" />
+      <Skeleton className="mt-2 h-64 w-full" />
+    </div>
+  );
+}
 
 function Root() {
   useBackendEvents();
@@ -108,24 +115,17 @@ function Root() {
               exit={{ opacity: 0 }}
               transition={reduced ? reducedPreset : smooth}
             >
-              {Detail && param ? <Detail id={param} /> : <Screen />}
+              <Suspense fallback={<ScreenFallback />}>
+                {Detail && param ? <Detail id={param} /> : <Screen />}
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </main>
         {/* The terminal (SDD §14.11): in the flow, under the screen; the dock floats above it. */}
-        <TerminalPanel />
+        <TerminalPanelHost />
         <RunDock />
-        <CommandPalette />
-        <TaskWizardHost />
-        <ServerEditorHost />
-        <GroupDialogsHost />
-        <RunDetailHost />
-        <RestoreDetailHost />
-        <DataExplorerHost />
-        <FilesHost />
-        <GitHost />
-        <OpsDialogsHost />
-        <DestinationsHost />
+        <CommandPaletteHost />
+        <RootHosts />
         <Toaster />
         <CopyNowGuard />
       </div>
