@@ -2,7 +2,8 @@
 import { KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Field, Segmented, Switch, TextInput } from '@/design-system/primitives';
+import { Button, Field, Segmented, Switch, TextInput } from '@/design-system/primitives';
+import { usePickPrivateKey } from '@/lib/ipc-files';
 import type { AccessForm } from '../model/form';
 
 /**
@@ -72,6 +73,7 @@ export interface SecretFieldsProps {
 /** SSH authentication (SFTP and tunnels): key or password. */
 export function SshAuthFields({ auth, password, privateKeyPath, passphrase, kept, onChange, passwordError, keyPathError }: SecretFieldsProps) {
   const { t } = useTranslation();
+  const pick = usePickPrivateKey();
   return (
     <>
       <div className="flex flex-col items-start gap-1.5">
@@ -90,33 +92,53 @@ export function SshAuthFields({ auth, password, privateKeyPath, passphrase, kept
       {auth === 'password' ? (
         <PasswordField value={password} kept={kept} error={passwordError} onChange={(value) => onChange({ password: value })} />
       ) : (
-        <div className="grid grid-cols-2 gap-3">
-          <Field label={t('servers.editor.keyPath')} error={keyPathError}>
-            {({ id, describedBy, invalid }) => (
-              <TextInput
-                id={id}
-                mono
-                spellCheck={false}
-                aria-describedby={describedBy}
-                aria-invalid={invalid || undefined}
-                value={privateKeyPath}
-                onChange={(e) => onChange({ privateKeyPath: e.target.value })}
-              />
-            )}
-          </Field>
-          <Field label={t('servers.editor.passphrase')} hint={kept ? t('servers.editor.passwordKept') : t('servers.editor.passphraseHint')}>
-            {({ id, describedBy }) => (
-              <TextInput
-                id={id}
-                type="password"
-                autoComplete="new-password"
-                aria-describedby={describedBy}
-                value={passphrase}
-                onChange={(e) => onChange({ passphrase: e.target.value })}
-              />
-            )}
-          </Field>
-        </div>
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t('servers.editor.keyPath')} error={keyPathError}>
+              {({ id, describedBy, invalid }) => (
+                <div className="flex gap-2">
+                  <TextInput
+                    id={id}
+                    mono
+                    spellCheck={false}
+                    className="flex-1"
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    value={privateKeyPath}
+                    onChange={(e) => onChange({ privateKeyPath: e.target.value })}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<KeyRound size={13} aria-hidden />}
+                    disabled={pick.isPending}
+                    onClick={() => {
+                      void pick.mutateAsync().then((chosen) => chosen && onChange({ privateKeyPath: chosen }));
+                    }}
+                  >
+                    {t('servers.editor.keyPick')}
+                  </Button>
+                </div>
+              )}
+            </Field>
+            <Field label={t('servers.editor.passphrase')} hint={kept ? t('servers.editor.passwordKept') : t('servers.editor.passphraseHint')}>
+              {({ id, describedBy }) => (
+                <TextInput
+                  id={id}
+                  type="password"
+                  autoComplete="new-password"
+                  aria-describedby={describedBy}
+                  value={passphrase}
+                  onChange={(e) => onChange({ passphrase: e.target.value })}
+                />
+              )}
+            </Field>
+          </div>
+          <p className="col-span-2 flex items-start gap-1.5 text-xs leading-relaxed text-fg-3">
+            <KeyRound size={13} aria-hidden className="mt-px shrink-0" />
+            {t('servers.editor.agentHint')}
+          </p>
+        </>
       )}
     </>
   );

@@ -13,7 +13,11 @@ export interface Form {
   host: string;
   port: number;
   user: string;
+  /** How SFTP logs in (`AccessParts.SshAuthFields`), as a server access does. */
+  auth: 'password' | 'key';
   password: string;
+  privateKeyPath: string;
+  passphrase: string;
   remoteRoot: string;
   security: Security;
   /** The host key the user confirmed after a test (TOFU); sent with the draft. */
@@ -43,7 +47,10 @@ export const EMPTY: Form = {
   host: '',
   port: 22,
   user: '',
+  auth: 'password',
   password: '',
+  privateKeyPath: '~/.ssh/id_ed25519',
+  passphrase: '',
   remoteRoot: '/backups/arka',
   security: 'explicitTls',
   hostKey: null,
@@ -101,7 +108,19 @@ export function formToDraft(f: Form): DestinationDraft | null {
   }
   const access =
     f.choice.kind === 'sftp'
-      ? { kind: 'sftp' as const, port: f.port, user: f.user.trim(), password: f.password }
+      ? {
+          kind: 'sftp' as const,
+          port: f.port,
+          user: f.user.trim(),
+          auth:
+            f.auth === 'password'
+              ? { method: 'password' as const, ...(f.password ? { password: f.password } : {}) }
+              : {
+                  method: 'privateKey' as const,
+                  keyPath: f.privateKeyPath.trim(),
+                  ...(f.passphrase ? { passphrase: f.passphrase } : {}),
+                },
+        }
       : { kind: 'ftp' as const, port: f.port, user: f.user.trim(), password: f.password, security: f.security };
   return {
     kind: f.choice.kind,
@@ -114,6 +133,8 @@ export type FormIssue =
   | 'volumeRequired'
   | 'hostRequired'
   | 'userRequired'
+  | 'passwordRequired'
+  | 'keyPathRequired'
   | 'rootAbsolute'
   | 'urlRequired'
   | 'urlTls'
@@ -149,6 +170,11 @@ export function formIssues(f: Form): FormIssue[] {
   } else if (f.choice && f.choice.kind !== 'volume') {
     if (!f.host.trim()) out.push('hostRequired');
     if (!f.user.trim()) out.push('userRequired');
+    if (f.choice.kind === 'sftp' && f.auth === 'key') {
+      if (!f.privateKeyPath.trim()) out.push('keyPathRequired');
+    } else if (!f.password) {
+      out.push('passwordRequired');
+    }
     if (!f.remoteRoot.trim().startsWith('/')) out.push('rootAbsolute');
   }
   return out;

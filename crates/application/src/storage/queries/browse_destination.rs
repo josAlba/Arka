@@ -76,15 +76,17 @@ impl QueryHandler<BrowseDestination> for BrowseDestinationHandler {
             }
         };
         let draft = q.destination_id.is_none();
-        // A query never writes the keychain: a remote draft is browsed only once saved (its
-        // password is in the keychain then); volumes need no secret.
-        if !secrets.is_empty() {
-            return Err(AppError::Unavailable(
-                "guarda el destino para explorar sus carpetas".into(),
-            ));
-        }
         let result = async {
-            let store = self.ctx.stores.store(&destination).await?;
+            // A remote draft carries the credentials typed in the wizard: they are used from
+            // memory, never written to the keychain (a query does not mutate).
+            let store = if secrets.is_empty() {
+                self.ctx.stores.store(&destination).await?
+            } else {
+                self.ctx
+                    .stores
+                    .store_with_secrets(&destination, &secrets)
+                    .await?
+            };
             store.browse(&q.path).await
         }
         .await;

@@ -12,7 +12,7 @@ use arka_application::files::ports::RemoteFs;
 use arka_application::ops::ports::RepositoryScan;
 use arka_application::ports::{
     BandwidthDirection, BandwidthGovernor, BandwidthScope, BrowseEntry, Delivery, DestinationStore,
-    RepositoryStatus, SecretStore, StoreError, StoredFile, TransferContext,
+    RepositoryStatus, SecretError, SecretStore, StoreError, StoredFile, TransferContext,
 };
 use arka_application::space::ports::SpaceProbe;
 use arka_application::storage::objects::{
@@ -20,12 +20,13 @@ use arka_application::storage::objects::{
 };
 use arka_application::storage::ports::{DestinationStores, VolumeWatcher};
 use arka_domain::catalog::RepositoryPath;
-use arka_domain::inventory::AccessKind;
+use arka_domain::inventory::{AccessKind, SecretRef};
 use arka_domain::shared::{ByteSize, DestinationId, Sha256};
 use arka_domain::storage::{Destination, DestinationKind, DestinationLocation, FileSystemKind};
 use arka_domain::tasks::RepoSubdir;
 use async_trait::async_trait;
 use futures::io::AsyncRead;
+use secrecy::SecretString;
 use tokio::sync::Notify;
 
 use super::objects::{CloudObjects, RemoteObjects, VolumeObjects};
@@ -356,6 +357,40 @@ pub(crate) struct Cached {
     objects: Arc<dyn RepositoryObjects>,
 }
 
+/// A [`SecretStore`] that answers with the credentials typed in the destination wizard first
+/// and the keychain otherwise. It only **reads**: browsing a draft never writes a secret.
+struct DraftSecrets {
+    inner: Arc<dyn SecretStore>,
+    overrides: Vec<(SecretRef, SecretString)>,
+}
+
+impl DraftSecrets {
+    fn new(inner: Arc<dyn SecretStore>, overrides: &[(SecretRef, SecretString)]) -> Self {
+        Self {
+            inner,
+            overrides: overrides.to_vec(),
+        }
+    }
+}
+
+#[async_trait]
+impl SecretStore for DraftSecrets {
+    async fn put(&self, reference: &SecretRef, secret: &SecretString) -> Result<(), SecretError> {
+        self.inner.put(reference, secret).await
+    }
+
+    async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
+        match self.overrides.iter().find(|(r, _)| r == reference) {
+            Some((_, secret)) => Ok(secret.clone()),
+            None => self.inner.get(reference).await,
+        }
+    }
+
+    async fn delete(&self, reference: &SecretRef) -> Result<(), SecretError> {
+        self.inner.delete(reference).await
+    }
+}
+
 /// See the module docs.
 pub struct DestinationRegistry {
     this_mac: Arc<VolumeDestination>,
@@ -452,6 +487,15 @@ impl DestinationRegistry {
     /// The store of a destination and the objects of its deduplicated repository, over the
     /// same connections (both tracked by its write gate).
     fn build(&self, destination: &Destination) -> Result<Cached, StoreError> {
+        self.build_with(destination, &self.secrets)
+    }
+
+    /// [`Self::build`] reading the secrets from `secrets` (a draft typed in the wizard).
+    fn build_with(
+        &self,
+        destination: &Destination,
+        secrets: &Arc<dyn SecretStore>,
+    ) -> Result<Cached, StoreError> {
         let (inner, objects): (Arc<dyn DestinationStore>, Arc<dyn RepositoryObjects>) =
             match destination.location() {
                 DestinationLocation::ThisMac => (
@@ -490,7 +534,7 @@ impl DestinationRegistry {
                         root.clone(),
                         fs,
                         Some(probe),
-                        self.secrets.clone(),
+                        secrets.clone(),
                     ));
                     (store.clone(), Arc::new(RemoteObjects::new(store)))
                 }
@@ -499,7 +543,7 @@ impl DestinationRegistry {
                     let store = Arc::new(super::cloud_store::CloudDestinationStore::new(
                         destination.id(),
                         location,
-                        self.secrets.clone(),
+                        secrets.clone(),
                         self.http.clone(),
                     )?);
                     (store.clone(), Arc::new(CloudObjects::new(store)))
@@ -557,6 +601,17 @@ impl DestinationStores for DestinationRegistry {
         self.resolve(destination).map(|c| c.store)
     }
 
+    async fn store_with_secrets(
+        &self,
+        destination: &Destination,
+        secrets: &[(SecretRef, SecretString)],
+    ) -> Result<Arc<dyn DestinationStore>, StoreError> {
+        // Not cached: the draft has a transient id and its credentials are not stored.
+        let secrets: Arc<dyn SecretStore> =
+            Arc::new(DraftSecrets::new(self.secrets.clone(), secrets));
+        Ok(self.build_with(destination, &secrets)?.store)
+    }
+
     async fn objects(
         &self,
         destination: &Destination,
@@ -585,6 +640,34 @@ impl DestinationStores for DestinationRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn draft_secrets_answer_from_memory_first() {
+        let inner = Arc::new(crate::secrets::MemorySecretStore::new());
+        let kept = SecretRef::new("arka/d/sftp/password").unwrap();
+        let draft = SecretRef::new("arka/new/sftp/password").unwrap();
+        inner
+            .put(&kept, &SecretString::from("stored"))
+            .await
+            .unwrap();
+        let overlay = DraftSecrets::new(
+            inner,
+            &[
+                (kept.clone(), SecretString::from("draft")),
+                (draft.clone(), SecretString::from("typed")),
+            ],
+        );
+        assert_eq!(
+            secrecy::ExposeSecret::expose_secret(&overlay.get(&kept).await.unwrap()),
+            "draft"
+        );
+        assert_eq!(
+            secrecy::ExposeSecret::expose_secret(&overlay.get(&draft).await.unwrap()),
+            "typed"
+        );
+        let missing = SecretRef::new("arka/x/sftp/password").unwrap();
+        assert!(overlay.get(&missing).await.is_err(), "the keychain decides");
+    }
 
     #[tokio::test]
     async fn wait_idle_waits_for_the_writes() {

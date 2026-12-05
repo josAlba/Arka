@@ -247,6 +247,8 @@ export interface FilesBackend {
   pickUploadFiles(): Promise<string[]>;
   /** The system dialog to choose a folder of this computer (`null`: cancelled). */
   pickDownloadFolder(): Promise<string | null>;
+  /** The system dialog to choose a private key file (`null`: cancelled). */
+  pickPrivateKey(): Promise<string | null>;
   enqueueDownload(req: EnqueueDownloadRequestDto): Promise<string[]>;
   listTransfers(): Promise<TransferDto[]>;
   cancelTransfer(transferId: string): Promise<void>;

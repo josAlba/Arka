@@ -293,6 +293,8 @@ export const commands = {
 	enqueueUpload: (input: EnqueueUpload, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("enqueue_upload", { input }, options),
 	/**  "Descargar a…": the folder dialog of the system (`null` if cancelled). */
 	pickDownloadFolder: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_download_folder", undefined, options),
+	/**  "Elegir…" de una clave privada SSH: el diálogo de fichero del sistema (`null` si se cancela). */
+	pickPrivateKey: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_private_key", undefined, options),
 	/**  "Subir…": the file dialog of the system (several files; empty if cancelled). */
 	pickUploadFiles: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("pick_upload_files", undefined, options),
 	/**  `EnqueueDownload`. Resolves with the job ids. */
