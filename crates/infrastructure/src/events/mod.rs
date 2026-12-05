@@ -89,8 +89,10 @@ pub struct OutboxRelay {
 }
 
 impl OutboxRelay {
-    /// Fallback poll when no commit signal arrives.
-    pub const DEFAULT_POLL: Duration = Duration::from_secs(2);
+    /// Safety net when no commit signal arrives. The relay normally sleeps on
+    /// [`crate::persistence::Database::outbox_signal`] and wakes only when there is work; this
+    /// slow poll (once a minute) recovers an event if a signal were ever lost.
+    pub const DEFAULT_POLL: Duration = Duration::from_secs(60);
 
     #[must_use]
     pub fn new(db: Database, bus: EventBus) -> Self {

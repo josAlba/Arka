@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::{NetworkCost, PowerSource, WakeError};
+use crate::{MountInfo, NetworkCost, PowerSource, WakeError};
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -69,6 +69,48 @@ unsafe extern "C" {
 
 #[link(name = "CoreWLAN", kind = "framework")]
 unsafe extern "C" {}
+
+/// The mount table via `getfsstat` (no subprocess): the cheap reader of the volume watcher.
+pub(crate) fn mount_table() -> Option<Vec<MountInfo>> {
+    // SAFETY: a null buffer with a zero size only asks for the number of mounted file systems.
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+    if count <= 0 {
+        return None;
+    }
+    let mut entries: Vec<libc::statfs> = (0..count)
+        // SAFETY: `statfs` is a C plain-old-data struct; all-zero is a valid value for it and
+        // `getfsstat` writes every returned element before it is read.
+        .map(|_| unsafe { std::mem::zeroed() })
+        .collect();
+    let bytes = i32::try_from(std::mem::size_of_val(entries.as_slice())).ok()?;
+    // SAFETY: the buffer holds `count` elements of `statfs` and `bytes` is its exact size.
+    let written = unsafe { libc::getfsstat(entries.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
+    if written <= 0 {
+        return None;
+    }
+    entries.truncate(written as usize);
+    Some(
+        entries
+            .into_iter()
+            .map(|entry| MountInfo {
+                device: c_field(&entry.f_mntfromname),
+                mount_point: c_field(&entry.f_mntonname),
+                fs_type: c_field(&entry.f_fstypename),
+                read_only: entry.f_flags & libc::MNT_RDONLY as u32 != 0,
+            })
+            .collect(),
+    )
+}
+
+/// A NUL-terminated C string field (macOS paths are UTF-8 bytes).
+fn c_field(raw: &[std::os::raw::c_char]) -> String {
+    let bytes: Vec<u8> = raw
+        .iter()
+        .take_while(|&&ch| ch != 0)
+        .map(|&ch| ch as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
 
 /// An owned Core Foundation object (released on drop).
 struct Owned(CFTypeRef);

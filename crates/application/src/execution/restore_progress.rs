@@ -57,6 +57,8 @@ fn lock(items: &Items) -> std::sync::MutexGuard<'_, HashMap<RestoreItemId, Entry
 pub struct RestoreProgress {
     clock: Arc<dyn Clock>,
     items: Items,
+    /// Called when an item opens, so the sampler can wake only when there is work.
+    activity: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl RestoreProgress {
@@ -65,7 +67,15 @@ impl RestoreProgress {
         Self {
             clock,
             items: Arc::default(),
+            activity: None,
         }
+    }
+
+    /// Calls `notify` when an item is registered (the sampler sleeps until then).
+    #[must_use]
+    pub fn with_activity_notifier(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.activity = Some(Arc::new(notify));
+        self
     }
 
     /// Registers an item and returns its sink (the item is forgotten when the sink drops).
@@ -88,6 +98,9 @@ impl RestoreProgress {
                 throughput_bps: 0,
             },
         );
+        if let Some(notify) = &self.activity {
+            notify();
+        }
         RestoreSink {
             item,
             clock: self.clock.clone(),

@@ -1,125 +1,167 @@
-//! Health probes (SDD §10, schematic "sin conexión"): one per access kind, combined by a
+//! Health probes (SDD §10.1, schematic "sin conexión"): one per access kind, combined by a
 //! [`CompositeHealthProbe`] according to the accesses of each server.
 //!
-//! A probe connects and authenticates with the [`AccessTester`] of its kind:
-//! - success → `Online` (with the latency);
-//! - network error or timeout → `Offline`;
-//! - reachable but failing (credentials, permissions, TLS, changed host key…) → `Degraded`;
-//! - SFTP access, or database behind an SSH tunnel, whose host key was never confirmed: only a
-//!   TCP connection (to the server or to the bastion) is attempted (no credentials are sent to
-//!   an unverified host) → `Degraded` if it answers, else `Offline`.
-//! - FTPS whose certificate is neither valid for a public CA nor confirmed → `Degraded`
-//!   (its tester refuses it before logging in).
-//! - A database connects as its backups do: a pinned TLS certificate is checked, one never
-//!   pinned keeps the connection of the backups (the transit lock shows it as unverified).
+//! The periodic probe is a cheap **reachability** check: it opens a TCP connection to the
+//! endpoint the access would use (the server, the bastion of its tunnel, or this Mac) and, for
+//! protocols that greet first (SSH/SFTP, Docker and tunnels over SSH, plain or explicit FTPS),
+//! it reads the first bytes of their banner. It **never reads a secret nor authenticates**:
+//! a wrong password, a changed host key or a TLS problem is what "Probar acceso"
+//! ([`AccessTester`]) reports, not the 60-second monitor.
+//!
+//! Semantics:
+//! - `Online`: the endpoint answered (and, when it greets, with the expected banner);
+//! - `Degraded`: it answered but something is not trustworthy yet (an unconfirmed SSH host
+//!   key, or a banner that is not the one of the protocol);
+//! - `Offline`: nothing accepted the connection (network error or timeout);
+//! - `Unknown`: the access cannot be probed on the network (it does not apply, or a tunnel
+//!   with the SFTP credentials has no SFTP access).
+//!
+//! Databases and MongoDB are probed at TCP level only (their servers wait for the client, so
+//! there is no banner to read); Redis over the network is the same. A local access is always
+//! online.
 
+use std::io::Read;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use arka_application::ports::{
-    AccessTester, ConnectorErrorKind, HealthProbe, HealthReport, SecretError, SecretStore,
+use arka_application::ports::{HealthProbe, HealthReport};
+use arka_domain::inventory::{
+    Access, AccessKind, DockerTransport, FtpSecurity, RedisCopy, Server, ServerHealth,
 };
-use arka_application::resolve_access;
-use arka_domain::inventory::{Access, AccessKind, Server, ServerHealth};
 use async_trait::async_trait;
-
-use super::{FtpHealthTester, LocalConnector, MySqlConnector, PostgresConnector, SftpConnector};
 
 /// Default connect timeout of a probe.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn health_of_error(kind: ConnectorErrorKind) -> ServerHealth {
-    match kind {
-        ConnectorErrorKind::Network | ConnectorErrorKind::Timeout => ServerHealth::Offline,
-        ConnectorErrorKind::Cancelled => ServerHealth::Unknown,
-        _ => ServerHealth::Degraded,
-    }
-}
+/// How long a greeting is waited for (an SSH/FTP server sends it immediately).
+const BANNER_TIMEOUT: Duration = Duration::from_secs(2);
 
 const fn report(health: ServerHealth, latency_ms: Option<u32>) -> HealthReport {
     HealthReport { health, latency_ms }
 }
 
-/// Probes one access kind of a server through its [`AccessTester`].
+/// The first bytes a protocol sends before the client says anything.
+fn greeting_of(access: &Access) -> Option<&'static [u8]> {
+    match access {
+        Access::Sftp { .. } => Some(b"SSH-"),
+        // Explicit FTPS starts with the FTP banner; implicit FTPS starts with TLS.
+        Access::Ftp {
+            security: FtpSecurity::Plain | FtpSecurity::ExplicitTls,
+            ..
+        } => Some(b"220"),
+        Access::Docker {
+            transport: DockerTransport::Ssh { .. },
+            ..
+        } => Some(b"SSH-"),
+        Access::Redis {
+            copy: RedisCopy::Ssh { .. },
+            ..
+        } => Some(b"SSH-"),
+        _ => None,
+    }
+}
+
+/// Whether the endpoint is reached through an SSH login whose host key was never confirmed.
+/// Only a TCP/banner check is made in that case (nothing is trusted yet).
+fn untrusted(access: &Access) -> bool {
+    match access {
+        Access::Sftp { host_key: None, .. } => true,
+        Access::Docker {
+            transport: DockerTransport::Ssh { host_key: None, .. },
+            ..
+        } => true,
+        Access::Redis {
+            copy: RedisCopy::Ssh { host_key: None, .. },
+            ..
+        } => true,
+        _ => access
+            .tunnel()
+            .and_then(|tunnel| tunnel.endpoint())
+            .is_some_and(|endpoint| endpoint.host_key.is_none()),
+    }
+}
+
+/// The endpoint the routine probe connects to, without resolving any secret:
+/// the server itself, the bastion of its tunnel, or the SSH login its tunnel borrows.
+fn endpoint_of(server: &Server, access: &Access) -> Option<(String, u16)> {
+    if let Some(tunnel) = access.tunnel() {
+        if let Some(endpoint) = tunnel.endpoint() {
+            return Some((endpoint.host.to_string(), endpoint.port.get()));
+        }
+        // A tunnel with the SFTP credentials enters through the server's SFTP access.
+        let sftp = server.effective_access(AccessKind::Sftp)?;
+        return Some((server.host().to_string(), sftp.port()?.get()));
+    }
+    match access {
+        Access::Local { .. } => None,
+        Access::Docker {
+            transport: DockerTransport::Local { .. },
+            ..
+        } => None,
+        Access::Redis {
+            copy: RedisCopy::Ssh { port, .. },
+            ..
+        } => Some((server.host().to_string(), port.get())),
+        _ => Some((server.host().to_string(), access.port()?.get())),
+    }
+}
+
+/// Probes one access kind of a server without authenticating.
 pub struct AccessHealthProbe {
     kind: AccessKind,
-    tester: Arc<dyn AccessTester>,
-    secrets: Arc<dyn SecretStore>,
     timeout: Duration,
 }
 
 impl AccessHealthProbe {
     #[must_use]
-    pub fn new(
-        kind: AccessKind,
-        tester: Arc<dyn AccessTester>,
-        secrets: Arc<dyn SecretStore>,
-    ) -> Self {
+    pub const fn new(kind: AccessKind) -> Self {
         Self {
             kind,
-            tester,
-            secrets,
             timeout: PROBE_TIMEOUT,
         }
     }
 
     /// MySQL / MariaDB health probe.
     #[must_use]
-    pub fn mysql(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(
-            AccessKind::MySql,
-            Arc::new(MySqlConnector::for_health()),
-            secrets,
-        )
+    pub const fn mysql() -> Self {
+        Self::new(AccessKind::MySql)
     }
 
     /// PostgreSQL health probe (directly or through its tunnel).
     #[must_use]
-    pub fn postgres(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(
-            AccessKind::Postgres,
-            Arc::new(PostgresConnector::for_health()),
-            secrets,
-        )
+    pub const fn postgres() -> Self {
+        Self::new(AccessKind::Postgres)
     }
 
-    /// FTP / FTPS health probe (an unconfirmed certificate is never sent credentials).
+    /// FTP / FTPS health probe.
     #[must_use]
-    pub fn ftp(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(AccessKind::Ftp, Arc::new(FtpHealthTester), secrets)
+    pub const fn ftp() -> Self {
+        Self::new(AccessKind::Ftp)
     }
 
-    /// SFTP health probe (its own connector: probes never reuse backup sessions).
+    /// SFTP health probe.
     #[must_use]
-    pub fn sftp(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(AccessKind::Sftp, Arc::new(SftpConnector::new()), secrets)
+    pub const fn sftp() -> Self {
+        Self::new(AccessKind::Sftp)
     }
 
     /// MongoDB health probe (directly or through its tunnel).
     #[must_use]
-    pub fn mongo(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(
-            AccessKind::Mongo,
-            Arc::new(super::MongoConnector::for_health()),
-            secrets,
-        )
+    pub const fn mongo() -> Self {
+        Self::new(AccessKind::Mongo)
     }
 
     /// Redis health probe (through SSH or over the network).
     #[must_use]
-    pub fn redis(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(
-            AccessKind::Redis,
-            Arc::new(super::RedisConnector::new()),
-            secrets,
-        )
+    pub const fn redis() -> Self {
+        Self::new(AccessKind::Redis)
     }
 
     /// This Mac: always online.
     #[must_use]
-    pub fn local(secrets: Arc<dyn SecretStore>) -> Self {
-        Self::new(AccessKind::Local, Arc::new(LocalConnector::new()), secrets)
+    pub const fn local() -> Self {
+        Self::new(AccessKind::Local)
     }
 
     #[must_use]
@@ -133,22 +175,36 @@ impl AccessHealthProbe {
         self.kind
     }
 
-    async fn tcp_only(&self, host: String, port: u16) -> HealthReport {
-        let target = (host, port);
+    /// Connects (and reads the greeting, when the protocol has one) without credentials.
+    async fn reach(&self, host: String, port: u16, banner: Option<&'static [u8]>) -> HealthReport {
         let timeout = self.timeout;
+        let read_timeout = timeout.min(BANNER_TIMEOUT);
         let started = Instant::now();
-        let reachable = tokio::task::spawn_blocking(move || {
-            target.to_socket_addrs().ok().is_some_and(|mut addrs| {
-                addrs.any(|addr| TcpStream::connect_timeout(&addr, timeout).is_ok())
-            })
+        let outcome = tokio::task::spawn_blocking(move || {
+            let addrs = (host.as_str(), port).to_socket_addrs().ok()?;
+            for addr in addrs {
+                let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
+                    continue;
+                };
+                let Some(expected) = banner else {
+                    return Some(true);
+                };
+                stream.set_read_timeout(Some(read_timeout)).ok();
+                let mut buf = [0u8; 64];
+                return Some(matches!(
+                    stream.read(&mut buf),
+                    Ok(n) if n >= expected.len() && buf[..expected.len()] == *expected
+                ));
+            }
+            None
         })
         .await
-        .unwrap_or(false);
-        if reachable {
-            let ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
-            report(ServerHealth::Degraded, Some(ms))
-        } else {
-            report(ServerHealth::Offline, None)
+        .unwrap_or(None);
+        let latency = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        match outcome {
+            Some(true) => report(ServerHealth::Online, Some(latency)),
+            Some(false) => report(ServerHealth::Degraded, Some(latency)),
+            None => report(ServerHealth::Offline, None),
         }
     }
 }
@@ -160,52 +216,30 @@ impl HealthProbe for AccessHealthProbe {
         let Some(access) = server.effective_access(self.kind) else {
             return report(ServerHealth::Unknown, None);
         };
-        let access = &access;
-        if let Access::Redis {
-            copy:
-                arka_domain::inventory::RedisCopy::Ssh {
-                    host_key: None,
-                    port,
+        if matches!(
+            &access,
+            Access::Local { .. }
+                | Access::Docker {
+                    transport: DockerTransport::Local { .. },
                     ..
-                },
-            ..
-        } = access
-        {
-            return self.tcp_only(server.host().to_string(), port.get()).await;
+                }
+        ) {
+            return report(ServerHealth::Online, Some(0));
         }
-        if let Access::Sftp {
-            host_key: None,
-            port,
-            ..
-        } = access
-        {
-            return self.tcp_only(server.host().to_string(), port.get()).await;
-        }
-        if let Some(e) = access.tunnel().and_then(|t| t.endpoint())
-            && e.host_key.is_none()
-        {
-            return self.tcp_only(e.host.to_string(), e.port.get()).await;
-        }
-        let conn = match resolve_access(
-            &*self.secrets,
-            server.id(),
-            server.host(),
-            access,
-            self.timeout,
-        )
-        .await
-        {
-            Ok(conn) => conn,
-            Err(SecretError::NotFound(_)) => return report(ServerHealth::Degraded, None),
-            Err(SecretError::Unavailable(_)) => return report(ServerHealth::Unknown, None),
+        let Some((host, port)) = endpoint_of(server, &access) else {
+            return report(ServerHealth::Unknown, None);
         };
-        match self.tester.test(&conn).await {
-            Ok(test) => report(ServerHealth::Online, Some(test.latency_ms)),
-            Err(e) => {
-                tracing::debug!(server_id = %server.id(), access = %self.kind, error = %e, "health probe failed");
-                report(health_of_error(e.kind), None)
-            }
+        // A tunnel ends at an SSH login; a direct access greets with its own protocol (if any).
+        let banner = if access.tunnel().is_some() {
+            Some(&b"SSH-"[..])
+        } else {
+            greeting_of(&access)
+        };
+        let reached = self.reach(host, port, banner).await;
+        if reached.health != ServerHealth::Offline && untrusted(&access) {
+            return report(ServerHealth::Degraded, reached.latency_ms);
         }
+        reached
     }
 }
 
@@ -222,38 +256,20 @@ impl CompositeHealthProbe {
         Self { probes }
     }
 
-    /// MySQL, PostgreSQL, SFTP, FTP and local probes.
+    /// MySQL, PostgreSQL, SFTP, FTP, local, MongoDB and Redis probes.
     #[must_use]
-    pub fn standard(secrets: &Arc<dyn SecretStore>) -> Self {
+    pub fn standard() -> Self {
         Self::new(vec![
-            (
-                AccessKind::MySql,
-                Arc::new(AccessHealthProbe::mysql(secrets.clone())),
-            ),
+            (AccessKind::MySql, Arc::new(AccessHealthProbe::mysql())),
             (
                 AccessKind::Postgres,
-                Arc::new(AccessHealthProbe::postgres(secrets.clone())),
+                Arc::new(AccessHealthProbe::postgres()),
             ),
-            (
-                AccessKind::Sftp,
-                Arc::new(AccessHealthProbe::sftp(secrets.clone())),
-            ),
-            (
-                AccessKind::Ftp,
-                Arc::new(AccessHealthProbe::ftp(secrets.clone())),
-            ),
-            (
-                AccessKind::Local,
-                Arc::new(AccessHealthProbe::local(secrets.clone())),
-            ),
-            (
-                AccessKind::Mongo,
-                Arc::new(AccessHealthProbe::mongo(secrets.clone())),
-            ),
-            (
-                AccessKind::Redis,
-                Arc::new(AccessHealthProbe::redis(secrets.clone())),
-            ),
+            (AccessKind::Sftp, Arc::new(AccessHealthProbe::sftp())),
+            (AccessKind::Ftp, Arc::new(AccessHealthProbe::ftp())),
+            (AccessKind::Local, Arc::new(AccessHealthProbe::local())),
+            (AccessKind::Mongo, Arc::new(AccessHealthProbe::mongo())),
+            (AccessKind::Redis, Arc::new(AccessHealthProbe::redis())),
         ])
     }
 
@@ -297,7 +313,7 @@ impl HealthProbe for CompositeHealthProbe {
 mod tests {
     use std::net::TcpListener;
 
-    use arka_application::testing::{FINGERPRINT, MemorySecretStore};
+    use arka_application::testing::FINGERPRINT;
     use arka_domain::inventory::{
         Host, HostKeyFingerprint, Port, SecretRef, ServerName, SshAuth, TlsMode, Username,
     };
@@ -315,13 +331,6 @@ mod tests {
             chrono::Utc::now(),
         )
         .unwrap()
-    }
-
-    fn secrets() -> Arc<dyn SecretStore> {
-        let store = MemorySecretStore::default();
-        store.insert("arka/web/mysql", "pw");
-        store.insert("arka/web/sftp", "pw");
-        Arc::new(store)
     }
 
     fn sftp(port: u16, host_key: Option<&str>) -> Access {
@@ -361,10 +370,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn routine_probes_never_use_credentials() {
+        let trusted = sftp(22, Some(FINGERPRINT));
+        assert!(!untrusted(&trusted));
+        assert!(untrusted(&sftp(22, None)));
+        let direct = Access::MySql {
+            port: Port::new(3306).unwrap(),
+            user: Username::new("u").unwrap(),
+            secret: SecretRef::new("arka/web/mysql").unwrap(),
+            tls: TlsMode::Disabled,
+            tunnel: None,
+            certificate: None,
+        };
+        assert!(!untrusted(&direct));
+        assert_eq!(greeting_of(&direct), None);
+        assert_eq!(greeting_of(&trusted), Some(&b"SSH-"[..]));
+    }
+
     #[tokio::test]
     async fn local_is_online_and_refused_ports_are_offline() {
-        let secrets = secrets();
-        let probe = CompositeHealthProbe::standard(&secrets);
+        let probe = CompositeHealthProbe::standard();
         assert_eq!(
             probe.probe(&server(vec![Access::local()])).await.health,
             ServerHealth::Online
@@ -391,10 +417,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_trusted_sftp_is_online_when_the_banner_is_ssh() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.write_all(b"SSH-2.0-OpenSSH_9.0\r\n");
+            }
+        });
+        let report = AccessHealthProbe::sftp()
+            .probe(&server(vec![sftp(port, Some(FINGERPRINT))]))
+            .await;
+        assert_eq!(report.health, ServerHealth::Online);
+        assert!(report.latency_ms.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_reachable_but_wrong_banner_is_degraded() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.write_all(b"NOT-A-SSH-SERVER\r\n");
+            }
+        });
+        let report = AccessHealthProbe::sftp()
+            .probe(&server(vec![sftp(port, Some(FINGERPRINT))]))
+            .await;
+        assert_eq!(report.health, ServerHealth::Degraded);
+    }
+
+    #[tokio::test]
     async fn untrusted_sftp_is_only_checked_over_tcp() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let probe = AccessHealthProbe::sftp(secrets());
+        let probe = AccessHealthProbe::sftp();
         let report = probe.probe(&server(vec![sftp(port, None)])).await;
         assert_eq!(report.health, ServerHealth::Degraded);
         drop(listener);
@@ -419,7 +478,7 @@ mod tests {
             tunnel: Some(tunnel),
             certificate: None,
         };
-        let probe = CompositeHealthProbe::standard(&secrets());
+        let probe = CompositeHealthProbe::standard();
         assert_eq!(
             probe.probe(&server(vec![pg])).await.health,
             ServerHealth::Degraded
@@ -439,9 +498,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_secret_is_degraded() {
-        let probe = AccessHealthProbe::sftp(Arc::new(MemorySecretStore::default()));
-        let report = probe.probe(&server(vec![sftp(1, Some(FINGERPRINT))])).await;
-        assert_eq!(report.health, ServerHealth::Degraded);
+    async fn a_missing_secret_does_not_make_a_reachable_server_offline() {
+        // The routine probe does not read the keychain: reachability is what it measures.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.write_all(b"SSH-2.0-OpenSSH_9.0\r\n");
+            }
+        });
+        let report = AccessHealthProbe::sftp()
+            .probe(&server(vec![sftp(port, Some(FINGERPRINT))]))
+            .await;
+        assert_eq!(report.health, ServerHealth::Online);
     }
 }

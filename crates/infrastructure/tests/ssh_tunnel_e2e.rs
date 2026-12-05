@@ -394,9 +394,8 @@ async fn databases_through_an_ssh_tunnel() {
     assert!(h.staging_is_empty());
     no_tunnel_left().await;
 
-    // --- Health: through the tunnel when trusted, only TCP to the bastion otherwise.
-    let secrets: std::sync::Arc<dyn arka_application::ports::SecretStore> = h.env.secrets.clone();
-    let probe = CompositeHealthProbe::standard(&secrets);
+    // --- Health: a TCP/banner probe of the bastion, with no credentials either way.
+    let probe = CompositeHealthProbe::standard();
     assert_eq!(probe.probe(&pg_server).await.health, ServerHealth::Online);
     let untrusted = h
         .server("pg-sin-huella", &lab.pg_host, vec![pg_access(&lab, None)])

@@ -470,29 +470,39 @@ pub fn health_observer(
 }
 
 /// `restore://progress` every `interval` while restore items are in flight (and one empty
-/// sample right after the last one ends, so the UI can clear it).
+/// sample right after the last one ends, so the UI can clear it). Idle it sleeps on `wake`
+/// until an item opens: no 10 Hz timer in the background.
 pub fn spawn_restore_progress_sampler(
     progress: Arc<RestoreProgress>,
     emitter: Arc<dyn UiEmitter>,
     interval: Duration,
+    wake: Option<Arc<Notify>>,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
+    const IDLE_FALLBACK: Duration = Duration::from_secs(60);
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut was_active = false;
         loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => break,
-                _ = ticker.tick() => {}
-            }
             let sample = progress.snapshot();
             let active = !sample.is_empty();
             if active || was_active {
                 emitter.emit(UiEvent::RestoreProgress(sample));
             }
             was_active = active;
+            if active || wake.is_none() {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => break,
+                    () = tokio::time::sleep(interval) => {}
+                }
+            } else if let Some(wake) = &wake {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => break,
+                    () = wake.notified() => {}
+                    () = tokio::time::sleep(IDLE_FALLBACK) => {}
+                }
+            }
         }
     })
 }
@@ -615,13 +625,20 @@ mod tests {
         use arka_application::testing::FixedClock;
         use arka_domain::restore::RestorePhase;
         use arka_domain::shared::{RestoreId, RestoreItemId};
-        let progress = Arc::new(RestoreProgress::new(Arc::new(FixedClock::default())));
+        let wake = Arc::new(Notify::new());
+        let progress = Arc::new(
+            RestoreProgress::new(Arc::new(FixedClock::default())).with_activity_notifier({
+                let wake = wake.clone();
+                move || wake.notify_one()
+            }),
+        );
         let emitter = Arc::new(RecordingEmitter::new());
         let cancel = CancellationToken::new();
         let task = spawn_restore_progress_sampler(
             progress.clone(),
             emitter.clone(),
             Duration::from_millis(100),
+            Some(wake),
             cancel.clone(),
         );
         tokio::time::sleep(Duration::from_millis(350)).await;

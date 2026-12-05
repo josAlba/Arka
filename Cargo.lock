@@ -388,6 +388,7 @@ version = "0.3.3"
 dependencies = [
  "block2",
  "chrono",
+ "libc",
  "objc2",
  "thiserror 2.0.21",
  "windows",

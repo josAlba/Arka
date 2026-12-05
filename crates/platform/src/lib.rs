@@ -14,6 +14,25 @@ mod windows;
 
 use chrono::{DateTime, Utc};
 
+/// One entry of the mount table (the same shape on every system).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountInfo {
+    pub device: String,
+    pub mount_point: String,
+    pub fs_type: String,
+    pub read_only: bool,
+}
+
+/// The mount table read without starting a process (`getfsstat` on macOS).
+/// `None` where the platform has no cheap equivalent (the caller keeps its own reader).
+#[must_use]
+pub fn mount_table() -> Option<Vec<MountInfo>> {
+    #[cfg(target_os = "macos")]
+    return macos::mount_table();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// The power source of this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PowerSource {

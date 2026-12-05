@@ -6,19 +6,23 @@ use std::time::Duration;
 
 use arka_application::dto::RunProgressDto;
 use arka_application::ports::ProgressRegistry;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
-use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
-/// Sampling period of the live progress.
+/// Sampling period of the live progress while a run is active.
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Samples the registry every `interval` until `shutdown`, calling `emit` with every active
-/// run. Nothing is emitted while no run is active, except one empty sample right after the
-/// last run ends (so the UI can clear it).
+/// Safety net of the idle sleep (a run opening always wakes the sampler).
+const IDLE_FALLBACK: Duration = Duration::from_secs(60);
+
+/// Samples the registry at `interval` while runs are active, calling `emit` with every active
+/// run. With no active run nothing is emitted (except one empty sample right after the last
+/// run ends) and the task sleeps on `wake` until a run opens: no 10 Hz timer in the background.
 pub fn spawn_progress_sampler<F>(
     registry: Arc<dyn ProgressRegistry>,
     interval: Duration,
+    wake: Option<Arc<Notify>>,
     shutdown: CancellationToken,
     emit: F,
 ) -> JoinHandle<()>
@@ -26,21 +30,28 @@ where
     F: Fn(Vec<RunProgressDto>) + Send + Sync + 'static,
 {
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut was_active = false;
         loop {
-            tokio::select! {
-                biased;
-                () = shutdown.cancelled() => break,
-                _ = ticker.tick() => {}
-            }
             let sample = registry.snapshot();
             let active = !sample.is_empty();
             if active || was_active {
                 emit(sample);
             }
             was_active = active;
+            if active || wake.is_none() {
+                tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => break,
+                    () = tokio::time::sleep(interval) => {}
+                }
+            } else if let Some(wake) = &wake {
+                tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => break,
+                    () = wake.notified() => {}
+                    () = tokio::time::sleep(IDLE_FALLBACK) => {}
+                }
+            }
         }
     })
 }
@@ -59,13 +70,20 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn emits_active_runs_and_one_final_empty_sample() {
-        let registry = Arc::new(MemoryProgressRegistry::new(Arc::new(FixedClock::default())));
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let registry = Arc::new(
+            MemoryProgressRegistry::new(Arc::new(FixedClock::default())).with_activity_notifier({
+                let wake = wake.clone();
+                move || wake.notify_one()
+            }),
+        );
         let samples: Arc<Mutex<Vec<Vec<RunProgressDto>>>> = Arc::default();
         let seen = samples.clone();
         let shutdown = CancellationToken::new();
         let handle = spawn_progress_sampler(
             registry.clone(),
             PROGRESS_INTERVAL,
+            Some(wake),
             shutdown.clone(),
             move |s| seen.lock().unwrap().push(s),
         );
