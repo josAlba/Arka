@@ -9,11 +9,12 @@
  * - `useBackendEvents()` is mounted ONCE at the root and fans the events out to
  *   zustand (ephemeral live state) and react-query (read models).
  */
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type {
   AccessTestResultDto,
-  ActivityDto,
+  ActivityCursorDto,
+  ActivityPageDto,
   AppearanceDto,
   ActivityFilterDto,
   BrowseRequestDto,
@@ -235,8 +236,8 @@ export interface Backend
   // --- Registro ------------------------------------------------------------
   /** `ListVersions(filter, page)` — newest first, deleted included. */
   listVersions(filter: VersionFilterDto, page: PageRequestDto): Promise<PageDto<VersionDto>>;
-  /** `ListActivity(filter, page)` — newest first. */
-  listActivity(filter: ActivityFilterDto, page: PageRequestDto): Promise<PageDto<ActivityDto>>;
+  /** `ListActivity(filter, page)` — newest first, keyset by cursor (no offset). */
+  listActivity(filter: ActivityFilterDto, cursor: ActivityCursorDto | null, limit: number): Promise<ActivityPageDto>;
   /** `ListRunOutcomes` (proposed) — finished runs since `from` (heatmap). */
   listRunOutcomes(filter: RunOutcomeFilterDto): Promise<RunOutcomeDto[]>;
   /** `GetRunDetail` — phases (Gantt) and detailed log. */
@@ -474,13 +475,13 @@ export function useVersions(filter: VersionFilterDto) {
   });
 }
 
-/** Infinite, newest-first pages of the activity journal. */
+/** Infinite, newest-first pages of the activity journal (keyset by `(ts, id)`). */
 export function useActivity(filter: ActivityFilterDto) {
   return useInfiniteQuery({
     queryKey: queryKeys.activity(filter),
-    queryFn: ({ pageParam }) => getBackend().listActivity(filter, { offset: pageParam, limit: LOG_PAGE }),
-    initialPageParam: 0,
-    getNextPageParam: (last) => (last.offset + last.items.length < last.total ? last.offset + last.items.length : undefined),
+    queryFn: ({ pageParam }) => getBackend().listActivity(filter, pageParam, LOG_PAGE),
+    initialPageParam: null as ActivityCursorDto | null,
+    getNextPageParam: (last) => (last.hasMore ? last.nextCursor : undefined),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   });
@@ -750,6 +751,18 @@ export function useUpdateSettings() {
 
 const TERMINAL_RUN_STATES: ReadonlySet<RunStateEvent['state']> = new Set(['succeeded', 'failed', 'cancelled', 'skipped']);
 
+/**
+ * Refetches only the mounted (active) queries of each key. The backend coalesces bursts;
+ * with `cancelRefetch: false`, invalidating a key that is already fetching does not throw
+ * away the request in flight, so an invalidated hidden query never refetches.
+ */
+export function invalidateReadModels(client: QueryClient, keys: readonly (readonly string[])[]): void {
+  for (const key of keys) {
+    // `cancelRefetch` is the second argument of v5's `invalidateQueries`, not a filter.
+    void client.invalidateQueries({ queryKey: key, refetchType: 'active' }, { cancelRefetch: false });
+  }
+}
+
 export function useBackendEvents(): void {
   const queryClient = useQueryClient();
 
@@ -803,9 +816,7 @@ export function useBackendEvents(): void {
             : prev,
         );
       }),
-      backend.onReadModelInvalidated((event) => {
-        for (const key of event.keys) void queryClient.invalidateQueries({ queryKey: key });
-      }),
+      backend.onReadModelInvalidated((event) => invalidateReadModels(queryClient, event.keys)),
       backend.onRestoreProgress((progress) => useRestoreLive.getState().applyProgress(progress)),
       backend.onRestoreState((event) => {
         useRestoreLive.getState().applyState(event);

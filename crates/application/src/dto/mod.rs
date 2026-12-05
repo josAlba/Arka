@@ -23,7 +23,9 @@ pub use appearance::{
     AppearanceDto, IconRefDto, IdentityColorDto, IdentityDto, IdentitySourceDto, PaletteColorDto,
     UploadedImageDto,
 };
-pub use catalog::{ActivityDto, BreakdownItemDto, DedupStatsDto, Page, VersionDto};
+pub use catalog::{
+    ActivityCursor, ActivityDto, ActivityPage, BreakdownItemDto, DedupStatsDto, Page, VersionDto,
+};
 pub use enums::{
     AccessKindDto, ActivityCategory, ActivityLevel, DbEngine, EntryKind, Health, LineState,
     MacModel, PreparingStepDto, RunOutcomeDto, RunPhaseDto, RunStateDto, SourceKindDto, TableKind,

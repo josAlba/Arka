@@ -9,9 +9,9 @@ use arka_application::dto::{
     TransitDto, TransitSecurityDto, TriggerDto,
 };
 use arka_application::ports::{
-    ActivityFilter, ActivityReader, CatalogReader, FinishedRunFilter, OutboxWriter, PageRequest,
-    PlanRepository, RunRepository, SchematicReader, ServerRepository, VersionFilter,
-    VersionRepository,
+    ActivityFilter, ActivityPageRequest, ActivityReader, CatalogReader, FinishedRunFilter,
+    OutboxWriter, PageRequest, PlanRepository, RunRepository, SchematicReader, ServerRepository,
+    VersionFilter, VersionRepository,
 };
 use arka_application::testing::{FixedClock, mysql_access};
 use arka_domain::DomainEvent;
@@ -83,7 +83,7 @@ impl World {
 
     async fn all_activity(&self) -> Vec<ActivityDto> {
         self.activity
-            .list_activity(&ActivityFilter::default(), PageRequest::first(500))
+            .list_activity(&ActivityFilter::default(), ActivityPageRequest::first(500))
             .await
             .unwrap()
             .items
@@ -465,11 +465,11 @@ async fn event_only_facts_health_quota_and_running_state() {
                 min_level: Some(ActivityLevel::Warn),
                 ..ActivityFilter::default()
             },
-            PageRequest::first(50),
+            ActivityPageRequest::first(50),
         )
         .await
         .unwrap();
-    assert_eq!(warnings.total, 2);
+    assert_eq!(warnings.items.len(), 2);
 
     // Back online clears offline_since; a new retention clears the quota flag.
     server.change_health(ServerHealth::Online, t0() + TimeDelta::minutes(20));

@@ -1,10 +1,12 @@
 //! Readers: filters and pagination of the registry of copies and of the activity log.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use arka_application::dto::{ActivityCategory, ActivityLevel, SourceKindDto, VersionStatusDto};
+use arka_application::dto::{
+    ActivityCategory, ActivityDto, ActivityLevel, SourceKindDto, VersionStatusDto,
+};
 use arka_application::ports::{
-    ActivityFilter, ActivityReader, CatalogReader, PageRequest, PlanRepository, ServerRepository,
-    VersionFilter, VersionRepository,
+    ActivityFilter, ActivityPageRequest, ActivityReader, CatalogReader, PageRequest,
+    PlanRepository, ServerRepository, VersionFilter, VersionRepository,
 };
 use arka_application::testing::{mysql_access, sftp_access};
 use arka_domain::catalog::{
@@ -332,6 +334,30 @@ async fn registry_pagination() {
     assert_eq!(beyond.total, 10);
 }
 
+/// Every row that matches `filter`, page by page through the cursor.
+async fn collect_activity(
+    reader: &SqliteActivityReader,
+    filter: &ActivityFilter,
+    limit: u32,
+) -> Vec<ActivityDto> {
+    let mut out = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = reader
+            .list_activity(filter, ActivityPageRequest { limit, cursor })
+            .await
+            .unwrap();
+        assert!(page.items.len() <= usize::try_from(limit).unwrap());
+        out.extend(page.items);
+        match (page.has_more, page.next_cursor) {
+            (false, _) => break,
+            (true, Some(next)) => cursor = Some(next),
+            (true, None) => panic!("a page with more rows must carry its cursor"),
+        }
+    }
+    out
+}
+
 #[tokio::test]
 async fn activity_filters_and_pagination() {
     let f = fixture().await;
@@ -351,123 +377,129 @@ async fn activity_filters_and_pagination() {
         .await
         .unwrap();
     }
-    let list = |filter: ActivityFilter, page: PageRequest| {
+    let list = |filter: &ActivityFilter| {
         let reader = f.activity.clone();
-        async move { reader.list_activity(&filter, page).await.unwrap() }
+        let filter = filter.clone();
+        async move { collect_activity(&reader, &filter, 50).await }
     };
-    let all = list(ActivityFilter::default(), PageRequest::first(500)).await;
+    let all = list(&ActivityFilter::default()).await;
     // 2 servers + 3 plans + 18 versions recorded + 1 pin + 2 deletions + 3 system entries.
-    assert_eq!(all.total, 29);
+    assert_eq!(all.len(), 29);
     assert_eq!(
-        all.items[0].message, "Poco espacio en el repositorio (2)",
+        all[0].message, "Poco espacio en el repositorio (2)",
         "newest first"
     );
-    let ids: Vec<u64> = all.items.iter().map(|a| a.id).collect();
+    let ids: Vec<u64> = all.iter().map(|a| a.id).collect();
     let mut unique = ids.clone();
     unique.dedup();
     assert_eq!(ids.len(), unique.len());
 
-    let system = list(
-        ActivityFilter {
-            categories: vec![ActivityCategory::System],
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    let system = list(&ActivityFilter {
+        categories: vec![ActivityCategory::System],
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(system.total, 3);
-    let errors = list(
-        ActivityFilter {
-            min_level: Some(ActivityLevel::Error),
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(system.len(), 3);
+    let errors = list(&ActivityFilter {
+        min_level: Some(ActivityLevel::Error),
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(errors.total, 1);
-    let warn_or_more = list(
-        ActivityFilter {
-            min_level: Some(ActivityLevel::Warn),
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(errors.len(), 1);
+    let warn_or_more = list(&ActivityFilter {
+        min_level: Some(ActivityLevel::Warn),
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(warn_or_more.total, 3);
-    let config = list(
-        ActivityFilter {
-            categories: vec![ActivityCategory::Config, ActivityCategory::Run],
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(warn_or_more.len(), 3);
+    let config = list(&ActivityFilter {
+        categories: vec![ActivityCategory::Config, ActivityCategory::Run],
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(config.total, 26);
-    let crm = list(
-        ActivityFilter {
-            server_id: Some(f.crm.id()),
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(config.len(), 26);
+    let crm = list(&ActivityFilter {
+        server_id: Some(f.crm.id()),
+        ..ActivityFilter::default()
+    })
     .await;
     // Registered + plan created + 3 versions.
-    assert_eq!(crm.total, 5);
-    let shop = list(
-        ActivityFilter {
-            plan_id: Some(f.shop.id()),
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(crm.len(), 5);
+    let shop = list(&ActivityFilter {
+        plan_id: Some(f.shop.id()),
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(shop.total, 1 + 10 + 1 + 2);
-    let manual = list(
-        ActivityFilter {
-            search: Some("manualmente".into()),
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(shop.len(), 1 + 10 + 1 + 2);
+    let manual = list(&ActivityFilter {
+        search: Some("manualmente".into()),
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(manual.total, 2);
-    let window = list(
-        ActivityFilter {
-            from: Some(t0() + TimeDelta::days(30)),
-            to: Some(t0() + TimeDelta::days(31)),
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(manual.len(), 2);
+    let window = list(&ActivityFilter {
+        from: Some(t0() + TimeDelta::days(30)),
+        to: Some(t0() + TimeDelta::days(31)),
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(window.total, 2);
-    let run = list(
-        ActivityFilter {
-            run_id: Some(RunId::new()),
-            ..ActivityFilter::default()
-        },
-        PageRequest::first(50),
-    )
+    assert_eq!(window.len(), 2);
+    let run = list(&ActivityFilter {
+        run_id: Some(RunId::new()),
+        ..ActivityFilter::default()
+    })
     .await;
-    assert_eq!(run.total, 0);
+    assert!(run.is_empty());
 
-    let second = list(
-        ActivityFilter::default(),
-        PageRequest {
-            page: 1,
-            page_size: 10,
-        },
-    )
-    .await;
-    assert_eq!(second.items.len(), 10);
-    assert_eq!(second.items[0].id, all.items[10].id);
-    let last = list(
-        ActivityFilter::default(),
-        PageRequest {
-            page: 2,
-            page_size: 10,
-        },
-    )
-    .await;
-    assert_eq!(last.items.len(), 9);
+    // Same order page by page, with a page size that does not divide the total.
+    let paged = collect_activity(&f.activity, &ActivityFilter::default(), 10).await;
+    assert_eq!(
+        paged.iter().map(|a| a.id).collect::<Vec<_>>(),
+        ids,
+        "cursor pagination returns every row once, in the same order"
+    );
+}
+
+/// Rows that share a second (the precision of `ActivityDto::ts`) must not be skipped or
+/// repeated: the id breaks the tie, page by page.
+#[tokio::test]
+async fn activity_cursor_handles_duplicate_timestamps() {
+    let f = fixture().await;
+    let log = SqliteActivityLog::new(f.db.clone());
+    let at = t0() + TimeDelta::days(60);
+    for i in 0..7 {
+        log.record(
+            at,
+            ActivityCategory::System,
+            ActivityLevel::Info,
+            "system.test",
+            format!("duplicada {i}"),
+        )
+        .await
+        .unwrap();
+    }
+    let filter = ActivityFilter {
+        search: Some("duplicada".into()),
+        ..ActivityFilter::default()
+    };
+    let all = collect_activity(&f.activity, &filter, 3).await;
+    let messages: Vec<&str> = all.iter().map(|a| a.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        vec![
+            "duplicada 6",
+            "duplicada 5",
+            "duplicada 4",
+            "duplicada 3",
+            "duplicada 2",
+            "duplicada 1",
+            "duplicada 0",
+        ]
+    );
+    let ids: Vec<u64> = all.iter().map(|a| a.id).collect();
+    let mut sorted = ids.clone();
+    sorted.sort_unstable_by(|a, b| b.cmp(a));
+    assert_eq!(ids, sorted);
+    assert_eq!(ids.len(), 7);
+    assert!(all.iter().all(|a| a.ts == all[0].ts));
 }

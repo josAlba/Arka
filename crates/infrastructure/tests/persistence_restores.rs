@@ -6,8 +6,8 @@
 
 use arka_application::dto::{ActivityCategory, ActivityLevel, RestoreStateDto};
 use arka_application::ports::{
-    ActivityFilter, ActivityReader, PageRequest, RestoreReader, RestoreRepository,
-    ServerRepository, VersionRepository,
+    ActivityFilter, ActivityPageRequest, ActivityReader, PageRequest, RestoreReader,
+    RestoreRepository, ServerRepository, VersionRepository,
 };
 use arka_application::testing::{mysql_access, sftp_access};
 use arka_domain::catalog::{BackupVersion, ContentsSummary, NewVersion, RepositoryPath};
@@ -263,7 +263,7 @@ async fn history_and_activity_are_projected_and_rebuilt() {
                 categories: vec![ActivityCategory::Restore],
                 ..ActivityFilter::default()
             },
-            PageRequest::first(50),
+            ActivityPageRequest::first(50),
         )
         .await
         .unwrap()

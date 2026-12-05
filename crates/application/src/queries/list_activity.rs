@@ -6,12 +6,11 @@ use arka_domain::shared::{PlanId, RunId, ServerId};
 use async_trait::async_trait;
 
 use super::groups::GroupFilter;
-use super::list_versions::clamp;
 use crate::bus::{Query, QueryHandler};
 use crate::context::AppContext;
-use crate::dto::{ActivityCategory, ActivityDto, ActivityLevel, Page};
+use crate::dto::{ActivityCategory, ActivityLevel, ActivityPage};
 use crate::error::AppError;
-use crate::ports::{ActivityFilter, ActivityReader, PageRequest, SchematicReader};
+use crate::ports::{ActivityFilter, ActivityPageRequest, ActivityReader, SchematicReader};
 use crate::support::{parse_id, parse_time};
 
 /// Filters (all optional, combined with AND).
@@ -76,11 +75,11 @@ pub struct ListActivity {
     #[cfg_attr(feature = "ipc", serde(default))]
     pub filter: ActivityFilterInput,
     #[cfg_attr(feature = "ipc", serde(default))]
-    pub page: PageRequest,
+    pub page: ActivityPageRequest,
 }
 
 impl Query for ListActivity {
-    type Output = Page<ActivityDto>;
+    type Output = ActivityPage;
     const NAME: &'static str = "ListActivity";
 
     fn validate(&self) -> Result<(), AppError> {
@@ -105,14 +104,14 @@ impl ListActivityHandler {
 
 #[async_trait]
 impl QueryHandler<ListActivity> for ListActivityHandler {
-    async fn handle(&self, query: ListActivity) -> Result<Page<ActivityDto>, AppError> {
+    async fn handle(&self, query: ListActivity) -> Result<ActivityPage, AppError> {
         let mut filter = query.filter.parse()?;
         if let Some(group) = GroupFilter::parse(query.filter.group_id.as_deref())? {
             filter.server_ids = Some(group.servers(&self.reader.servers().await?));
         }
         Ok(self
             .activity
-            .list_activity(&filter, clamp(query.page))
+            .list_activity(&filter, query.page.clamped())
             .await?)
     }
 }
@@ -138,19 +137,19 @@ mod tests {
                 min_level: Some(ActivityLevel::Warn),
                 ..Default::default()
             },
-            page: PageRequest::default(),
+            page: ActivityPageRequest::default(),
         }))
         .unwrap();
-        assert_eq!(page.total, 1);
+        assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].id, 2);
         let all = block_on(env.queries().ask(ListActivity::default())).unwrap();
-        assert_eq!(all.total, 3);
+        assert_eq!(all.items.len(), 3);
         let err = block_on(env.queries().ask(ListActivity {
             filter: ActivityFilterInput {
                 run_id: Some("x".into()),
                 ..Default::default()
             },
-            page: PageRequest::default(),
+            page: ActivityPageRequest::default(),
         }))
         .unwrap_err();
         assert_eq!(err.code(), "validation");

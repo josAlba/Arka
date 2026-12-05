@@ -29,7 +29,7 @@ use arka_application::files::queries::{
     GetFileExplorer, GetFileVersions, ListRemoteDir, ListTransfers, OpenTextFile, PreviewDelete,
     PreviewUpload, ReadVersionFile,
 };
-use arka_application::ports::PageRequest;
+use arka_application::ports::ActivityPageRequest;
 use arka_application::queries::{ActivityFilterInput, GetRunDetail, ListActivity};
 use arka_domain::tasks::RemotePath;
 use arka_infrastructure::secrets::MemorySecretStore;
@@ -414,7 +414,7 @@ async fn explore_edit_and_transfer_while_a_backup_of_the_same_server_runs() {
                     categories: vec![ActivityCategory::Files],
                     ..ActivityFilterInput::default()
                 },
-                page: PageRequest::first(50),
+                page: ActivityPageRequest::first(50),
             })
             .await
             .unwrap();

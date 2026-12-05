@@ -16,7 +16,7 @@ use arka_application::dto::{
     AccessKindDto, ActivityCategory, LineState, RunStateDto, VersionStatusDto,
 };
 use arka_application::execution::{BackoffPolicy, BackupPipeline, PipelineDeps, RunOutcome};
-use arka_application::ports::PageRequest;
+use arka_application::ports::{ActivityPageRequest, PageRequest};
 use arka_application::queries::{
     ActivityFilterInput, GetPlanDetail, GetRunDetail, GetSchematic, GetServer, GetSettings,
     ListActivity, ListPlans, ListServers, ListVersions, PreviewRetention, VersionFilterInput,
@@ -316,11 +316,11 @@ async fn the_handlers_and_the_pipeline_work_against_sqlite() {
                 categories: vec![ActivityCategory::Retention],
                 ..ActivityFilterInput::default()
             },
-            page: PageRequest::default(),
+            page: ActivityPageRequest::default(),
         })
         .await
         .unwrap();
-    assert_eq!(activity.total, 1);
+    assert_eq!(activity.items.len(), 1);
     assert!(
         activity.items[0].message.ends_with("· regla: últimas 2"),
         "{}",
@@ -485,11 +485,11 @@ async fn a_second_run_while_one_is_active_is_skipped() {
                 search: Some("omitida".into()),
                 ..ActivityFilterInput::default()
             },
-            page: PageRequest::default(),
+            page: ActivityPageRequest::default(),
         })
         .await
         .unwrap();
-    assert_eq!(skipped.total, 1);
+    assert_eq!(skipped.items.len(), 1);
 }
 
 /// A keychain call can block for a long time (macOS asks the user for permission). The

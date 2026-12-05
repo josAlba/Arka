@@ -16,7 +16,9 @@ import type {
   AccessConfigDto,
   AccessInputDto,
   AccessTestResultDto,
+  ActivityCursorDto,
   ActivityDto,
+  ActivityPageDto,
   AppearanceDto,
   ActivityFilterDto,
   BrowseRequestDto,
@@ -1161,7 +1163,7 @@ export class MockEngine {
     return structuredClone(page(items, req));
   }
 
-  listActivity(filter: ActivityFilterDto, req: PageRequestDto): PageDto<ActivityDto> {
+  listActivity(filter: ActivityFilterDto, cursor: ActivityCursorDto | null, limit: number): ActivityPageDto {
     const out: ActivityDto[] = [];
     const list = this.world.activity;
     const groups = this.serversOfGroups(filter.groupIds);
@@ -1169,7 +1171,16 @@ export class MockEngine {
       const a = list[i];
       if (a && matchesActivity(a, filter) && (!groups || (a.serverId !== undefined && groups.has(a.serverId)))) out.push(a);
     }
-    return structuredClone(page(out, req));
+    out.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : b.id - a.id));
+    const after = cursor ? out.filter((a) => a.ts < cursor.ts || (a.ts === cursor.ts && a.id < cursor.id)) : out;
+    const items = after.slice(0, Math.max(0, limit));
+    const last = items.at(-1);
+    const hasMore = after.length > items.length;
+    return structuredClone({
+      items,
+      hasMore,
+      ...(hasMore && last ? { nextCursor: { ts: last.ts, id: last.id } } : {}),
+    });
   }
 
   listRunOutcomes(filter: RunOutcomeFilterDto): RunOutcomeDto[] {

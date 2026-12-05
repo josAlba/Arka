@@ -192,13 +192,14 @@ describe('queries', () => {
   it('listVersions and listActivity: one query per group', async () => {
     await backend.listVersions({ groupIds: ['g1', 'ungrouped'] }, { offset: 0, limit: 200 });
     expect(sent('list_versions').map((a) => (a as { filter: { groupId: string } }).filter.groupId)).toEqual(['g1', 'ungrouped']);
-    await backend.listActivity({ groupIds: ['g1'] }, { offset: 0, limit: 200 });
+    await backend.listActivity({ groupIds: ['g1'] }, null, 200);
     expect(sent('list_activity')[0]).toMatchObject({ filter: { groupId: 'g1' } });
   });
 
-  it('listActivity sends the minimum level', async () => {
-    await backend.listActivity({ levels: ['warn', 'error'], categories: ['run'] }, { offset: 0, limit: 200 });
-    expect(sent('list_activity')[0]).toMatchObject({ filter: { minLevel: 'warn', categories: ['run'] }, page: { page: 0, pageSize: 200 } });
+  it('listActivity sends the minimum level and the cursor', async () => {
+    const cursor = { ts: '2026-11-28T19:40:23Z', id: 32 };
+    await backend.listActivity({ levels: ['warn', 'error'], categories: ['run'] }, cursor, 200);
+    expect(sent('list_activity')[0]).toMatchObject({ filter: { minLevel: 'warn', categories: ['run'] }, page: { limit: 200, cursor } });
   });
 
   it('browse and file selection', async () => {

@@ -364,7 +364,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         const page = destinations.decorateVersions(engine.listVersions(filter, req), allVersions());
         return { ...page, items: drill.decorate(page.items) };
       }),
-    listActivity: (filter, req) => delay(latency, () => engine.listActivity(filter, req)),
+    listActivity: (filter, cursor, limit) => delay(latency, () => engine.listActivity(filter, cursor, limit)),
     listRunOutcomes: (filter) => delay(latency, () => engine.listRunOutcomes(filter)),
     getRunDetail: (runId) => delay(latency, () => engine.runDetail(runId, Date.now())),
 

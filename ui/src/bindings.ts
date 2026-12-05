@@ -14,7 +14,7 @@ export const commands = {
 	/**  `ListVersions`: registry of copies, newest first (deleted included). */
 	listVersions: (filter: VersionFilterInput, page: PageRequest, options?: InvokeOptions) => __TAURI_INVOKE<Page<VersionDto>>("list_versions", { filter, page }, options),
 	/**  `ListActivity`: activity log, newest first. */
-	listActivity: (filter: ActivityFilterInput, page: PageRequest, options?: InvokeOptions) => __TAURI_INVOKE<Page<ActivityDto>>("list_activity", { filter, page }, options),
+	listActivity: (filter: ActivityFilterInput, page: ActivityPageRequest, options?: InvokeOptions) => __TAURI_INVOKE<ActivityPage>("list_activity", { filter, page }, options),
 	/**  `PinVersion`: retention never deletes it. */
 	pinVersion: (versionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_version", { versionId }, options),
 	/**  `UnpinVersion`. */
@@ -741,6 +741,16 @@ export type ActivityCategory = "run" | "retention" | "health" | "config" | "syst
 /**  Actions of the user on containers and opened logs (RF-32; never their content). */
 "containers";
 
+/**
+ *  Position in the activity log for keyset pagination: the `(ts, id)` of the last row seen.
+ *  It is opaque for the UI (it only echoes it back on the next page).
+ */
+export type ActivityCursor = {
+	/**  RFC 3339 timestamp with the same precision as [`ActivityDto::ts`]. */
+	ts: string,
+	id: number,
+};
+
 /**  One entry of the activity log. */
 export type ActivityDto = {
 	id: number,
@@ -771,6 +781,20 @@ export type ActivityFilterInput = {
 
 /**  `'info' | 'warn' | 'error'`. */
 export type ActivityLevel = "info" | "warn" | "error";
+
+/**  One page of the activity log (newest first) and where to continue from. */
+export type ActivityPage = {
+	items: ActivityDto[],
+	/**  Whether more rows follow the last item of this page. */
+	hasMore: boolean,
+	nextCursor?: ActivityCursor | null,
+};
+
+/**  One page of the activity log: `limit` rows after `cursor` (`None` = from the newest). */
+export type ActivityPageRequest = {
+	limit?: number,
+	cursor?: ActivityCursor | null,
+};
 
 /**
  *  One alert of the centre. `params` holds the names and values of its texts

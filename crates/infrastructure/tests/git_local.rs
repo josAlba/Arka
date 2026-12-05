@@ -19,8 +19,8 @@ use arka_application::AppError;
 use arka_application::bus::{CommandBus, QueryBus};
 use arka_application::dto::{AccessKindDto, ActivityCategory, ActivityLevel};
 use arka_application::ports::{
-    ActivityFilter, ActivityReader, BackupLauncher, PageRequest, ResolvedAccess, RunExecutor,
-    ServerRepository, TransferContext,
+    ActivityFilter, ActivityPageRequest, ActivityReader, BackupLauncher, ResolvedAccess,
+    RunExecutor, ServerRepository, TransferContext,
 };
 use arka_application::source_control::commands::{
     AddGitRepository, ProbeExecCapability, RemoveGitRepository, RunGitOperation,
@@ -470,10 +470,7 @@ async fn the_git_view_over_sqlite_and_this_computer() {
                 categories: vec![ActivityCategory::Git],
                 ..ActivityFilter::default()
             },
-            PageRequest {
-                page: 0,
-                page_size: 50,
-            },
+            ActivityPageRequest::first(50),
         )
         .await
         .unwrap();
@@ -606,10 +603,7 @@ async fn repositories_and_capabilities_persist() {
                 categories: vec![ActivityCategory::Git],
                 ..ActivityFilter::default()
             },
-            PageRequest {
-                page: 0,
-                page_size: 10,
-            },
+            ActivityPageRequest::first(10),
         )
         .await
         .unwrap();

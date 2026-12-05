@@ -142,6 +142,14 @@ export interface ActivityDto {
   level: 'info' | 'warn' | 'error'; serverId?: string; planId?: string; runId?: string;
   versionId?: string; message: string;
 }
+/** Opaque position in the activity log (keyset pagination by `(ts, id)`). */
+export interface ActivityCursorDto { ts: string; id: number }
+/** One page of the activity log, newest first, and where the next one starts. */
+export interface ActivityPageDto {
+  items: ActivityDto[];
+  hasMore: boolean;
+  nextCursor?: ActivityCursorDto;
+}
 
 // ---------------------------------------------------------------------------
 // Appearance of servers and groups (SDD §6.10.1, §6.13, §14.3, §14.5).
