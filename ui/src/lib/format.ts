@@ -94,15 +94,28 @@ export function splitBytes(bytes: number, locale: string): SplitValue {
   return { value: v, unit: label, digits: unit === 'byte' ? 0 : digitsFor(v) };
 }
 
-/** "48 MB/s" */
+const SPEED_UNITS: readonly [number, string][] = [
+  [GB, 'GB/s'],
+  [MB, 'MB/s'],
+  [KB, 'KB/s'],
+  [1, 'B/s'],
+];
+
+/** Unit of a throughput in bytes per second, moving up when the shown value rounds to 1000. */
+function throughputUnit(bps: number): [number, string] {
+  const abs = Math.abs(bps);
+  const i = SPEED_UNITS.findIndex(([div]) => abs >= div);
+  const [div, unit] = SPEED_UNITS[i < 0 ? SPEED_UNITS.length - 1 : i] ?? [1, 'B/s'];
+  const up = SPEED_UNITS[i - 1];
+  return up && Math.round(abs / div) >= 1000 ? up : [div, unit];
+}
+
+/** "850 KB/s", "8,5 MB/s", "48 MB/s", "1,2 GB/s" (decimal units, B/s below 1 KB/s). */
 export function formatThroughput(bps: number, locale: string): string {
-  const mbps = bps / MB;
-  return numberFormat(locale, {
-    style: 'unit',
-    unit: 'megabyte-per-second',
-    unitDisplay: 'short',
-    maximumFractionDigits: mbps < 10 ? 1 : 0,
-  }).format(mbps);
+  const [div, unit] = throughputUnit(bps);
+  const v = bps / div;
+  const value = numberFormat(locale, { maximumFractionDigits: unit === 'B/s' ? 0 : digitsFor(v) }).format(v);
+  return `${value} ${unit}`;
 }
 
 export function formatNumber(n: number, locale: string, digits = 0): string {

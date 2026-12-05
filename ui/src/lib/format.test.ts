@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dateTimeFormat, formatBytes, formatDuration, formatRelative, numberFormat, splitBytes } from './format';
+import { dateTimeFormat, formatBytes, formatDuration, formatRelative, formatThroughput, numberFormat, splitBytes } from './format';
 
 describe('formatBytes', () => {
   it('moves to the next unit when rounding reaches 1000 (no "1000 kB")', () => {
@@ -16,6 +16,32 @@ describe('formatBytes', () => {
     const s = splitBytes(999_999, 'en');
     expect(s.unit).toBe('MB');
     expect(s.value).toBeCloseTo(1, 2);
+  });
+});
+
+describe('formatThroughput', () => {
+  it('uses decimal units and moves up when rounding reaches 1000 (no "1000 KB/s")', () => {
+    expect(formatThroughput(999_600, 'en')).toBe('1 MB/s');
+    expect(formatThroughput(999_999, 'en')).toBe('1 MB/s');
+  });
+  it('shows B/s, KB/s, MB/s and GB/s in Spanish', () => {
+    expect(formatThroughput(999, 'es')).toBe('999 B/s');
+    expect(formatThroughput(1_000, 'es')).toBe('1 KB/s');
+    expect(formatThroughput(999_000, 'es')).toBe('999 KB/s');
+    expect(formatThroughput(1_000_000, 'es')).toBe('1 MB/s');
+    expect(formatThroughput(8_500_000, 'es')).toBe('8,5 MB/s');
+    expect(formatThroughput(48_000_000, 'es')).toBe('48 MB/s');
+    expect(formatThroughput(1_000_000_000, 'es')).toBe('1 GB/s');
+    expect(formatThroughput(1_200_000_000, 'es')).toBe('1,2 GB/s');
+  });
+  it('shows B/s, KB/s, MB/s and GB/s in English', () => {
+    expect(formatThroughput(999, 'en')).toBe('999 B/s');
+    expect(formatThroughput(1_000, 'en')).toBe('1 KB/s');
+    expect(formatThroughput(999_000, 'en')).toBe('999 KB/s');
+    expect(formatThroughput(1_000_000, 'en')).toBe('1 MB/s');
+    expect(formatThroughput(8_500_000, 'en')).toBe('8.5 MB/s');
+    expect(formatThroughput(1_000_000_000, 'en')).toBe('1 GB/s');
+    expect(formatThroughput(1_200_000_000, 'en')).toBe('1.2 GB/s');
   });
 });
 

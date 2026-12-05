@@ -11,7 +11,7 @@ import { FormField } from './FormField';
 import { cx } from '@/design-system/cx';
 import type { DestinationDto, DestinationKindDto } from '@/lib/contracts-destinations';
 import { errorText } from '@/lib/errors';
-import { formatBytes, formatRelative } from '@/lib/format';
+import { formatBytes, formatRelative, formatThroughput } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import {
   useDeliverPendingCopies,
@@ -41,7 +41,7 @@ import { EncryptionSection } from './EncryptionSection';
 import { SpeedTierIcon } from './SpeedTierIcon';
 import { UnencryptedWarning } from './UnencryptedWarning';
 import { DedupSpaceSection } from '@/features/incremental/components/DedupSpace';
-import { mbps, percent } from '../model/speed';
+import { percent } from '../model/speed';
 
 const VOLUME_KINDS: DestinationKindDto[] = ['externalDisk', 'usbStick', 'networkShare'];
 
@@ -103,7 +103,7 @@ export function DestinationDetail() {
             return;
           }
           setHandshake(r.ok ? 'ok' : 'error');
-          const speed = r.ok && r.speedTier ? ` · ${t('speed.measuredNow', { tier: t(`speed.tier.${r.speedTier}`), write: mbps(r.writeBps) ?? 0 })}` : '';
+          const speed = r.ok && r.speedTier ? ` · ${t('speed.measuredNow', { tier: t(`speed.tier.${r.speedTier}`), rate: formatThroughput(r.writeBps ?? 0, locale) })}` : '';
           toast(
             r.ok
               ? { tone: 'ok', text: t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) }) + speed }

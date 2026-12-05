@@ -1,7 +1,7 @@
 /**
  * The editor of a bandwidth policy (SDD §10.17): upload and download limits outside the
- * windows and up to 16 time windows (days, from, to and their own limits). Rates in MB/s;
- * an empty field is no limit. Shared by Ajustes → Red, destinations and servers.
+ * windows and up to 16 time windows (days, from, to and their own limits). Rates in KB/s or
+ * MB/s; an empty field is no limit. Shared by Ajustes → Red, destinations and servers.
  */
 import { Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -128,10 +128,9 @@ function RateInput({ label, value, error, onChange, testId }: { label: string; v
           aria-label={t('settings.bandwidth.rateAria', { direction: label })}
           aria-invalid={Boolean(error)}
           onChange={(e) => onChange(e.target.value)}
-          className={cx(INPUT_CLASS, 'num pr-12')}
+          className={cx(INPUT_CLASS, 'num')}
           data-testid={testId}
         />
-        <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-xs text-fg-3">{t('settings.bandwidth.unit')}</span>
       </span>
       {error && <span className="text-xs text-err">{error}</span>}
     </label>

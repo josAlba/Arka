@@ -30,11 +30,7 @@ export function HistorySection({ serverId, name }: { serverId: string; name: str
     () => ({
       cpu: (v: number) => percent(v, locale),
       mem: (v: number) => formatBytes(v, locale),
-      // Below 1 MB/s the axis says KB/s (otherwise "0,1 MB/s" would repeat on small rates).
-      rate: (v: number) =>
-        v > 0 && v < 1_000_000
-          ? new Intl.NumberFormat(locale, { style: 'unit', unit: 'kilobyte-per-second', unitDisplay: 'short', maximumFractionDigits: v < 10_000 ? 1 : 0 }).format(v / 1000)
-          : rate(v, locale),
+      rate: (v: number) => rate(v, locale),
     }),
     [locale],
   );

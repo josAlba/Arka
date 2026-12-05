@@ -59,8 +59,12 @@ export function CopyingLabel({
         style={{ color: color ?? 'var(--line-active)', borderColor: color ?? 'var(--border-2)', transition: 'color 400ms, border-color 400ms' }}
       >
         <motion.span>{percent}</motion.span>
-        <span className="text-fg-3">·</span>
-        <span className="text-fg-2">{formatThroughput(progress.throughputBps, locale)}</span>
+        {progress.throughputBps > 0 && (
+          <>
+            <span className="text-fg-3">·</span>
+            <span className="text-fg-2">{formatThroughput(progress.throughputBps, locale)}</span>
+          </>
+        )}
       </div>
     </div>
   );

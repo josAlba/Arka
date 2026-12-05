@@ -1,5 +1,5 @@
 /**
- * Bottom dock of active runs (SDD §14.2): bar, phase, MB/s, ETA and cancel.
+ * Bottom dock of active runs (SDD §14.2): bar, phase, speed, ETA and cancel.
  * Hovering a run lights its line on the schematic. Shown only with active or
  * imminent runs; it publishes its height as --dock-h for the overlays above it.
  */
@@ -195,7 +195,7 @@ function RunRow({ progress: p, dto }: { progress: RunProgressDto; dto: Schematic
       <span className="truncate text-xs text-fg-2" title={summary && folder ? `${summary}\n${folder}` : summary} data-testid={preparing ? 'dock-preparing' : undefined}>
         {cancelling ? t('dock.cancelling') : preparing ? short : t(`phase.${p.phase}`)}
       </span>
-      <span className="num text-right text-xs text-fg-2">{preparing ? '' : formatThroughput(p.throughputBps, locale)}</span>
+      <span className="num text-right text-xs text-fg-2">{preparing || p.throughputBps <= 0 ? '' : formatThroughput(p.throughputBps, locale)}</span>
       <span className="num text-right text-xs text-fg-3" title={p.etaS !== undefined ? t('dock.eta', { eta: formatEta(p.etaS) }) : undefined}>
         {p.etaS !== undefined ? formatEta(p.etaS) : ''}
       </span>

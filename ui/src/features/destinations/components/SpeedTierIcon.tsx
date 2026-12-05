@@ -30,7 +30,7 @@ export function SpeedTierIcon({
   const now = useNow(60_000);
   const tier = speed.tier;
   const Icon = tier ? ICON[tier] : Gauge;
-  const text = speedTooltip(t, speed, speed.measuredAt ? formatRelative(speed.measuredAt, now, locale) : undefined);
+  const text = speedTooltip(t, speed, speed.measuredAt ? formatRelative(speed.measuredAt, now, locale) : undefined, locale);
   const label = tier ? t(`speed.tier.${tier}`) : t('speed.unmeasured');
   return (
     <Tooltip content={text}>

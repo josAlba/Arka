@@ -129,7 +129,7 @@ function DeliveryEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: Edge
       )}
       <path ref={pathRef} d={path} fill="none" stroke="transparent" strokeWidth={16} className="react-flow__edge-interaction" />
 
-      {drawn && !closing && !low && (data?.copy || live) && (
+      {drawn && !closing && !low && (data?.copy || (live && live.throughputBps > 0)) && (
         <EdgeLabelRenderer>
           <div
             className="nodrag nopan pointer-events-none absolute top-0 left-0"
@@ -145,8 +145,8 @@ function DeliveryEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: Edge
               data-testid={live ? 'delivery-live' : 'delivery-copy-label'}
             >
               {data?.copy && <span>{td('schematic.copyLabel')}</span>}
-              {data?.copy && live && <span className="text-fg-3">·</span>}
-              {live && <span>{formatThroughput(live.throughputBps, locale)}</span>}
+              {data?.copy && live && live.throughputBps > 0 && <span className="text-fg-3">·</span>}
+              {live && live.throughputBps > 0 && <span>{formatThroughput(live.throughputBps, locale)}</span>}
             </span>
           </div>
         </EdgeLabelRenderer>

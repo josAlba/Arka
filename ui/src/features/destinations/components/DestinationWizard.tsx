@@ -16,7 +16,7 @@ import { FormField } from './FormField';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { DestinationQuotaDto, VolumeDto } from '@/lib/contracts-destinations';
 import { errorText } from '@/lib/errors';
-import { formatBytes } from '@/lib/format';
+import { formatBytes, formatThroughput } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import {
   useAddDestination,
@@ -30,7 +30,6 @@ import {
 import { EncryptionForm } from './EncryptionForm';
 import { encryptionIssue, NO_ENCRYPTION, type EncryptionDraft } from '../model/crypto';
 import { LockGlyph } from './LockGlyph';
-import { mbps } from '../model/speed';
 import { HandshakeStrip, type HandshakeState } from '@/features/servers/components/HandshakeStrip';
 import { TofuDialog } from '@/features/servers/components/TofuDialog';
 import type { HostKeyDto } from '@/lib/contracts';
@@ -157,7 +156,7 @@ export function DestinationWizard() {
               : t('test.ok', { free: formatBytes(r.freeBytes ?? 0, locale) })
             : t('test.fail', { message: r.message ?? r.code ?? '' });
           // The quick measure (SDD §6.11.1): only shown, it is recorded once it is saved.
-          const speed = r.ok && r.speedTier ? ` · ${t('speed.measuredNow', { tier: t(`speed.tier.${r.speedTier}`), write: mbps(r.writeBps) ?? 0 })}` : '';
+          const speed = r.ok && r.speedTier ? ` · ${t('speed.measuredNow', { tier: t(`speed.tier.${r.speedTier}`), rate: formatThroughput(r.writeBps ?? 0, locale) })}` : '';
           setTestText(base + speed);
         },
         onError: (e) => {

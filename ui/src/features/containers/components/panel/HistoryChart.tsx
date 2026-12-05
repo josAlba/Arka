@@ -36,7 +36,7 @@ export interface HistoryChartProps {
 }
 
 const H = 112;
-// Room for the widest axis label ("0,5 MB/s", "2,5 GB") in 10 px mono.
+// Room for the widest axis label ("999 KB/s", "1,2 GB/s", "2,5 GB") in 10 px mono.
 const PAD = { left: 66, right: 8, top: 8, bottom: 18 };
 
 function token(el: Element, name: string): string {

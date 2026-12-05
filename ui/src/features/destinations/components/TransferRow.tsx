@@ -92,7 +92,7 @@ export function TransferRow({ transfer: tr, compact = false }: { transfer: Desti
         <>
           <span className="num text-right text-sm font-medium text-fg-1">{formatPercent(fraction, locale)}</span>
           <span className="truncate text-xs text-fg-2">{paused ? t('transfer.state.failed') : t(`transfer.state.${tr.state}`)}</span>
-          <span className="num text-right text-xs text-fg-2">{live ? formatThroughput(live.throughputBps, locale) : ''}</span>
+          <span className="num text-right text-xs text-fg-2">{live && live.throughputBps > 0 ? formatThroughput(live.throughputBps, locale) : ''}</span>
           <span className="num text-right text-xs text-fg-3">{live?.etaS !== undefined ? formatEta(live.etaS) : ''}</span>
           {paused ? (
             <IconButton size="sm" label={t('transfer.resume')} icon={<Play size={14} />} onClick={() => resume.mutate(tr.id, { onError: fail })} />
@@ -103,7 +103,7 @@ export function TransferRow({ transfer: tr, compact = false }: { transfer: Desti
       ) : (
         <p className="num col-span-2 text-xs text-fg-3">
           {t('transfer.progress', { done, total })}
-          {live ? ` · ${formatThroughput(live.throughputBps, locale)}` : ''}
+          {live && live.throughputBps > 0 ? ` · ${formatThroughput(live.throughputBps, locale)}` : ''}
           {live?.etaS !== undefined ? ` · ${formatEta(live.etaS)}` : ''}
           {paused && tr.reason ? ` · ${t('transfer.paused', { reason: tr.reason })}` : ''}
         </p>

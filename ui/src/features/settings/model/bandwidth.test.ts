@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { BandwidthPolicyDto } from '@/bindings';
 import {
   EVERY_DAY,
+  MIN_BPS,
   WEEKDAYS,
   isUnlimited,
   limitsAt,
   normalizePolicy,
   parseRate,
   parseTime,
+  rateText,
   strictest,
   toggleDay,
   validatePolicy,
@@ -75,9 +77,26 @@ describe('bandwidth editing', () => {
     expect(toggleDay(WEEKDAYS, 5)).toBe(0b011_1111);
   });
 
+  it('accepts KB/s and MB/s in rates, with the 64 KB/s minimum', () => {
+    expect(MIN_BPS).toBe(64_000);
+    expect(parseRate('64 KB/s')).toBe(64_000);
+    expect(parseRate('64 kb/s')).toBe(64_000);
+    expect(parseRate('64KB/s')).toBe(64_000);
+    expect(parseRate('1 MB/s')).toBe(1_000_000);
+    expect(parseRate('0,5 MB/s')).toBe(500_000);
+    expect(parseRate('64 KiB/s')).toBeNaN();
+    expect(rateText(64_000, 'es')).toBe('64 KB/s');
+    expect(rateText(1_000_000, 'es')).toBe('1 MB/s');
+    expect(rateText(1_500_000, 'es')).toBe('1,5 MB/s');
+    expect(rateText(64_000, 'en')).toBe('64 KB/s');
+    expect(rateText(null, 'es')).toBe('');
+  });
+
   it('validates like the domain', () => {
     expect(validatePolicy(office)).toEqual([]);
     expect(validatePolicy({ upload: 1000 })).toEqual([{ field: 'upload', error: 'rate' }]);
+    expect(validatePolicy({ upload: 64_000 })).toEqual([]);
+    expect(validatePolicy({ upload: 63_999 })).toEqual([{ field: 'upload', error: 'rate' }]);
     const bad: BandwidthPolicyDto = { windows: [{ days: 0, from: '09:00', to: '09:00', upload: 1_000_000, download: null }] };
     expect(validatePolicy(bad).map((e) => e.error).sort()).toEqual(['days', 'same']);
     const many: BandwidthPolicyDto = { windows: Array.from({ length: 17 }, () => ({ days: 1, from: '01:00', to: '02:00', upload: null, download: null })) };
