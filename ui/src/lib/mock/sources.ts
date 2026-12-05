@@ -13,7 +13,7 @@ import type {
   TableEntryDto,
 } from '../contracts';
 import { ARKAIGNORE, decide, parseIgnore, type IgnoreIssueCode, type IgnoreRule } from '../ignore';
-import { selectedByGlobs } from './glob';
+import { selectedByGlobs } from '../glob';
 import { between, createRandom, pick, type Random } from './random';
 
 const MB = 1e6;

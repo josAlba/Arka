@@ -39,7 +39,7 @@ import { formatDuration, formatNumber } from '../format';
 import { resolveAt } from '../restore-resolver';
 import { Emitter } from './emitter';
 import type { MockEngine } from './engine';
-import { selectedByGlobs } from './glob';
+import { selectedByGlobs } from '../glob';
 import { ActivityLog } from './history';
 import { between, createRandom, hex, type Random } from './random';
 import { filesUnder, listDatabases, listTables } from './sources';

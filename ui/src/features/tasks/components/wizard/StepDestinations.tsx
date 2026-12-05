@@ -8,7 +8,7 @@
 import { AlertTriangle, Check, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
-import { Checkbox } from '@/design-system/primitives';
+import { Button, Checkbox } from '@/design-system/primitives';
 import type { PlanTargetDto, RetentionPolicyDto } from '@/lib/contracts';
 import type { DestinationDto } from '@/lib/contracts-destinations';
 import { RETENTION_PRESETS, presetOf, type RetentionPresetId } from '@/lib/retention-format';
@@ -52,6 +52,11 @@ export function StepDestinations({
   const { t: tr } = useTranslation();
   const primary = targets.find((x) => x.role === 'primary')?.destinationId;
   const others = destinations.filter((d) => d.id !== primary);
+  const suggestedPrimary = advice?.recommendedPrimary;
+  const suggestedPrimaryName = destinations.find((d) => d.id === suggestedPrimary)?.name;
+  const applySuggestedPrimary = () => {
+    if (suggestedPrimary) onChange(withPrimary(targets, suggestedPrimary));
+  };
   const setRetention = (id: string, choice: Choice) =>
     onChange(
       targets.map((x) => {
@@ -107,7 +112,7 @@ export function StepDestinations({
                     <span className="flex items-center gap-1.5 truncate font-medium">
                       {d.name}
                       <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
-                      <SpeedTierIcon speed={d.speed} focusable={false} />
+                      <SpeedTierIcon speed={d.speed} withLabel focusable={false} />
                     </span>
                     {status(d)}
                     <Advice advice={advice} destinationId={d.id} primary />
@@ -117,6 +122,13 @@ export function StepDestinations({
               );
             })}
           </div>
+          <PrimaryWarning
+            advice={advice}
+            destinationId={primary}
+            {...(suggestedPrimary && suggestedPrimaryName && suggestedPrimary !== primary
+              ? { suggestion: { name: suggestedPrimaryName, onApply: applySuggestedPrimary } }
+              : {})}
+          />
         </section>
         <section aria-labelledby="dest-copies">
           <h3 id="dest-copies" className="text-sm font-semibold">
@@ -141,7 +153,7 @@ export function StepDestinations({
                       <DestinationIcon kind={d.kind} size={16} />
                       <span className="min-w-0 truncate text-sm font-medium text-fg-1">{d.name}</span>
                       <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
-                      <SpeedTierIcon speed={d.speed} />
+                      <SpeedTierIcon speed={d.speed} withLabel />
                       <span className="ml-auto shrink-0">{status(d)}</span>
                     </div>
                     <div className="pl-7">
@@ -177,7 +189,6 @@ export function StepDestinations({
               {t('task.onlyThisMac')}
             </p>
           )}
-          <PrimaryWarning advice={advice} destinationId={primary} />
           {issues[0] && <p className="mt-3 text-sm text-err">{tr(`tasks.wizard.issues.${issues[0]}`)}</p>}
         </section>
       </div>
@@ -207,16 +218,31 @@ function Advice({ advice, destinationId, primary = false }: { advice: Destinatio
 }
 
 /** A slow or unreliable primary: "mejor como copia" (never changes anything by itself). */
-function PrimaryWarning({ advice, destinationId }: { advice: DestinationAdviceDto | undefined; destinationId: string | undefined }) {
+function PrimaryWarning({
+  advice,
+  destinationId,
+  suggestion,
+}: {
+  advice: DestinationAdviceDto | undefined;
+  destinationId: string | undefined;
+  suggestion?: { name: string; onApply: () => void };
+}) {
   const { t } = useTranslation('destinations');
   const e: DestinationEstimateDto | undefined = advice?.destinations.find((x) => x.destinationId === destinationId);
   if (!e || (!e.slowPrimary && !e.unreliablePrimary)) return null;
   const time = e.copySeconds !== undefined ? estimateText(t, e.copySeconds, e.approximate) : '';
   const text = e.slowPrimary && e.unreliablePrimary ? t('speed.warnBoth', { time }) : e.slowPrimary ? t('speed.warnSlow', { time }) : t('speed.warnUnreliable');
   return (
-    <p role="note" className="mt-4 flex items-start gap-2 rounded-md border border-warn/40 bg-[var(--tint-warn)] px-3 py-2 text-sm text-fg-1" data-testid="primary-warning">
-      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />
-      {text}
-    </p>
+    <div role="note" className="mt-3 flex flex-col items-start gap-2 rounded-md border border-warn/40 bg-[var(--tint-warn)] px-3 py-2 text-sm text-fg-1" data-testid="primary-warning">
+      <span className="flex items-start gap-2">
+        <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+        {text}
+      </span>
+      {suggestion && (
+        <Button size="sm" variant="secondary" onClick={suggestion.onApply} data-testid="primary-warning-apply">
+          {t('task.useAsPrimary', { name: suggestion.name })}
+        </Button>
+      )}
+    </div>
   );
 }

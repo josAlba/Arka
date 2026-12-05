@@ -518,7 +518,7 @@ export const en: Translation = {
       keepLast_other: 'last {{count}} copies',
       keepWithin_one: 'last day',
       keepWithin_other: 'last {{count}} days',
-      gfs: 'GFS {{daily}} · {{weekly}} · {{monthly}} · {{yearly}}',
+      gfs: '{{daily}} daily, {{weekly}} weekly, {{monthly}} monthly and {{yearly}} yearly',
       all: 'keep everything',
       max: 'at most {{size}}',
     },

@@ -1,7 +1,7 @@
 /** Step 5 — name, compression (speed ↔ size, with live estimate), method, timeout, retries. */
 import { Power, RotateCcw, Timer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Field, NumberField, Segmented, Slider, Switch, TextInput } from '@/design-system/primitives';
+import { Button, Field, NumberField, Segmented, Slider, Switch, TextInput } from '@/design-system/primitives';
 import type { AccessKind, ResourceKind } from '@/lib/contracts';
 import { TaskConditions } from '@/features/daily/components/ConditionsEditor';
 import { HooksEditor } from '@/features/daily/components/HooksEditor';
@@ -9,7 +9,7 @@ import { formatBytes, formatDuration } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import type { DraftAction } from '../../hooks/useWizardDraft';
 import type { WizardDraft } from '../../model/draft';
-import { estimateDurationS, estimateStoredBytes } from '../../model/estimate';
+import { estimateDurationS, estimateStoredBytes, suggestedTimeoutMinutes } from '../../model/estimate';
 import type { WizardIssue } from '../../model/validation';
 import { StepHeader } from './StepHeader';
 import { ModePicker } from '@/features/incremental/components/ModePicker';
@@ -36,10 +36,17 @@ export function StepOptions({
   accesses?: AccessKind[];
 }) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const o = draft.options;
   const err = (i: WizardIssue) => (issues.includes(i) ? t(`tasks.wizard.issues.${i}`) : null);
   const modes = supportsIncremental(draft.kind);
   const incremental = modes && o.format === 'dedup';
+  const estimatedSeconds = sourceBytes === undefined ? undefined : estimateDurationS(sourceBytes, o);
+  const suggestedTimeout = suggestedTimeoutMinutes(estimatedSeconds);
+  const timeoutHint =
+    estimatedSeconds === undefined
+      ? t('tasks.wizard.options.timeoutHint')
+      : t('tasks.wizard.options.timeoutHintEstimate', { estimate: formatDuration(estimatedSeconds * 1000, locale), max: o.timeoutMinutes });
   return (
     <div>
       <StepHeader title={t('tasks.wizard.options.title')} />
@@ -105,16 +112,23 @@ export function StepOptions({
           )}
         </div>
         <div className="flex flex-col gap-3">
-          <OptionRow icon={<Timer size={16} />} title={t('tasks.wizard.options.timeout')} hint={t('tasks.wizard.options.timeoutHint')} error={err('timeout')}>
-            <NumberField
-              value={o.timeoutMinutes}
-              min={1}
-              max={1440}
-              step={5}
-              suffix={t('tasks.wizard.options.timeoutUnit')}
-              onChange={(v) => dispatch({ type: 'options', options: { timeoutMinutes: v } })}
-              label={t('tasks.wizard.options.timeout')}
-            />
+          <OptionRow icon={<Timer size={16} />} title={t('tasks.wizard.options.timeout')} hint={timeoutHint} error={err('timeout')}>
+            <div className="flex flex-col items-end gap-1">
+              <NumberField
+                value={o.timeoutMinutes}
+                min={1}
+                max={1440}
+                step={5}
+                suffix={t('tasks.wizard.options.timeoutUnit')}
+                onChange={(v) => dispatch({ type: 'options', options: { timeoutMinutes: v } })}
+                label={t('tasks.wizard.options.timeout')}
+              />
+              {suggestedTimeout !== o.timeoutMinutes && (
+                <Button size="sm" variant="ghost" onClick={() => dispatch({ type: 'options', options: { timeoutMinutes: suggestedTimeout } })}>
+                  {t('tasks.wizard.options.useSuggestedTimeout', { minutes: suggestedTimeout })}
+                </Button>
+              )}
+            </div>
           </OptionRow>
           <OptionRow icon={<RotateCcw size={16} />} title={t('tasks.wizard.options.retries')} hint={t('tasks.wizard.options.retriesHint')} error={err('retries')}>
             <NumberField value={o.retries} min={0} max={5} onChange={(v) => dispatch({ type: 'options', options: { retries: v } })} label={t('tasks.wizard.options.retries')} />

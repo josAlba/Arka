@@ -61,14 +61,19 @@ export function QuotaDialog({ destination: d, open, onOpenChange }: { destinatio
         title={t('quota.title', { name: d.name })}
         size="md"
         footer={
-          <Button
-            variant="primary"
-            disabled={save.isPending}
-            data-testid="quota-save"
-            onClick={() => (freeing > 0 || blocking > 0 ? setConfirm(true) : commit())}
-          >
-            {freeing > 0 ? t('quota.saveAndFree', { count: freeing }) : t('quota.save')}
-          </Button>
+          <>
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+              {tr('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={save.isPending}
+              data-testid="quota-save"
+              onClick={() => (freeing > 0 || blocking > 0 ? setConfirm(true) : commit())}
+            >
+              {freeing > 0 ? t('quota.saveAndFree', { count: freeing }) : t('quota.save')}
+            </Button>
+          </>
         }
       >
         <QuotaEditor disk={d} destinationId={d.id} value={value} onChange={setValue} objectStorage={d.kind === 's3Compatible'} />

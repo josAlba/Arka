@@ -4,7 +4,7 @@
  * The backend validates again; this only gives instant feedback.
  */
 import type { AccessKind, PlanDto } from '@/lib/contracts';
-import { validateGlob } from '@/lib/mock/glob';
+import { validateGlob } from '@/lib/glob';
 import { validateRetention } from '@/lib/retention-format';
 import { draftToSchedule, validateSchedule } from '@/lib/schedule';
 import { draftAccess, type StepId, type WizardDraft } from './draft';
