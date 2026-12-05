@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { responses } from './__fixtures__/responses';
 import {
   accessTestFromBackend,
-  activityFromBackend,
+  activityPageFromBackend,
   browseResultFromBackend,
   diagnosticsFromBackend,
   fileSelectionFromBackend,
@@ -113,7 +113,7 @@ describe('real responses → UI contracts', () => {
     expect(versions.items[0]?.runId).toBeTruthy();
     expect(versions.items.every((v) => v.status === 'available' && v.kind === 'files')).toBe(true);
 
-    const activity = pageFromBackend(r.listActivity, activityFromBackend);
+    const activity = activityPageFromBackend(r.listActivity);
     expectNoNulls(activity);
     expect(activity.items.some((a) => a.category === 'run' && a.runId && a.versionId)).toBe(true);
 

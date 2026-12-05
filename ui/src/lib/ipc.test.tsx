@@ -5,11 +5,11 @@
  * mock's extra keys to stay fresh.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RunStateEvent } from './contracts';
-import { setBackend, useBackendEvents, useRunDetail, useRunOutcomes, useSettings, useUpdateSettings, type Backend } from './ipc';
+import type { ActivityDto, ReadModelInvalidatedEvent, RunStateEvent } from './contracts';
+import { invalidateReadModels, setBackend, useActivity, useBackendEvents, useRunDetail, useRunOutcomes, useSettings, useUpdateSettings, type Backend } from './ipc';
 import { Emitter } from './mock/emitter';
 import { createMockBackend } from './mock';
 
@@ -21,18 +21,18 @@ afterEach(() => {
 function fakeBackend(overrides: Partial<Backend> = {}) {
   const mock = createMockBackend({ empty: true, autoStart: false });
   const runState = new Emitter<RunStateEvent>();
+  const invalidated = new Emitter<ReadModelInvalidatedEvent>();
   const backend: Backend = {
     ...mock,
     onRunProgress: () => () => undefined,
     onRunState: (l) => runState.on(l),
     onServerHealth: () => () => undefined,
     onRepositoryStatus: () => () => undefined,
-    // The real backend never sends `runOutcomes`, `run` or `settings`.
-    onReadModelInvalidated: () => () => undefined,
+    onReadModelInvalidated: (l) => invalidated.on(l),
     ...overrides,
   };
   setBackend(backend);
-  return { backend, runState };
+  return { backend, runState, invalidated };
 }
 
 function wrapper(client: QueryClient) {
@@ -57,6 +57,46 @@ describe('useBackendEvents with the real invalidation keys', () => {
     act(() => runState.emit({ runId: 'run-1', planId: 'p', serverId: 's', state: 'succeeded' }));
     await waitFor(() => expect(listRunOutcomes).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(getRunDetail).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('read-model invalidations', () => {
+  it('refetches only active queries and never cancels the request in flight', () => {
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    invalidateReadModels(client, [['schematic'], ['plan', 'p']]);
+    expect(invalidate).toHaveBeenNthCalledWith(
+      1,
+      { queryKey: ['schematic'], refetchType: 'active' },
+      { cancelRefetch: false },
+    );
+    expect(invalidate).toHaveBeenNthCalledWith(
+      2,
+      { queryKey: ['plan', 'p'], refetchType: 'active' },
+      { cancelRefetch: false },
+    );
+  });
+});
+
+describe('useActivity', () => {
+  it('appends the next page with the cursor of the previous one', async () => {
+    const entry = (id: number, ts: string): ActivityDto => ({
+      id, ts, category: 'system', level: 'info', message: `entrada ${id}`,
+    });
+    const first = { items: [entry(3, '2026-11-28T19:40:23Z'), entry(2, '2026-11-28T19:40:23Z')], hasMore: true, nextCursor: { ts: '2026-11-28T19:40:23Z', id: 2 } };
+    const second = { items: [entry(1, '2026-11-28T19:40:22Z')], hasMore: false };
+    const listActivity = vi.fn(async (_filter, cursor: unknown) => (cursor ? second : first));
+    fakeBackend({ listActivity });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useActivity({}), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.data?.pages).toHaveLength(1));
+    await act(async () => {
+      await result.current.fetchNextPage();
+    });
+    await waitFor(() => expect(result.current.data?.pages).toHaveLength(2));
+    expect(listActivity.mock.calls.map(([, cursor]) => cursor)).toEqual([null, first.nextCursor]);
+    expect(result.current.data?.pages.flatMap((page) => page.items).map((a) => a.id)).toEqual([3, 2, 1]);
+    expect(result.current.hasNextPage).toBe(false);
   });
 });
 

@@ -14,9 +14,9 @@ use chrono::{DateTime, Utc};
 
 use super::RepoError;
 use crate::dto::{
-    AccessKindDto, ActivityCategory, ActivityDto, ActivityLevel, BreakdownItemDto, DbEngine,
-    FinishedRunDto, IdentityDto, Page, ResourceTargetDto, SourceKindDto, TransitDto, VersionDto,
-    VersionStatusDto,
+    AccessKindDto, ActivityCategory, ActivityCursor, ActivityLevel, ActivityPage, BreakdownItemDto,
+    DbEngine, FinishedRunDto, IdentityDto, Page, ResourceTargetDto, SourceKindDto, TransitDto,
+    VersionDto, VersionStatusDto,
 };
 use arka_domain::inventory::AccessKind;
 use arka_domain::storage::VolumeUuid;
@@ -210,6 +210,45 @@ pub struct ActivityFilter {
     pub search: Option<String>,
 }
 
+/// One page of the activity log: `limit` rows after `cursor` (`None` = from the newest).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase", default)
+)]
+pub struct ActivityPageRequest {
+    pub limit: u32,
+    pub cursor: Option<ActivityCursor>,
+}
+
+impl ActivityPageRequest {
+    pub const MAX_PAGE_SIZE: u32 = PageRequest::MAX_PAGE_SIZE;
+
+    #[must_use]
+    pub const fn first(limit: u32) -> Self {
+        Self {
+            limit,
+            cursor: None,
+        }
+    }
+
+    /// At least one row, at most [`Self::MAX_PAGE_SIZE`].
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            limit: self.limit.clamp(1, Self::MAX_PAGE_SIZE),
+            cursor: self.cursor,
+        }
+    }
+}
+
+impl Default for ActivityPageRequest {
+    fn default() -> Self {
+        Self::first(50)
+    }
+}
+
 /// Filters of the finished runs (all optional except `from`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishedRunFilter {
@@ -239,12 +278,12 @@ pub trait CatalogReader: Send + Sync {
 
 #[async_trait]
 pub trait ActivityReader: Send + Sync {
-    /// Newest first.
+    /// Newest first, paginated by `(ts, id)` (keyset: no `OFFSET` and no `COUNT(*)`).
     async fn list_activity(
         &self,
         filter: &ActivityFilter,
-        page: PageRequest,
-    ) -> Result<Page<ActivityDto>, RepoError>;
+        page: ActivityPageRequest,
+    ) -> Result<ActivityPage, RepoError>;
 }
 
 /// Mapping helpers for readers.

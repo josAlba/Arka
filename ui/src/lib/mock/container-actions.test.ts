@@ -86,7 +86,7 @@ describe('mock containers · phase 3', () => {
     expect(history.some((h) => h.includes('reiniciado desde Arka'))).toBe(true);
     expect(history.some((h) => h.includes('detenido desde Arka'))).toBe(true);
     // Audited in the activity log (category `containers`).
-    const activity = await m.listActivity({}, { offset: 0, limit: 50 });
+    const activity = await m.listActivity({}, null, 50);
     expect(JSON.stringify(activity)).toContain('reiniciado desde Arka');
     m.stop();
   });

@@ -25,7 +25,7 @@ use arka_application::dto::{
     AccessKindDto, ActivityCategory, FinishedOutcomeDto, LineState, LogLevelDto, ResourceNodeDto,
     RunStateDto, SourceKindDto, TriggerDto, VersionDto, VersionStatusDto,
 };
-use arka_application::ports::PageRequest;
+use arka_application::ports::{ActivityPageRequest, PageRequest};
 use arka_application::queries::{
     ActivityFilterInput, GetPlanDetail, GetRunDetail, GetSchematic, ListActivity, ListPlans,
     ListRunOutcomes, ListVersions, PreviewFileSelection, VersionFilterInput,
@@ -445,7 +445,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
     let activity = backend
         .ask(ListActivity {
             filter: ActivityFilterInput::default(),
-            page: PageRequest::first(500),
+            page: ActivityPageRequest::first(500),
         })
         .await
         .unwrap()

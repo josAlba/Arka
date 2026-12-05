@@ -6,10 +6,13 @@ use arka_domain::shared::{PlanId, ServerId};
 use async_trait::async_trait;
 
 use super::lock;
-use crate::dto::{ActivityDto, BreakdownItemDto, FinishedRunDto, Page, VersionDto};
+use crate::dto::{
+    ActivityCursor, ActivityDto, ActivityPage, BreakdownItemDto, FinishedRunDto, Page, VersionDto,
+};
 use crate::ports::{
-    ActivityFilter, ActivityReader, CatalogReader, FinishedRunFilter, PageRequest, RepoError,
-    RepositoryUsage, ResourceRow, SchematicReader, ServerGroupRow, ServerRow, VersionFilter,
+    ActivityFilter, ActivityPageRequest, ActivityReader, CatalogReader, FinishedRunFilter,
+    PageRequest, RepoError, RepositoryUsage, ResourceRow, SchematicReader, ServerGroupRow,
+    ServerRow, VersionFilter,
 };
 
 fn paginate<T: Clone>(items: &[T], page: PageRequest) -> Page<T> {
@@ -180,9 +183,9 @@ impl ActivityReader for StaticActivityReader {
     async fn list_activity(
         &self,
         filter: &ActivityFilter,
-        page: PageRequest,
-    ) -> Result<Page<ActivityDto>, RepoError> {
-        let matching: Vec<_> = lock(&self.entries)
+        page: ActivityPageRequest,
+    ) -> Result<ActivityPage, RepoError> {
+        let mut matching: Vec<_> = lock(&self.entries)
             .iter()
             .filter(|a| filter.categories.is_empty() || filter.categories.contains(&a.category))
             .filter(|a| filter.min_level.is_none_or(|l| a.level >= l))
@@ -206,6 +209,28 @@ impl ActivityReader for StaticActivityReader {
             })
             .cloned()
             .collect();
-        Ok(paginate(&matching, page))
+        matching.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.id.cmp(&a.id)));
+        let after = |a: &ActivityDto| match &page.cursor {
+            None => true,
+            Some(cursor) => a.ts < cursor.ts || (a.ts == cursor.ts && a.id < cursor.id),
+        };
+        let limit = usize::try_from(page.limit.clamp(1, ActivityPageRequest::MAX_PAGE_SIZE))
+            .unwrap_or(usize::MAX);
+        let mut rows: Vec<ActivityDto> = matching.into_iter().filter(after).collect();
+        let has_more = rows.len() > limit;
+        rows.truncate(limit);
+        let next_cursor = has_more
+            .then(|| {
+                rows.last().map(|a| ActivityCursor {
+                    ts: a.ts.clone(),
+                    id: a.id,
+                })
+            })
+            .flatten();
+        Ok(ActivityPage {
+            items: rows,
+            has_more,
+            next_cursor,
+        })
     }
 }

@@ -1,8 +1,8 @@
 //! Schematic and registry of copies and activity.
 
 use arka_application::commands::{DeleteVersion, PinVersion, UnpinVersion};
-use arka_application::dto::{ActivityDto, Page, SchematicDto, VersionDto};
-use arka_application::ports::PageRequest;
+use arka_application::dto::{ActivityPage, Page, SchematicDto, VersionDto};
+use arka_application::ports::{ActivityPageRequest, PageRequest};
 use arka_application::queries::{
     ActivityFilterInput, GetSchematic, ListActivity, ListVersions, VersionFilterInput,
 };
@@ -37,8 +37,8 @@ pub async fn list_versions(
 pub async fn list_activity(
     state: State<'_, AppState>,
     filter: ActivityFilterInput,
-    page: PageRequest,
-) -> Result<Page<ActivityDto>, IpcError> {
+    page: ActivityPageRequest,
+) -> Result<ActivityPage, IpcError> {
     Ok(backend(&state)
         .await?
         .ask(ListActivity { filter, page })

@@ -15,7 +15,7 @@ use arka_application::background::ports::SchedulePauseStore;
 use arka_application::background::queries::GetTrayStatus;
 use arka_application::commands::{CreatePlan, RegisterServer, RunPlanNow};
 use arka_application::dto::RunStateDto;
-use arka_application::ports::PageRequest;
+use arka_application::ports::ActivityPageRequest;
 use arka_application::queries::{ActivityFilterInput, GetRunDetail, ListActivity};
 use arka_infrastructure::secrets::MemorySecretStore;
 use serde::de::DeserializeOwned;
@@ -134,7 +134,7 @@ async fn the_pause_survives_a_restart_and_copiar_ahora_still_works() {
     let activity = backend
         .ask(ListActivity {
             filter: ActivityFilterInput::default(),
-            page: PageRequest::first(200),
+            page: ActivityPageRequest::first(200),
         })
         .await
         .unwrap();

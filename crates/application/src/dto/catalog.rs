@@ -147,6 +147,39 @@ pub struct ActivityDto {
     pub message: String,
 }
 
+/// Position in the activity log for keyset pagination: the `(ts, id)` of the last row seen.
+/// It is opaque for the UI (it only echoes it back on the next page).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ActivityCursor {
+    /// RFC 3339 timestamp with the same precision as [`ActivityDto::ts`].
+    pub ts: String,
+    pub id: u64,
+}
+
+/// One page of the activity log (newest first) and where to continue from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "ipc",
+    derive(serde::Serialize, serde::Deserialize, specta::Type),
+    serde(rename_all = "camelCase")
+)]
+pub struct ActivityPage {
+    pub items: Vec<ActivityDto>,
+    /// Whether more rows follow the last item of this page.
+    pub has_more: bool,
+    #[cfg_attr(
+        feature = "ipc",
+        serde(default, skip_serializing_if = "Option::is_none"),
+        specta(optional)
+    )]
+    pub next_cursor: Option<ActivityCursor>,
+}
+
 /// One slice of the resource breakdown (tables of a DB, file types of a tree).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
