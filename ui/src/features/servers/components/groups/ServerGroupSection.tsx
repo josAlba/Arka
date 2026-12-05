@@ -1,11 +1,11 @@
 /**
  * A section of the Servers screen (SDD §14.4): a header with the group colour and actions,
- * then its server cards. The whole section is a drop zone: dropping a card moves the
- * server of group (the card travels with a shared-layout animation).
+ * then its server cards. The whole section is a drop zone for the pointer drag of a card
+ * (the card travels with a shared-layout animation).
  */
 import { ChevronDown, MoreHorizontal, Play } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useState, type DragEvent, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { useIdentityTones } from '@/design-system/useIdentityTones';
@@ -19,53 +19,35 @@ import { GroupDot } from './GroupDot';
 import { groupMenuItems } from './groupMenu';
 import { useGroupActions } from './useGroupActions';
 
-/** MIME type of a dragged server card. */
-export const SERVER_DRAG_TYPE = 'application/x-arka-server';
-
 export interface ServerGroupSectionProps {
   /** `null` = "Sin grupo". */
   group: ServerGroupDto | null;
+  /** Key of the drop zone: the group id or `UNGROUPED`. */
+  groupKey: string;
+  /** A server card is being dragged over this section. */
+  over: boolean;
   serverCount: number;
   taskCount: number;
   collapsed: boolean;
   onToggle: () => void;
-  /** A server card was dropped here. */
-  onDropServer: (serverId: string) => void;
   children: ReactNode;
 }
 
-export function ServerGroupSection({ group, serverCount, taskCount, collapsed, onToggle, onDropServer, children }: ServerGroupSectionProps) {
+export function ServerGroupSection({ group, groupKey, over, serverCount, taskCount, collapsed, onToggle, children }: ServerGroupSectionProps) {
   const { t } = useTranslation();
   const { reduced } = useMotionPreference();
   const actions = useGroupActions();
   const openDialog = useGroupDialogs((s) => s.open);
-  const [over, setOver] = useState(false);
   const name = group?.name ?? t('groups.ungrouped');
   const tones = useIdentityTones(group?.identity.hue);
   const color = group ? tones.base : 'var(--fg-3)';
   const allEnabled = group !== null && group.planCount > 0 && group.enabledPlanCount === group.planCount;
   const headingId = `section-${group?.id ?? 'ungrouped'}`;
 
-  const accepts = (e: DragEvent) => e.dataTransfer.types.includes(SERVER_DRAG_TYPE);
   return (
     <section
       aria-labelledby={headingId}
-      onDragOver={(e) => {
-        if (!accepts(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        if (!over) setOver(true);
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setOver(false);
-      }}
-      onDrop={(e) => {
-        setOver(false);
-        const id = e.dataTransfer.getData(SERVER_DRAG_TYPE);
-        if (!id) return;
-        e.preventDefault();
-        onDropServer(id);
-      }}
+      data-drop-group={groupKey}
       className={cx('relative rounded-[22px] border p-3 pt-2 transition-[background-color,border-color,box-shadow] duration-200', !group && 'border-dashed')}
       style={{
         borderColor: group ? (over ? color : `${color}52`) : `color-mix(in oklab, var(--fg-3) ${over ? 90 : 40}%, transparent)`,

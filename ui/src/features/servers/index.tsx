@@ -10,8 +10,9 @@ import { LoadError } from '@/shell/LoadError';
 import { Screen } from '@/shell/Screen';
 import { DeleteServerDialog } from './components/DeleteServerDialog';
 import { ServerCard } from './components/ServerCard';
-import { SERVER_DRAG_TYPE, ServerGroupSection } from './components/groups/ServerGroupSection';
+import { ServerGroupSection } from './components/groups/ServerGroupSection';
 import { useGroupActions } from './components/groups/useGroupActions';
+import { useServerDrag } from './components/groups/useServerDrag';
 import { useGroupDialogs } from './groupDialogs';
 import { TestAccessDialog } from './components/TestAccessDialog';
 import { countHealth } from './model/health';
@@ -35,16 +36,28 @@ export default function ServersScreen() {
   const list = servers.data ?? [];
   const counts = countHealth(list);
   const groupList = [...(groups.data ?? [])].sort((a, b) => a.position - b.position);
+  const known = new Set(groupList.map((g) => g.id));
+  const draggable = groupList.length > 0;
+  /** Drop zone of a server: its group id, or `UNGROUPED` when it has none that exists. */
+  const groupKeyOf = (s: ServerDto) => (s.groupId && known.has(s.groupId) ? s.groupId : UNGROUPED);
+
+  const drag = useServerDrag((serverId, key) => {
+    const s = list.find((x) => x.id === serverId);
+    const group = key === UNGROUPED ? null : groupList.find((g) => g.id === key);
+    if (!s || (key !== UNGROUPED && !group) || (s.groupId ?? null) === (group?.id ?? null)) return;
+    groupActions.moveServer(s, group?.id ?? null, group?.name ?? t('groups.ungrouped'));
+  });
 
   const card = (s: ServerDto, i: number) => (
     <div
       key={s.id}
-      draggable={groupList.length > 0}
-      onDragStart={(e) => {
-        e.dataTransfer.setData(SERVER_DRAG_TYPE, s.id);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-      className={groupList.length > 0 ? 'flex cursor-grab active:cursor-grabbing [&>article]:min-w-0 [&>article]:flex-1' : 'flex [&>article]:min-w-0 [&>article]:flex-1'}
+      onPointerDown={draggable ? (e) => drag.begin(e, s.id, groupKeyOf(s)) : undefined}
+      onClickCapture={drag.consumeClick}
+      className={
+        draggable
+          ? `flex cursor-grab transition-opacity active:cursor-grabbing [&>article]:min-w-0 [&>article]:flex-1 ${drag.draggingId === s.id ? 'opacity-60' : ''}`
+          : 'flex [&>article]:min-w-0 [&>article]:flex-1'
+      }
     >
       <ServerCard
         server={s}
@@ -59,12 +72,6 @@ export default function ServersScreen() {
       />
     </div>
   );
-  const drop = (group: ServerGroupDto | null) => (serverId: string) => {
-    const s = list.find((x) => x.id === serverId);
-    if (!s || (s.groupId ?? null) === (group?.id ?? null)) return;
-    groupActions.moveServer(s, group?.id ?? null, group?.name ?? t('groups.ungrouped'));
-  };
-  const known = new Set(groupList.map((g) => g.id));
   const sections: { key: string; group: ServerGroupDto | null; servers: ServerDto[] }[] = [
     ...groupList.map((g) => ({ key: g.id, group: g, servers: list.filter((s) => s.groupId === g.id) })),
     { key: UNGROUPED, group: null, servers: list.filter((s) => !known.has(s.groupId ?? '')) },
@@ -130,11 +137,12 @@ export default function ServersScreen() {
               <ServerGroupSection
                 key={key}
                 group={group}
+                groupKey={key}
+                over={drag.overKey === key}
                 serverCount={members.length}
                 taskCount={members.reduce((sum, s) => sum + s.planIds.length, 0)}
                 collapsed={folded[key] === true}
                 onToggle={() => setFolded((f) => ({ ...f, [key]: !f[key] }))}
-                onDropServer={drop(group)}
               >
                 <AnimatePresence initial={true} mode="popLayout">
                   {members.map(card)}
