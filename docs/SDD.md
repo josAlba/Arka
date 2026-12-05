@@ -656,7 +656,7 @@ pub struct BackupOptions {
 
 **Detalle de lo implementado (dominio, ADR-013)**: el modelo sobre el que se construyen la ejecución (§10.15) y la interfaz (§14.4, issue #39).
 
-- **Value objects** (`shared`): `VersionFormat` (`zip` | `dedup`), `ChunkId` y `PackId` (32 bytes) y `DedupKeyId` (8 bytes), con su forma hexadecimal en minúsculas; `DedupRepoId` (UUID, el `repo_id` de `repo.json`); `RateLimit` (≥ 64 KiB/s), `DaySet`, `BandwidthWindow` (`from ≠ to`; la parte tras la medianoche pertenece al día en que empieza), `BandwidthPolicy` (≤ 16 franjas; `limits_at`, `is_unlimited`) y `BandwidthLimits::strictest`. En *Tasks*, `FullReadInterval` (1–365 días, 30 por defecto); en *Inventory*, `ServerBandwidth { policy, apply_to_databases }`; en *Catalog*, `DedupStats` (lo nuevo y lo reutilizado no superan lo lógico; los fragmentos nuevos no superan los de la versión).
+- **Value objects** (`shared`): `VersionFormat` (`zip` | `dedup`), `ChunkId` y `PackId` (32 bytes) y `DedupKeyId` (8 bytes), con su forma hexadecimal en minúsculas; `DedupRepoId` (UUID, el `repo_id` de `repo.json`); `RateLimit` (≥ 64 KB/s), `DaySet`, `BandwidthWindow` (`from ≠ to`; la parte tras la medianoche pertenece al día en que empieza), `BandwidthPolicy` (≤ 16 franjas; `limits_at`, `is_unlimited`) y `BandwidthLimits::strictest`. En *Tasks*, `FullReadInterval` (1–365 días, 30 por defecto); en *Inventory*, `ServerBandwidth { policy, apply_to_databases }`; en *Catalog*, `DedupStats` (lo nuevo y lo reutilizado no superan lo lógico; los fragmentos nuevos no superan los de la versión).
 - **`BackupOptions::with_format(format, full_read_every)`**: `full_read_every` solo con `Dedup`. El invariante del modo frente al origen es de la tarea (`check_format`, en `create` y `change_options`). Cambiar el modo emite `PlanFormatChanged`; crear una tarea ya incremental **no** lo emite (`PlanCreated` basta).
 - **`BackupVersion`**: `NewVersion.dedup: Option<DedupStats>`; el formato es `Dedup` exactamente cuando hay estadísticas, y entonces `original_size` y `stored_size` se toman de ellas (`logical_bytes`, `new_stored_bytes`). `VersionRecorded` lleva `format` y `dedup`.
 - **Eventos de los repositorios**: los emite el agregado `Destination` (`dedup_repository_initialized`, `dedup_repository_pruned` —nada si no borró ni rehízo nada—, `dedup_repository_damaged` —paquetes ordenados y sin repetir; nada si no hay—) y `set_bandwidth` (`DestinationBandwidthChanged`); `Server::set_bandwidth` emite `ServerBandwidthChanged`. Una política sin ningún límite equivale a ninguna. `DedupRepositoryDamaged` no abre una alerta propia: la abren las copias que pasan a `Corrupt`.
@@ -764,7 +764,7 @@ pub struct DedupStats {
 
 ### 6.6 Value Objects
 
-`ServerId`, `PlanId`, `RunId`, `VersionId`, `DestinationId` (UUID v7) · `Host` · `Port` · `CronExpr` · `RetentionPolicy` · `ByteSize` · `Sha256` · `Glob` · `RemotePath` · `RepositoryPath` · `CompressionLevel(0..=9)` · `NamingTemplate` · `VolumeUuid` · `BucketName` · `AgeRecipient` · `VersionFormat` · `ChunkId` y `PackId` (32 bytes) · `DedupKeyId` (8 bytes) · `DedupStats` · `RateLimit` (≥ 64 KiB/s) · `BandwidthWindow` · `BandwidthPolicy`.
+`ServerId`, `PlanId`, `RunId`, `VersionId`, `DestinationId` (UUID v7) · `Host` · `Port` · `CronExpr` · `RetentionPolicy` · `ByteSize` · `Sha256` · `Glob` · `RemotePath` · `RepositoryPath` · `CompressionLevel(0..=9)` · `NamingTemplate` · `VolumeUuid` · `BucketName` · `AgeRecipient` · `VersionFormat` · `ChunkId` y `PackId` (32 bytes) · `DedupKeyId` (8 bytes) · `DedupStats` · `RateLimit` (≥ 64 KB/s) · `BandwidthWindow` · `BandwidthPolicy`.
 Todos se validan en el constructor (`TryFrom`).
 
 ### 6.7 Servicios de dominio
@@ -2002,7 +2002,7 @@ El orden real es `Preparing → Extracting (+ Compressing y subida de paquetes) 
 
 > RF-67, ADR-013 punto 10.
 
-- **Política** (`BandwidthPolicy`, VO puro del dominio compartido): `upload` y `download` (`Option<RateLimit>`, 64 KiB/s como mínimo) y `windows: Vec<BandwidthWindow { days: DaySet, from: LocalTime, to: LocalTime, upload?, download? }>` (como mucho 16; `to < from` cruza la medianoche). `limits_at(hora local) → (subida?, bajada?)`: la primera franja que contiene la hora y, fuera de todas, los límites base. Ejemplo: base sin límite y "lun–vie 9:00–18:00 · 2 MB/s de subida".
+- **Política** (`BandwidthPolicy`, VO puro del dominio compartido): `upload` y `download` (`Option<RateLimit>`, 64 KB/s como mínimo) y `windows: Vec<BandwidthWindow { days: DaySet, from: LocalTime, to: LocalTime, upload?, download? }>` (como mucho 16; `to < from` cruza la medianoche). `limits_at(hora local) → (subida?, bajada?)`: la primera franja que contiene la hora y, fuera de todas, los límites base. Ejemplo: base sin límite y "lun–vie 9:00–18:00 · 2 MB/s de subida".
 - **Ámbitos**, que se aplican todos a la vez (manda el más restrictivo):
 
 | Ámbito | Dónde se configura | Qué limita |

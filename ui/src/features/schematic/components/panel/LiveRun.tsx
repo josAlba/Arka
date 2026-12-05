@@ -1,5 +1,5 @@
 /**
- * Live run in the panel: phase track, interpolated bar, MB/s, ETA and current item. Preparing has
+ * Live run in the panel: phase track, interpolated bar, speed, ETA and current item. Preparing has
  * no known end: its step, an indeterminate bar and what the walk of the source found so far.
  */
 import { motion, useSpring } from 'motion/react';
@@ -78,7 +78,7 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
       <dl className="num grid grid-cols-3 gap-2 text-xs">
         <div>
           <dt className="font-sans text-fg-3">{t('panel.speed')}</dt>
-          <dd className="text-fg-1">{formatThroughput(progress.throughputBps, locale)}</dd>
+          <dd className="text-fg-1">{progress.throughputBps > 0 ? formatThroughput(progress.throughputBps, locale) : '—'}</dd>
         </div>
         <div>
           <dt className="font-sans text-fg-3">{t('panel.eta')}</dt>

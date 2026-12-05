@@ -5,6 +5,7 @@
  */
 import type { TFunction } from 'i18next';
 import type { DestinationSpeedDto, SpeedTierDto } from '@/lib/contracts-destinations';
+import { formatThroughput } from '@/lib/format';
 
 /** Base width of the line Mac → destination per tier; unmeasured = "Normal". */
 export const TIER_STROKE_PX: Record<SpeedTierDto, number> = {
@@ -34,13 +35,6 @@ export function tierDensity(tier: SpeedTierDto | undefined): number {
   return tier ? TIER_DENSITY[tier] : 1;
 }
 
-/** MB/s (10⁶ bytes per second), rounded for reading. */
-export function mbps(bps: number | undefined): number | undefined {
-  if (bps === undefined) return undefined;
-  const v = bps / 1_000_000;
-  return v >= 100 ? Math.round(v) : v >= 10 ? Math.round(v) : Math.round(v * 10) / 10;
-}
-
 /** `‰` → `%` (one decimal only under 99,5 %). */
 export function percent(permille: number | undefined): number | undefined {
   if (permille === undefined) return undefined;
@@ -53,13 +47,11 @@ type T = TFunction<'destinations'>;
  * "Rápido · 184 MB/s escribiendo · 212 MB/s leyendo · disponible el 99 % · medido hace 2 h"
  * (`relative`: how long ago it was measured, already formatted).
  */
-export function speedTooltip(t: T, speed: DestinationSpeedDto, relative: string | undefined): string {
+export function speedTooltip(t: T, speed: DestinationSpeedDto, relative: string | undefined, locale: string): string {
   if (!speed.tier) return t('speed.unmeasuredTooltip');
   const parts = [t(`speed.tier.${speed.tier}`)];
-  const write = mbps(speed.writeBps);
-  const read = mbps(speed.readBps);
-  if (write !== undefined) parts.push(t('speed.writing', { mbps: write }));
-  if (read !== undefined) parts.push(t('speed.reading', { mbps: read }));
+  if (speed.writeBps !== undefined) parts.push(t('speed.writing', { rate: formatThroughput(speed.writeBps, locale) }));
+  if (speed.readBps !== undefined) parts.push(t('speed.reading', { rate: formatThroughput(speed.readBps, locale) }));
   const available = percent(speed.availabilityPermille);
   if (available !== undefined) parts.push(t('speed.available', { percent: available }));
   if (relative) parts.push(t('speed.measured', { when: relative }));

@@ -190,7 +190,7 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
           {!preparing && <span className="num">{formatPercent(progressFraction(progress), locale)}</span>}
         </span>
         <span className="num shrink-0 text-fg-2">
-          {preparing ? (progress.foundBytes !== undefined ? formatBytes(progress.foundBytes, locale) : '') : formatThroughput(progress.throughputBps, locale)}
+          {preparing ? (progress.foundBytes !== undefined ? formatBytes(progress.foundBytes, locale) : '') : progress.throughputBps > 0 ? formatThroughput(progress.throughputBps, locale) : ''}
         </span>
       </div>
     );

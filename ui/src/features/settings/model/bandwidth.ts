@@ -1,12 +1,14 @@
 /**
  * Bandwidth limits (SDD §10.17) in the UI: the same rules as `BandwidthPolicy` in the domain,
  * to edit, validate and describe a policy and to say which limits apply at a moment.
- * Rates are bytes per second (MB = 10⁶ B); days are a mask (bit 0 = Monday); times `HH:MM`.
+ * Rates are bytes per second (decimal units: KB = 10³ B, MB = 10⁶ B); days are a mask (bit 0
+ * = Monday); times `HH:MM`.
  */
 import type { BandwidthPolicyDto, BandwidthWindowDto } from '@/bindings';
+import { formatThroughput } from '@/lib/format';
 
-/** 64 KiB/s: below that, transfers time out. */
-export const MIN_BPS = 64 * 1024;
+/** 64 KB/s: below that, transfers time out. */
+export const MIN_BPS = 64_000;
 export const MAX_WINDOWS = 16;
 export const EVERY_DAY = 0b111_1111;
 export const WEEKDAYS = 0b001_1111;
@@ -74,23 +76,29 @@ export function isUnlimited(policy: BandwidthPolicyDto | null | undefined): bool
   return policy.upload == null && policy.download == null && (policy.windows ?? []).every((w) => w.upload == null && w.download == null);
 }
 
-/** MB/s typed by the user (comma or dot) → bytes per second; `null` for empty, `NaN` if invalid. */
+/**
+ * Rate typed by the user → bytes per second; `null` for empty, `NaN` if invalid.
+ * A bare number is MB/s; an explicit `KB/s` or `MB/s` suffix is honoured (decimal units).
+ */
 export function parseRate(raw: string): number | null {
   const text = raw.trim().replace(',', '.');
   if (text === '') return null;
-  const value = Number(text);
-  return Number.isFinite(value) && value > 0 ? Math.round(value * 1_000_000) : Number.NaN;
+  const match = /^(\d+(?:\.\d+)?)\s*(kb\/s|mb\/s)?$/i.exec(text);
+  if (!match) return Number.NaN;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return Number.NaN;
+  return Math.round(value * (match[2]?.toLowerCase() === 'kb/s' ? 1_000 : 1_000_000));
 }
 
-/** Bytes per second → the MB/s shown in a field. */
+/** Bytes per second → the rate shown in a field, with its unit ("1 MB/s", "64 KB/s"). */
 export function rateText(bps: number | null | undefined, locale: string): string {
   if (bps == null) return '';
-  return (bps / 1_000_000).toLocaleString(locale, { maximumFractionDigits: 2, useGrouping: false });
+  return formatThroughput(bps, locale);
 }
 
-/** "1,5 MB/s". */
+/** "1,5 MB/s" / "64 KB/s". */
 export function formatRate(bps: number, locale: string): string {
-  return `${(bps / 1_000_000).toLocaleString(locale, { maximumFractionDigits: 2 })} MB/s`;
+  return formatThroughput(bps, locale);
 }
 
 export type PolicyError = 'rate' | 'time' | 'same' | 'days' | 'tooMany';
@@ -136,7 +144,7 @@ export function commonDays(mask: number): 'everyDay' | 'weekdays' | 'weekend' | 
   return null;
 }
 
-/** The text fields of the editor (rates as typed, in MB/s). */
+/** The text fields of the editor (rates as typed, with their unit). */
 export interface WindowDraft {
   days: number;
   from: string;

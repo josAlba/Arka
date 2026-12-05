@@ -197,7 +197,7 @@ Mismas fases (§10.2), con este contenido en una tarea deduplicada:
 
 ### 10. Límite de ancho de banda
 
-- **Política** (`BandwidthPolicy`, value object puro): límite de **subida** y de **bajada** (64 KiB/s como mínimo; `None` sin límite) y una **franja horaria** opcional: reglas `{ días, desde, hasta, subida?, bajada? }` en la hora local ("de lunes a viernes de 9 a 18 h, 2 MB/s"); fuera de las reglas, los límites base. `policy.limits_at(hora local)` decide.
+- **Política** (`BandwidthPolicy`, value object puro): límite de **subida** y de **bajada** (64 KB/s como mínimo; `None` sin límite) y una **franja horaria** opcional: reglas `{ días, desde, hasta, subida?, bajada? }` en la hora local ("de lunes a viernes de 9 a 18 h, 2 MB/s"); fuera de las reglas, los límites base. `policy.limits_at(hora local)` decide.
 - **Ámbitos** (todos se aplican a la vez; manda el más restrictivo):
   - **general** (Ajustes → *Red*): todo el tráfico de red de Arka;
   - **por destino**: lecturas y escrituras de ese destino;
