@@ -117,7 +117,13 @@ impl DestinationMonitor {
                     Some(VolumeEvent::Unmounted { uuid }) => self.volume_changed(&uuid, false).await,
                     None => break,
                 },
-                _ = remote.tick() => self.check_remotes().await,
+                _ = remote.tick() => {
+                    // A volume that never unmounted gets no event: reconcile it here so a
+                    // destination stuck in `Unavailable` (a failed probe or write) recovers
+                    // once it is mounted again.
+                    self.reconcile().await;
+                    self.check_remotes().await;
+                }
             }
         }
     }
