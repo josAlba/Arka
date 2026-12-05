@@ -1138,6 +1138,7 @@ async fn an_encrypted_sftp_repository_round_trip() {
         user: Username::new("foo").unwrap(),
         auth: SshAuth::Password(SecretRef::new("arka/dest/sftp").unwrap()),
         host_key,
+        jump: None,
     };
     let sftp = Arc::new(SftpConnector::new());
     let probe = |key| {

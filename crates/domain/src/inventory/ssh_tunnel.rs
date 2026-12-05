@@ -199,6 +199,7 @@ impl SshTunnel {
                     user,
                     auth,
                     host_key,
+                    ..
                 } => SshLogin {
                     port: *port,
                     user: user.clone(),
@@ -245,6 +246,7 @@ mod tests {
                 HostKeyFingerprint::new("SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s")
                     .unwrap(),
             ),
+            jump: None,
         }
     }
 

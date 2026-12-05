@@ -28,6 +28,8 @@ test('shared login · MySQL uses the user and password of SFTP', async ({ page }
   await wizard.getByRole('radio', { name: 'Contraseña' }).click();
   await wizard.getByLabel('Contraseña', { exact: true }).fill('s3cret');
   await wizard.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(title).toHaveText('SFTP / SSH · Saltar por un bastión');
+  await wizard.getByRole('button', { name: 'Siguiente' }).click();
   await wizard.getByRole('button', { name: 'Guardar sin probar' }).click();
   await expect(title).toHaveText('Accesos de hosting-01');
 

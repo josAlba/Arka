@@ -127,6 +127,9 @@ export function AccessesSection({
           <li key={row.kind} className="flex items-center gap-3 rounded-sm bg-hover/60 px-3 py-2 text-sm">
             <span className="w-20 shrink-0 font-medium">{t(`access.${row.kind}`)}</span>
             <span className="num min-w-0 flex-1 truncate text-xs text-fg-3">{row.endpoint ?? (row.local ? t('serverPanel.thisComputer') : '')}</span>
+            {row.config?.kind === 'sftp' && row.config.jump && (
+              <span className="shrink-0 text-xs text-fg-3">{t('serverPanel.viaBastionHost', { host: row.config.jump.host })}</span>
+            )}
             {row.transit ? <AccessLock transit={row.transit} /> : configs && row.local ? <span className="text-xs text-fg-3">{t('serverPanel.noTransit')}</span> : null}
             {trailing && row.config && trailing(row.config)}
           </li>

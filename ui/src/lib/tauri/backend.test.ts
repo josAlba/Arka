@@ -401,9 +401,11 @@ describe('commands', () => {
     expect(res.hostKey).toEqual({ subject: 'ssh', fingerprint: FP, trusted: false, changed: true });
     await backend.trustHostKey({ serverId: SERVER, host: 'h', port: 22, fingerprint: FP });
     await backend.trustHostKey({ serverId: SERVER, host: 'bastion', port: 22, fingerprint: FP, access: 'postgres' });
+    await backend.trustHostKey({ serverId: SERVER, host: 'sftp-bastion', port: 2222, fingerprint: FP, jump: true });
     expect(sent('trust_host_key')).toEqual([
-      { serverId: SERVER, fingerprint: FP, kind: null },
-      { serverId: SERVER, fingerprint: FP, kind: 'postgres' },
+      { serverId: SERVER, fingerprint: FP, kind: null, jump: false },
+      { serverId: SERVER, fingerprint: FP, kind: 'postgres', jump: false },
+      { serverId: SERVER, fingerprint: FP, kind: null, jump: true },
     ]);
   });
 

@@ -379,6 +379,7 @@ impl Server {
                     user,
                     auth,
                     host_key,
+                    ..
                 } => Some(DockerTransport::Ssh {
                     port: *port,
                     user: user.clone(),
@@ -464,6 +465,7 @@ impl Server {
                     user: ssh_user,
                     auth,
                     host_key,
+                    ..
                 } => Some(Access::Redis {
                     port: *port,
                     user: user.clone(),
@@ -769,6 +771,7 @@ mod tests {
             user: Username::new("deploy").unwrap(),
             auth: SshAuth::Password(SecretRef::new("arka/web-01/sftp").unwrap()),
             host_key: None,
+            jump: None,
         }
     }
 
@@ -816,6 +819,7 @@ mod tests {
             user: Username::new("ana").unwrap(),
             auth: SshAuth::Password(SecretRef::new("arka/web-01/sftp").unwrap()),
             host_key: None,
+            jump: None,
         };
         s.update_access(renamed, now()).unwrap();
         let (user, _) = s
@@ -834,6 +838,7 @@ mod tests {
                 passphrase: None,
             },
             host_key: None,
+            jump: None,
         };
         assert!(matches!(
             s.update_access(key, now()),

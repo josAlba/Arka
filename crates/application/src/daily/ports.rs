@@ -502,6 +502,17 @@ pub trait DailyReader: Send + Sync {
 
 // --- ~/.ssh/config (SDD §14.4) ---------------------------------------------------------------
 
+/// A `ProxyJump` hop resolved against the config: where the bastion is and how it logs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshJumpEntry {
+    /// `HostName` of the bastion (or the name written in `ProxyJump`).
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    /// `IdentityFile` of the bastion, as written (`~/.ssh/id_ed25519`).
+    pub identity_file: Option<String>,
+}
+
 /// A `Host` block without wildcards, with what Arka uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshHostEntry {
@@ -515,6 +526,8 @@ pub struct SshHostEntry {
     pub identity_file: Option<String>,
     /// `ProxyJump` (the first hop): `[user@]host[:port]`.
     pub proxy_jump: Option<String>,
+    /// The first `ProxyJump` hop resolved against the config, when there is one.
+    pub jump: Option<SshJumpEntry>,
     /// File and line of the block.
     pub file: String,
     pub line: u32,

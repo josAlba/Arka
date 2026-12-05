@@ -711,6 +711,7 @@ async fn sftp_access(port: u16) -> Access {
         user: Username::new(SFTP_USER).unwrap(),
         auth: SshAuth::Password(secret.clone()),
         host_key,
+        jump: None,
     };
     let conn = |key| {
         ResolvedAccess::new(

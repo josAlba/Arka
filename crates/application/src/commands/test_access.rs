@@ -77,7 +77,14 @@ impl CommandHandler<TestAccess> for TestAccessHandler {
         // The key the access already trusts: SFTP, the tunnel of a database, or the
         // certificate of FTPS or of a database reached directly.
         let stored = match access {
-            Access::Sftp { host_key, .. } => host_key.as_ref(),
+            Access::Sftp { host_key, jump, .. } => {
+                if report.jump {
+                    jump.as_ref()
+                        .and_then(arka_domain::inventory::SftpJump::host_key)
+                } else {
+                    host_key.as_ref()
+                }
+            }
             Access::Ftp { certificate, .. } => certificate.as_ref(),
             Access::Docker {
                 transport: arka_domain::inventory::DockerTransport::Ssh { host_key, .. },
@@ -99,6 +106,7 @@ impl CommandHandler<TestAccess> for TestAccessHandler {
             host_key: report.host_key.map(|k| k.to_string()),
             host_key_trusted: trusted,
             authenticated: report.authenticated,
+            jump: report.jump,
         })
     }
 }
@@ -122,6 +130,7 @@ mod tests {
             server_version: Some("OpenSSH_9.6".into()),
             host_key: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
             authenticated: true,
+            jump: false,
         }));
         let out = block_on(env.commands().dispatch(TestAccess {
             server_id: server.id().to_string(),

@@ -10,6 +10,8 @@ import type {
   RedisCopy,
   ServerDto,
   ServerInputDto,
+  SftpJumpConfigDto,
+  SftpJumpInputDto,
   SftpLoginDto,
   TlsMode,
   TunnelConfigDto,
@@ -64,6 +66,37 @@ export function usesSftpLogin(t: TunnelForm): boolean {
   return t.mode === 'server' && t.useSftp;
 }
 
+/** The bastion an SFTP access jumps through (`ProxyJump`, SDD §6.2). */
+export interface JumpForm {
+  /** "Saltar por un bastión" (off: the SFTP access is direct). */
+  enabled: boolean;
+  host: string;
+  port: number;
+  user: string;
+  auth: 'password' | 'key';
+  password: string;
+  privateKeyPath: string;
+  passphrase: string;
+  /** A jump secret is already stored (edit mode). */
+  hasSecret: boolean;
+  /** Trusted host key of the bastion (TOFU), if any. */
+  hostKey?: string;
+}
+
+export function emptyJump(): JumpForm {
+  return {
+    enabled: false,
+    host: '',
+    port: 22,
+    user: '',
+    auth: 'key',
+    password: '',
+    privateKeyPath: '~/.ssh/id_ed25519',
+    passphrase: '',
+    hasSecret: false,
+  };
+}
+
 export interface AccessForm {
   kind: FormAccessKind;
   port: number;
@@ -83,6 +116,8 @@ export interface AccessForm {
   ftpSecurity: FtpSecurity;
   /** MySQL / PostgreSQL only. */
   tunnel: TunnelForm;
+  /** SFTP only: the bastion it jumps through. */
+  jump: JumpForm;
   /** Docker only (its own SSH login uses `port`, `user`, `auth`… above). */
   docker: DockerForm;
   /** MongoDB only: `--authenticationDatabase`. */
@@ -179,6 +214,7 @@ export function emptyAccess(kind: FormAccessKind): AccessForm {
     hasSecret: false,
     ftpSecurity: 'explicitTls',
     tunnel: emptyTunnel(),
+    jump: emptyJump(),
     docker: emptyDocker(),
     authSource: 'admin',
     redisCopy: 'ssh',
@@ -217,6 +253,22 @@ function tunnelFromConfig(t: TunnelConfigDto | undefined): TunnelForm {
           hasSecret: t.auth === 'password',
         }),
     ...(t.hostKey ? { hostKey: t.hostKey } : {}),
+  };
+}
+
+function jumpFromConfig(j: SftpJumpConfigDto | undefined): JumpForm {
+  if (!j) return emptyJump();
+  return {
+    ...emptyJump(),
+    enabled: true,
+    host: j.host,
+    port: j.port,
+    user: j.user,
+    auth: j.auth,
+    privateKeyPath: j.privateKeyPath ?? '',
+    // A password is mandatory; a key passphrase is optional (unknown).
+    hasSecret: j.auth === 'password',
+    ...(j.hostKey ? { hostKey: j.hostKey } : {}),
   };
 }
 
@@ -293,6 +345,7 @@ export function accessFromConfig(c: AccessConfigDto): AccessForm {
         privateKeyPath: c.privateKeyPath ?? '',
         hasSecret: c.hasSecret,
         ...(c.hostKey ? { hostKey: c.hostKey } : {}),
+        jump: jumpFromConfig(c.jump),
       };
     case 'docker':
       return {
@@ -328,6 +381,14 @@ export function toTunnelInput(t: TunnelForm): TunnelInputDto | undefined {
   const login = { ...where, credentials: 'own' as const, port: t.port, user: t.user.trim() };
   if (t.auth === 'password') return { ...login, auth: 'password', ...(t.password ? { password: t.password } : {}) };
   return { ...login, auth: 'key', privateKeyPath: t.privateKeyPath.trim(), ...(t.passphrase ? { passphrase: t.passphrase } : {}) };
+}
+
+/** The SFTP jump as sent by the form (`undefined`: the access is direct). */
+export function toJumpInput(j: JumpForm): SftpJumpInputDto | undefined {
+  if (!j.enabled) return undefined;
+  const login = { host: j.host.trim(), port: j.port, user: j.user.trim() };
+  if (j.auth === 'password') return { ...login, auth: 'password', ...(j.password ? { password: j.password } : {}) };
+  return { ...login, auth: 'key', privateKeyPath: j.privateKeyPath.trim(), ...(j.passphrase ? { passphrase: j.passphrase } : {}) };
 }
 
 /**
@@ -380,8 +441,9 @@ export function toAccessInput(form: AccessForm, lender?: AccessForm | null): Acc
     };
   }
   if (a.kind === 'ftp') return { kind: 'ftp', port: a.port, user, security: a.ftpSecurity, ...password, ...shared };
+  const jump = toJumpInput(a.jump);
   if (a.auth === 'password') {
-    return { kind: 'sftp', port: a.port, user, auth: 'password', ...password };
+    return { kind: 'sftp', port: a.port, user, auth: 'password', ...password, ...(jump ? { jump } : {}) };
   }
   return {
     kind: 'sftp',
@@ -390,6 +452,7 @@ export function toAccessInput(form: AccessForm, lender?: AccessForm | null): Acc
     auth: 'key',
     privateKeyPath: a.privateKeyPath.trim(),
     ...(a.passphrase ? { passphrase: a.passphrase } : {}),
+    ...(jump ? { jump } : {}),
   };
 }
 
@@ -441,6 +504,9 @@ export function withTrustedKey(a: AccessForm, fingerprint: string, subject?: Hos
   if (isDatabase(a.kind)) {
     const certificate = subject === 'certificate' || (subject === undefined && !tunnelOn(a.tunnel));
     return certificate ? { certificate: fingerprint } : { tunnel: { ...a.tunnel, hostKey: fingerprint } };
+  }
+  if (a.kind === 'sftp' && subject === 'bastion') {
+    return { jump: { ...a.jump, hostKey: fingerprint } };
   }
   // (A tunnel with the SFTP login trusts the key of the SFTP access: the backend stores it there.)
   return { hostKey: fingerprint };

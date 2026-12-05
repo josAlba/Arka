@@ -578,6 +578,7 @@ fn sftp() -> Access {
             passphrase: None,
         },
         host_key: None,
+        jump: None,
     }
 }
 

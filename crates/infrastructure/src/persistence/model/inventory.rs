@@ -3,7 +3,7 @@
 use arka_application::ports::RepoError;
 use arka_domain::inventory::{
     Access, AccessKind, DockerTransport, Host, HostKeyFingerprint, KeyFilePath, LocalFolder,
-    MonitoringMode, Port, RedisCopy, SecretRef, SocketPath, SshAuth, SshLogin, SshTunnel,
+    MonitoringMode, Port, RedisCopy, SecretRef, SftpJump, SocketPath, SshAuth, SshLogin, SshTunnel,
     TunnelHost, TunnelLogin, Username,
 };
 use serde::{Deserialize, Serialize};
@@ -171,6 +171,9 @@ pub(crate) enum AccessJson {
         user: String,
         auth: SshAuthJson,
         host_key: Option<String>,
+        /// The bastion it jumps through (`ProxyJump`). Absent in rows written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jump: Option<TunnelJson>,
     },
     Ftp {
         port: u16,
@@ -336,11 +339,13 @@ impl From<&Access> for AccessJson {
                 user,
                 auth,
                 host_key,
+                jump,
             } => Self::Sftp {
                 port: port.get(),
                 user: user.as_str().to_owned(),
                 auth: auth.into(),
                 host_key: host_key.as_ref().map(|k| k.as_str().to_owned()),
+                jump: jump.as_ref().map(|j| TunnelJson::from(j.tunnel())),
             },
             Access::Ftp {
                 port,
@@ -465,11 +470,15 @@ impl AccessJson {
                 user,
                 auth,
                 host_key,
+                jump,
             } => Access::Sftp {
                 port: valid(Port::new(port))?,
                 user: valid(Username::new(user))?,
                 auth: auth.into_domain()?,
                 host_key: fingerprint(host_key)?,
+                jump: jump
+                    .map(|j| valid(SftpJump::from_tunnel(j.into_domain()?)))
+                    .transpose()?,
             },
             Self::Ftp {
                 port,
@@ -615,5 +624,37 @@ mod tests {
         let json = serde_json::to_string(&AccessJson::from(&access)).unwrap();
         let back: AccessJson = serde_json::from_str(&json).unwrap();
         assert_eq!(back.into_domain().unwrap(), access);
+    }
+
+    #[test]
+    fn an_sftp_jump_round_trips_without_breaking_old_rows() {
+        let access = Access::Sftp {
+            port: Port::SSH,
+            user: Username::new("deploy").unwrap(),
+            auth: SshAuth::Password(SecretRef::new("k/sftp").unwrap()),
+            host_key: None,
+            jump: Some(SftpJump::new(
+                Host::parse("bastion.example.com").unwrap(),
+                Port::new(2222).unwrap(),
+                Username::new("jump").unwrap(),
+                SshAuth::Password(SecretRef::new("k/jump").unwrap()),
+                Some(
+                    HostKeyFingerprint::new("SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s")
+                        .unwrap(),
+                ),
+            )),
+        };
+        let json = serde_json::to_string(&AccessJson::from(&access)).unwrap();
+        let back: AccessJson = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.into_domain().unwrap(), access);
+        // A row from before the jump loads as a direct access.
+        let old: AccessJson = serde_json::from_str(
+            r#"{"kind":"sftp","port":22,"user":"deploy","auth":{"method":"password","secret":"k/sftp"},"host_key":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            old.into_domain().unwrap(),
+            Access::Sftp { jump: None, .. }
+        ));
     }
 }

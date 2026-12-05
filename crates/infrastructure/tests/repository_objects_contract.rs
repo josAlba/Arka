@@ -685,6 +685,7 @@ async fn sftp_follows_the_contract() {
         user: Username::new("foo").unwrap(),
         auth: SshAuth::Password(SecretRef::new("arka/dest/sftp").unwrap()),
         host_key,
+        jump: None,
     };
     let sftp = Arc::new(SftpConnector::new());
     let host_key = Some(

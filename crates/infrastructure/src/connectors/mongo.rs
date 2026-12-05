@@ -391,6 +391,7 @@ impl AccessTester for MongoConnector {
             server_version: Some(format!("MongoDB {}{set} · {tool}", server.version)),
             host_key,
             authenticated: true,
+            jump: false,
         })
     }
 }

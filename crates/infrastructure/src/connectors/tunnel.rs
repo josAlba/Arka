@@ -233,6 +233,7 @@ pub(crate) async fn test_tunnel(conn: &ResolvedAccess) -> Result<AccessTestRepor
         server_version: None,
         host_key,
         authenticated: true,
+        jump: false,
     })
 }
 

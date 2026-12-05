@@ -308,9 +308,9 @@ export function createTauriBackend(): Backend {
         throw toBackendError(error);
       }
     },
-    trustHostKey: async ({ serverId, fingerprint, access }) => {
+    trustHostKey: async ({ serverId, fingerprint, access, jump }) => {
       if (!serverId) throw new BackendError('access_not_saved');
-      await call(commands.trustHostKey(serverId, fingerprint, access ?? null));
+      await call(commands.trustHostKey(serverId, fingerprint, access ?? null, jump ?? false));
     },
     browseSource: async (req) => browseResultFromBackend(await call(commands.browseSource(browseRequestToBackend(req)))),
     previewFileSelection: async (req) =>

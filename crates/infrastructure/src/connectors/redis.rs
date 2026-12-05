@@ -133,6 +133,7 @@ pub(crate) fn sftp_access(conn: &ResolvedAccess) -> Result<ResolvedAccess, Conne
             user: user.clone(),
             auth: auth.clone(),
             host_key: host_key.clone(),
+            jump: None,
         })),
         Access::Redis {
             copy: RedisCopy::SftpCredentials,
@@ -406,6 +407,7 @@ impl AccessTester for RedisConnector {
             server_version: Some(format!("Redis {} · {how}", info.version)),
             host_key,
             authenticated: true,
+            jump: false,
         })
     }
 }

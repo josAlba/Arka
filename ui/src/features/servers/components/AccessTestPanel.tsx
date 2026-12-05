@@ -94,20 +94,24 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
   // Whose key it is: the SSH host of a database tunnel (the server itself or a bastion, with
   // its own login or the SFTP one), or the server itself (SSH / FTPS).
   const tunnel = (access.kind === 'mysql' || access.kind === 'postgres' || access.kind === 'mongo') && access.tunnel ? resolveTunnel(access.tunnel, host, sftp) : null;
-  const keyHost = tunnel ? tunnel.host : host;
-  const port = tunnel ? tunnel.port : access.kind === 'local' ? 0 : access.kind === 'docker' ? (access.via === 'ssh' ? access.port : 22) : access.port;
+  const jump = access.kind === 'sftp' && access.jump ? access.jump : null;
   const hostKey = result?.hostKey ?? null;
+  const onBastion = hostKey?.subject === 'bastion' && jump !== null;
+  const keyHost = tunnel ? tunnel.host : onBastion && jump ? jump.host : host;
+  const port = onBastion && jump ? jump.port : tunnel ? tunnel.port : access.kind === 'local' ? 0 : access.kind === 'docker' ? (access.via === 'ssh' ? access.port : 22) : access.port;
   const fingerprintLabel =
-    hostKey?.subject === 'tunnel'
-      ? t('servers.test.fingerprintTunnel')
-      : hostKey?.subject === 'certificate'
-        ? t('servers.test.fingerprintCertificate')
-        : t('servers.test.fingerprint');
+    hostKey?.subject === 'bastion'
+      ? t('servers.test.fingerprintBastion')
+      : hostKey?.subject === 'tunnel'
+        ? t('servers.test.fingerprintTunnel')
+        : hostKey?.subject === 'certificate'
+          ? t('servers.test.fingerprintCertificate')
+          : t('servers.test.fingerprint');
 
   const doTrust = () => {
     if (!hostKey) return;
     trust.mutate(
-      { ...(serverId ? { serverId } : {}), host: keyHost, port, fingerprint: hostKey.fingerprint, access: access.kind },
+      { ...(serverId ? { serverId } : {}), host: keyHost, port, fingerprint: hostKey.fingerprint, access: access.kind, jump: hostKey.subject === 'bastion' },
       {
         onSuccess: () => {
           setResult((r) => (r?.hostKey ? { ...r, hostKey: { ...r.hostKey, trusted: true, changed: false } } : r));
@@ -115,7 +119,7 @@ export function AccessTestPanel({ serverId, host, serverName, access, kindLabel,
           onTrusted?.(hostKey.fingerprint, hostKey.subject);
           toast({ tone: 'ok', text: t('servers.tofu.trusted', { host: keyHost }) });
           // The first test stopped before logging in: now it can.
-          if (result?.authenticated === false) run();
+          if (result?.authenticated === false || hostKey.subject === 'bastion') run();
         },
         onError: (e) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) }),
       },

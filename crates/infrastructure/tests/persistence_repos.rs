@@ -126,6 +126,7 @@ fn every_access() -> Vec<Access> {
             user: Username::new("deploy").unwrap(),
             auth: key_auth,
             host_key: Some(HostKeyFingerprint::new(FINGERPRINT).unwrap()),
+            jump: None,
         },
         Access::Ftp {
             port: Port::FTP,

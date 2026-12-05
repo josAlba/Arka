@@ -286,6 +286,7 @@ impl AccessTester for PostgresConnector {
             server_version: Some(format!("PostgreSQL {} · {tool}", probe.server_version)),
             host_key,
             authenticated: true,
+            jump: false,
         })
     }
 }

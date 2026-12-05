@@ -339,6 +339,7 @@ mod tests {
             user: Username::new("deploy").unwrap(),
             auth: SshAuth::Password(SecretRef::new("arka/web/sftp").unwrap()),
             host_key: host_key.map(|k| HostKeyFingerprint::new(k).unwrap()),
+            jump: None,
         }
     }
 

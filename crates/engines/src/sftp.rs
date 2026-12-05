@@ -31,6 +31,7 @@ use crate::files::{
     EntryKind, FileReader, IgnoreFileContent, IgnoreHook, ListHooks, ListOptions, Listing,
     PathFilter, RemoteEntry, ScanMeter, ignore_files_in,
 };
+use crate::ssh_tunnel::{self, SshTunnel, SshTunnelInfo};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const READ_WAIT: Duration = Duration::from_secs(60);
@@ -58,6 +59,9 @@ pub struct SftpConnInfo {
     pub auth: SftpAuth,
     /// Huella esperada (`SHA256:…`). `None` = primer uso (TOFU).
     pub expected_host_key: Option<String>,
+    /// The bastion it jumps through (`ProxyJump`): the connection to `host:port` goes through
+    /// it. Its own TOFU key is checked first.
+    pub jump: Option<SshTunnelInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +232,8 @@ struct Connection {
     prefetch: tokio::sync::Mutex<prefetch::SmallReads>,
     /// A read failed or stopped making useful progress: reuse would stall again.
     broken: AtomicBool,
+    /// The tunnel the connection goes through; dropping it cuts the session.
+    _tunnel: Option<SshTunnel>,
 }
 
 mod prefetch;
@@ -299,7 +305,16 @@ impl SftpClient {
 
     async fn connect_inner(info: &SftpConnInfo) -> Result<Self> {
         tracing::debug!(host = %info.host, port = info.port, user = %info.user, "connecting via sftp");
-        let socket = TcpStream::connect((info.host.as_str(), info.port))
+        // Through a bastion, the TCP connection goes to the local end of the tunnel; the SSH
+        // handshake (and the target's TOFU key) is still end to end with the server.
+        let (host, port, tunnel) = match &info.jump {
+            None => (info.host.clone(), info.port, None),
+            Some(jump) => {
+                let tunnel = ssh_tunnel::open(jump, &info.host, info.port).await?;
+                ("127.0.0.1".to_owned(), tunnel.local_port(), Some(tunnel))
+            }
+        };
+        let socket = TcpStream::connect((host.as_str(), port))
             .await
             .map_err(|e| EngineError::from_io(&e, &format!("{}:{}", info.host, info.port)))?;
         let _ = socket.set_nodelay(true);
@@ -373,6 +388,7 @@ impl SftpClient {
                 sftp,
                 prefetch: Default::default(),
                 broken: AtomicBool::new(false),
+                _tunnel: tunnel,
             }),
             fingerprint,
             banner,
@@ -893,6 +909,7 @@ mod tests {
             user: "u".into(),
             auth: SftpAuth::Password(SecretString::from("hunter2")),
             expected_host_key: None,
+            jump: None,
         };
         assert!(!format!("{info:?}").contains("hunter2"));
     }
@@ -905,6 +922,7 @@ mod tests {
             user: "u".into(),
             auth: SftpAuth::Password(SecretString::from("p")),
             expected_host_key: None,
+            jump: None,
         };
         let err = probe(&info).await.unwrap_err();
         assert!(err.is_transient(), "{err:?}");

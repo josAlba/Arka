@@ -85,6 +85,7 @@ mod tests {
             auth: SshAuthInput::Password {
                 password: Some("pw".into()),
             },
+            jump: None,
         }
     }
 

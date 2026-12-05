@@ -204,9 +204,7 @@ function AccessRow({ access: a }: { access: AccessConfigDto }) {
       : a.kind === 'ftp'
         ? t(`servers.card.ftpSecurity.${a.security}`)
         : a.kind === 'sftp'
-          ? a.auth === 'key'
-            ? t('servers.card.keyAuth')
-            : t('servers.card.passwordAuth')
+          ? [a.auth === 'key' ? t('servers.card.keyAuth') : t('servers.card.passwordAuth'), ...(a.jump ? [t('servers.card.viaBastion', { host: a.jump.host })] : [])].join(' · ')
           : '';
   // What a TOFU confirmation protects: the SSH server, the bastion or the FTPS certificate.
   const pin =
