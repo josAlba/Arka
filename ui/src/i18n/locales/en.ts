@@ -487,7 +487,6 @@ export const en: Translation = {
     all: 'All',
     none: 'None',
     more: 'More actions',
-    phase2: 'Coming in phase 2',
     desktopOnly: 'Available in the desktop app',
     increase: 'Increase',
     decrease: 'Decrease',

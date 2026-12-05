@@ -8,6 +8,7 @@ import { validateGlob } from '@/lib/mock/glob';
 import { validateRetention } from '@/lib/retention-format';
 import { draftToSchedule, validateSchedule } from '@/lib/schedule';
 import { draftAccess, type StepId, type WizardDraft } from './draft';
+import { isAbsolutePath } from './paths';
 
 export type WizardIssue =
   | 'serverRequired'
@@ -70,7 +71,7 @@ export function validateResourceStep(draft: WizardDraft, ctx: Pick<ValidationCon
   if (draft.kind === 'database' && draft.sqlite) {
     const path = draft.sqlitePath.trim();
     if (!path) return ['sqlitePathRequired'];
-    if (!path.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(path)) return ['rootRelative'];
+    if (!isAbsolutePath(path)) return ['rootRelative'];
     if (!draft.allTables && draft.tables.length === 0) return ['noTables'];
     return [];
   }
@@ -82,7 +83,7 @@ export function validateResourceStep(draft: WizardDraft, ctx: Pick<ValidationCon
   const issues: WizardIssue[] = [];
   const root = draft.root.trim();
   if (!root) issues.push('rootRequired');
-  else if (!root.startsWith('/')) issues.push('rootRelative');
+  else if (!isAbsolutePath(root)) issues.push('rootRelative');
   if ([...draft.include, ...draft.exclude].some((g) => validateGlob(g) !== null)) issues.push('badGlob');
   if (root && ctx.selectedFiles === 0) issues.push('noFiles');
   return issues;

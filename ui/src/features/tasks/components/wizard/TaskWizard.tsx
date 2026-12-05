@@ -30,6 +30,7 @@ import { useToasts } from '@/shell/toasts';
 import { useWizardDraft } from '../../hooks/useWizardDraft';
 import { accessFor, canEditSelection, draftAccess, draftToInput, draftToUpdate, STEPS, suggestName, uniqueName, type StepId, type WizardDraft } from '../../model/draft';
 import { estimateStoredBytes } from '../../model/estimate';
+import { isAbsolutePath, normalizeRoot } from '../../model/paths';
 import { supportsIncremental, versionBytesFor } from '@/features/incremental/model';
 import { firstInvalidStep, stepIssues, type ValidationContext } from '../../model/validation';
 import { selectedTables } from '../../model/selection';
@@ -92,11 +93,11 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   // Live data the steps and estimates need.
   const root = useDeferredValue(draft.root.trim());
   const filesReq =
-    draft.kind === 'files' && !draft.dockerVolume && server && access && root.startsWith('/')
+    draft.kind === 'files' && !draft.dockerVolume && server && access && isAbsolutePath(root)
       ? {
           serverId: server.id,
           access,
-          root,
+          root: normalizeRoot(root),
           include: draft.include,
           exclude: draft.exclude,
           respectArkaignore: draft.respectArkaignore,
@@ -108,7 +109,13 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   // A SQLite file of this computer may live on a removable volume too.
   const sqliteFile = draft.kind === 'database' && draft.sqlite ? draft.sqlitePath.trim() : '';
   const located = useLocateVolume(
-    access === 'local' && !editing ? (draft.kind === 'files' && root.startsWith('/') ? root : sqliteFile.startsWith('/') ? sqliteFile : null) : null,
+    access === 'local' && !editing
+      ? draft.kind === 'files' && isAbsolutePath(root)
+        ? normalizeRoot(root)
+        : isAbsolutePath(sqliteFile)
+          ? normalizeRoot(sqliteFile)
+          : null
+      : null,
   );
   useEffect(() => {
     if (editing || access !== 'local' || (draft.kind !== 'files' && !draft.sqlite)) return;
@@ -127,7 +134,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
   const tables = useBrowseSource(
     draft.kind === 'database' && server && access && draft.database && !editing
       ? draft.sqlite
-        ? { serverId: server.id, access, sqliteFile: draft.sqlitePath.trim() }
+        ? { serverId: server.id, access, sqliteFile: normalizeRoot(draft.sqlitePath.trim()) }
         : { serverId: server.id, access, path: draft.database }
       : null,
   );

@@ -22,6 +22,7 @@ import { useBrowseSource } from '@/lib/ipc';
 import { validateGlob } from '@/lib/mock/glob';
 import type { DraftAction } from '../../hooks/useWizardDraft';
 import type { WizardDraft } from '../../model/draft';
+import { isAbsolutePath, normalizeRoot, parentOf } from '../../model/paths';
 
 export function FilesSource({
   serverId,
@@ -59,7 +60,7 @@ export function FilesSource({
       <IgnoreEditorDialog
         target={ignoreTarget}
         onClose={() => setIgnoreTarget(null)}
-        {...(draft.root.trim().startsWith('/') ? { root: draft.root.trim() } : {})}
+        {...(isAbsolutePath(draft.root) ? { root: normalizeRoot(draft.root) } : {})}
         removable={draft.volume !== null}
       />
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1">
@@ -128,12 +129,6 @@ function RemovableNote({ label }: { label: string }) {
   );
 }
 
-function parentOf(path: string): string {
-  const p = path.replace(/\/+$/, '');
-  const i = p.lastIndexOf('/');
-  return i <= 0 ? '/' : p.slice(0, i);
-}
-
 function Explorer({
   serverId,
   access,
@@ -153,13 +148,14 @@ function Explorer({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
+  const start = startDir?.trim() ?? '';
   const [cwd, setCwd] = useState(() =>
-    root.trim().startsWith('/') ? parentOf(root.trim()) : startDir?.startsWith('/') ? startDir : '/',
+    isAbsolutePath(root) ? parentOf(normalizeRoot(root)) : isAbsolutePath(start) ? normalizeRoot(start) : '/',
   );
   const listing = useBrowseSource({ serverId, access, path: cwd });
   const entries = listing.data?.kind === 'directory' ? listing.data.entries : [];
   const crumbs = cwd === '/' ? [] : cwd.split('/').filter(Boolean);
-  const inUse = root.trim().replace(/\/+$/, '') === cwd;
+  const inUse = normalizeRoot(root).replace(/\/+$/, '') === cwd.replace(/\/+$/, '');
   const hasIgnore = entries.some((e) => !e.isDir && e.name === ARKAIGNORE);
 
   return (
