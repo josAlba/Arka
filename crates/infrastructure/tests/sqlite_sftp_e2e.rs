@@ -56,6 +56,7 @@ fn info(port: u16, fingerprint: Option<String>) -> SftpConnInfo {
         user: USER.into(),
         auth: SftpAuth::Password(SecretString::from(PASSWORD)),
         expected_host_key: fingerprint,
+        jump: None,
     }
 }
 
@@ -69,6 +70,7 @@ fn access(port: u16, fingerprint: &str, file: &str) -> ResolvedAccess {
             user: Username::new(USER).unwrap(),
             auth: SshAuth::Password(secret.clone()),
             host_key: Some(HostKeyFingerprint::new(fingerprint).unwrap()),
+            jump: None,
         },
         Duration::from_secs(20),
         vec![(secret, SecretString::from(PASSWORD))],

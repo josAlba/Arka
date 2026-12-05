@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ServerDto } from '@/lib/contracts';
+import type { AccessConfigDto, ServerDto } from '@/lib/contracts';
 import { chunkFingerprint, shortFingerprint } from './fingerprint';
-import { addableKinds, emptyAccess, emptyServerForm, formFromServer, ftpPortFor, isDatabase, loginLender, toAccessInput, toServerInput, withTrustedKey, withTunnelMode } from './form';
+import { addableKinds, emptyAccess, emptyJump, emptyServerForm, formFromServer, ftpPortFor, isDatabase, loginLender, toAccessInput, toServerInput, withTrustedKey, withTunnelMode } from './form';
 import { hasErrors, validateAccess, validateHost, validateServerForm } from './validation';
 
 const existing = [
@@ -125,6 +125,33 @@ describe('form → DTO', () => {
       privateKeyPath: '~/.ssh/k',
     });
     expect(toAccessInput(emptyAccess('local'))).toEqual({ kind: 'local' });
+  });
+
+  it('round-trips the SFTP bastion and each fingerprint separately', () => {
+    const config: AccessConfigDto = {
+      kind: 'sftp',
+      port: 22,
+      user: 'deploy',
+      auth: 'key',
+      privateKeyPath: '~/.ssh/id',
+      hasSecret: false,
+      hostKey: 'SHA256:target',
+      jump: { host: 'bastion.example.com', port: 2222, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/jump', hostKey: 'SHA256:bastion' },
+    };
+    const form = formFromServer({ id: 's', name: 'web', host: 'web.lan', health: 'online', accesses: ['sftp'], identity: { hue: 1, source: 'accent' }, planIds: [], accessConfigs: [config] });
+    const sftp = form.accesses[0]!;
+    expect(sftp.jump).toMatchObject({ enabled: true, host: 'bastion.example.com', port: 2222, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/jump', hostKey: 'SHA256:bastion' });
+    // The bastion's key is stored on the jump, never on the target.
+    expect(withTrustedKey(sftp, 'SHA256:new-bastion', 'bastion')).toMatchObject({ jump: { hostKey: 'SHA256:new-bastion' } });
+    expect(withTrustedKey(sftp, 'SHA256:new-target', 'ssh')).toMatchObject({ hostKey: 'SHA256:new-target' });
+    expect(toAccessInput(sftp)).toMatchObject({
+      kind: 'sftp',
+      jump: { host: 'bastion.example.com', port: 2222, user: 'jump', auth: 'key', privateKeyPath: '~/.ssh/jump' },
+    });
+    // Turning it off sends no jump at all.
+    expect(toAccessInput({ ...sftp, jump: emptyJump() })).not.toHaveProperty('jump');
+    // A bastion has its own login: it can never be empty or borrow the SFTP one.
+    expect(validateAccess({ ...sftp, jump: { ...sftp.jump, host: '', user: '' } }, 'create')).toMatchObject({ jumpHost: 'required', jumpUser: 'required' });
   });
 
   it('round-trips a stored server without secrets and trims the identity', () => {

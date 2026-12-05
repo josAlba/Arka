@@ -547,6 +547,7 @@ impl Default for FakeAccessTester {
                 server_version: None,
                 host_key: None,
                 authenticated: true,
+                jump: false,
             })),
             last_secrets: Mutex::default(),
         }

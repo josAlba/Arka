@@ -59,6 +59,7 @@ export function StepAccess(props: StepAccessProps) {
         {step === 'security' && <Security {...props} />}
         {step === 'reach' && <Reach {...props} />}
         {step === 'ssh' && <Ssh {...props} />}
+        {step === 'jump' && <Jump {...props} />}
         {step === 'database' && <Database {...props} />}
         {step === 'folder' && (
           <>
@@ -361,6 +362,74 @@ function Ssh({ access: a, draft, err, onChange, onTunnelAsSftp, sshProbe }: Step
   );
 }
 
+/** SFTP: optionally jump through a bastion (`ProxyJump`), with its own login and TOFU key. */
+function Jump({ access: a, err, onChange }: StepAccessProps) {
+  const { t } = useTranslation();
+  const jump = a.jump;
+  const setJump = (patch: Partial<typeof jump>) => onChange({ jump: { ...jump, ...patch } });
+  return (
+    <>
+      <Choice
+        label={t('serverWizard.access.jump.toggle')}
+        hint={t('serverWizard.access.jump.toggleHint')}
+        checked={jump.enabled}
+        onChange={(enabled) => setJump({ enabled })}
+      />
+      {jump.enabled && (
+        <>
+          <Field
+            label={t('servers.editor.jump.host')}
+            error={err('jumpHost', jump.host.trim() ? t('servers.editor.errors.jumpHostInvalid') : t('servers.editor.errors.jumpHostRequired'))}
+          >
+            {({ id, describedBy, invalid }) => (
+              <TextInput
+                id={id}
+                mono
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={t('servers.editor.jump.hostPlaceholder')}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                value={jump.host}
+                onChange={(e) => setJump({ host: e.target.value })}
+              />
+            )}
+          </Field>
+          <PortUserFields
+            port={jump.port}
+            user={jump.user}
+            onPort={(port) => setJump({ port })}
+            onUser={(user) => setJump({ user })}
+            portError={err('jumpPort', t('servers.editor.errors.portRange'))}
+            userError={err('jumpUser', t('servers.editor.errors.jumpUserRequired'))}
+            portLabel={t('servers.editor.jump.port')}
+            userLabel={t('servers.editor.jump.user')}
+          />
+          <SshAuthFields
+            auth={jump.auth}
+            password={jump.password}
+            privateKeyPath={jump.privateKeyPath}
+            passphrase={jump.passphrase}
+            kept={jump.hasSecret}
+            onChange={setJump}
+            passwordError={err('jumpPassword', t('servers.editor.errors.passwordRequired'))}
+            keyPathError={err('jumpKeyPath', t('servers.editor.errors.keyPathRequired'))}
+          />
+          <KeyStatus
+            trusted={Boolean(jump.hostKey)}
+            text={
+              jump.hostKey
+                ? t('servers.editor.jump.hostKeyTrusted', { fingerprint: shortFingerprint(jump.hostKey) })
+                : t('serverWizard.access.jump.keyAtTest')
+            }
+          />
+          <Note>{t('serverWizard.access.jump.twoKeys')}</Note>
+        </>
+      )}
+    </>
+  );
+}
+
 /** A switch with its explanation, as one row. */
 function Choice({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -436,7 +505,9 @@ function Test({ access: a, draft, probe, tested, borrowed }: StepAccessProps) {
         ? t('serverPanel.thisComputer')
         : isDatabase(a.kind) && tunnelOn(a.tunnel)
           ? `${user ? `${user}@` : ''}${a.tunnel.dbHost.trim() || (a.tunnel.mode === 'server' ? LOOPBACK : host)}:${a.port} · ${t('serverWizard.access.viaTunnel', { host: a.tunnel.mode === 'server' ? host : a.tunnel.host.trim() })}`
-          : `${user ? `${user}@` : ''}${host}${a.kind === 'docker' ? '' : `:${a.port}`}`;
+          : a.kind === 'sftp' && a.jump.enabled
+            ? `${user ? `${user}@` : ''}${host}:${a.port} · ${t('serverWizard.access.viaBastion', { host: a.jump.host.trim() || '—' })}`
+            : `${user ? `${user}@` : ''}${host}${a.kind === 'docker' ? '' : `:${a.port}`}`;
   return (
     <>
       {draft.sqlite && <Note>{t('serverWizard.access.sqliteNote')}</Note>}

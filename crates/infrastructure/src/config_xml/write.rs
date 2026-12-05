@@ -313,7 +313,7 @@ impl Out {
         let (tunnel_secrets, own): (Vec<&SecretNode>, Vec<&SecretNode>) = a
             .secrets
             .iter()
-            .partition(|s| s.name.starts_with("tunnel-"));
+            .partition(|s| s.name.starts_with("tunnel-") || s.name.starts_with("jump-"));
         if a.tunnel.is_none() && own.is_empty() {
             self.empty("access", &attrs);
             return;

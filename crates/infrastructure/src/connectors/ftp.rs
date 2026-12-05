@@ -381,6 +381,7 @@ impl AccessTester for FtpConnector {
                 .filter(|c| !c.ca_valid)
                 .and_then(|c| HostKeyFingerprint::new(&c.fingerprint).ok()),
             authenticated: true,
+            jump: false,
         })
     }
 }
@@ -407,6 +408,7 @@ impl AccessTester for FtpHealthTester {
             server_version: None,
             host_key: None,
             authenticated: true,
+            jump: false,
         })
     }
 }

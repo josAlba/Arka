@@ -214,6 +214,7 @@ impl Lab {
                 user: SSH_USER.into(),
                 auth: SftpAuth::Password(SecretString::from(SSH_PASSWORD)),
                 expected_host_key: Some(key),
+                jump: None,
             })
             .await
             {

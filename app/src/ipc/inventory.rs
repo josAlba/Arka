@@ -138,6 +138,7 @@ pub async fn trust_host_key(
     server_id: String,
     fingerprint: String,
     kind: Option<AccessKindDto>,
+    jump: Option<bool>,
 ) -> Result<(), IpcError> {
     Ok(backend(&state)
         .await?
@@ -145,6 +146,7 @@ pub async fn trust_host_key(
             server_id,
             fingerprint,
             kind,
+            jump: jump.unwrap_or(false),
         })
         .await?)
 }

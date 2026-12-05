@@ -73,6 +73,7 @@ async fn server(dir: &Path, max_sessions: usize, rtt_ms: u64) -> (TestServer, Ac
             path: KeyFilePath::new(key.to_str().unwrap()).unwrap(),
             passphrase: None,
         },
+        jump: None,
     };
     (child, access)
 }
@@ -244,6 +245,7 @@ async fn a_server_that_refuses_a_second_channel_reads_normally() {
             user,
             auth,
             host_key,
+            ..
         } = access
         else {
             panic!("not an SFTP access");
@@ -261,6 +263,7 @@ async fn a_server_that_refuses_a_second_channel_reads_normally() {
             user: user.as_str().to_owned(),
             auth,
             expected_host_key: host_key.as_ref().map(|k| k.as_str().to_owned()),
+            jump: None,
         }
     }
 

@@ -149,6 +149,7 @@ impl ResolvedAccess {
                 user: user.clone(),
                 auth: auth.clone(),
                 host_key: host_key.clone(),
+                jump: None,
             }),
             Access::Docker {
                 transport: arka_domain::inventory::DockerTransport::Local { .. },
@@ -709,6 +710,8 @@ pub struct AccessTestReport {
     /// right after the key exchange (or the TLS handshake) without sending any credential
     /// (TOFU, SDD §16); it is repeated once the user trusts `host_key`.
     pub authenticated: bool,
+    /// The key is the bastion of an SFTP jump (not the target itself).
+    pub jump: bool,
 }
 
 impl AccessTestReport {
@@ -724,6 +727,7 @@ impl AccessTestReport {
             server_version,
             host_key,
             authenticated: true,
+            jump: false,
         }
     }
 
@@ -735,6 +739,19 @@ impl AccessTestReport {
             server_version: None,
             host_key: Some(host_key),
             authenticated: false,
+            jump: false,
+        }
+    }
+
+    /// A test that stopped on the bastion of an SFTP jump before reaching the target.
+    #[must_use]
+    pub const fn unconfirmed_jump(latency_ms: u32, host_key: HostKeyFingerprint) -> Self {
+        Self {
+            latency_ms,
+            server_version: None,
+            host_key: Some(host_key),
+            authenticated: false,
+            jump: true,
         }
     }
 

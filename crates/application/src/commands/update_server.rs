@@ -222,6 +222,7 @@ mod tests {
             port,
             user: "deploy".into(),
             auth: SshAuthInput::Password { password: None },
+            jump: None,
         };
         let host_key = |env: &TestEnv, id| match env.server(id).access(AccessKind::Sftp) {
             Some(Access::Sftp { host_key, .. }) => host_key.clone(),
@@ -264,6 +265,7 @@ mod tests {
                 key_path: "~/.ssh/id_ed25519".into(),
                 passphrase: None,
             },
+            jump: None,
         };
         // Without a password of its own, MySQL cannot stop sharing.
         let own = |password: Option<&str>| AccessInput::Mysql {

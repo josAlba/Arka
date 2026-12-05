@@ -68,6 +68,7 @@ mod send_bounds {
             user: "u".into(),
             auth: sftp::SftpAuth::Password(secrecy::SecretString::from("p")),
             expected_host_key: None,
+            jump: None,
         };
         is_send(&sftp::connect(&sftp_info));
         is_send(&sftp::probe(&sftp_info));

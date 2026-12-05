@@ -453,6 +453,7 @@ impl AccessTester for DockerProbe {
             server_version: Some(result?),
             host_key,
             authenticated: true,
+            jump: false,
         })
     }
 }

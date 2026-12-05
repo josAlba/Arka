@@ -113,6 +113,7 @@ async fn a_run_writes_its_markers_through_ssh() {
                 user: Username::new(USER).unwrap(),
                 auth: SshAuth::Password(SecretRef::new("arka/web-01/sftp").unwrap()),
                 host_key: Some(HostKeyFingerprint::new(&fingerprint).unwrap()),
+                jump: None,
             },
         ],
         vec![],

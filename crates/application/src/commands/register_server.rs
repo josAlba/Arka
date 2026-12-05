@@ -167,6 +167,7 @@ mod tests {
             auth: SshAuthInput::Password {
                 password: Some("pw".into()),
             },
+            jump: None,
         };
         let id = block_on(env.commands().dispatch(cmd("web-01", vec![mysql(), sftp]))).unwrap();
         let server = env.server(id);

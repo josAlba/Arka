@@ -9,7 +9,9 @@ use async_trait::async_trait;
 use super::nodes::{plan_summary, server_summary};
 use crate::bus::{Query, QueryHandler};
 use crate::context::{AppContext, FireCalendar};
-use crate::dto::{AccessDetailDto, ServerDetailDto, ServerSummaryDto, TunnelDetailDto};
+use crate::dto::{
+    AccessDetailDto, ServerDetailDto, ServerSummaryDto, SftpJumpDetailDto, TunnelDetailDto,
+};
 use crate::error::AppError;
 use crate::ports::{Clock, SchematicReader, ServerRepository};
 use crate::support::{load_server, parse_id};
@@ -44,6 +46,7 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
         host_key: None,
         ftp_security: None,
         tunnel: None,
+        jump: None,
         docker: None,
         auth_source: None,
         redis_copy: None,
@@ -97,6 +100,7 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
             user,
             auth,
             host_key,
+            jump,
             ..
         } => {
             dto.user = Some(user.to_string());
@@ -108,6 +112,18 @@ pub(crate) fn access_detail(server: &Server, access: &Access) -> AccessDetailDto
                     dto.key_path = Some(path.to_string());
                 }
             }
+            dto.jump = jump.as_ref().and_then(|j| {
+                let e = j.endpoint()?;
+                let (auth_method, key_path) = auth_of(e.auth);
+                Some(SftpJumpDetailDto {
+                    host: e.host.to_string(),
+                    port: e.port.get(),
+                    user: e.user.to_string(),
+                    auth_method,
+                    key_path,
+                    host_key: e.host_key.map(ToString::to_string),
+                })
+            });
         }
         Access::Ftp {
             user,

@@ -848,6 +848,16 @@ ipc_enum!(
 );
 
 ipc_struct!(
+    /// The certified `ProxyJump` of an imported host, resolved against the config.
+    pub struct SshJumpPreviewDto {
+        pub host: String,
+        pub port: u16,
+        pub user: Option<String>,
+        pub identity_file: Option<String>,
+    }
+);
+
+ipc_struct!(
     /// A `Host` of `~/.ssh/config` and what Arka would create.
     pub struct SshHostPreviewDto {
         pub alias: String,
@@ -857,11 +867,14 @@ ipc_struct!(
         pub port: u16,
         pub identity_file: Option<String>,
         pub proxy_jump: Option<String>,
+        /// The bastion, when `ProxyJump` resolves to one (the imported SFTP access jumps
+        /// through it).
+        pub jump: Option<SshJumpPreviewDto>,
         pub status: SshHostStatusDto,
         pub existing_server_id: Option<String>,
         /// A free server name.
         pub suggested_name: String,
-        /// `noUser`, `proxyJump`, `keyMissing`, `invalid`.
+        /// `noUser`, `proxyJumpUnresolved`, `keyMissing`, `invalid`.
         pub warnings: Vec<String>,
         /// Can be imported (has a user and a valid host).
         pub importable: bool,

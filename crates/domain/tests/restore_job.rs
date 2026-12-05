@@ -56,6 +56,7 @@ fn sftp() -> Access {
         user: Username::new("deploy").unwrap(),
         auth: SshAuth::Password(SecretRef::new("arka/web-01/sftp").unwrap()),
         host_key: None,
+        jump: None,
     }
 }
 

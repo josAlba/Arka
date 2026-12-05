@@ -35,20 +35,24 @@ export function TofuDialog({
   const subject = hostKey?.subject ?? 'ssh';
   const title = changed
     ? t('servers.tofu.changedTitle', { host })
-    : subject === 'tunnel'
-      ? t('servers.tofu.tunnelTitle', { host })
-      : subject === 'certificate'
-        ? t('servers.tofu.certTitle', { host })
-        : t('servers.tofu.title', { host });
+    : subject === 'bastion'
+      ? t('servers.tofu.bastionTitle', { host })
+      : subject === 'tunnel'
+        ? t('servers.tofu.tunnelTitle', { host })
+        : subject === 'certificate'
+          ? t('servers.tofu.certTitle', { host })
+          : t('servers.tofu.title', { host });
   const body = changed
     ? t('servers.tofu.changedBody')
-    : subject === 'tunnel'
-      ? t('servers.tofu.tunnelBody')
-      : subject === 'certificate'
-        ? database
-          ? t('servers.tofu.dbCertBody')
-          : t('servers.tofu.certBody')
-        : t('servers.tofu.body');
+    : subject === 'bastion'
+      ? t('servers.tofu.bastionBody')
+      : subject === 'tunnel'
+        ? t('servers.tofu.tunnelBody')
+        : subject === 'certificate'
+          ? database
+            ? t('servers.tofu.dbCertBody')
+            : t('servers.tofu.certBody')
+          : t('servers.tofu.body');
   const { hash } = chunkFingerprint(hostKey?.fingerprint ?? '');
   return (
     <Dialog

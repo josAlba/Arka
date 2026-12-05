@@ -19,6 +19,8 @@ import type {
   ServerDetailDto,
   ServerGroupDto as BServerGroupDto,
   ServerSummaryDto,
+  SftpJumpDetailDto,
+  SftpJumpInput,
   TlsModeInput,
   UpdateServer,
 } from '@/bindings';
@@ -34,6 +36,8 @@ import type {
   ServerDto,
   ServerGroupDto,
   ServerInputDto,
+  SftpJumpConfigDto,
+  SftpJumpInputDto,
   TlsMode,
   TunnelConfigDto,
   TunnelInputDto,
@@ -90,6 +94,28 @@ function tunnelToBackend(t: TunnelInputDto | undefined): SshTunnelInput | null {
   return { ...where, useSftpCredentials: false, port: t.port, user: t.user, auth };
 }
 
+function jumpFromBackend(j: SftpJumpDetailDto | null | undefined): SftpJumpConfigDto | undefined {
+  if (!j) return undefined;
+  const key = j.authMethod === 'privateKey';
+  return {
+    host: j.host,
+    port: j.port,
+    user: j.user,
+    auth: key ? 'key' : 'password',
+    ...some('privateKeyPath', j.keyPath),
+    ...some('hostKey', j.hostKey),
+  };
+}
+
+function jumpToBackend(j: SftpJumpInputDto | undefined): SftpJumpInput | undefined {
+  if (!j) return undefined;
+  const auth: SshAuthInput =
+    j.auth === 'password'
+      ? { method: 'password', password: j.password || null }
+      : { method: 'privateKey', keyPath: j.privateKeyPath ?? '', passphrase: j.passphrase || null };
+  return { host: j.host, port: j.port, user: j.user, auth };
+}
+
 /** The access whose login another one borrows (SDD §6.2): only SFTP and FTP lend it. */
 function lenderFromBackend(k: AccessKindDto | null | undefined): { loginFrom?: LoginLender } {
   return k === 'sftp' || k === 'ftp' ? { loginFrom: k } : {};
@@ -142,6 +168,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
       };
     case 'sftp': {
       const key = a.authMethod === 'privateKey';
+      const jump = jumpFromBackend(a.jump);
       return {
         kind: 'sftp',
         port: a.port ?? 22,
@@ -150,6 +177,7 @@ export function accessConfigFromBackend(a: AccessDetailDto): AccessConfigDto | n
         ...some('privateKeyPath', a.keyPath),
         hasSecret: !key,
         ...some('hostKey', a.hostKey),
+        ...(jump ? { jump } : {}),
       };
     }
     case 'docker': {
@@ -214,15 +242,19 @@ export function accessInputToBackend(a: AccessInputDto, stored?: AccessDetailDto
       };
     case 'ftp':
       return { kind: 'ftp', port: a.port, user: a.user, password: a.password || null, security: a.security, ...lenderToBackend(a.loginFrom) };
-    case 'sftp':
+    case 'sftp': {
+      const jump = jumpToBackend(a.jump);
+      const withJump = jump ? { jump } : {};
       return a.auth === 'password'
-        ? { kind: 'sftp', port: a.port, user: a.user, auth: { method: 'password', password: a.password || null } }
+        ? { kind: 'sftp', port: a.port, user: a.user, auth: { method: 'password', password: a.password || null }, ...withJump }
         : {
             kind: 'sftp',
             port: a.port,
             user: a.user,
             auth: { method: 'privateKey', keyPath: a.privateKeyPath, passphrase: a.passphrase || null },
+            ...withJump,
           };
+    }
     case 'mongo':
       return {
         kind: 'mongo',
@@ -389,7 +421,7 @@ export function serverEditToBackend(current: ServerDetailDto, input: ServerInput
 export function accessTestFromBackend(t: AccessTestDto, storedHostKey?: string | null, tunnel = false): AccessTestResultDto {
   const hostKey = t.hostKey ?? null;
   const database = t.kind === 'mysql' || t.kind === 'postgres' || t.kind === 'mongo';
-  const subject = t.kind === 'ftp' ? 'certificate' : database ? (tunnel ? 'tunnel' : 'certificate') : t.kind === 'sftp' || t.kind === 'docker' ? 'ssh' : 'tunnel';
+  const subject = t.jump ? 'bastion' : t.kind === 'ftp' ? 'certificate' : database ? (tunnel ? 'tunnel' : 'certificate') : t.kind === 'sftp' || t.kind === 'docker' ? 'ssh' : 'tunnel';
   return {
     ok: true,
     authenticated: t.authenticated,
@@ -402,7 +434,7 @@ export function accessTestFromBackend(t: AccessTestDto, storedHostKey?: string |
             subject,
             fingerprint: hostKey,
             trusted: t.hostKeyTrusted,
-            changed: !t.hostKeyTrusted && !!storedHostKey && storedHostKey !== hostKey,
+            changed: !t.hostKeyTrusted && subject !== 'bastion' && !!storedHostKey && storedHostKey !== hostKey,
           },
         }
       : {}),

@@ -66,7 +66,7 @@ pub use screens::{
     AccessDetailDto, AccessTestDto, BrowseDto, DatabaseEntryDto, DirEntryDto,
     FileSelectionPreviewDto, IgnoreFileDto, IgnoreWarningDto, IgnoredEntryDto, PlanSummaryDto,
     RetentionPreviewDto, RetentionPreviewItemDto, SchedulePreviewDto, ServerDetailDto,
-    ServerSummaryDto, SettingsDto, TableEntryDto, TunnelDetailDto,
+    ServerSummaryDto, SettingsDto, SftpJumpDetailDto, TableEntryDto, TunnelDetailDto,
 };
 
 /// RFC 3339 in UTC with second precision (`2026-11-26T03:15:00Z`), the format of every date

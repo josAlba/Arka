@@ -115,6 +115,7 @@ fn info(port: u16, expected: Option<String>) -> SftpConnInfo {
         user: USER.into(),
         auth: SftpAuth::Password(SecretString::from(PASSWORD)),
         expected_host_key: expected,
+        jump: None,
     }
 }
 

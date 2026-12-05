@@ -16,6 +16,7 @@ mod server;
 mod server_group;
 mod server_health;
 mod server_name;
+mod sftp_jump;
 mod ssh_auth;
 mod ssh_tunnel;
 mod tls_mode;
@@ -37,6 +38,7 @@ pub use server_group::{
 };
 pub use server_health::ServerHealth;
 pub use server_name::{ServerName, Tag};
+pub use sftp_jump::{SftpJump, SftpJumpEndpoint};
 pub use ssh_auth::{KeyFilePath, SshAuth};
 pub use ssh_tunnel::{SshLogin, SshTunnel, TunnelEndpoint, TunnelHost, TunnelLogin};
 pub use tls_mode::TlsMode;
