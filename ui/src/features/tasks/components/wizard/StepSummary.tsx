@@ -18,6 +18,7 @@ import type { AccessKind, LocalNodeDto, ServerDto } from '@/lib/contracts';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { useSchedulePreview } from '@/lib/ipc';
+import { useStepTitleFocus } from '@/design-system/useStepTitleFocus';
 import { describeRetention } from '@/lib/retention-format';
 import { describeSchedule, draftToSchedule } from '@/lib/schedule';
 import { canEditSelection, draftAccess, type StepId, type WizardDraft } from '../../model/draft';
@@ -47,6 +48,7 @@ export function StepSummary({
   const { t, i18n } = useTranslation();
   const { t: td } = useTranslation('destinations');
   const { t: ti } = useTranslation('incremental');
+  const titleRef = useStepTitleFocus();
   const where = targetsSummary(draft.targets, destinations);
   const locale = useLocale();
   const schedule = draftToSchedule(draft.schedule);
@@ -94,7 +96,9 @@ export function StepSummary({
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h2 className="text-xl font-semibold tracking-[-0.02em]">{t('tasks.wizard.summary.title')}</h2>
+        <h2 ref={titleRef} tabIndex={-1} data-step-title className="text-xl font-semibold tracking-[-0.02em] outline-none">
+          {t('tasks.wizard.summary.title')}
+        </h2>
         <p className="mt-1 text-sm text-fg-2">{editing ? t('tasks.wizard.summary.editBody') : t('tasks.wizard.summary.body')}</p>
       </div>
       <MiniSchematic

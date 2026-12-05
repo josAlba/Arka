@@ -120,6 +120,7 @@ export const tasksEs = {
     editTitle: 'Editar {{name}}',
     stepsLabel: 'Pasos del asistente',
     stepOf: 'Paso {{n}} de {{total}}',
+    stepAnnounce: 'Paso {{n}} de {{total}}: {{title}}',
     steps: {
       server: 'Servidor',
       resource: 'Recurso',
@@ -144,6 +145,8 @@ export const tasksEs = {
     createAndRun: 'Crear y copiar ahora',
     save: 'Guardar cambios',
     close: 'Cerrar el asistente',
+    issuesCount_one: '{{count}} problema:',
+    issuesCount_other: '{{count}} problemas:',
     discard: {
       title: '¿Descartar los cambios?',
       body: 'Lo que has configurado en el asistente se perderá.',
@@ -163,7 +166,7 @@ export const tasksEs = {
       noTables: 'Marca al menos una tabla.',
       rootRequired: 'Elige la carpeta que se copia.',
       rootRelative: 'La ruta debe ser absoluta, p. ej. /var/www o C:\\datos.',
-      badGlob: 'Hay un patrón mal escrito.',
+      badGlob: 'Hay un patrón mal escrito: {{pattern}}.',
       noFiles: 'Los patrones no seleccionan ningún fichero.',
       noDays: 'Marca al menos un día.',
       cronFields: 'Una expresión cron tiene 5 campos: minuto, hora, día, mes y día de la semana.',
@@ -558,6 +561,7 @@ export const tasksEn: DeepString<typeof tasksEs> = {
     editTitle: 'Edit {{name}}',
     stepsLabel: 'Wizard steps',
     stepOf: 'Step {{n}} of {{total}}',
+    stepAnnounce: 'Step {{n}} of {{total}}: {{title}}',
     steps: {
       server: 'Server',
       resource: 'Resource',
@@ -582,6 +586,8 @@ export const tasksEn: DeepString<typeof tasksEs> = {
     createAndRun: 'Create and copy now',
     save: 'Save changes',
     close: 'Close the wizard',
+    issuesCount_one: '{{count}} problem:',
+    issuesCount_other: '{{count}} problems:',
     discard: {
       title: 'Discard the changes?',
       body: 'What you set up in the wizard will be lost.',
@@ -601,7 +607,7 @@ export const tasksEn: DeepString<typeof tasksEs> = {
       noTables: 'Select at least one table.',
       rootRequired: 'Choose the folder to copy.',
       rootRelative: 'The path must be absolute, e.g. /var/www or C:\\datos.',
-      badGlob: 'A pattern is malformed.',
+      badGlob: 'A pattern is malformed: {{pattern}}.',
       noFiles: 'The patterns select no file.',
       noDays: 'Select at least one day.',
       cronFields: 'A cron expression has 5 fields: minute, hour, day, month and weekday.',

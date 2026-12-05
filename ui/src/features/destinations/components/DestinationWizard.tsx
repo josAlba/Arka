@@ -5,13 +5,14 @@
  * WebDAV collection, and "Probar" with the handshake and the quick speed measure) → Cifrado (opt-in: password twice, strength, recovery sheet, SDD §16.1) → Resumen
  * (the padlock closes when it encrypts).
  */
-import { ArrowLeft, ArrowRight, Check, FolderOpen, Lock, LockOpen, PlugZap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, CircleAlert, FolderOpen, Lock, LockOpen, PlugZap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
-import { Badge, Button, Checkbox, Dialog, INPUT_CLASS, NumberField, Segmented, TextInput } from '@/design-system/primitives';
+import { Badge, Button, Checkbox, ConfirmDialog, Dialog, INPUT_CLASS, NumberField, Segmented, TextInput } from '@/design-system/primitives';
+import { useStepTitleFocus } from '@/design-system/useStepTitleFocus';
 import { FormField } from './FormField';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { DestinationQuotaDto, VolumeDto } from '@/lib/contracts-destinations';
@@ -70,11 +71,27 @@ export function DestinationWizard() {
   const [tofuOpen, setTofuOpen] = useState(false);
   /** The *Cifrado* step (SDD §16.1): off by default. */
   const [encryption, setEncryption] = useState<EncryptionDraft>(NO_ENCRYPTION);
+  const [dirty, setDirty] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const sheet = useRecoverySheet(open && encryption.on);
   const enable = useEnableEncryption();
 
-  const pick = (v: VolumeDto) =>
+  const updateForm = (updater: (f: Form) => Form) => {
+    setDirty(true);
+    setForm(updater);
+  };
+  const changeEncryption = (next: EncryptionDraft) => {
+    setDirty(true);
+    setEncryption(next);
+  };
+  const changeQuota = (next: DestinationQuotaDto | null) => {
+    setDirty(true);
+    setQuotaDraft(next);
+  };
+  const pick = (v: VolumeDto, markDirty = true) => {
+    if (markDirty) setDirty(true);
     setForm((f) => ({ ...f, choice: { kind: 'volume', uuid: v.uuid }, kind: v.suggestedKind, name: f.name || v.name }));
+  };
 
   // Reset on open; the ghost node of the schematic opens it with its volume chosen
   // (state adjusted while rendering, not in an effect).
@@ -90,12 +107,14 @@ export function DestinationWizard() {
       setForm(EMPTY);
       setQuotaDraft(null);
       setEncryption(NO_ENCRYPTION);
+      setDirty(false);
+      setConfirmDiscard(false);
     }
   } else if (open && preset && session.preset !== preset) {
     const v = volumes.data?.find((x) => x.uuid === preset);
     if (v) {
       setSession({ open, preset });
-      pick(v);
+      pick(v, false);
       setStep('location');
     }
   }
@@ -194,32 +213,44 @@ export function DestinationWizard() {
 
   // A different server (or port) needs its key confirmed again.
   const set = (patch: Partial<Form>) =>
-    setForm((f) => ({ ...f, ...patch, ...('host' in patch || 'port' in patch || 'choice' in patch ? { hostKey: null } : {}) }));
+    updateForm((f) => ({ ...f, ...patch, ...('host' in patch || 'port' in patch || 'choice' in patch ? { hostKey: null } : {}) }));
 
   const trustKey = () => {
     if (!presented || !draft || draft.location.type !== 'remote') return;
     const fingerprint = presented.fingerprint;
-    setForm((f) => ({ ...f, hostKey: fingerprint }));
+    updateForm((f) => ({ ...f, hostKey: fingerprint }));
     setTofuOpen(false);
     runTest({ ...draft, location: { ...draft.location, hostKey: fingerprint } });
   };
   const remote = form.choice?.kind === 'sftp' || form.choice?.kind === 'ftp';
+  const formId = useId();
+  const stepTitle = t(`wizard.steps.${step}`);
+  const footerIssues: Array<(typeof issues)[number]> = step === 'type' ? (form.choice ? [] : ['volumeRequired']) : issues;
+  const requestClose = () => (dirty ? setConfirmDiscard(true) : close());
 
   return (
     <>
     <Dialog
       open={open}
-      onOpenChange={(o) => !o && close()}
+      onOpenChange={(o) => !o && requestClose()}
       title={t('wizard.title')}
       description={t('wizard.stepOf', { n: index + 1, total: STEPS.length })}
       size="xl"
       modalLock
       footer={
         <div className="flex w-full items-center gap-2" data-testid="destination-wizard-footer">
-          {attempted && step !== 'encryption' && (step === 'type' ? !form.choice : issues.length > 0) && (
-            <p role="alert" className="text-sm text-err">
-              {t(`wizard.issues.${step === 'type' ? 'volumeRequired' : (issues[0] ?? 'nameRequired')}`)}
-            </p>
+          {attempted && step !== 'encryption' && footerIssues.length > 0 && (
+            <div role="alert" className="flex min-w-0 items-start gap-2 text-sm text-err">
+              <CircleAlert size={15} className="mt-0.5 shrink-0" aria-hidden />
+              <div className="min-w-0">
+                <p className="font-medium">{t('wizard.issuesCount', { count: footerIssues.length })}</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                  {footerIssues.map((issue) => (
+                    <li key={issue}>{t(`wizard.issues.${issue}`)}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           )}
           <div className="ml-auto flex gap-2">
             {index > 0 && (
@@ -228,7 +259,7 @@ export function DestinationWizard() {
               </Button>
             )}
             {step !== 'summary' ? (
-              <Button variant="primary" onClick={next}>
+              <Button variant="primary" type="submit" form={formId}>
                 {t('wizard.next')}
                 <ArrowRight size={14} aria-hidden />
               </Button>
@@ -241,7 +272,18 @@ export function DestinationWizard() {
         </div>
       }
     >
-      <div data-testid="destination-wizard">
+      <form
+        noValidate
+        id={formId}
+        data-testid="destination-wizard"
+        onSubmit={(e) => {
+          e.preventDefault();
+          next();
+        }}
+      >
+        <p className="sr-only" aria-live="polite">
+          {t('wizard.stepAnnounce', { n: index + 1, total: STEPS.length, title: stepTitle })}
+        </p>
         <ol className="mb-5 flex gap-2" aria-label={t('wizard.title')}>
           {STEPS.map((s, i) => (
             <li
@@ -268,7 +310,7 @@ export function DestinationWizard() {
           >
             {step === 'type' && (
               <div className="flex flex-col gap-5">
-                <h3 className="text-lg font-semibold">{t('wizard.type.title')}</h3>
+                <StepHeading className="text-lg font-semibold">{t('wizard.type.title')}</StepHeading>
                 <section>
                   <p className="mb-2 text-xs font-semibold tracking-wide text-fg-3 uppercase">{t('wizard.type.detected')}</p>
                   {candidates.length === 0 ? (
@@ -364,7 +406,7 @@ export function DestinationWizard() {
 
             {step === 'location' && (
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                <h3 className="col-span-2 text-lg font-semibold">{t('wizard.location.title')}</h3>
+                <StepHeading className="col-span-2 text-lg font-semibold">{t('wizard.location.title')}</StepHeading>
                 <FormField label={t('wizard.location.name')} error={attempted && !form.name.trim() ? t('wizard.issues.nameRequired') : null}>
                   <TextInput value={form.name} onChange={(e) => set({ name: e.target.value })} />
                 </FormField>
@@ -451,7 +493,7 @@ export function DestinationWizard() {
                             type="button"
                             role="radio"
                             aria-checked={form.provider === p}
-                            onClick={() => setForm((f) => withProvider(f, p))}
+                            onClick={() => updateForm((f) => withProvider(f, p))}
                             className={cx(
                               'rounded-full border px-3 py-1 text-sm',
                               form.provider === p ? 'border-info bg-[var(--tint-info)] text-fg-1' : 'border-border-1 text-fg-2 hover:border-border-2',
@@ -464,14 +506,14 @@ export function DestinationWizard() {
                     </FormField>
                     {PRESETS[form.provider].needsAccount && (
                       <FormField label={t('wizard.location.account')} hint={t('wizard.location.accountHint')} error={issueOf('accountRequired')}>
-                        <TextInput mono value={form.account} onChange={(e) => setForm((f) => withRegion(f, { account: e.target.value }))} autoComplete="off" />
+                        <TextInput mono value={form.account} onChange={(e) => updateForm((f) => withRegion(f, { account: e.target.value }))} autoComplete="off" />
                       </FormField>
                     )}
                     <FormField label={t('wizard.location.region')} error={issueOf('regionRequired')}>
                       {PRESETS[form.provider].regions.length > 0 ? (
                         <select
                           value={form.region}
-                          onChange={(e) => setForm((f) => withRegion(f, { region: e.target.value }))}
+                          onChange={(e) => updateForm((f) => withRegion(f, { region: e.target.value }))}
                           className={cx(INPUT_CLASS, 'num')}
                           aria-label={t('wizard.location.region')}
                         >
@@ -482,7 +524,7 @@ export function DestinationWizard() {
                           ))}
                         </select>
                       ) : (
-                        <TextInput mono value={form.region} onChange={(e) => setForm((f) => withRegion(f, { region: e.target.value }))} />
+                        <TextInput mono value={form.region} onChange={(e) => updateForm((f) => withRegion(f, { region: e.target.value }))} />
                       )}
                     </FormField>
                     <FormField
@@ -569,14 +611,14 @@ export function DestinationWizard() {
 
             {step === 'encryption' && (
               <div className="flex max-w-[72ch] flex-col gap-4">
-                <h3 className="flex items-center gap-2 text-lg font-semibold">
+                <StepHeading className="flex items-center gap-2 text-lg font-semibold">
                   <Lock size={18} aria-hidden />
                   {t('wizard.encryption.title')}
-                </h3>
+                </StepHeading>
                 <EncryptionForm
                   name={form.name.trim() || t('crypto.sheet.destination')}
                   value={encryption}
-                  onChange={setEncryption}
+                  onChange={changeEncryption}
                   words={sheet.data?.words}
                   attempted={attempted}
                 />
@@ -585,7 +627,7 @@ export function DestinationWizard() {
 
             {step === 'summary' && draft && (
               <div className="flex flex-col gap-4">
-                <h3 className="text-lg font-semibold">{t('wizard.summary.title')}</h3>
+                <StepHeading className="text-lg font-semibold">{t('wizard.summary.title')}</StepHeading>
                 <dl className="grid grid-cols-[160px_1fr] gap-x-4 gap-y-2 text-sm">
                   <dt className="text-fg-3">{t('wizard.summary.name')}</dt>
                   <dd className="font-medium">{form.name}</dd>
@@ -625,14 +667,14 @@ export function DestinationWizard() {
                 <QuotaEditor
                   disk={{ usedByArka: 0, ...(volume ? { totalBytes: volume.totalBytes, freeBytes: volume.freeBytes } : {}) }}
                   value={quota}
-                  onChange={setQuotaDraft}
+                  onChange={changeQuota}
                   objectStorage={draft.location.type === 's3'}
                 />
               </div>
             )}
           </motion.div>
         </AnimatePresence>
-      </div>
+      </form>
     </Dialog>
     <TofuDialog
       open={tofuOpen}
@@ -643,6 +685,28 @@ export function DestinationWizard() {
       onTrust={trustKey}
       notSent
     />
+    <ConfirmDialog
+      open={confirmDiscard}
+      onOpenChange={setConfirmDiscard}
+      title={t('wizard.discard.title')}
+      confirmLabel={t('wizard.discard.confirm')}
+      onConfirm={() => {
+        setConfirmDiscard(false);
+        close();
+      }}
+    >
+      {t('wizard.discard.body')}
+    </ConfirmDialog>
     </>
+  );
+}
+
+/** Step title that takes the focus when the step appears (also announces it through the live region). */
+function StepHeading({ children, className }: { children: ReactNode; className?: string }) {
+  const ref = useStepTitleFocus();
+  return (
+    <h3 ref={ref} tabIndex={-1} data-step-title className={className}>
+      {children}
+    </h3>
   );
 }

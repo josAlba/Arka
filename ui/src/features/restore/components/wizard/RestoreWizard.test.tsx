@@ -3,7 +3,7 @@
  * the steps validate live and the final request is what the user chose.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/design-system/primitives';
 import type { StartRestoreDto } from '@/lib/contracts';
@@ -44,6 +44,34 @@ function setup(preset: { serverId?: string; planIds?: string[] }) {
 }
 
 const next = () => fireEvent.click(screen.getByRole('button', { name: /Siguiente/ }));
+
+describe('RestoreWizard accessibility', () => {
+  it('moves the focus to the step title after Next', async () => {
+    setup({ serverId: 'srv-web-01', planIds: ['plan-shop'] });
+    await waitFor(() => expect(document.querySelectorAll('[data-lane]')).toHaveLength(1));
+    next();
+    const title = await screen.findByRole('heading', { name: '¿Dónde se restaura?' });
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(title.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('advances on Enter (the step is a form)', async () => {
+    setup({ serverId: 'srv-web-01', planIds: ['plan-shop'] });
+    await waitFor(() => expect(document.querySelectorAll('[data-lane]')).toHaveLength(1));
+    next();
+    const name = await screen.findByLabelText('Nombre de la BD nueva');
+    await waitFor(() => expect(document.activeElement).not.toBeNull());
+    fireEvent.submit(name.closest('form') as HTMLFormElement);
+    expect(await screen.findByRole('heading', { name: 'Antes de escribir' })).toBeTruthy();
+  });
+
+  it('fits the minimum window: no fixed min-height and the footer stays in the layout', async () => {
+    setup({ serverId: 'srv-web-01', planIds: ['plan-shop'] });
+    const card = await screen.findByTestId('restore-wizard');
+    expect(card.className).not.toMatch(/min-h-\[/);
+    expect(within(card).getByRole('button', { name: /Siguiente/ })).toBeTruthy();
+  });
+});
 
 describe('RestoreWizard', () => {
   it('from a resource: a new database, no confirmation, and the request it sends', async () => {

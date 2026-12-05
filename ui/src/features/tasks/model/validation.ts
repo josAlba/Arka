@@ -58,6 +58,11 @@ export interface ValidationContext {
   now: number;
 }
 
+/** The include/exclude globs of the draft that are malformed (named in the `badGlob` message). */
+export function invalidGlobs(draft: WizardDraft): string[] {
+  return [...draft.include, ...draft.exclude].filter((g) => validateGlob(g) !== null);
+}
+
 export function validateServerStep(draft: WizardDraft): WizardIssue[] {
   return draft.serverId ? [] : ['serverRequired'];
 }

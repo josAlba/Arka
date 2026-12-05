@@ -6,7 +6,7 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ArrowRight, CircleAlert, Play, Save, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { quick, reduced as reducedPreset, smooth, spring } from '@/design-system/motion';
 import { Button, ConfirmDialog, IconButton } from '@/design-system/primitives';
@@ -32,7 +32,7 @@ import { accessFor, canEditSelection, draftAccess, draftToInput, draftToUpdate, 
 import { estimateStoredBytes } from '../../model/estimate';
 import { isAbsolutePath, normalizeRoot } from '../../model/paths';
 import { supportsIncremental, versionBytesFor } from '@/features/incremental/model';
-import { firstInvalidStep, stepIssues, type ValidationContext } from '../../model/validation';
+import { firstInvalidStep, invalidGlobs, stepIssues, type ValidationContext, type WizardIssue } from '../../model/validation';
 import { selectedTables } from '../../model/selection';
 import { StepDestinations } from './StepDestinations';
 import { StepOptions } from './StepOptions';
@@ -193,6 +193,11 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
     if (n) goto(n);
   };
 
+  const formId = useId();
+  const stepTitle = t(`tasks.wizard.steps.${step}`);
+  const issueText = (issue: WizardIssue) =>
+    t(`tasks.wizard.issues.${issue}`, issue === 'badGlob' ? { pattern: invalidGlobs(draft).join(', ') } : {});
+
   const fail = (e: unknown) => toast({ tone: 'err', text: t('toast.commandFailed', { message: errorText(t, e) }) });
 
   // `isPending` only disables the buttons after a re-render: a double click would submit twice.
@@ -279,7 +284,12 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
             >
               <aside className="flex w-[248px] shrink-0 flex-col border-r border-border-1 bg-bg-0/40 px-5 py-6">
                 <RadixDialog.Title className="text-lg font-semibold tracking-[-0.02em]">{title}</RadixDialog.Title>
-                <p className="num mt-1 text-xs text-fg-3">{t('tasks.wizard.stepOf', { n: index + 1, total: STEPS.length })}</p>
+                <p className="num mt-1 text-xs text-fg-3" aria-hidden>
+                  {t('tasks.wizard.stepOf', { n: index + 1, total: STEPS.length })}
+                </p>
+                <p className="sr-only" aria-live="polite">
+                  {t('tasks.wizard.stepAnnounce', { n: index + 1, total: STEPS.length, title: stepTitle })}
+                </p>
                 <div className="mt-7">
                   <Stepper current={step} done={valid} reachable={reachable} locked={locked} onSelect={goto} />
                 </div>
@@ -288,7 +298,15 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                 <div className="flex justify-end px-4 pt-3">
                   <IconButton label={t('tasks.wizard.close')} icon={<X size={16} />} onClick={requestClose} tooltip={false} />
                 </div>
-                <div className="relative min-h-0 flex-1 overflow-hidden">
+                <form
+                  noValidate
+                  id={formId}
+                  className="relative min-h-0 flex-1 overflow-hidden"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    next();
+                  }}
+                >
                   <AnimatePresence mode="wait" initial={false} custom={direction}>
                     <motion.div
                       key={step}
@@ -378,22 +396,29 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                       )}
                     </motion.div>
                   </AnimatePresence>
-                </div>
+                </form>
                 <footer className="flex shrink-0 items-center gap-3 border-t border-border-1 px-9 py-4">
                   <AnimatePresence mode="wait" initial={false}>
-                    {attempted.has(step) && issues[0] && step !== 'summary' && (
-                      <motion.p
-                        key={issues[0]}
+                    {attempted.has(step) && issues.length > 0 && step !== 'summary' && (
+                      <motion.div
+                        key={issues.join('|')}
                         role="alert"
                         initial={{ opacity: 0, y: reduced ? 0 : 3 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0 }}
                         transition={reduced ? reducedPreset : quick}
-                        className="flex min-w-0 items-center gap-2 text-sm text-err"
+                        className="flex min-w-0 items-start gap-2 text-sm text-err"
                       >
-                        <CircleAlert size={15} className="shrink-0" aria-hidden />
-                        <span className="truncate">{t(`tasks.wizard.issues.${issues[0]}`)}</span>
-                      </motion.p>
+                        <CircleAlert size={15} className="mt-0.5 shrink-0" aria-hidden />
+                        <div className="min-w-0">
+                          <p className="font-medium">{t('tasks.wizard.issuesCount', { count: issues.length })}</p>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                            {issues.map((issue) => (
+                              <li key={issue}>{issueText(issue)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </motion.div>
                     )}
                   </AnimatePresence>
                   <div className="ml-auto flex items-center gap-2">
@@ -403,7 +428,7 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
                       </Button>
                     )}
                     {step !== 'summary' ? (
-                      <Button variant="primary" onClick={next}>
+                      <Button variant="primary" type="submit" form={formId}>
                         {t('tasks.wizard.next')}
                         <ArrowRight size={14} aria-hidden />
                       </Button>

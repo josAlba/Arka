@@ -164,7 +164,7 @@ test('Destinos · an SFTP server: confirm its fingerprint, then add it', async (
   await page.screenshot({ path: `${OUT}/16x-wizard-sftp-fingerprint.png` });
   await page.keyboard.press('Escape');
   await footer.getByRole('button', { name: 'Siguiente' }).click();
-  await expect(footer.getByRole('alert')).toHaveText('Confirma la huella del servidor (Probar)');
+  await expect(footer.getByRole('alert')).toContainText('Confirma la huella del servidor (Probar)');
   await wizard.getByTestId('destination-hostkey-review').click();
   await tofu.getByRole('button', { name: /Confiar|Confirmar/ }).click();
   await expect(wizard.getByTestId('destination-hostkey-trusted')).toBeVisible();
