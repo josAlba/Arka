@@ -4,6 +4,25 @@ fn token() -> CancellationToken {
     CancellationToken::new()
 }
 
+/// RUSTSEC-2026-0459: the SQLite that Arka bundles must be 3.54 or newer.
+#[test]
+fn bundled_sqlite_is_at_least_3_54() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = Connection::open(dir.path().join("version.db")).unwrap();
+    let version: String = conn
+        .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, rusqlite::version());
+    let parts: Vec<u32> = version
+        .split('.')
+        .map(|p| p.parse::<u32>().unwrap())
+        .collect();
+    assert!(
+        parts.as_slice() >= [3u32, 54, 0].as_slice(),
+        "bundled SQLite {version} is older than 3.54 (RUSTSEC-2026-0459)"
+    );
+}
+
 /// A database with the difficult cases: a rowid table with every type, a WITHOUT ROWID table,
 /// a generated column, an index, a view, a trigger and an AUTOINCREMENT sequence.
 fn sample(path: &Path) {

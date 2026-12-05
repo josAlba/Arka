@@ -101,7 +101,7 @@ impl SqliteAlertRepository {
         read(&self.db, move |c| {
             Box::pin(async move {
                 let sql = format!("SELECT {COLUMNS} FROM alerts WHERE {filter} ORDER BY last_at");
-                let mut q = sqlx::query_as::<_, AlertDbRow>(&sql);
+                let mut q = sqlx::query_as::<_, AlertDbRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 for b in &binds {
                     q = q.bind(b);
                 }
@@ -435,7 +435,7 @@ impl AlertReader for SqliteAlertReader {
         read(&self.db, move |c| {
             Box::pin(async move {
                 let count_sql = format!("SELECT COUNT(*) FROM rm_alerts WHERE {clause}");
-                let mut q = sqlx::query_scalar::<_, i64>(&count_sql);
+                let mut q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe((count_sql).as_str()));
                 for b in &binds {
                     q = q.bind(b);
                 }
@@ -447,7 +447,7 @@ impl AlertReader for SqliteAlertReader {
                      FROM rm_alerts WHERE {clause}
                      ORDER BY last_at DESC, id DESC LIMIT ? OFFSET ?"
                 );
-                let mut q = sqlx::query_as::<_, ReadRow>(&sql);
+                let mut q = sqlx::query_as::<_, ReadRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 for b in &binds {
                     q = q.bind(b);
                 }

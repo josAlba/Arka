@@ -160,7 +160,8 @@ impl SqliteTransferRepository {
     ) -> Result<Vec<DestinationTransfer>, RepoError> {
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, TransferRecord>(&sql);
+                let mut q =
+                    sqlx::query_as::<_, TransferRecord>(sqlx::AssertSqlSafe((sql).as_str()));
                 for b in binds {
                     q = q.bind(b);
                 }

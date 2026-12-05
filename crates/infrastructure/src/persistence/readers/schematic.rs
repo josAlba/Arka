@@ -307,7 +307,7 @@ impl SqliteSchematicReader {
         );
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, ServerRmRow>(&sql);
+                let mut q = sqlx::query_as::<_, ServerRmRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 if let Some(value) = bind {
                     q = q.bind(value);
                 }
@@ -329,7 +329,7 @@ impl SqliteSchematicReader {
         );
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, ResourceRmRow>(&sql);
+                let mut q = sqlx::query_as::<_, ResourceRmRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 if let Some(value) = bind {
                     q = q.bind(value);
                 }

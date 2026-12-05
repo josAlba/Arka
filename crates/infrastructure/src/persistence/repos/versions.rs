@@ -114,7 +114,7 @@ async fn with_copies(
     );
     let records = read(db, move |c| {
         Box::pin(async move {
-            sqlx::query_as::<_, CopyRecord>(&sql)
+            sqlx::query_as::<_, CopyRecord>(sqlx::AssertSqlSafe((sql).as_str()))
                 .bind(ids)
                 .fetch_all(&mut *c)
                 .await
@@ -230,7 +230,7 @@ impl SqliteVersionRepository {
     async fn query(&self, sql: String, bind: String) -> Result<Vec<BackupVersion>, RepoError> {
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                sqlx::query_as::<_, VersionRow>(&sql)
+                sqlx::query_as::<_, VersionRow>(sqlx::AssertSqlSafe((sql).as_str()))
                     .bind(bind)
                     .fetch_all(&mut *c)
                     .await
@@ -434,7 +434,7 @@ impl arka_application::ops::ports::VersionCatalog for SqliteVersionRepository {
         let sql = format!("SELECT {COLUMNS} FROM versions ORDER BY created_at, id");
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                sqlx::query_as::<_, VersionRow>(&sql)
+                sqlx::query_as::<_, VersionRow>(sqlx::AssertSqlSafe((sql).as_str()))
                     .fetch_all(&mut *c)
                     .await
                     .map_err(db_err)
@@ -484,7 +484,10 @@ mod tests {
             ),
         ];
         for sql in statements {
-            sqlx::query(&sql).execute(&db.write).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe((sql).as_str()))
+                .execute(&db.write)
+                .await
+                .unwrap();
         }
         let loaded = SqliteVersionRepository::new(db.clone())
             .get(version)

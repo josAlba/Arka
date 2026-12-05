@@ -82,7 +82,8 @@ impl SqliteDestinationRepository {
     async fn query(&self, sql: String, binds: Vec<String>) -> Result<Vec<Destination>, RepoError> {
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, DestinationRecord>(&sql);
+                let mut q =
+                    sqlx::query_as::<_, DestinationRecord>(sqlx::AssertSqlSafe((sql).as_str()));
                 for b in binds {
                     q = q.bind(b);
                 }

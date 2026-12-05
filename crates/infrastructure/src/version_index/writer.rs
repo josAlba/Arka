@@ -306,10 +306,12 @@ pub(crate) async fn write_meta(
             .map_err(e)?;
     }
     tx.commit().await.map_err(e)?;
-    sqlx::query(&format!("PRAGMA user_version = {INDEX_FORMAT_VERSION}"))
-        .execute(&mut *conn)
-        .await
-        .map_err(|e| db_error(&e))?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {INDEX_FORMAT_VERSION}"
+    )))
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| db_error(&e))?;
     Ok(())
 }
 

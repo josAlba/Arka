@@ -45,10 +45,12 @@ pub(crate) async fn create_tree(path: &Path) -> Result<SqliteConnection, IndexEr
     let mut conn = SqliteConnection::connect_with(&options)
         .await
         .map_err(|e| db_error(&e))?;
-    sqlx::query(&format!("PRAGMA application_id = {APPLICATION_ID}"))
-        .execute(&mut conn)
-        .await
-        .map_err(|e| db_error(&e))?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA application_id = {APPLICATION_ID}"
+    )))
+    .execute(&mut conn)
+    .await
+    .map_err(|e| db_error(&e))?;
     for statement in arka_dedup::tree::SCHEMA
         .split(';')
         .map(str::trim)
@@ -133,10 +135,12 @@ pub(crate) async fn finish_tree(
     .execute(&mut conn)
     .await
     .map_err(|e| db_error(&e))?;
-    sqlx::query(&format!("PRAGMA user_version = {USER_VERSION}"))
-        .execute(&mut conn)
-        .await
-        .map_err(|e| db_error(&e))?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {USER_VERSION}"
+    )))
+    .execute(&mut conn)
+    .await
+    .map_err(|e| db_error(&e))?;
     conn.close().await.map_err(|e| db_error(&e))
 }
 

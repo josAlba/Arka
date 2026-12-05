@@ -83,9 +83,9 @@ impl SpaceWatchRepository for SqliteSpaceRepository {
         let (kind, id) = (subject.kind().as_str(), subject.key());
         read(&self.db, move |c| {
             Box::pin(async move {
-                sqlx::query_as::<_, WatchRow>(&format!(
+                sqlx::query_as::<_, WatchRow>(sqlx::AssertSqlSafe(format!(
                     "SELECT {COLUMNS} FROM space_watch WHERE subject_kind = ? AND subject_id = ?"
-                ))
+                )))
                 .bind(kind)
                 .bind(id)
                 .fetch_optional(&mut *c)
@@ -101,9 +101,9 @@ impl SpaceWatchRepository for SqliteSpaceRepository {
     async fn list(&self) -> Result<Vec<SpaceWatch>, RepoError> {
         read(&self.db, |c| {
             Box::pin(async move {
-                sqlx::query_as::<_, WatchRow>(&format!(
+                sqlx::query_as::<_, WatchRow>(sqlx::AssertSqlSafe(format!(
                     "SELECT {COLUMNS} FROM space_watch ORDER BY subject_kind, subject_id"
-                ))
+                )))
                 .fetch_all(&mut *c)
                 .await
                 .map_err(db_err)?
@@ -232,18 +232,18 @@ impl SpaceReader for SqliteSpaceRepository {
                      FROM rm_space";
                 let rows = match filter {
                     Some((kind, id)) => {
-                        sqlx::query_as::<_, PathRow>(&format!(
+                        sqlx::query_as::<_, PathRow>(sqlx::AssertSqlSafe(format!(
                             "{base} WHERE subject_kind = ? AND subject_id = ? ORDER BY position"
-                        ))
+                        )))
                         .bind(kind)
                         .bind(id)
                         .fetch_all(&mut *c)
                         .await
                     }
                     None => {
-                        sqlx::query_as::<_, PathRow>(&format!(
+                        sqlx::query_as::<_, PathRow>(sqlx::AssertSqlSafe(format!(
                             "{base} ORDER BY subject_kind, subject_id, position"
-                        ))
+                        )))
                         .fetch_all(&mut *c)
                         .await
                     }

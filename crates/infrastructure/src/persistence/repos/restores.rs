@@ -56,13 +56,15 @@ pub(crate) async fn load(
     c: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<RestoreJob>, RepoError> {
-    sqlx::query_as::<_, RestoreRow>(&format!("SELECT {COLUMNS} FROM restores WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(&mut *c)
-        .await
-        .map_err(db_err)?
-        .map(RestoreRow::into_domain)
-        .transpose()
+    sqlx::query_as::<_, RestoreRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM restores WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(db_err)?
+    .map(RestoreRow::into_domain)
+    .transpose()
 }
 
 /// SQLite implementation of [`RestoreRepository`].
@@ -91,9 +93,9 @@ impl RestoreRepository for SqliteRestoreRepository {
     async fn list_active(&self) -> Result<Vec<RestoreJob>, RepoError> {
         let rows = read(&self.db, |c| {
             Box::pin(async move {
-                sqlx::query_as::<_, RestoreRow>(&format!(
+                sqlx::query_as::<_, RestoreRow>(sqlx::AssertSqlSafe(format!(
                     "SELECT {COLUMNS} FROM restores WHERE active = 1 ORDER BY created_at, id"
-                ))
+                )))
                 .fetch_all(&mut *c)
                 .await
                 .map_err(db_err)

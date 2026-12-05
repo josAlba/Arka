@@ -252,7 +252,7 @@ impl RebuildableProjector for SchematicProjector {
                     "rm_resources",
                     "rm_plan_breakdown",
                 ] {
-                    sqlx::query(&format!("DELETE FROM {table}"))
+                    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
                         .execute(&mut *c)
                         .await
                         .map_err(db_err)?;
@@ -446,11 +446,13 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
     .map_err(db_err)?;
     let Some(plan) = plan.filter(|p| !p.deleted) else {
         for table in ["rm_resources", "rm_plan_breakdown"] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE plan_id = ?"))
-                .bind(plan_id)
-                .execute(&mut *c)
-                .await
-                .map_err(db_err)?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE plan_id = ?"
+            )))
+            .bind(plan_id)
+            .execute(&mut *c)
+            .await
+            .map_err(db_err)?;
         }
         return Ok(());
     };

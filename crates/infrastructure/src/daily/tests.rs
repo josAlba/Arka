@@ -339,7 +339,10 @@ async fn the_sqlite_reader_answers_from_the_tables() {
         ),
     ];
     for sql in statements {
-        sqlx::query(&sql).execute(&db.write).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe((sql).as_str()))
+            .execute(&db.write)
+            .await
+            .unwrap();
     }
     let reader = super::SqliteDailyReader::new(db);
     let runs = reader

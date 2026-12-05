@@ -275,7 +275,7 @@ impl RebuildableProjector for StatsProjector {
         write(&self.db, |c| {
             Box::pin(async move {
                 for table in ["rm_plan_stats", "rm_storage_history"] {
-                    sqlx::query(&format!("DELETE FROM {table}"))
+                    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
                         .execute(&mut *c)
                         .await
                         .map_err(db_err)?;

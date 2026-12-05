@@ -65,10 +65,11 @@ pub async fn database_exists(info: &PgConnInfo, db: &str) -> Result<bool> {
 /// `CREATE DATABASE` (UTF-8, from `template0` so it starts empty).
 pub async fn create_database(info: &PgConnInfo, db: &str) -> Result<()> {
     let mut conn = connect_admin(info).await?;
-    sqlx::query(&format!(
+    // The only dynamic part is a quoted identifier (`quote_ident`).
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE DATABASE {} TEMPLATE template0 ENCODING 'UTF8'",
         quote_ident(db)
-    ))
+    )))
     .execute(&mut conn)
     .await
     .map_err(map_err)?;
@@ -79,18 +80,22 @@ pub async fn create_database(info: &PgConnInfo, db: &str) -> Result<()> {
 /// `DROP DATABASE IF EXISTS … WITH (FORCE)` (only to undo a `CreateNew` of Arka).
 pub async fn drop_database(info: &PgConnInfo, db: &str) -> Result<()> {
     let mut conn = connect_admin(info).await?;
-    let force = sqlx::query(&format!(
+    // The only dynamic part is a quoted identifier (`quote_ident`).
+    let force = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DROP DATABASE IF EXISTS {} WITH (FORCE)",
         quote_ident(db)
-    ))
+    )))
     .execute(&mut conn)
     .await;
     if force.is_err() {
         // Before PostgreSQL 13 there is no `FORCE`.
-        sqlx::query(&format!("DROP DATABASE IF EXISTS {}", quote_ident(db)))
-            .execute(&mut conn)
-            .await
-            .map_err(map_err)?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS {}",
+            quote_ident(db)
+        )))
+        .execute(&mut conn)
+        .await
+        .map_err(map_err)?;
     }
     let _ = conn.close().await;
     Ok(())
@@ -115,11 +120,12 @@ pub async fn count_rows(
         if !base.contains(&(schema.clone(), table.clone())) {
             continue;
         }
-        let row = sqlx::query(&format!(
+        // The only dynamic parts are quoted identifiers (`quote_ident`).
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM {}.{}",
             quote_ident(&schema),
             quote_ident(&table)
-        ))
+        )))
         .fetch_one(&mut conn)
         .await
         .map_err(map_err)?;

@@ -55,7 +55,10 @@ fn info(port: u16) -> PgConnInfo {
 
 async fn exec(port: u16, db: &str, sql: &str) {
     let mut c = PgConnection::connect(&url(port, db)).await.unwrap();
-    sqlx::raw_sql(sql).execute(&mut c).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&mut c)
+        .await
+        .unwrap();
 }
 
 const SEED: &str = r"
@@ -91,10 +94,10 @@ async fn checksums(port: u16, db: &str) -> Vec<(String, i64, String)> {
     let mut out = Vec::new();
     for t in TABLES {
         let (schema, table) = postgres::split_table(t);
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT count(*), coalesce(md5(string_agg(x::text, '|' ORDER BY x::text)), '') \
              FROM \"{schema}\".\"{table}\" x"
-        ))
+        )))
         .fetch_one(&mut c)
         .await
         .unwrap();

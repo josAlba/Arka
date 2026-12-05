@@ -74,7 +74,7 @@ arka-dedup = { path = "../crates/dedup" }
 # The recovery without Arka e2e runs `arka-restore` on the repositories the app writes.
 arka-restore = { path = "../crates/restore-cli" }
 # The recovery e2e reads the statistics of a version from `arka.db` (already in the tree).
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 sha2 = "0.11"
 # The PNG renders of the tray icon for the docs (`export_tray_icon_renders`).
 png = "0.18"

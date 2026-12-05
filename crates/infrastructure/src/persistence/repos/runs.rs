@@ -172,7 +172,7 @@ impl SqliteRunRepository {
     async fn query(&self, sql: String, bind: Option<String>) -> Result<Vec<BackupRun>, RepoError> {
         let rows = read(&self.db, move |c| {
             Box::pin(async move {
-                let mut q = sqlx::query_as::<_, RunRow>(&sql);
+                let mut q = sqlx::query_as::<_, RunRow>(sqlx::AssertSqlSafe((sql).as_str()));
                 if let Some(value) = bind {
                     q = q.bind(value);
                 }
