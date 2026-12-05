@@ -7,12 +7,13 @@
  */
 import { AlertTriangle, ArrowLeft, ArrowRight, ArrowRightLeft, Check, Info, Plus } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
-import { Badge, Button, Checkbox, Dialog, Segmented, Switch } from '@/design-system/primitives';
+import { Badge, Button, Checkbox, ConfirmDialog, Dialog, Segmented, Switch } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
+import { useStepTitleFocus } from '@/design-system/useStepTitleFocus';
 import type { DestinationDto, TransferPreviewDto } from '@/lib/contracts-destinations';
 import { errorText } from '@/lib/errors';
 import { formatBytes, formatEta } from '@/lib/format';
@@ -53,6 +54,12 @@ export function TransferWizard() {
   const toast = useToasts((s) => s.push);
   const [step, setStep] = useState<Step>('target');
   const [draft, setDraft] = useState<TransferDraft>(EMPTY_DRAFT);
+  const [dirty, setDirty] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const updateDraft = (next: TransferDraft) => {
+    setDirty(true);
+    setDraft(next);
+  };
 
   // A new source starts a fresh wizard (adjusted while rendering).
   const [seen, setSeen] = useState(fromId);
@@ -60,6 +67,8 @@ export function TransferWizard() {
     setSeen(fromId);
     setStep('target');
     setDraft(EMPTY_DRAFT);
+    setDirty(false);
+    setConfirmDiscard(false);
   }
 
   const from = destinations.data?.find((d) => d.id === fromId);
@@ -70,6 +79,10 @@ export function TransferWizard() {
   const plans = detail.data?.plans ?? [];
   const issues = preview.data ? transferIssues(preview.data, draft) : [];
   const canNext = step === 'target' ? draft.toId !== '' : step === 'what' ? draft.scope === 'all' || draft.planIds.length > 0 : false;
+  const formId = useId();
+  const stepTitle = t(`transfer.steps.${step}`);
+  const goNext = () => setStep(STEPS[index + 1] ?? 'summary');
+  const requestClose = () => (dirty ? setConfirmDiscard(true) : close(null));
 
   const submit = () => {
     if (!fromId || !preview.data || issues.length > 0) return;
@@ -87,9 +100,10 @@ export function TransferWizard() {
   };
 
   return (
+    <>
     <Dialog
       open={fromId !== null}
-      onOpenChange={(o) => !o && close(null)}
+      onOpenChange={(o) => !o && requestClose()}
       title={t('transfer.title', { name: from?.name ?? '' })}
       description={t('wizard.stepOf', { n: index + 1, total: STEPS.length })}
       icon={<ArrowRightLeft size={18} />}
@@ -100,7 +114,7 @@ export function TransferWizard() {
             {t('wizard.back')}
           </Button>
           {step !== 'summary' ? (
-            <Button variant="primary" icon={<ArrowRight size={14} aria-hidden />} disabled={!canNext} onClick={() => setStep(STEPS[index + 1] ?? 'summary')}>
+            <Button variant="primary" type="submit" form={formId} icon={<ArrowRight size={14} aria-hidden />} disabled={!canNext}>
               {t('wizard.next')}
             </Button>
           ) : (
@@ -117,7 +131,18 @@ export function TransferWizard() {
         </div>
       }
     >
-      <div className="flex flex-col gap-5" data-testid="transfer-wizard">
+      <form
+        id={formId}
+        className="flex flex-col gap-5"
+        data-testid="transfer-wizard"
+        onSubmit={(e) => {
+          e.preventDefault();
+          goNext();
+        }}
+      >
+        <p className="sr-only" aria-live="polite">
+          {t('wizard.stepAnnounce', { n: index + 1, total: STEPS.length, title: stepTitle })}
+        </p>
         <ol className="flex gap-2" aria-label={t('transfer.title', { name: from?.name ?? '' })}>
           {STEPS.map((s, i) => (
             <li
@@ -142,10 +167,11 @@ export function TransferWizard() {
           >
             {step === 'target' && (
               <div className="flex flex-col gap-3">
+                <StepHeading className="text-lg font-semibold">{t('transfer.steps.target')}</StepHeading>
                 <p className="text-sm text-fg-2">{t('transfer.targetHint')}</p>
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2" role="radiogroup" aria-label={t('transfer.steps.target')}>
                   {targets.map((d) => (
-                    <TargetOption key={d.id} destination={d} selected={draft.toId === d.id} onSelect={() => setDraft({ ...draft, toId: d.id })} />
+                    <TargetOption key={d.id} destination={d} selected={draft.toId === d.id} onSelect={() => updateDraft({ ...draft, toId: d.id })} />
                   ))}
                   <button
                     type="button"
@@ -161,10 +187,11 @@ export function TransferWizard() {
 
             {step === 'what' && (
               <div className="flex flex-col gap-5">
+                <StepHeading className="text-lg font-semibold">{t('transfer.steps.what')}</StepHeading>
                 <Segmented
                   label={t('transfer.mode')}
                   value={draft.mode}
-                  onChange={(mode) => setDraft(withMode(draft, mode))}
+                  onChange={(mode) => updateDraft(withMode(draft, mode))}
                   options={[
                     { value: 'move', label: t('transfer.move') },
                     { value: 'copy', label: t('transfer.copy') },
@@ -174,7 +201,7 @@ export function TransferWizard() {
                 <Segmented
                   label={t('transfer.scope')}
                   value={draft.scope}
-                  onChange={(scope) => setDraft({ ...draft, scope })}
+                  onChange={(scope) => updateDraft({ ...draft, scope })}
                   options={[
                     { value: 'all', label: t('transfer.scopeAll') },
                     { value: 'some', label: t('transfer.scopeSome') },
@@ -187,7 +214,7 @@ export function TransferWizard() {
                         <Checkbox
                           checked={draft.planIds.includes(p.planId)}
                           onChange={(on) =>
-                            setDraft({ ...draft, planIds: on ? [...draft.planIds, p.planId] : draft.planIds.filter((x) => x !== p.planId) })
+                            updateDraft({ ...draft, planIds: on ? [...draft.planIds, p.planId] : draft.planIds.filter((x) => x !== p.planId) })
                           }
                           label={p.planName}
                         />
@@ -198,12 +225,12 @@ export function TransferWizard() {
                   </ul>
                 )}
                 <label className="flex items-center gap-3 text-sm">
-                  <Switch checked={draft.retargetPlans} onCheckedChange={(retargetPlans) => setDraft({ ...draft, retargetPlans })} label={t('transfer.retarget')} />
+                  <Switch checked={draft.retargetPlans} onCheckedChange={(retargetPlans) => updateDraft({ ...draft, retargetPlans })} label={t('transfer.retarget')} />
                   {t('transfer.retarget')}
                 </label>
                 {draft.mode === 'move' && (
                   <label className="flex items-center gap-3 text-sm">
-                    <Switch checked={draft.removeSource} onCheckedChange={(removeSource) => setDraft({ ...draft, removeSource })} label={t('transfer.removeSource')} />
+                    <Switch checked={draft.removeSource} onCheckedChange={(removeSource) => updateDraft({ ...draft, removeSource })} label={t('transfer.removeSource')} />
                     {t('transfer.removeSource')}
                   </label>
                 )}
@@ -212,15 +239,39 @@ export function TransferWizard() {
 
             {step === 'summary' && (
               <div className="flex flex-col gap-4" data-testid="transfer-summary">
+                <StepHeading className="text-lg font-semibold">{t('transfer.steps.summary')}</StepHeading>
                 {preview.isPending && <p className="text-sm text-fg-3">{t('transfer.calculating')}</p>}
                 {preview.isError && <p className="text-sm text-err">{errorText(tr, preview.error)}</p>}
-                {preview.data && <Summary preview={preview.data} draft={draft} onDraft={setDraft} onUnlock={() => fromId && ask(fromId, () => void preview.refetch())} />}
+                {preview.data && <Summary preview={preview.data} draft={draft} onDraft={updateDraft} onUnlock={() => fromId && ask(fromId, () => void preview.refetch())} />}
               </div>
             )}
           </motion.div>
         </AnimatePresence>
-      </div>
+      </form>
     </Dialog>
+    <ConfirmDialog
+      open={confirmDiscard}
+      onOpenChange={setConfirmDiscard}
+      title={t('wizard.discard.title')}
+      confirmLabel={t('wizard.discard.confirm')}
+      onConfirm={() => {
+        setConfirmDiscard(false);
+        close(null);
+      }}
+    >
+      {t('wizard.discard.body')}
+    </ConfirmDialog>
+    </>
+  );
+}
+
+/** Step title that takes the focus when the step appears (also announced through the live region). */
+function StepHeading({ children, className }: { children: ReactNode; className?: string }) {
+  const ref = useStepTitleFocus();
+  return (
+    <h3 ref={ref} tabIndex={-1} data-step-title className={className}>
+      {children}
+    </h3>
   );
 }
 

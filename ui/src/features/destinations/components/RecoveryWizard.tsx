@@ -7,12 +7,13 @@
  */
 import { AlertTriangle, CheckCircle2, HardDrive, Lock, RefreshCw } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
 import { Badge, Button, Dialog, Switch, TextInput } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
+import { useStepTitleFocus } from '@/design-system/useStepTitleFocus';
 import type { RecoverySourceDto } from '@/lib/contracts-destinations';
 import type { ImportPreviewDto, ImportResultDto, RebuildResultDto } from '@/lib/contracts-ops';
 import { errorCode, errorText, lockedDestination } from '@/lib/errors';
@@ -150,6 +151,20 @@ export function RecoveryWizard() {
       }
     : null;
   const index = STEPS.indexOf(step);
+  const formId = useId();
+  const stepTitle = t(`recovery.steps.${step}`);
+  const submitStep = () => {
+    if (busy) return;
+    if (step === 'source') {
+      if (chosen) void openChosen(false);
+    } else if (step === 'unlock') {
+      if (secret.trim()) void openChosen(true);
+    } else if (step === 'preview') {
+      if (snapshot) void recover();
+    } else {
+      void resumeAll();
+    }
+  };
 
   const footer = (
     <div className="flex w-full items-center gap-2">
@@ -160,24 +175,24 @@ export function RecoveryWizard() {
       )}
       <div className="ml-auto flex gap-2">
         {step === 'source' && (
-          <Button variant="primary" disabled={!chosen || busy} onClick={() => void openChosen(false)} data-testid="recovery-open">
+          <Button variant="primary" type="submit" form={formId} disabled={!chosen || busy} data-testid="recovery-open">
             {t('recovery.open')}
           </Button>
         )}
         {step === 'unlock' && (
-          <Button variant="primary" disabled={!secret.trim() || busy} onClick={() => void openChosen(true)} data-testid="recovery-unlock">
+          <Button variant="primary" type="submit" form={formId} disabled={!secret.trim() || busy} data-testid="recovery-unlock">
             {t('unlock.submit')}
           </Button>
         )}
         {step === 'preview' && (
-          <Button variant="primary" disabled={busy} onClick={() => void recover()} data-testid="recovery-recover">
+          <Button variant="primary" type="submit" form={formId} disabled={busy} data-testid="recovery-recover">
             {t('recovery.recover')}
           </Button>
         )}
         {step === 'done' && (
           <>
             <Button onClick={() => setOpen(false)}>{t('recovery.close')}</Button>
-            <Button variant="primary" onClick={() => void resumeAll()} data-testid="recovery-resume">
+            <Button variant="primary" type="submit" form={formId} data-testid="recovery-resume">
               {t('recovery.resumeAll')}
             </Button>
           </>
@@ -188,7 +203,18 @@ export function RecoveryWizard() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen} title={t('recovery.title')} description={t(`recovery.steps.${step}`)} size="lg" modalLock footer={footer}>
-      <div data-testid="recovery-wizard" data-step={step}>
+      <form
+        id={formId}
+        data-testid="recovery-wizard"
+        data-step={step}
+        onSubmit={(e) => {
+          e.preventDefault();
+          submitStep();
+        }}
+      >
+        <p className="sr-only" aria-live="polite">
+          {t('wizard.stepAnnounce', { n: index + 1, total: STEPS.length, title: stepTitle })}
+        </p>
         <ol className="mb-5 flex gap-2" aria-label={t('recovery.title')}>
           {STEPS.map((s, i) => (
             <li
@@ -216,7 +242,7 @@ export function RecoveryWizard() {
             {step === 'source' && (
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-semibold">{t('recovery.sourcesTitle')}</h3>
+                  <StepHeading className="font-semibold">{t('recovery.sourcesTitle')}</StepHeading>
                   <Button size="sm" variant="ghost" icon={<RefreshCw size={13} aria-hidden />} onClick={() => void sources.refetch()}>
                     {t('recovery.rescan')}
                   </Button>
@@ -263,7 +289,7 @@ export function RecoveryWizard() {
                 <div className="flex items-center gap-3">
                   <LockGlyph open={false} />
                   <div>
-                    <h3 className="font-semibold">{t('recovery.unlockTitle')}</h3>
+                    <StepHeading className="font-semibold">{t('recovery.unlockTitle')}</StepHeading>
                     <p className="text-sm text-fg-2">{t('recovery.unlockBody')}</p>
                   </div>
                 </div>
@@ -290,7 +316,7 @@ export function RecoveryWizard() {
             )}
             {step === 'preview' && snapshot && (
               <div className="flex flex-col gap-4" data-testid="recovery-preview">
-                <h3 className="font-semibold">{t('recovery.previewTitle')}</h3>
+                <StepHeading className="font-semibold">{t('recovery.previewTitle')}</StepHeading>
                 {counts ? (
                   <ul className="grid grid-cols-5 gap-3">
                     {(
@@ -328,10 +354,10 @@ export function RecoveryWizard() {
             )}
             {step === 'done' && result && (
               <div className="flex flex-col items-start gap-3" data-testid="recovery-done">
-                <h3 className="flex items-center gap-2 text-lg font-semibold text-fg-1">
+                <StepHeading className="flex items-center gap-2 text-lg font-semibold text-fg-1">
                   <CheckCircle2 size={20} aria-hidden className="text-ok" />
                   {t('recovery.doneTitle')}
-                </h3>
+                </StepHeading>
                 <p className="text-sm text-fg-2">
                   {t('recovery.doneBody', {
                     servers: t('recovery.servers', { count: result.imported ? result.imported.servers.created + result.imported.servers.copied : 0 }),
@@ -344,7 +370,17 @@ export function RecoveryWizard() {
             )}
           </motion.div>
         </AnimatePresence>
-      </div>
+      </form>
     </Dialog>
+  );
+}
+
+/** Step title that takes the focus when the step appears (also announced through the live region). */
+function StepHeading({ children, className }: { children: ReactNode; className?: string }) {
+  const ref = useStepTitleFocus();
+  return (
+    <h3 ref={ref} tabIndex={-1} data-step-title className={className}>
+      {children}
+    </h3>
   );
 }

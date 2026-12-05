@@ -48,6 +48,7 @@ export const restoreEs = {
   wizard: {
     label: 'Asistente de restauración',
     stepOf: 'Paso {{n}} de {{total}}',
+    stepAnnounce: 'Paso {{n}} de {{total}}: {{title}}',
     stepsLabel: 'Pasos de la restauración',
     steps: {
       what: 'Qué',
@@ -400,6 +401,7 @@ export const restoreEn: DeepString<typeof restoreEs> = {
   wizard: {
     label: 'Restore wizard',
     stepOf: 'Step {{n}} of {{total}}',
+    stepAnnounce: 'Step {{n}} of {{total}}: {{title}}',
     stepsLabel: 'Restore steps',
     steps: {
       what: 'What',

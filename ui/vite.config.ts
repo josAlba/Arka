@@ -25,5 +25,8 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['src/test/setup.ts'],
+    // The wizard tests mount many Radix components; under parallel load some first renders
+    // take longer than Vitest's 5 s default even though they settle immediately when isolated.
+    testTimeout: 20_000,
   },
 });

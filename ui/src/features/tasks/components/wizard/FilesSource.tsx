@@ -276,7 +276,7 @@ function GlobEditor({ label, hint, globs, onChange }: { label: string; hint: str
     }
   };
   return (
-    <Field label={label} hint={hint} error={issue ? t('tasks.wizard.issues.badGlob') : null}>
+    <Field label={label} hint={hint} error={issue ? t('tasks.wizard.issues.badGlob', { pattern: text.trim() }) : null}>
       {({ id, describedBy, invalid }) => (
         <div
           className={cx(

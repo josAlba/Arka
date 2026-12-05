@@ -6,7 +6,7 @@
  */
 import { ArrowLeft, ArrowRight, CircleAlert, LoaderCircle, RotateCcw } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { quick, reduced as reducedPreset, smooth } from '@/design-system/motion';
 import { Button, Skeleton } from '@/design-system/primitives';
@@ -167,22 +167,36 @@ export function RestoreWizard({ request, onStarted }: { request: WizardRequest; 
   };
   const shownIssue = step === 'summary' ? issues.find((i) => i === 'problem') : attempted.has(step) ? issues.find((i) => i !== 'previewPending') : undefined;
   const loadingLanes = draft.serverId !== null && !lanes;
+  const formId = useId();
+  const stepTitle = t(`restore.wizard.steps.${step}`);
 
   return (
     <section
       aria-label={t('restore.wizard.label')}
-      className="flex h-[min(700px,calc(100vh-196px-var(--dock-h,0px)))] min-h-[560px] overflow-hidden rounded-lg border border-border-2 bg-bg-1 shadow-float"
+      className="flex h-[min(700px,calc(100dvh-196px-var(--dock-h,0px)))] min-h-0 overflow-hidden rounded-lg border border-border-2 bg-bg-1 shadow-float"
       data-testid="restore-wizard"
     >
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-border-1 bg-bg-0/40 px-5 py-6">
+      <aside className="flex min-h-0 w-[232px] shrink-0 flex-col overflow-y-auto border-r border-border-1 bg-bg-0/40 px-5 py-6">
         <h2 className="text-lg font-semibold tracking-[-0.02em]">{t('restore.newRestore')}</h2>
-        <p className="num mt-1 text-xs text-fg-3">{t('restore.wizard.stepOf', { n: index + 1, total: STEPS.length })}</p>
+        <p className="num mt-1 text-xs text-fg-3" aria-hidden>
+          {t('restore.wizard.stepOf', { n: index + 1, total: STEPS.length })}
+        </p>
+        <p className="sr-only" aria-live="polite">
+          {t('restore.wizard.stepAnnounce', { n: index + 1, total: STEPS.length, title: stepTitle })}
+        </p>
         <div className="mt-7">
           <RestoreStepper current={step} done={valid} reachable={reachable} onSelect={goto} />
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="relative min-h-0 flex-1 overflow-hidden">
+        <form
+          id={formId}
+          className="relative min-h-0 flex-1 overflow-hidden"
+          onSubmit={(e) => {
+            e.preventDefault();
+            next();
+          }}
+        >
           <AnimatePresence mode="wait" initial={false} custom={direction}>
             <motion.div
               key={step}
@@ -258,7 +272,7 @@ export function RestoreWizard({ request, onStarted }: { request: WizardRequest; 
               )}
             </motion.div>
           </AnimatePresence>
-        </div>
+        </form>
         <footer className="flex shrink-0 items-center gap-3 border-t border-border-1 px-9 py-4">
           <AnimatePresence mode="wait" initial={false}>
             {shownIssue && (
@@ -289,7 +303,7 @@ export function RestoreWizard({ request, onStarted }: { request: WizardRequest; 
               </Button>
             )}
             {step !== 'summary' ? (
-              <Button variant="primary" onClick={next} disabled={step !== 'what' && loadingLanes}>
+              <Button variant="primary" type="submit" form={formId} disabled={step !== 'what' && loadingLanes}>
                 {t('restore.wizard.next')}
                 <ArrowRight size={14} aria-hidden />
               </Button>
