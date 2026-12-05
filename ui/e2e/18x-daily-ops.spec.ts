@@ -195,7 +195,7 @@ test('ssh · import from ~/.ssh/config', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   const table = dialog.getByTestId('ssh-import');
   await expect(table).toContainText('tienda-prod');
-  await expect(table).toContainText('ProxyJump bastion');
+  await expect(table).toContainText('vía bastión bastion.example.com');
   await expect(table).toContainText('Agente SSH disponible');
   await expect(dialog).toContainText('No se importan: *, *.example.com');
   await page.waitForTimeout(300);

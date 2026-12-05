@@ -65,7 +65,8 @@ for (const theme of ['dark', 'light'] as const) {
     await page.waitForTimeout(300);
     await shot('sftp');
     await wizard.getByLabel('Usuario', { exact: true }).press('Enter');
-    await expect(stepTitle(wizard)).toHaveText('SFTP / SSH · Prueba la conexión');
+    await expect(stepTitle(wizard)).toHaveText('SFTP / SSH · Saltar por un bastión');
+    await go(wizard, 'Siguiente', 'SFTP / SSH · Prueba la conexión');
 
     // "Probar" confirms the fingerprint inside the flow.
     await wizard.getByRole('button', { name: 'Probar', exact: true }).click();

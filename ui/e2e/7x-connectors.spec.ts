@@ -79,6 +79,7 @@ test('servers · MySQL through this same server, with the SFTP login', async ({ 
   const wizard = await newServer(page, 'tienda', 'tienda.example.com');
   await wizard.getByRole('button', { name: /^SFTP \/ SSH/ }).click();
   await wizard.getByLabel('Usuario', { exact: true }).fill('deploy');
+  await go(wizard, 'SFTP / SSH · Saltar por un bastión');
   await go(wizard, 'SFTP / SSH · Prueba la conexión');
   await wizard.getByRole('button', { name: 'Guardar sin probar' }).click();
   await wizard.getByRole('button', { name: 'Añadir otro acceso' }).click();
