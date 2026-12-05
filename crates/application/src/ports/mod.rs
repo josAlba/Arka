@@ -38,7 +38,7 @@ pub use images::{ImageError, ImageNormalizer, ImageRepository, NormalizedImage, 
 pub use readers::{
     ActiveRunRow, ActivityFilter, ActivityReader, CatalogReader, FinishedRunFilter, LastRunRow,
     PageRequest, RepositoryUsage, ResourceRow, SchematicReader, ServerGroupRow, ServerRow,
-    VersionFilter,
+    SourceVolumeRow, VersionFilter,
 };
 pub use repositories::{
     OutboxWriter, PlanRepository, RunRepository, ServerGroupRepository, ServerRepository, Settings,

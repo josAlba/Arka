@@ -124,11 +124,18 @@ pub(crate) fn resource_node(
         line_state: line_state(&facts),
         active_run_id: row.active_run.map(|r| r.run_id.to_string()),
         identity: server.map_or_else(IdentityDto::accent, ServerRow::identity),
-        // Filled by the queries that read the server aggregates (`with_transit`).
-        transit: None,
+        transit: row.transit,
         damaged_versions: row.damaged_versions,
-        source_volume: None,
-        targets: Default::default(),
+        source_volume: row
+            .source_volume
+            .as_ref()
+            .map(|v| crate::dto::SourceVolumeDto {
+                label: v.label.clone(),
+                // The mount state is live: `GetSchematic` compares it with the `VolumeWatcher`.
+                mounted: false,
+                when_connected: v.when_connected,
+            }),
+        targets: row.targets.clone(),
         format: row.format.into(),
     }
 }
@@ -171,19 +178,4 @@ pub(crate) fn with_absolute_path(mut version: VersionDto, root: &Path) -> Versio
     path.extend(version.file.split('/').filter(|s| !s.is_empty()));
     version.absolute_path = path.to_string_lossy().into_owned();
     version
-}
-
-/// Fills the transit lock of each resource from the access it uses (SDD §14.3). The read
-/// models do not keep the access configuration: the aggregates are read, like `ListServers`.
-pub(crate) fn with_transit(
-    resources: &mut [ResourceNodeDto],
-    servers: &[arka_domain::inventory::Server],
-) {
-    for node in resources {
-        let access = servers
-            .iter()
-            .find(|s| s.id().to_string() == node.server_id)
-            .and_then(|s| s.access(node.access.into()));
-        node.transit = access.and_then(crate::dto::TransitDto::of);
-    }
 }

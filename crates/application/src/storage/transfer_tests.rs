@@ -683,6 +683,7 @@ fn the_retention_waits_while_a_transfer_runs() {
 
 mod dedup {
     use std::collections::HashSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use arka_domain::catalog::{
@@ -718,6 +719,7 @@ mod dedup {
         copied: Mutex<Vec<(DestinationId, DestinationId, String)>>,
         deleted: Mutex<Vec<(DestinationId, String)>>,
         space: Mutex<Option<arka_domain::services::RepositorySpace>>,
+        space_reads: AtomicUsize,
     }
 
     #[async_trait]
@@ -770,6 +772,7 @@ mod dedup {
             _destination: &Destination,
             _trees: &std::collections::HashMap<String, (VersionId, arka_domain::shared::PlanId)>,
         ) -> Result<Option<arka_domain::services::RepositorySpace>, StoreError> {
+            self.space_reads.fetch_add(1, Ordering::SeqCst);
             Ok(self.space.lock().unwrap().clone())
         }
         async fn replicate(
@@ -976,6 +979,11 @@ mod dedup {
         // Zip versions only: nothing to show (and nothing read).
         w.versions(1, 1);
         assert_eq!(ask(&w), None);
+        assert_eq!(
+            repos.space_reads.load(Ordering::SeqCst),
+            0,
+            "no repository is listed for a destination without incrementals"
+        );
         let a = dedup_version(&w, 1, None);
         let b = dedup_version(&w, 2, None);
         // The repository cannot be read now: the registry still says what it keeps.
@@ -999,5 +1007,10 @@ mod dedup {
         assert_eq!(read.plans.len(), 1);
         assert_eq!(read.plans[0].attributed_bytes, Some(220));
         assert_eq!(read.plans[0].versions, 2);
+        assert_eq!(
+            repos.space_reads.load(Ordering::SeqCst),
+            2,
+            "one read for the first query, one for the second (the fake has no cache)"
+        );
     }
 }

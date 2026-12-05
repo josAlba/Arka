@@ -676,6 +676,118 @@ async fn version_round_trip_and_history() {
     );
 }
 
+#[tokio::test]
+async fn versions_filtered_by_destination_and_format() {
+    use arka_domain::shared::{DestinationId, VersionFormat};
+    use arka_domain::storage::THIS_MAC_DESTINATION;
+    use arka_domain::tasks::TargetRole;
+
+    let r = repos().await;
+    let s = server("web-01", vec![mysql_access()]);
+    let plan = db_plan(&s, &[]);
+    let usb = DestinationId::new();
+    let sha = Sha256::new("ab".repeat(32)).unwrap();
+
+    // One version in Este Mac with a copy in the USB stick.
+    let mut copied = version(&plan, RunId::new(), "2026-11-26_031500.zip");
+    copied
+        .copy_stored(
+            usb,
+            TargetRole::Copy,
+            (ByteSize::new(10), sha.clone()),
+            now(),
+        )
+        .unwrap();
+    r.versions.save(&mut copied).await.unwrap();
+
+    // One only in Este Mac and one deleted (its copy stays, its version does not count).
+    let mut here = version(&plan, RunId::new(), "2026-11-25_031500.zip");
+    r.versions.save(&mut here).await.unwrap();
+    let mut deleted = version(&plan, RunId::new(), "2026-11-24_031500.zip");
+    r.versions.save(&mut deleted).await.unwrap();
+    deleted
+        .delete(
+            DeletionReason::Retention {
+                rule: RetentionRule::KeepRules,
+            },
+            now(),
+        )
+        .unwrap();
+    r.versions.save(&mut deleted).await.unwrap();
+
+    let mut usb_ids: Vec<_> = r
+        .versions
+        .list_by_destination(usb)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|v| v.id())
+        .collect();
+    usb_ids.sort();
+    assert_eq!(
+        usb_ids,
+        vec![copied.id()],
+        "only its copy, never deleted ones"
+    );
+    assert_eq!(
+        r.versions
+            .list_by_destination(THIS_MAC_DESTINATION)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(!r.versions.has_dedup_versions(usb).await.unwrap());
+
+    // A deduplicated version with a copy there: the cheap check says yes.
+    let stats = DedupStats::new(DedupStatsParts {
+        logical_bytes: ByteSize::new(4000),
+        new_raw_bytes: ByteSize::new(1000),
+        new_stored_bytes: ByteSize::new(1000),
+        reused_bytes: ByteSize::new(3000),
+        files_read: 1,
+        files_reused: 0,
+        chunks_total: 4,
+        chunks_new: 1,
+        key: DedupKeyId::from_bytes([4; 8]),
+        parent: None,
+    })
+    .unwrap();
+    let mut dedup = BackupVersion::record_delivered(
+        NewVersion {
+            id: VersionId::new(),
+            plan: plan.id(),
+            server: plan.server_id(),
+            run: RunId::new(),
+            kind: SourceKind::Database,
+            created_at: now(),
+            file: RepositoryPath::in_subdir(plan.repo_subdir(), "v.tree.zst").unwrap(),
+            original_size: ByteSize::new(4000),
+            stored_size: ByteSize::new(1000),
+            sha256: sha.clone(),
+            contents: ContentsSummary::Files {
+                files: 1,
+                directories: 0,
+                breakdown: vec![],
+            },
+            warnings: 0,
+            dedup: Some(stats),
+        },
+        usb,
+        (ByteSize::new(500), sha),
+        now(),
+    );
+    r.versions.save(&mut dedup).await.unwrap();
+    assert_eq!(dedup.format(), VersionFormat::Dedup);
+    assert!(r.versions.has_dedup_versions(usb).await.unwrap());
+    assert!(
+        !r.versions
+            .has_dedup_versions(THIS_MAC_DESTINATION)
+            .await
+            .unwrap()
+    );
+}
+
 // --- Atomicity -------------------------------------------------------------------------------
 
 fn boxed<'a>(

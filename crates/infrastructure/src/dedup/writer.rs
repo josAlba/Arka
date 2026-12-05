@@ -38,6 +38,9 @@ use arka_dedup::repo::{PACKS_DIR, pack_path, uuid_text};
 use arka_dedup::segment::{Segment, SegmentKind, SegmentPack};
 use arka_dedup::tree::{TreeDedup, chunker_text, parse_chunks};
 use arka_dedup::{ChunkId, DedupError, Keys, PackId};
+use arka_domain::shared::DestinationId;
+
+use super::service::SpaceCache;
 use arka_domain::catalog::{DedupStats, DedupStatsParts, RepositoryPath};
 use arka_domain::services::{LocalIdentity, PreviousFile};
 use arka_domain::shared::{ByteSize, DedupKeyId, PlanId, Sha256, VersionId};
@@ -609,6 +612,8 @@ pub(crate) struct WriterParts {
     pub tree_cache: PathBuf,
     pub held: Held,
     pub clock: Arc<dyn Clock>,
+    pub destination: DestinationId,
+    pub space_cache: SpaceCache,
 }
 
 pub(crate) struct DedupFileWriter {
@@ -627,6 +632,8 @@ pub(crate) struct DedupFileWriter {
     /// The distinct chunks the tree names (after [`DedupWriter::verify`]).
     named: Option<HashSet<ChunkId>>,
     clock: Arc<dyn Clock>,
+    destination: DestinationId,
+    space_cache: SpaceCache,
 }
 
 impl DedupFileWriter {
@@ -640,6 +647,8 @@ impl DedupFileWriter {
             tree_cache,
             held,
             clock,
+            destination,
+            space_cache,
         } = parts;
         tokio::fs::create_dir_all(&staging)
             .await
@@ -697,6 +706,8 @@ impl DedupFileWriter {
             stats: WriteStats::default(),
             named: None,
             clock,
+            destination,
+            space_cache,
         })
     }
 
@@ -1063,6 +1074,8 @@ impl DedupWriter for DedupFileWriter {
         target: &RepositoryPath,
         ctx: &TransferContext,
     ) -> Result<CommittedVersion, StoreError> {
+        // A query that runs while the commit writes must not keep the old space.
+        self.space_cache.forget(self.destination).await;
         if self.named.is_none() {
             self.verify().await?;
         }
@@ -1200,6 +1213,7 @@ impl DedupWriter for DedupFileWriter {
         })
         .map_err(|e| StoreError::Io(e.to_string()))?;
         let sha = |hex: &str| Sha256::new(hex).map_err(|e| StoreError::Io(e.to_string()));
+        self.space_cache.forget(self.destination).await;
         Ok(CommittedVersion {
             file: target,
             tree_size: ByteSize::new(stored_size),

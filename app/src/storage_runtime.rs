@@ -13,7 +13,9 @@ use arka_application::space::commands::CheckSpaceNow;
 use arka_application::space::dto::SpaceSubjectRefDto;
 use arka_application::storage::crypto::{DestinationKeys, Encryptor};
 use arka_application::storage::dto::{DeliveryProgressDto, TransferProgressDto};
-use arka_application::storage::ports::{DeliveryObserver, SealingCopies, VolumeWatcher};
+use arka_application::storage::ports::{
+    DeliveryObserver, DestinationRepository, SealingCopies, VolumeWatcher,
+};
 use arka_application::storage::{
     CopySynchronizer, DeliveryProgressSink, DestinationTransferService, StorageContext,
     TransferProgressSink,
@@ -256,6 +258,16 @@ pub async fn prepare(
         inputs.secrets.clone(),
         inputs.clock.clone(),
     ));
+    // "Contraseña recordada" is kept in memory: ask the keychain once (its presence only),
+    // never on every `ListDestinations`.
+    if let Ok(destinations) = p.destinations.list().await {
+        let encrypted: Vec<_> = destinations
+            .iter()
+            .filter(|d| d.encryption().is_some())
+            .map(|d| d.id())
+            .collect();
+        keys.seed_remembered(&encrypted).await;
+    }
     let read_store = Arc::new(
         CatalogReadStore::new(registry.clone(), p.destinations.clone())
             .with_keys(keys.clone(), staging_root.join("decrypted")),

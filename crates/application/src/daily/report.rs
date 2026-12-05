@@ -812,6 +812,9 @@ mod tests {
             quota_exceeded: false,
             damaged_versions: 0,
             format: arka_domain::shared::VersionFormat::Zip,
+            transit: None,
+            targets: Vec::new(),
+            source_volume: None,
         }
     }
 

@@ -6,7 +6,7 @@ use arka_domain::DomainEvent;
 use arka_domain::catalog::BackupVersion;
 use arka_domain::execution::{BackupRun, RunPhase};
 use arka_domain::inventory::{Server, ServerGroup, ServerGroupName, ServerName};
-use arka_domain::shared::{PlanId, RunId, ServerGroupId, ServerId, VersionId};
+use arka_domain::shared::{DestinationId, PlanId, RunId, ServerGroupId, ServerId, VersionId};
 use arka_domain::tasks::{BackupPlan, PlanName, RepoSubdir};
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
@@ -437,6 +437,23 @@ impl VersionRepository for MemoryVersionRepository {
             .filter(|v| v.plan_id() == plan)
             .cloned()
             .collect())
+    }
+
+    async fn list_by_destination(
+        &self,
+        destination: DestinationId,
+    ) -> Result<Vec<BackupVersion>, RepoError> {
+        Ok(lock(&self.items)
+            .iter()
+            .filter(|v| !v.status().is_deleted() && v.copy(destination).is_some())
+            .cloned()
+            .collect())
+    }
+
+    async fn has_dedup_versions(&self, destination: DestinationId) -> Result<bool, RepoError> {
+        Ok(lock(&self.items).iter().any(|v| {
+            !v.status().is_deleted() && v.format().is_dedup() && v.copy(destination).is_some()
+        }))
     }
 
     async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {

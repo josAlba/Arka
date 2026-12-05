@@ -35,8 +35,9 @@ export const destinationKeys = {
   advice: (planId: string, size: number) => ['destinations', 'advice', planId, size] as const,
   recoverySources: ['recoverySources'] as const,
   recoverySnapshot: (id: string) => ['recoverySnapshot', id] as const,
-  /** Under `destinations`: a compaction or a new copy invalidates it with the list. */
-  dedup: (id: string) => ['destinations', 'dedup', id] as const,
+  /** Own key: only a write, a deletion, a compaction, a transfer or an encryption change
+   * invalidates it (not every `destinations` event). */
+  dedup: (id: string) => ['dedupRepository', id] as const,
 };
 
 export function useDestinations() {
@@ -236,7 +237,8 @@ export function useExportVersionAsZip() {
 /**
  * The deduplicated repository of a destination (physical against logical space, what a
  * compaction would free). It lists the destination, so only for a connected one, and kept a
- * while: the list and the compaction invalidate it.
+ * while: its own `['dedupRepository', id]` key is invalidated only when the repository
+ * changes (a new copy, a deletion, a compaction, a transfer or encryption).
  */
 export function useDedupRepository(destinationId: string | null, enabled = true) {
   return useQuery({

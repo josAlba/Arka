@@ -72,7 +72,7 @@ pub async fn list(ctx: &StorageContext) -> Result<Vec<DestinationDto>, AppError>
         if let Some(encryption) = dto.encryption.as_mut() {
             let id = row.destination.id();
             encryption.unlocked = ctx.keys.is_unlocked(id);
-            encryption.remembered = ctx.keys.is_remembered(id).await;
+            encryption.remembered = ctx.keys.is_remembered(id);
         }
         out.push(dto);
     }

@@ -1,12 +1,12 @@
 //! `GetSchematic`: the main screen (Mac node, servers and resources with their line state).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
 use super::groups::group_summaries;
-use super::nodes::{resource_node, server_node, with_transit};
+use super::nodes::{resource_node, server_node};
 use crate::bus::{Query, QueryHandler};
 use crate::context::{AppContext, FireCalendar};
 use crate::dto::{LocalNodeDto, SchematicDto};
@@ -36,7 +36,6 @@ pub struct GetSchematicHandler {
     clock: Arc<dyn Clock>,
     calendar: Arc<dyn FireCalendar>,
     restores: Arc<dyn RestoreRepository>,
-    servers: Arc<dyn crate::ports::ServerRepository>,
     storage: Option<crate::storage::StorageContext>,
 }
 
@@ -51,7 +50,6 @@ impl GetSchematicHandler {
             clock: ctx.clock.clone(),
             calendar: ctx.calendar.clone(),
             restores: ctx.restores.clone(),
-            servers: ctx.servers.clone(),
             storage: None,
         }
     }
@@ -63,46 +61,13 @@ impl GetSchematicHandler {
         self
     }
 
+    /// The fourth column. It reads the read models (`rm_destinations`, `rm_space`, the
+    /// transfers and the stats); the transit, the targets and the source volume of each
+    /// resource come from `rm_resources`, so no aggregate is loaded per request.
     async fn add_storage(
         &self,
         storage: &crate::storage::StorageContext,
-        resources: &mut [crate::dto::ResourceNodeDto],
     ) -> Result<Vec<crate::storage::dto::DestinationDto>, AppError> {
-        use crate::storage::ports::mounted_volume;
-        let plans = storage.plans.list().await?;
-        for node in resources.iter_mut() {
-            let Some(plan) = plans.iter().find(|p| p.id().to_string() == node.id) else {
-                continue;
-            };
-            if !plan.targets().is_default() {
-                node.targets = plan
-                    .targets()
-                    .iter()
-                    .map(|t| crate::dto::ResourceTargetDto {
-                        destination_id: t.destination().to_string(),
-                        role: t.role().as_str().to_owned(),
-                    })
-                    .collect();
-            }
-            if let Some(volume) = plan.source().volume() {
-                let mounted = mounted_volume(&*storage.volumes, volume.uuid()).is_some();
-                node.source_volume = Some(crate::dto::SourceVolumeDto {
-                    label: volume.label().to_owned(),
-                    mounted,
-                    when_connected: plan.schedule().is_when_connected(),
-                });
-                // An unplugged source: "Pendrive no conectado" (SDD §6.3.1).
-                if !mounted
-                    && plan.is_enabled()
-                    && !matches!(
-                        node.line_state,
-                        crate::dto::LineState::Copying | crate::dto::LineState::Restoring
-                    )
-                {
-                    node.line_state = crate::dto::LineState::Offline;
-                }
-            }
-        }
         crate::storage::queries::list(storage).await
     }
 }
@@ -113,43 +78,101 @@ impl QueryHandler<GetSchematic> for GetSchematicHandler {
         let now = self.clock.now();
         let servers = self.reader.servers().await?;
         let groups = self.reader.server_groups().await?;
-        let resources = self.reader.resources().await?;
+        let resource_rows = self.reader.resources().await?;
         let usage = self.reader.repository_usage().await?;
         let root = self.settings.get().await?.repository_root;
+        // The Mac node follows the last measure of `rm_space` (the space watch runs in the
+        // background); `statvfs` is only a fallback when there is no measure yet.
+        let measure = match &self.storage {
+            Some(storage) => storage
+                .space
+                .paths(Some(arka_domain::ops::SpaceSubject::ThisMac))
+                .await
+                .ok()
+                .and_then(|mut paths| paths.drain(..).next()),
+            None => None,
+        };
         // An unplugged disk must not break the main screen: it shows "Disco no conectado".
-        let status = self.destination.status().await.ok();
+        let fallback = if measure.is_none() {
+            self.destination.status().await.ok()
+        } else {
+            None
+        };
+        let (repository_path, mounted, total_bytes, free_bytes) = match measure {
+            Some(row) => (
+                row.path.as_str().to_owned(),
+                row.reading.is_some(),
+                row.reading
+                    .map_or(0, |r| r.total().map_or(0, |t| t.bytes())),
+                row.reading.map_or(0, |r| r.free().bytes()),
+            ),
+            None => fallback.map_or_else(
+                || (root.to_string_lossy().into_owned(), false, 0, 0),
+                |s| {
+                    (
+                        s.root.to_string_lossy().into_owned(),
+                        s.mounted,
+                        s.total.bytes(),
+                        s.free.bytes(),
+                    )
+                },
+            ),
+        };
         let by_id: HashMap<_, _> = servers.iter().map(|s| (s.id, s)).collect();
-        let active_runs = resources
+        let active_runs = resource_rows
             .iter()
             .filter(|r| r.active_run.is_some_and(|a| a.state.is_active()))
             .count();
         let local_node = LocalNodeDto {
             host_name: self.system.host_name(),
             model: self.system.model(),
-            repository_path: status
-                .as_ref()
-                .map_or(root, |s| s.root.clone())
-                .to_string_lossy()
-                .into_owned(),
-            mounted: status.as_ref().is_some_and(|s| s.mounted),
-            total_bytes: status.as_ref().map_or(0, |s| s.total.bytes()),
-            free_bytes: status.as_ref().map_or(0, |s| s.free.bytes()),
+            repository_path,
+            mounted,
+            total_bytes,
+            free_bytes,
             used_by_arka_bytes: usage.used_bytes.bytes(),
             version_count: usage.version_count,
             active_runs: u32::try_from(active_runs).unwrap_or(u32::MAX),
         };
-        let mut resources: Vec<_> = resources
+        let mut resources: Vec<_> = resource_rows
             .iter()
             .map(|r| resource_node(r, by_id.get(&r.server_id).copied(), &*self.calendar, now))
             .collect();
-        with_transit(&mut resources, &self.servers.list().await?);
+        // An unplugged source: "Pendrive no conectado" (SDD §6.3.1). The mount table is
+        // in memory (the `VolumeWatcher`), never a `statvfs` per resource.
+        if let Some(storage) = &self.storage {
+            let mounted_volumes: HashSet<_> = storage
+                .volumes
+                .mounted()
+                .into_iter()
+                .map(|v| v.uuid)
+                .collect();
+            for (node, row) in resources.iter_mut().zip(&resource_rows) {
+                let Some(volume) = &row.source_volume else {
+                    continue;
+                };
+                let is_mounted = mounted_volumes.contains(&volume.uuid);
+                if let Some(dto) = node.source_volume.as_mut() {
+                    dto.mounted = is_mounted;
+                }
+                if !is_mounted
+                    && node.enabled
+                    && !matches!(
+                        node.line_state,
+                        crate::dto::LineState::Copying | crate::dto::LineState::Restoring
+                    )
+                {
+                    node.line_state = crate::dto::LineState::Offline;
+                }
+            }
+        }
         // A restore writing into a resource beats any other state of its line (§14.3).
         let restoring = super::restore_support::restoring_plans(&*self.restores).await?;
         for node in resources.iter_mut().filter(|n| restoring.contains(&n.id)) {
             node.line_state = crate::dto::LineState::Restoring;
         }
         let destinations = match &self.storage {
-            Some(storage) => self.add_storage(storage, &mut resources).await?,
+            Some(storage) => self.add_storage(storage).await?,
             None => Vec::new(),
         };
         Ok(SchematicDto {
@@ -198,7 +221,9 @@ mod tests {
         row.id = server.id();
         let db = resource_row(&row, "shop");
         let files = resource_row(&row, "/var/www");
-        let orphan = resource_row(&server_row("gone", ServerHealth::Online), "x");
+        let mut orphan = resource_row(&server_row("gone", ServerHealth::Online), "x");
+        // No server of this read model: no transit lock (the projector writes it).
+        orphan.transit = None;
         env.reader.set(vec![row], vec![db, files, orphan]);
         let dto = block_on(env.queries().ask(GetSchematic)).unwrap();
         let transit = |title: &str| {
@@ -215,6 +240,40 @@ mod tests {
         assert!(www.encrypted);
         assert_eq!(www.channel, TransitChannelDto::Ssh);
         assert_eq!(transit("x"), None);
+    }
+
+    #[test]
+    fn targets_and_source_volume_come_from_the_read_model() {
+        use crate::dto::ResourceTargetDto;
+        use crate::ports::SourceVolumeRow;
+        use arka_domain::shared::DestinationId;
+        use arka_domain::storage::VolumeUuid;
+
+        let env = TestEnv::new();
+        let web = server_row("web-01", ServerHealth::Online);
+        let mut row = resource_row(&web, "/var/www");
+        row.targets = vec![ResourceTargetDto {
+            destination_id: DestinationId::new().to_string(),
+            role: "copy".into(),
+        }];
+        row.source_volume = Some(SourceVolumeRow {
+            uuid: VolumeUuid::new("1234-ABCD").unwrap(),
+            label: "USB".into(),
+            when_connected: true,
+        });
+        // The plan and server aggregates are empty: everything comes from `rm_resources`.
+        env.reader.set(vec![web], vec![row]);
+        let dto = block_on(env.queries().ask(GetSchematic)).unwrap();
+        let node = &dto.resources[0];
+        assert_eq!(node.targets.len(), 1);
+        assert_eq!(node.targets[0].role, "copy");
+        let volume = node.source_volume.as_ref().unwrap();
+        assert_eq!(volume.label, "USB");
+        assert!(volume.when_connected);
+        assert!(
+            !volume.mounted,
+            "no storage context: the mount state is left false"
+        );
     }
 
     #[test]

@@ -24,6 +24,7 @@ use arka_dedup::cache::IndexCache;
 use arka_dedup::repo::AGE_SUFFIX;
 use arka_dedup::tree::{TreeDedup, TreeReader, parse_chunks};
 use arka_domain::catalog::{ContentsSummary, DedupStats, DedupStatsParts, RepositoryPath};
+use arka_domain::services::RepositorySpace;
 use arka_domain::shared::{ByteSize, DedupKeyId, DestinationId, PlanId, RunId, Sha256, VersionId};
 use arka_domain::storage::{Destination, KeyId};
 use arka_domain::tasks::SourceKind;
@@ -67,6 +68,27 @@ pub struct DedupServiceDeps {
 /// The index cache of a repository (`repo_id`, the cache).
 type OpenCache = ([u8; 16], Arc<Mutex<IndexCache>>);
 
+/// The last shared space of each repository (`None`: no repository). A query does not list
+/// the whole root every time: writes, deletions, transfers and compactions forget it.
+#[derive(Clone, Default)]
+pub(super) struct SpaceCache {
+    entries: Arc<tokio::sync::Mutex<HashMap<DestinationId, Option<RepositorySpace>>>>,
+}
+
+impl SpaceCache {
+    pub(super) async fn get(&self, destination: DestinationId) -> Option<Option<RepositorySpace>> {
+        self.entries.lock().await.get(&destination).cloned()
+    }
+
+    pub(super) async fn put(&self, destination: DestinationId, space: Option<RepositorySpace>) {
+        self.entries.lock().await.insert(destination, space);
+    }
+
+    pub(super) async fn forget(&self, destination: DestinationId) {
+        self.entries.lock().await.remove(&destination);
+    }
+}
+
 /// See the module docs.
 pub struct DedupService {
     pub(super) d: DedupServiceDeps,
@@ -83,6 +105,8 @@ pub struct DedupService {
     /// The destinations whose `RECOVERY.md` and `arka-restore` were already checked in this
     /// process.
     recovery_checked: Mutex<HashSet<DestinationId>>,
+    /// The last `RepositorySpace` of each destination (issue #56).
+    pub(super) space_cache: SpaceCache,
 }
 
 /// The name of `arka-restore` of this system in `.arka/dedup/tools/` (format §1): `macos`
@@ -187,6 +211,7 @@ impl DedupService {
             readers: Arc::default(),
             restore_tool: None,
             recovery_checked: Mutex::new(HashSet::new()),
+            space_cache: SpaceCache::default(),
         }
     }
 
@@ -869,7 +894,9 @@ impl DedupRepositories for DedupService {
         destination: &Destination,
         cancel: &CancellationToken,
     ) -> Result<arka_application::storage::dedup::CompactionOutcome, DedupOpenError> {
-        self.compact_impl(destination, cancel).await
+        let outcome = self.compact_impl(destination, cancel).await;
+        self.space_cache.forget(destination.id()).await;
+        outcome
     }
 
     async fn replicate(
@@ -882,7 +909,9 @@ impl DedupRepositories for DedupService {
         arka_application::storage::dedup::ReplicatedCopy,
         arka_application::storage::dedup::ReplicateError,
     > {
-        self.replicate_impl(from, to, request, ctx).await
+        let outcome = self.replicate_impl(from, to, request, ctx).await;
+        self.space_cache.forget(to.id()).await;
+        outcome
     }
 
     async fn check_packs(
@@ -891,7 +920,13 @@ impl DedupRepositories for DedupService {
         sample: arka_application::storage::dedup::PackSample,
         ctx: &TransferContext,
     ) -> Result<Option<arka_application::storage::dedup::PackCheck>, StoreError> {
-        self.check_packs_impl(destination, sample, ctx).await
+        let outcome = self.check_packs_impl(destination, sample, ctx).await;
+        if let Ok(Some(check)) = &outcome
+            && (!check.damaged.is_empty() || !check.recovered.is_empty())
+        {
+            self.space_cache.forget(destination.id()).await;
+        }
+        outcome
     }
 
     async fn verify_tree(
@@ -914,7 +949,9 @@ impl DedupRepositories for DedupService {
         arka_application::storage::dedup::RepairOutcome,
         arka_application::storage::dedup::ReplicateError,
     > {
-        self.repair_impl(target, sources, ctx).await
+        let outcome = self.repair_impl(target, sources, ctx).await;
+        self.space_cache.forget(target.id()).await;
+        outcome
     }
 
     async fn export_zip(
@@ -984,6 +1021,8 @@ impl DedupService {
             tree_cache: self.tree_cache_dir(destination.id(), &request.plan.to_string()),
             held,
             clock: self.d.clock.clone(),
+            destination: destination.id(),
+            space_cache: self.space_cache.clone(),
         })
         .await?;
         Ok(Box::new(writer) as Box<dyn DedupWriter>)
@@ -1029,5 +1068,26 @@ impl DedupService {
             None => None,
         };
         Ok((repo, key, previous))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_space_cache_is_shared_and_forgotten_on_a_write() {
+        let cache = SpaceCache::default();
+        let id = DestinationId::new();
+        assert_eq!(cache.get(id).await, None);
+        cache.put(id, Some(RepositorySpace::new())).await;
+        assert_eq!(cache.get(id).await, Some(Some(RepositorySpace::new())));
+        let clone = cache.clone();
+        clone.forget(id).await;
+        assert_eq!(
+            cache.get(id).await,
+            None,
+            "all holders see the invalidation"
+        );
     }
 }

@@ -104,6 +104,18 @@ mod tests {
         async fn list_by_plan(&self, plan: PlanId) -> Result<Vec<BackupVersion>, RepoError> {
             self.inner.list_by_plan(plan).await
         }
+        async fn list_by_destination(
+            &self,
+            destination: arka_domain::shared::DestinationId,
+        ) -> Result<Vec<BackupVersion>, RepoError> {
+            self.inner.list_by_destination(destination).await
+        }
+        async fn has_dedup_versions(
+            &self,
+            destination: arka_domain::shared::DestinationId,
+        ) -> Result<bool, RepoError> {
+            self.inner.has_dedup_versions(destination).await
+        }
         async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
             if self.saves.fetch_add(1, Ordering::SeqCst) == 0 {
                 let mut other = self.inner.get(version.id()).await?.unwrap();
