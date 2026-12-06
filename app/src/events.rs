@@ -34,7 +34,7 @@ use arka_domain::shared::ServerId;
 use arka_infrastructure::events::EventEnvelope;
 use arka_infrastructure::persistence::SchematicProjector;
 use arka_infrastructure::scheduling::{HealthMonitor, ReportObserver, Scheduler};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
@@ -419,7 +419,7 @@ pub fn health_observer(
     projector: Arc<SchematicProjector>,
     reader: Arc<dyn SchematicReader>,
 ) -> ReportObserver {
-    let outages: Arc<Mutex<HashMap<ServerId, DateTime<Utc>>>> = Arc::default();
+    let outages: Arc<Mutex<HashMap<ServerId, Timestamp>>> = Arc::default();
     Arc::new(move |server: ServerId, report: HealthReport| {
         let (emitter, projector, reader, outages) = (
             emitter.clone(),
@@ -445,7 +445,7 @@ pub fn health_observer(
                         .ok()
                         .flatten()
                         .and_then(|row| row.offline_since)
-                        .unwrap_or_else(Utc::now),
+                        .unwrap_or_else(Timestamp::now),
                 };
                 outages
                     .lock()
@@ -601,7 +601,7 @@ mod tests {
                 restore_id: restore,
                 item_id: item,
                 phase: RestorePhase::Restoring,
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
         ))
         .unwrap();
@@ -745,7 +745,7 @@ mod tests {
             cancel.clone(),
             Duration::from_millis(100),
         );
-        let at = Utc::now();
+        let at = Timestamp::now();
 
         // Two events inside one window → one event with the union, exact duplicates removed.
         let server = ServerId::new();

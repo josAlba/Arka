@@ -13,6 +13,7 @@
 //!   notification.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use arka_time::Timestamp;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -48,7 +49,6 @@ use arka_domain::tasks::{
 };
 use arka_infrastructure::config_xml::{AgeConfigCipher, XmlConfigCodec};
 use arka_infrastructure::secrets::MemorySecretStore;
-use chrono::Utc;
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -130,7 +130,7 @@ async fn save_server(backend: &Backend, server: &mut Server) {
 
 /// Every kind of access, on four servers, with their secrets in the keychain.
 async fn seed_servers(a: &Arka, group: Option<arka_domain::shared::ServerGroupId>) -> Vec<Server> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let put = |reference: &str, value: &str| {
         a.secrets.insert(reference, value);
     };
@@ -428,7 +428,7 @@ async fn seed_plans(a: &Arka, servers: &[Server]) {
     let repo = &a.backend.persistence().plans;
     for (server, new) in plans {
         let taken = repo.taken_subdirs().await.unwrap();
-        let mut plan = BackupPlan::create(new, server, &taken, Utc::now()).unwrap();
+        let mut plan = BackupPlan::create(new, server, &taken, Timestamp::now()).unwrap();
         repo.save(&mut plan).await.unwrap();
     }
 }
@@ -480,7 +480,7 @@ async fn seed_everything(a: &Arka) {
             },
             root: RemotePath::new("/backups/arka").unwrap(),
         },
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     arka_application::storage::ports::DestinationRepository::save(

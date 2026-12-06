@@ -21,6 +21,7 @@
 //! Shutdown ([`Backend::shutdown`]): cancel the shared token (scheduler, health, sampler,
 //! monitors) → `executor.shutdown(grace)` → last relay pass and stop it → `db.close()`.
 
+use arka_time::{TimeZone, Timestamp};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -64,7 +65,6 @@ use arka_infrastructure::secrets::{CachingSecretStore, MemorySecretStore, OsSecr
 use arka_infrastructure::secrets::{KEYCHAIN_SERVICE, KeyringVault, VaultSecretStore};
 use arka_infrastructure::system::{HostPowerGuard, HostSystemInfo, SystemClock, TokioSleeper};
 use arka_infrastructure::version_index::{SqliteIndexReader, SqliteIndexWriter, index_host};
-use chrono::Utc;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -333,7 +333,13 @@ impl ActivityLog {
     async fn record(&self, level: ActivityLevel, key: &'static str, message: String) {
         if let Err(e) = self
             .0
-            .record(Utc::now(), ActivityCategory::System, level, key, message)
+            .record(
+                Timestamp::now(),
+                ActivityCategory::System,
+                level,
+                key,
+                message,
+            )
             .await
         {
             tracing::warn!(key, error = %e, "activity entry not recorded");
@@ -427,7 +433,7 @@ impl Backend {
             .clock
             .clone()
             .unwrap_or_else(|| Arc::new(SystemClock));
-        let calendar = Arc::new(NextFireCalculator::new(chrono::Local));
+        let calendar = Arc::new(NextFireCalculator::new(TimeZone::system()));
         let p = Persistence::new(
             db.clone(),
             config.repository_root.clone(),
@@ -934,7 +940,7 @@ impl Backend {
                 clock.clone(),
                 Arc::new(FileFireLog::new(&config.fire_log)),
             )
-            .with_calculator(NextFireCalculator::new(chrono::Local))
+            .with_calculator(NextFireCalculator::new(TimeZone::system()))
             .with_pause(
                 background_store.clone(),
                 Some(p.activity_log.clone()),
@@ -1241,7 +1247,7 @@ impl Backend {
             .persistence
             .activity_log
             .record(
-                Utc::now(),
+                Timestamp::now(),
                 ActivityCategory::Config,
                 ActivityLevel::Info,
                 "config.exported",

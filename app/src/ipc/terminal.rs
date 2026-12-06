@@ -15,8 +15,8 @@ use arka_application::terminal::{
 use arka_domain::tasks::BackupOptions;
 use arka_infrastructure::persistence::Persistence;
 use arka_infrastructure::terminal::PtyTerminalHost;
+use arka_time::{TimeZone, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
 
@@ -62,8 +62,10 @@ impl TerminalSink for ChannelSink {
 struct SystemLocalTime;
 
 impl LocalTime for SystemLocalTime {
-    fn hh_mm(&self, at: DateTime<Utc>) -> String {
-        at.with_timezone(&chrono::Local).format("%H:%M").to_string()
+    fn hh_mm(&self, at: Timestamp) -> String {
+        at.to_zoned_datetime(TimeZone::system())
+            .strftime("%H:%M")
+            .to_string()
     }
 }
 

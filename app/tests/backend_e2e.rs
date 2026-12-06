@@ -32,7 +32,7 @@ use arka_application::queries::{
 };
 use arka_application::testing::FixedClock;
 use arka_infrastructure::secrets::MemorySecretStore;
-use chrono::{TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use mysql_async::prelude::Queryable;
 use testcontainers::core::{CmdWaitFor, ExecCommand, IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
@@ -238,7 +238,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
         .with(RunLogLayer::new(&dir.path().join("runs")).with_filter(run_log_targets()));
     tracing::subscriber::set_global_default(subscriber).unwrap();
     let emitter = Arc::new(RecordingEmitter::new());
-    let clock = Arc::new(FixedClock::at(Utc::now()));
+    let clock = Arc::new(FixedClock::at(Timestamp::now()));
     let mut config = BackendConfig::in_dir(
         dir.path(),
         Arc::new(MemorySecretStore::new()),
@@ -361,7 +361,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
 
     // --- Three copies of each --------------------------------------------------------------
     for _ in 0..3 {
-        clock.advance(TimeDelta::hours(1));
+        clock.advance(SignedDuration::from_hours(1));
         run_now(&backend, &db_plan).await;
         run_now(&backend, &files_plan).await;
     }
@@ -501,7 +501,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
     // --- Heatmap, duplicate and file selection ---------------------------------------------
     let outcomes = backend
         .ask(ListRunOutcomes {
-            from: (Utc::now() - TimeDelta::days(1)).to_rfc3339(),
+            from: arka_time::format_rfc3339(Timestamp::now() - SignedDuration::from_hours(24)),
             server_ids: vec![],
             plan_ids: vec![],
         })
@@ -599,7 +599,7 @@ async fn backend_end_to_end_with_mysql_and_sftp() {
     })
     .await;
     assert!(versions_of(&backend, &scheduled).await.is_empty());
-    clock.advance(TimeDelta::seconds(301));
+    clock.advance(SignedDuration::from_secs(301));
     let version = eventually("the scheduled copy", 120, || async {
         versions_of(&backend, &scheduled).await.into_iter().next()
     })

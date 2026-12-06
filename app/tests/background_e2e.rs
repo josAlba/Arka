@@ -4,6 +4,7 @@
 //! counts what is in progress.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use arka_time::{SignedDuration, Timestamp};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,7 +38,7 @@ async fn start(dir: &Path) -> Arc<Backend> {
 }
 
 fn in_an_hour() -> String {
-    (chrono::Utc::now() + chrono::TimeDelta::hours(1)).to_rfc3339()
+    arka_time::format_rfc3339(Timestamp::now() + SignedDuration::from_hours(1))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
