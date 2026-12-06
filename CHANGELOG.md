@@ -11,6 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **macOS ya no pide permiso al llavero varias veces seguidas**: guardar o borrar un secreto ya no lee antes su contenido (cada escritura costaba un aviso más), y si se deniega o cierra el aviso, Arka no vuelve a preguntar por cada contraseña que lee al arrancar (espera 5 minutos; guardar una contraseña sí pregunta al momento). Tras actualizar, macOS sigue preguntando una vez: «Permitir siempre» lo evita hasta la siguiente versión.
 - El instalador `.dmg` de macOS ya no muestra el fichero `.VolumeIcon.icns` junto a Arka y Aplicaciones.
+- El icono de macOS sigue la rejilla de Apple (forma de 824 px centrada en 1024, opaca): macOS 26 ya no lo encierra en un marco gris en el Dock y el Finder.
 
 ## [0.4.1] - 2026-12-06
 
