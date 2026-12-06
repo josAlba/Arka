@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-06
+
 ### Cambiado
 
 - **Fechas con `jiff`** en lugar de `chrono` (sin mantenimiento, RUSTSEC-2026-0543) en todo el workspace, a través del crate `arka-time`. Los formatos guardados no cambian.
@@ -15,6 +17,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - Las programaciones cron con un paso desde un valor (`0/15 * * * *`), que la interfaz acepta, se siguen leyendo con croner 5.
 - Las fechas de ficheros anteriores a 1970 con fracción de segundo ya no pierden la fracción en el listado temporal (evitaba releerlos en cada copia incremental).
+- **Bastión SFTP (`ProxyJump`)**: la contraseña o frase de paso del bastión se lee del llavero (un bastión con contraseña no conectaba nunca); la salud sondea el bastión en vez del servidor (salía *Sin conexión* y bloqueaba «Copiar ahora»); la terminal, git, los scripts, el espacio libre y SQLite por SSH pasan por el bastión.
+- Docker, Redis y los túneles de BD ya no pueden usar las credenciales de un acceso SFTP que va por bastión (se conectaban directamente al host y podían guardar la huella de otra máquina); el asistente de destinos no ofrece copiar el acceso de un servidor con bastión. Un túnel de MongoDB con las credenciales SFTP exige el acceso SFTP.
+- El esquema refleja al momento los destinos de una tarea y el candado de tránsito al cambiar los accesos de un servidor.
+- La interfaz ya no se queda con datos viejos cuando llega un cambio mientras recarga una consulta, ni pierde invalidaciones si el puente se retrasa.
+- Los nodos del esquema ya no se quedan a medio animar, y el sondeo de volúmenes se reanuda al volver a mostrar la ventana.
+- Los límites de ancho de banda se guardan exactos al reabrirlos (y se pueden escribir en B/s y GB/s); el XSD acepta el mínimo de 64 KB/s.
+- El sincronizador respeta su espera entre reintentos (un pendrive con una copia fallida se reintentaba cada 5 min) y no revisa destinos desactivados; el outbox reintenta un fallo a los 2 s.
+- El espacio de los repositorios incrementales cuenta la versión recién guardada.
+- La lista de ficheros virtualizada conserva el foco y el teclado; «Usar N min» solo se ofrece con una estimación mayor que el tiempo máximo actual.
+
+### Documentación
+
+- README, banner y capturas con el logo nuevo y las funciones de la 0.3 y la 0.4.
 
 ## [0.4.0] - 2026-12-06
 
@@ -220,7 +235,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/josAlba/Arka/compare/v0.4.0...v0.4.1
 [0.2.1]: https://github.com/josAlba/Arka/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/josAlba/Arka/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/josAlba/Arka/compare/v0.1.1...v0.1.4
