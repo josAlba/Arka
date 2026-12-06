@@ -137,8 +137,8 @@
   <!-- Shared elements ===================================================================== -->
 
   <xs:simpleType name="Rate">
-    <xs:annotation><xs:documentation>Bytes per second, at least 64 KiB/s (SDD §10.17).</xs:documentation></xs:annotation>
-    <xs:restriction base="xs:unsignedLong"><xs:minInclusive value="65536"/></xs:restriction>
+    <xs:annotation><xs:documentation>Bytes per second, at least 64 KB/s (64 000, SDD §10.17).</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:unsignedLong"><xs:minInclusive value="64000"/></xs:restriction>
   </xs:simpleType>
 
   <xs:simpleType name="LocalTime">

@@ -67,6 +67,8 @@ enum Work {
     /// Restores: the "Restaurando" line is computed live by `GetSchematic`.
     Nothing,
     Server(String),
+    /// The server and every resource of it.
+    ServerAndResources(String),
     Group(String),
     AllGroups,
     Health {
@@ -93,19 +95,28 @@ fn work(event: &DomainEvent) -> Work {
         | E::SourceControl(_)
         | E::Space(_)
         | E::Alert(_)
-        | E::TargetsChanged { .. }
         | E::ServerBandwidthChanged { .. }
-        | E::PlanFormatChanged { .. }
         | E::VersionDrilled { .. } => Work::Nothing,
+        // The destinations of a resource (and their roles) live in its row.
+        E::TargetsChanged {
+            plan_id, server_id, ..
+        }
+        | E::PlanFormatChanged {
+            plan_id, server_id, ..
+        } => Work::Plan {
+            plan: plan_id.to_string(),
+            server: server_id.to_string(),
+        },
         // A copy deleted by the retention of a destination changes what the plan keeps.
         E::Storage(arka_domain::storage::StorageEvent::VersionCopyDeleted { plan_id, .. }) => {
             Work::Resource(plan_id.to_string())
         }
         E::Storage(_) => Work::Nothing,
-        E::ServerRegistered { server_id, .. }
-        | E::ServerUpdated { server_id, .. }
+        // The accesses (TLS, tunnel, trusted keys…) decide the transit lock of every resource.
+        E::ServerUpdated { server_id, .. }
         | E::AccessAdded { server_id, .. }
-        | E::AccessRemoved { server_id, .. }
+        | E::AccessRemoved { server_id, .. } => Work::ServerAndResources(server_id.to_string()),
+        E::ServerRegistered { server_id, .. }
         | E::ServerRemoved { server_id, .. }
         | E::ServerMovedToGroup { server_id, .. }
         | E::ServerAppearanceChanged { server_id, .. } => Work::Server(server_id.to_string()),
@@ -195,6 +206,20 @@ impl Projector for SchematicProjector {
                 match work {
                     Work::Nothing => Ok(()),
                     Work::Server(id) => refresh_server(c, &id).await,
+                    Work::ServerAndResources(id) => {
+                        refresh_server(c, &id).await?;
+                        let plans: Vec<String> = sqlx::query_scalar(
+                            "SELECT id FROM plans WHERE server_id = ? AND deleted = 0",
+                        )
+                        .bind(&id)
+                        .fetch_all(&mut *c)
+                        .await
+                        .map_err(db_err)?;
+                        for plan in plans {
+                            refresh_resource(c, &plan).await?;
+                        }
+                        Ok(())
+                    }
                     Work::Group(id) => {
                         refresh_group(c, &id).await?;
                         refresh_all_groups(c).await

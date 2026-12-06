@@ -234,6 +234,22 @@ pub fn all_query_keys() -> Vec<Vec<String>> {
         "containers",
         "space",
         "alerts",
+        "destinations",
+        "transfers",
+        "dedupRepository",
+        "planStats",
+        "storageGrowth",
+        "runOutcomes",
+        "drills",
+        "tray",
+        "deferred",
+        "daily",
+        "calendar",
+        "git",
+        "files",
+        "verification",
+        "diagnostics",
+        "bandwidth",
     ]
     .iter()
     .map(|k| vec![(*k).to_owned()])
@@ -327,13 +343,11 @@ fn spawn_domain_bridge_with_window(
                 }
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
                     tracing::warn!(missed, "UI bridge lagged; invalidating every read model");
-                    pending.clear();
+                    // The keys already waiting go too: some (a plan, a destination) are not
+                    // under the roots of `all_query_keys`.
+                    pending.extend(all_query_keys());
                     flush_at = None;
-                    targets.emitter.emit(UiEvent::ReadModelInvalidated(
-                        ReadModelInvalidatedEvent {
-                            keys: all_query_keys(),
-                        },
-                    ));
+                    flush_invalidations(&targets.emitter, &mut pending);
                     targets.scheduler.refresh();
                     targets.repository.notify_one();
                 }

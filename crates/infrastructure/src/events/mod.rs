@@ -27,6 +27,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::persistence::{Database, ProjectionRunner, SqliteOutbox};
 
+/// How soon the relay retries after a failed pass.
+const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(2);
+
 /// An event as published on the bus: its outbox id (monotonic) and the event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventEnvelope {
@@ -155,15 +158,24 @@ impl OutboxRelay {
     async fn run(self, cancel: CancellationToken) {
         let signal = self.db.outbox_signal();
         loop {
-            match self.run_once().await {
-                Ok(n) if n > 0 => tracing::debug!(events = n, "outbox relayed"),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "outbox relay failed; retrying"),
-            }
+            // After a failure the events already stored would otherwise wait for the next
+            // commit or the whole poll interval: retry soon.
+            let wait = match self.run_once().await {
+                Ok(n) => {
+                    if n > 0 {
+                        tracing::debug!(events = n, "outbox relayed");
+                    }
+                    self.poll_interval
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "outbox relay failed; retrying");
+                    self.poll_interval.min(RETRY_AFTER_FAILURE)
+                }
+            };
             tokio::select! {
                 () = cancel.cancelled() => break,
                 () = signal.notified() => {}
-                () = tokio::time::sleep(self.poll_interval) => {}
+                () = tokio::time::sleep(wait) => {}
             }
         }
         tracing::debug!("outbox relay stopped");

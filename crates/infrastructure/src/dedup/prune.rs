@@ -41,7 +41,7 @@ use arka_time::{SignedDuration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 use super::repo::{Repo, Temp, blocking, dedup_error, key, lock};
-use super::service::DedupService;
+use super::service::{DedupService, SpaceCache};
 use super::writer::Held;
 
 /// The key of the cache's metadata with the end of the last compaction (RFC 3339).
@@ -229,13 +229,16 @@ impl DedupService {
         destination: &Destination,
         known: &HashMap<String, (VersionId, PlanId)>,
     ) -> Result<Option<RepositorySpace>, StoreError> {
-        if let Some(cached) = self.space_cache.get(destination.id()).await {
+        let fingerprint = SpaceCache::fingerprint_of(known);
+        if let Some(cached) = self.space_cache.get(destination.id(), fingerprint).await {
             return Ok(cached);
         }
         let repo = match self.open(destination, false).await {
             Ok(Some(repo)) => repo,
             Ok(None) => {
-                self.space_cache.put(destination.id(), None).await;
+                self.space_cache
+                    .put(destination.id(), fingerprint, None)
+                    .await;
                 return Ok(None);
             }
             Err(e) => return Err(io(e.to_string())),
@@ -294,7 +297,9 @@ impl DedupService {
         })
         .await;
         if let Ok(space) = &space {
-            self.space_cache.put(destination.id(), space.clone()).await;
+            self.space_cache
+                .put(destination.id(), fingerprint, space.clone())
+                .await;
         }
         space
     }
