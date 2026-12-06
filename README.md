@@ -211,6 +211,7 @@ flowchart LR
 | `crates/platform` | FFI con el sistema (energía, red, despertar y VSS): el único crate con `unsafe`. |
 | `crates/dedup` | Formato de los repositorios incrementales deduplicados: troceado, paquetes, índice y árboles. Síncrono y sin red. |
 | `crates/restore-cli` | `arka-restore`, la herramienta para recuperar las copias sin Arka. |
+| `crates/time` | `arka-time`: fechas y horas sobre `jiff` y los formatos que se guardan. |
 | `app` | Binario Tauri: composition root, comandos IPC, eventos y bandeja. |
 | `ui` | Interfaz en React 19 + TypeScript. `ui/src/bindings.ts` se genera desde Rust. |
 
