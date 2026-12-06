@@ -200,9 +200,9 @@ dependencies = [
  "arka-engines",
  "arka-infrastructure",
  "arka-restore",
+ "arka-time",
  "async-trait",
  "base64 0.22.1",
- "chrono",
  "dirs 6.0.0",
  "mysql_async",
  "objc2",
@@ -238,8 +238,8 @@ name = "arka-application"
 version = "0.4.0"
 dependencies = [
  "arka-domain",
+ "arka-time",
  "async-trait",
- "chrono",
  "futures",
  "pretty_assertions",
  "secrecy",
@@ -256,8 +256,8 @@ name = "arka-dedup"
 version = "0.4.0"
 dependencies = [
  "age",
+ "arka-time",
  "base64 0.22.1",
- "chrono",
  "getrandom 0.3.4",
  "hkdf 0.13.0",
  "hmac 0.13.0",
@@ -275,7 +275,7 @@ dependencies = [
 name = "arka-domain"
 version = "0.4.0"
 dependencies = [
- "chrono",
+ "arka-time",
  "croner",
  "globset",
  "pretty_assertions",
@@ -344,10 +344,10 @@ dependencies = [
  "arka-domain",
  "arka-engines",
  "arka-platform",
+ "arka-time",
  "async-trait",
  "base64 0.22.1",
  "bytes",
- "chrono",
  "dirs 6.0.0",
  "dunce",
  "fs4",
@@ -386,8 +386,8 @@ dependencies = [
 name = "arka-platform"
 version = "0.4.0"
 dependencies = [
+ "arka-time",
  "block2",
- "chrono",
  "libc",
  "objc2",
  "thiserror 2.0.21",
@@ -400,12 +400,19 @@ version = "0.4.0"
 dependencies = [
  "age",
  "arka-dedup",
- "chrono",
+ "arka-time",
  "getrandom 0.3.4",
  "globset",
  "rpassword",
  "sha2 0.11.3",
  "tempfile",
+]
+
+[[package]]
+name = "arka-time"
+version = "0.3.3"
+dependencies = [
+ "jiff 1.0.3",
 ]
 
 [[package]]
@@ -1486,13 +1493,13 @@ dependencies = [
 
 [[package]]
 name = "croner"
-version = "3.0.1"
+version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4aa42bcd3d846ebf66e15bd528d1087f75d1c6c1c66ebff626178a106353c576"
+checksum = "ecc2cf2521b1ad228da5c87b135855eb146b4aed7a2da389afc682c540e5d515"
 dependencies = [
  "chrono",
- "derive_builder",
- "strum",
+ "jiff 1.0.3",
+ "serde",
 ]
 
 [[package]]
@@ -1600,7 +1607,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -7934,7 +7941,6 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cfg-if",
- "chrono",
  "crc",
  "crossbeam-queue",
  "either",
@@ -8011,7 +8017,6 @@ dependencies = [
  "bitflags 2.13.2",
  "byteorder",
  "bytes",
- "chrono",
  "crc",
  "digest 0.11.3",
  "dotenvy",
@@ -8040,7 +8045,6 @@ dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
  "byteorder",
- "chrono",
  "crc",
  "dotenvy",
  "etcetera",
@@ -8074,7 +8078,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88b6b78a34ddcb1db4046d462db8f79cee811019d7297b99fca8fac5de26672e"
 dependencies = [
  "atoi",
- "chrono",
  "flume",
  "form_urlencoded",
  "futures-channel",
@@ -8266,27 +8269,6 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "152a0b65a590ff6c3da95cabe2353ee04e6167c896b28e3b14478c2636c922fc"
 dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "strum"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
-dependencies = [
- "strum_macros",
-]
-
-[[package]]
-name = "strum_macros"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
-dependencies = [
- "heck 0.5.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -8847,7 +8829,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

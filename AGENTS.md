@@ -71,7 +71,7 @@ app ──► infrastructure ──► application ──► domain
   └──────────────────────► application
 ```
 
-- `domain` **no** depende de `tokio`, `sqlx`, `serde`, `tauri` ni de ningún crate de I/O. Solo se permiten: `thiserror`, `chrono`, `uuid`, y utilidades puras (`nonempty`, `globset` si hace falta para VOs).
+- `domain` **no** depende de `tokio`, `sqlx`, `serde`, `tauri` ni de ningún crate de I/O. Solo se permiten: `thiserror`, `arka-time` (tipos de `jiff`), `uuid`, y utilidades puras (`nonempty`, `globset` si hace falta para VOs).
 - `application` depende solo de `domain` (más `async-trait`, `futures`, `tokio-util` para `CancellationToken` y `tracing`). Define los **puertos** como traits y nunca importa infraestructura.
 - `infrastructure` implementa puertos. No contiene reglas de negocio.
 - `engines` y `dedup` son bibliotecas de bajo nivel que en producción solo usa `infrastructure` (y, en el caso de `dedup`, la CLI `arka-restore`): **no** dependen de `domain` ni de `application`. `dedup` además es síncrono y no usa la red (`tokio`, `hyper`, `russh` y `sqlx` le están prohibidos); quien lo llama lo hace desde `spawn_blocking`.

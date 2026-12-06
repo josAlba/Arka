@@ -1,6 +1,6 @@
 /**
  * Backend parity of the cron engine around DST (the backend uses `croner` with
- * `chrono::Local`). Pinned to Europe/Madrid: spring forward on 29 Mar 2026
+ * the system time zone (`Europe/Madrid` in the app)). Pinned to Europe/Madrid: spring forward on 29 Mar 2026
  * (02:00 → 03:00), fall back on 25 Oct 2026 (03:00 → 02:00).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
