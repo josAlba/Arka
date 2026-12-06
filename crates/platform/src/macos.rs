@@ -4,7 +4,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::{MountInfo, NetworkCost, PowerSource, WakeError};
 
@@ -239,17 +239,17 @@ pub(crate) fn ssid() -> Option<String> {
     })
 }
 
-fn cf_date(at: DateTime<Utc>) -> Owned {
+fn cf_date(at: Timestamp) -> Owned {
     #[allow(clippy::cast_precision_loss)]
-    let seconds = (at.timestamp() - CF_EPOCH) as f64;
+    let seconds = (at.as_second() - CF_EPOCH) as f64;
     // SAFETY: owned result.
     Owned(unsafe { CFDateCreate(std::ptr::null(), seconds) })
 }
 
 /// The last wake-up Arka scheduled (to cancel it).
-static LAST_WAKE: std::sync::Mutex<Option<DateTime<Utc>>> = std::sync::Mutex::new(None);
+static LAST_WAKE: std::sync::Mutex<Option<Timestamp>> = std::sync::Mutex::new(None);
 
-pub(crate) fn schedule_wake(at: DateTime<Utc>) -> Result<(), WakeError> {
+pub(crate) fn schedule_wake(at: Timestamp) -> Result<(), WakeError> {
     let _ = cancel_wake();
     let (date, id, kind) = (cf_date(at), cf_string(WAKE_ID), cf_string("wake"));
     // SAFETY: valid CF objects alive for the call.
@@ -300,7 +300,7 @@ mod tests {
     fn strings_and_dates_round_trip() {
         let s = cf_string("Arka · copia");
         assert_eq!(rust_string(s.0).as_deref(), Some("Arka · copia"));
-        assert!(!cf_date(Utc::now()).0.is_null());
+        assert!(!cf_date(Timestamp::now()).0.is_null());
         // Reads the machine: no panic, a sensible answer.
         let _ = power_source();
         let _ = network_cost();

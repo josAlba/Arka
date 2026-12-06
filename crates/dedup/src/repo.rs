@@ -1,9 +1,9 @@
 //! The small JSON files of a repository (format §2, §3 and §9) and the names of its objects
 //! (format §1), relative to the root of the destination.
 
+use arka_time::Timestamp;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::chunker::{AVG, MAX, MIN};
@@ -121,12 +121,12 @@ pub const CHUNKER_ALGORITHM: &str = "fastcdc2020-keyed";
 
 impl RepoConfig {
     /// The `repo.json` of a new repository.
-    pub fn new(repo_id: [u8; 16], created_at: DateTime<Utc>, encrypted: bool) -> Self {
+    pub fn new(repo_id: [u8; 16], created_at: Timestamp, encrypted: bool) -> Self {
         Self {
             format: "arka-dedup".into(),
             format_version: FORMAT_VERSION,
             repo_id: uuid_text(&repo_id),
-            created_at: created_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            created_at: arka_time::format_secs(created_at),
             encrypted,
             chunker: ChunkerParams {
                 algorithm: CHUNKER_ALGORITHM.into(),
@@ -170,7 +170,7 @@ impl RepoConfig {
         }
         let config: Self =
             serde_json::from_value(value).map_err(|e| DedupError::corrupt(WHAT, e.to_string()))?;
-        let expected = Self::new([0; 16], DateTime::UNIX_EPOCH, config.encrypted);
+        let expected = Self::new([0; 16], Timestamp::UNIX_EPOCH, config.encrypted);
         let unsupported = |field: &str, value: &dyn std::fmt::Debug| {
             Err(DedupError::unsupported(WHAT, format!("{field} {value:?}")))
         };
@@ -245,7 +245,7 @@ impl std::fmt::Debug for KeyFile {
 
 impl KeyFile {
     /// Adds `key` as the newest epoch (no-op if it is already there).
-    pub fn push(&mut self, key: &DedupKey, created_at: DateTime<Utc>) {
+    pub fn push(&mut self, key: &DedupKey, created_at: Timestamp) {
         let id = key.key_id().to_hex();
         if self.keys.iter().any(|k| k.key_id == id) {
             return;
@@ -255,7 +255,7 @@ impl KeyFile {
             KeyRecord {
                 key_id: id,
                 key: STANDARD.encode(key.as_bytes()),
-                created_at: created_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                created_at: arka_time::format_secs(created_at),
             },
         );
     }
@@ -329,8 +329,8 @@ impl LockFile {
     pub const TTL_SECS: i64 = 30 * 60;
 
     /// A lock taken now.
-    pub fn new(install_id: &str, host: &str, kind: LockKind, now: DateTime<Utc>) -> Self {
-        let at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    pub fn new(install_id: &str, host: &str, kind: LockKind, now: Timestamp) -> Self {
+        let at = arka_time::format_secs(now);
         Self {
             install_id: install_id.into(),
             host: host.into(),
@@ -341,14 +341,14 @@ impl LockFile {
     }
 
     /// Renews it.
-    pub fn refresh(&mut self, now: DateTime<Utc>) {
-        self.refreshed_at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    pub fn refresh(&mut self, now: Timestamp) {
+        self.refreshed_at = arka_time::format_secs(now);
     }
 
     /// Whether it still holds at `now` (an unreadable date counts as stale).
-    pub fn is_live(&self, now: DateTime<Utc>) -> bool {
-        DateTime::parse_from_rfc3339(&self.refreshed_at)
-            .map(|t| (now - t.with_timezone(&Utc)).num_seconds() < Self::TTL_SECS)
+    pub fn is_live(&self, now: Timestamp) -> bool {
+        arka_time::parse(&self.refreshed_at)
+            .map(|t| (now - t).as_secs() < Self::TTL_SECS)
             .unwrap_or(false)
     }
 
@@ -367,8 +367,8 @@ impl LockFile {
 mod tests {
     use super::*;
 
-    fn at(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    fn at(s: &str) -> Timestamp {
+        arka_time::parse(s).unwrap()
     }
 
     #[test]

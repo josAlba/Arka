@@ -6,7 +6,6 @@
 //! end      "ARKAIEND" · sha256 [32]  (SHA-256 of every byte before it, magic included)
 //! ```
 
-use chrono::DateTime;
 use sha2::{Digest, Sha256};
 
 use crate::keys::{KeyId, PackId};
@@ -210,8 +209,8 @@ fn array32(b: &[u8]) -> [u8; 32] {
 /// encrypts). `uuid` is the 16 bytes of a fresh UUID v7 (the caller has the clock and the
 /// randomness).
 pub fn file_name(created_at: i64, uuid: [u8; 16], encrypted: bool) -> String {
-    let stamp = DateTime::from_timestamp(created_at, 0)
-        .map(|d| d.format("%Y%m%dT%H%M%SZ").to_string())
+    let stamp = arka_time::from_unix_seconds(created_at)
+        .map(|d| d.strftime("%Y%m%dT%H%M%SZ").to_string())
         .unwrap_or_else(|| "00000000T000000Z".into());
     let h = crate::hex::encode(&uuid);
     format!(

@@ -117,7 +117,7 @@ const VECTOR_REPO_ID: [u8; 16] = [
 fn vector_repository(root: &Path) {
     let config = RepoConfig::new(
         VECTOR_REPO_ID,
-        chrono::DateTime::from_timestamp(1_764_558_900, 0).unwrap(),
+        arka_time::from_unix_seconds(1_764_558_900).unwrap(),
         false,
     );
     write(
@@ -273,7 +273,7 @@ fn generated_repository(root: &Path, encrypt: bool) -> Generated {
     let key = DedupKey::from_bytes([7u8; 32]);
     let keys = key.derive();
     let repo_id = [0x42u8; 16];
-    let when = chrono::DateTime::from_timestamp(1_780_000_000, 0).unwrap();
+    let when = arka_time::from_unix_seconds(1_780_000_000).unwrap();
     let config = RepoConfig::new(repo_id, when, encrypt);
     write(
         &root.join(".arka/dedup/repo.json"),

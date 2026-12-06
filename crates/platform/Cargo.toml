@@ -23,7 +23,7 @@ todo = "warn"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
-chrono = "0.4"
+arka-time = { path = "../time" }
 thiserror = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

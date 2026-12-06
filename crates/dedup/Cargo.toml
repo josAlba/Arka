@@ -26,7 +26,7 @@ rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+arka-time = { path = "../time" }
 # The objects of a destination that encrypts (format §1): `age` files for its public keys.
 age = { version = "0.11", default-features = false }
 # A fresh deduplication key.
