@@ -1,7 +1,7 @@
 //! Events of the Storage context (SDD §6.5, §6.11): the destinations and the copies of the
 //! versions in them.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     DestinationKind, DestinationName, DestinationQuota, KeyId, SpeedDirection, SpeedOrigin,
@@ -20,33 +20,33 @@ pub enum StorageEvent {
         destination_id: DestinationId,
         name: DestinationName,
         kind: DestinationKind,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Name, kind (corrected by the user) or location changed.
     DestinationUpdated {
         destination_id: DestinationId,
         name: DestinationName,
         kind: DestinationKind,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     DestinationRemoved {
         destination_id: DestinationId,
         name: DestinationName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The volume was mounted or the remote destination answers again.
     DestinationConnected {
         destination_id: DestinationId,
         name: DestinationName,
         kind: DestinationKind,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The volume was unmounted or the remote destination does not answer.
     DestinationDisconnected {
         destination_id: DestinationId,
         name: DestinationName,
         kind: DestinationKind,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The destination answers but cannot be used: credentials rejected, read-only, quota
     /// full, changed fingerprint… (`code` is stable, `message` is actionable Spanish).
@@ -56,7 +56,7 @@ pub enum StorageEvent {
         kind: DestinationKind,
         code: String,
         message: String,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The maximum space of the destination changed (`None` = no maximum, SDD §6.11.3).
     DestinationQuotaChanged {
@@ -64,7 +64,7 @@ pub enum StorageEvent {
         name: DestinationName,
         from: Option<DestinationQuota>,
         to: Option<DestinationQuota>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The copies of Arka are over the maximum space (nothing more could be freed), or a
     /// copy did not fit with `StopAndWarn`.
@@ -73,7 +73,7 @@ pub enum StorageEvent {
         name: DestinationName,
         used: ByteSize,
         max: ByteSize,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Back under the maximum space.
     DestinationQuotaRestored {
@@ -81,20 +81,20 @@ pub enum StorageEvent {
         name: DestinationName,
         used: ByteSize,
         max: ByteSize,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The destination encrypts its next copies with `age` (SDD §16.1).
     DestinationEncryptionEnabled {
         destination_id: DestinationId,
         name: DestinationName,
         key: KeyId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The next copies go in clear; the encrypted ones stay as they are.
     DestinationEncryptionDisabled {
         destination_id: DestinationId,
         name: DestinationName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The identity was sealed again with a new password (the versions are not touched).
     /// `with_recovery_key`: the old password was forgotten and the recovery key opened it.
@@ -102,7 +102,7 @@ pub enum StorageEvent {
         destination_id: DestinationId,
         name: DestinationName,
         with_recovery_key: bool,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// A new identity encrypts the next copies; the previous ones keep theirs.
     DestinationKeyRotated {
@@ -110,7 +110,7 @@ pub enum StorageEvent {
         name: DestinationName,
         from: KeyId,
         to: KeyId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// A measured transfer to or from the destination (SDD §6.11.1): an entry of its speed
     /// statistics (`rm_destination_stats`). Not an audit entry.
@@ -122,7 +122,7 @@ pub enum StorageEvent {
         elapsed_ms: u64,
         /// How long opening the write (or the read) took, when known.
         open_ms: Option<u64>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// A transfer from `from` to `to` started (or was resumed) (SDD §6.11.2).
     DestinationTransferStarted {
@@ -132,7 +132,7 @@ pub enum StorageEvent {
         from_name: DestinationName,
         to_name: DestinationName,
         mode: TransferMode,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     DestinationTransferCompleted {
         transfer_id: TransferId,
@@ -145,7 +145,7 @@ pub enum StorageEvent {
         skipped: u32,
         failed: u32,
         bytes: ByteSize,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// `culprit`: the destination that caused it (its "Destino con error" alert opens).
     DestinationTransferFailed {
@@ -157,7 +157,7 @@ pub enum StorageEvent {
         culprit: DestinationId,
         resumable: bool,
         reason: String,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     DestinationTransferCancelled {
         transfer_id: TransferId,
@@ -165,7 +165,7 @@ pub enum StorageEvent {
         to: DestinationId,
         from_name: DestinationName,
         to_name: DestinationName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The bandwidth limit of the destination changed (SDD §10.17, audit; `None` = no
     /// limit).
@@ -174,7 +174,7 @@ pub enum StorageEvent {
         name: DestinationName,
         from: Option<BandwidthPolicy>,
         to: Option<BandwidthPolicy>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The first incremental write created the deduplicated repository of the destination
     /// (ADR-013): `repo.json` and, if it encrypts, `key.age` with the epoch `key`.
@@ -183,7 +183,7 @@ pub enum StorageEvent {
         name: DestinationName,
         repo_id: DedupRepoId,
         key: DedupKeyId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// A compaction freed the space of deleted versions (SDD §10.16, activity).
     DedupRepositoryPruned {
@@ -193,7 +193,7 @@ pub enum StorageEvent {
         packs_repacked: u32,
         bytes_freed: ByteSize,
         bytes_rewritten: ByteSize,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Packs are missing or do not match their name (SDD §10.8, alert): the copies whose
     /// trees use their chunks are corrupt until repaired.
@@ -201,7 +201,7 @@ pub enum StorageEvent {
         destination_id: DestinationId,
         name: DestinationName,
         packs: Vec<PackId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// A copy of a version was written and checked in a destination.
     VersionCopyStored {
@@ -209,14 +209,14 @@ pub enum StorageEvent {
         plan_id: PlanId,
         destination_id: DestinationId,
         stored_size: ByteSize,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The destination was not available: the copy waits for it (the synchronizer delivers it).
     VersionCopyPending {
         version_id: VersionId,
         plan_id: PlanId,
         destination_id: DestinationId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The copy cannot be delivered (FAT32 with more than 4 GB, credentials…).
     VersionCopyFailed {
@@ -225,7 +225,7 @@ pub enum StorageEvent {
         destination_id: DestinationId,
         code: String,
         message: String,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The file of a copy was deleted (retention of that destination, or by hand).
     VersionCopyDeleted {
@@ -233,13 +233,13 @@ pub enum StorageEvent {
         plan_id: PlanId,
         destination_id: DestinationId,
         reason: DeletionReason,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 }
 
 impl StorageEvent {
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         match self {
             Self::DestinationAdded { occurred_at, .. }
             | Self::DestinationUpdated { occurred_at, .. }

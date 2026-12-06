@@ -1,7 +1,7 @@
 //! `ContainerInventory` aggregate (SDD §6.8): what is known of the containers of one server.
 //! Arka **observes** the containers, it never controls them.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::{
     ActionOutcome, ComposeProject, ComposeService, ContainerAction, ContainerEvent,
@@ -13,10 +13,10 @@ use crate::shared::{DomainError, DomainEvent, ServerId};
 /// Restarts within [`RESTART_LOOP_WINDOW`] that make a restart loop.
 pub const RESTART_LOOP_THRESHOLD: usize = 3;
 /// The window of the restart loop detection (10 minutes).
-pub const RESTART_LOOP_WINDOW: TimeDelta = TimeDelta::minutes(10);
+pub const RESTART_LOOP_WINDOW: SignedDuration = SignedDuration::from_mins(10);
 /// An unchanged inventory is saved again after this long, so "último inventario: hace X"
 /// stays true while nothing changes.
-pub const REPORT_EVERY: TimeDelta = TimeDelta::minutes(5);
+pub const REPORT_EVERY: SignedDuration = SignedDuration::from_mins(5);
 
 /// One container as read from the engine (input of [`ContainerInventory::observe`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub struct ContainerObservation {
     pub service: Option<ComposeService>,
     pub state: ContainerState,
     pub health: ContainerHealth,
-    pub started_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
     /// `RestartCount` when the adapter knows it (inspect); `None` otherwise.
     pub restart_count: Option<u32>,
     pub ports: Vec<PublishedPort>,
@@ -45,7 +45,7 @@ pub struct InventorySnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RestartHistory {
     /// When each restart was noticed, oldest first, within the window.
-    restarts: Vec<DateTime<Utc>>,
+    restarts: Vec<Timestamp>,
     /// A loop was reported and has not calmed down yet.
     in_loop: bool,
 }
@@ -53,12 +53,12 @@ pub struct RestartHistory {
 impl RestartHistory {
     /// Rehydrates a history (repositories).
     #[must_use]
-    pub const fn restore(restarts: Vec<DateTime<Utc>>, in_loop: bool) -> Self {
+    pub const fn restore(restarts: Vec<Timestamp>, in_loop: bool) -> Self {
         Self { restarts, in_loop }
     }
 
     #[must_use]
-    pub fn restarts(&self) -> &[DateTime<Utc>] {
+    pub fn restarts(&self) -> &[Timestamp] {
         &self.restarts
     }
 
@@ -75,7 +75,7 @@ impl RestartHistory {
 
     /// Records `n` restarts at `now`, forgets those out of the window and returns `true`
     /// when a loop starts now.
-    fn record(&mut self, n: u32, now: DateTime<Utc>) -> bool {
+    fn record(&mut self, n: u32, now: Timestamp) -> bool {
         for _ in 0..n.min(50) {
             self.restarts.push(now);
         }
@@ -98,15 +98,15 @@ pub struct ObservedContainer {
     pub state: ContainerState,
     pub health: ContainerHealth,
     pub restarts: RestartHistory,
-    pub started_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
     pub restart_count: Option<u32>,
     pub ports: Vec<PublishedPort>,
     /// When its state or health last changed (or when it was discovered).
-    pub changed_at: DateTime<Utc>,
+    pub changed_at: Timestamp,
 }
 
 impl ObservedContainer {
-    fn from_observation(o: ContainerObservation, now: DateTime<Utc>) -> Self {
+    fn from_observation(o: ContainerObservation, now: Timestamp) -> Self {
         Self {
             id: o.id,
             name: o.name,
@@ -136,7 +136,7 @@ pub struct ContainerInventoryParts {
     pub server: ServerId,
     pub reachability: DockerReachability,
     pub containers: Vec<ObservedContainer>,
-    pub observed_at: Option<DateTime<Utc>>,
+    pub observed_at: Option<Timestamp>,
     pub version: u64,
 }
 
@@ -150,9 +150,9 @@ pub struct ContainerInventory {
     server: ServerId,
     reachability: DockerReachability,
     containers: Vec<ObservedContainer>,
-    observed_at: Option<DateTime<Utc>>,
+    observed_at: Option<Timestamp>,
     /// When the inventory was last reported (saved with `ContainerInventoryObserved`).
-    reported_at: Option<DateTime<Utc>>,
+    reported_at: Option<Timestamp>,
     version: u64,
     events: Vec<DomainEvent>,
 }
@@ -191,7 +191,7 @@ impl ContainerInventory {
         self.events.push(DomainEvent::Containers(event));
     }
 
-    fn check_time(&self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    fn check_time(&self, now: Timestamp) -> Result<(), DomainError> {
         let last = match &self.reachability {
             DockerReachability::Unreachable { since, .. } => self.observed_at.max(Some(*since)),
             _ => self.observed_at,
@@ -211,7 +211,7 @@ impl ContainerInventory {
     pub fn observe(
         &mut self,
         snapshot: InventorySnapshot,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.check_time(now)?;
         for (i, c) in snapshot.containers.iter().enumerate() {
@@ -324,7 +324,7 @@ impl ContainerInventory {
         &mut self,
         mut c: ObservedContainer,
         obs: ContainerObservation,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> (ObservedContainer, bool) {
         let server_id = self.server;
         let mut changed = false;
@@ -405,7 +405,7 @@ impl ContainerInventory {
     pub fn mark_unreachable(
         &mut self,
         reason: UnreachableReason,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.check_time(now)?;
         let since = match &self.reachability {
@@ -435,7 +435,7 @@ impl ContainerInventory {
         container: &ContainerId,
         action: ContainerAction,
         outcome: ActionOutcome,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         let name = self
             .container(container)
@@ -461,7 +461,7 @@ impl ContainerInventory {
         name: ContainerName,
         paused: bool,
         outcome: ActionOutcome,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         self.push(ContainerEvent::ContainerActionPerformed {
             server_id: self.server,
@@ -477,7 +477,7 @@ impl ContainerInventory {
         });
     }
 
-    fn report(&mut self, now: DateTime<Utc>) {
+    fn report(&mut self, now: Timestamp) {
         self.reported_at = Some(now);
         let containers = u32::try_from(self.containers.len()).unwrap_or(u32::MAX);
         let running = u32::try_from(
@@ -528,7 +528,7 @@ impl ContainerInventory {
     }
 
     #[must_use]
-    pub const fn observed_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn observed_at(&self) -> Option<Timestamp> {
         self.observed_at
     }
 

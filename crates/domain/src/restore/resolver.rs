@@ -1,6 +1,6 @@
 //! `PointInTimeResolver` (SDD §6.12): "restore the server to a moment". Pure.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::shared::VersionId;
 
@@ -8,7 +8,7 @@ use crate::shared::VersionId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersionPoint {
     pub id: VersionId,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Only `Available` versions can be picked (deleted, missing or corrupt ones are drawn
     /// on the timeline but skipped).
     pub restorable: bool,
@@ -31,11 +31,11 @@ pub struct Pick<K> {
 /// Result of [`PointInTimeResolver::resolve`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution<K> {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// One per lane, in the order of the lanes.
     pub picks: Vec<Pick<K>>,
     /// Time between the oldest and the newest picked versions (`None` with fewer than two).
-    pub gap: Option<TimeDelta>,
+    pub gap: Option<SignedDuration>,
 }
 
 impl<K> Resolution<K> {
@@ -53,12 +53,12 @@ pub struct PointInTimeResolver;
 
 impl PointInTimeResolver {
     /// Above this gap between the picked versions the UI shows a warning.
-    pub const WARN_GAP: TimeDelta = TimeDelta::hours(1);
+    pub const WARN_GAP: SignedDuration = SignedDuration::from_hours(1);
 
     /// For each lane, the restorable version with the greatest `created_at ≤ at` (ties: the
     /// greatest id, i.e. the one recorded last), and the gap between the picks.
     #[must_use]
-    pub fn resolve<K: Clone>(at: DateTime<Utc>, lanes: &[Lane<K>]) -> Resolution<K> {
+    pub fn resolve<K: Clone>(at: Timestamp, lanes: &[Lane<K>]) -> Resolution<K> {
         let picks: Vec<Pick<K>> = lanes
             .iter()
             .map(|lane| Pick {
@@ -71,7 +71,7 @@ impl PointInTimeResolver {
                     .copied(),
             })
             .collect();
-        let times: Vec<DateTime<Utc>> = picks
+        let times: Vec<Timestamp> = picks
             .iter()
             .filter_map(|p| p.version.map(|v| v.created_at))
             .collect();
@@ -85,16 +85,15 @@ impl PointInTimeResolver {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use proptest::prelude::*;
 
     use super::*;
 
-    fn t(h: u32, m: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 26, h, m, 0).unwrap()
+    fn t(h: u32, m: u32) -> Timestamp {
+        arka_time::utc_at(2026, 11, 26, h, m, 0).unwrap()
     }
 
-    fn point(at: DateTime<Utc>, restorable: bool) -> VersionPoint {
+    fn point(at: Timestamp, restorable: bool) -> VersionPoint {
         VersionPoint {
             id: VersionId::new(),
             created_at: at,
@@ -123,12 +122,12 @@ mod tests {
         let r = PointInTimeResolver::resolve(t(4, 30), &lanes);
         assert_eq!(r.picks[0].version, Some(db[1]));
         assert_eq!(r.picks[1].version, Some(files[0]));
-        assert_eq!(r.gap, Some(TimeDelta::minutes(45)));
+        assert_eq!(r.gap, Some(SignedDuration::from_mins(45)));
         assert!(!r.warns());
         // At exactly a version's time it is included.
         let r = PointInTimeResolver::resolve(t(5, 15), &lanes);
         assert_eq!(r.picks[0].version, Some(db[2]));
-        assert_eq!(r.gap, Some(TimeDelta::minutes(75)));
+        assert_eq!(r.gap, Some(SignedDuration::from_mins(75)));
         assert!(r.warns());
     }
 
@@ -158,9 +157,9 @@ mod tests {
             let base = t(0, 0);
             let versions: Vec<VersionPoint> = offsets
                 .iter()
-                .map(|(o, r)| point(base + TimeDelta::minutes(*o), *r))
+                .map(|(o, r)| point(base + SignedDuration::from_mins(*o), *r))
                 .collect();
-            let at = base + TimeDelta::minutes(at);
+            let at = base + SignedDuration::from_mins(at);
             let r = PointInTimeResolver::resolve(at, &[Lane { resource: (), versions: versions.clone() }]);
             match r.picks[0].version {
                 Some(p) => {
@@ -186,19 +185,19 @@ mod tests {
                 .enumerate()
                 .map(|(i, l)| Lane {
                     resource: i,
-                    versions: l.iter().map(|o| point(base + TimeDelta::minutes(*o), true)).collect(),
+                    versions: l.iter().map(|o| point(base + SignedDuration::from_mins(*o), true)).collect(),
                 })
                 .collect();
-            let r = PointInTimeResolver::resolve(base + TimeDelta::minutes(at), &lanes);
+            let r = PointInTimeResolver::resolve(base + SignedDuration::from_mins(at), &lanes);
             prop_assert_eq!(r.picks.len(), lanes.len());
             let picked: Vec<_> = r.picks.iter().filter_map(|p| p.version).collect();
             if picked.len() >= 2 {
                 let gap = r.gap.unwrap();
-                prop_assert!(gap >= TimeDelta::zero());
+                prop_assert!(gap >= SignedDuration::ZERO);
                 let min = picked.iter().map(|v| v.created_at).min().unwrap();
                 let max = picked.iter().map(|v| v.created_at).max().unwrap();
                 prop_assert_eq!(gap, max - min);
-                prop_assert_eq!(r.warns(), gap > TimeDelta::hours(1));
+                prop_assert_eq!(r.warns(), gap > SignedDuration::from_hours(1));
             } else {
                 prop_assert_eq!(r.gap, None);
             }

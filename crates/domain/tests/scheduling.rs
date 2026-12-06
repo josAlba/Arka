@@ -8,8 +8,8 @@ use std::time::Duration as StdDuration;
 use arka_domain::services::{FireDecision, NextFireCalculator};
 use arka_domain::shared::DomainError;
 use arka_domain::tasks::{CronExpr, MisfirePolicy, Schedule, ScheduleInterval};
-use chrono::{Duration, FixedOffset};
-use common::{Cet2026, at};
+use arka_time::{Offset, SignedDuration, TimeZone};
+use common::{at, cet};
 use pretty_assertions::assert_eq;
 
 fn cron(expr: &str) -> Schedule {
@@ -57,7 +57,7 @@ fn next_fire_and_upcoming_for_cron() {
 
 #[test]
 fn cron_is_evaluated_in_the_calculator_time_zone() {
-    let madrid_winter = FixedOffset::east_opt(3600).unwrap();
+    let madrid_winter = TimeZone::fixed(Offset::from_seconds(3600).unwrap());
     let calc = NextFireCalculator::new(madrid_winter);
     // 03:15 local = 02:15 UTC.
     assert_eq!(
@@ -111,7 +111,7 @@ fn on_time_fire() {
         &cron("15 3 * * *"),
         MisfirePolicy::Skip,
         at(2026, 11, 25, 3, 15),
-        at(2026, 11, 26, 3, 15) + Duration::seconds(1),
+        at(2026, 11, 26, 3, 15) + SignedDuration::from_secs(1),
     );
     assert_eq!(
         decision,
@@ -167,7 +167,7 @@ fn skip_still_fires_the_on_time_occurrence() {
         &every(60),
         MisfirePolicy::Skip,
         at(2026, 11, 26, 7, 0),
-        at(2026, 11, 26, 10, 0) + Duration::seconds(30),
+        at(2026, 11, 26, 10, 0) + SignedDuration::from_secs(30),
     );
     assert_eq!(
         decision,
@@ -203,7 +203,7 @@ fn interval_misfire() {
 
 #[test]
 fn grace_is_configurable() {
-    let calc = NextFireCalculator::utc().with_grace(Duration::minutes(10));
+    let calc = NextFireCalculator::utc().with_grace(SignedDuration::from_mins(10));
     let decision = calc.decide(
         &cron("0 * * * *"),
         MisfirePolicy::Skip,
@@ -223,7 +223,7 @@ fn grace_is_configurable() {
 /// the future", and `Skip` keeps skipping the fires missed while the Mac slept.
 #[test]
 fn fall_back_night_never_schedules_a_fire_in_the_future() {
-    let calc = NextFireCalculator::new(Cet2026);
+    let calc = NextFireCalculator::new(cet());
     for expr in ["0 * * * *", "30 2 * * *"] {
         let schedule = cron(expr);
         let last_fire = at(2026, 10, 23, 22, 0);
@@ -238,7 +238,7 @@ fn fall_back_night_never_schedules_a_fire_in_the_future() {
                         );
                         assert!(
                             policy == MisfirePolicy::RunOnce
-                                || now - scheduled_for <= Duration::seconds(60),
+                                || now - scheduled_for <= SignedDuration::from_secs(60),
                             "{expr} at {now}: Skip fired a missed fire ({scheduled_for})"
                         );
                     }
@@ -248,7 +248,7 @@ fn fall_back_night_never_schedules_a_fire_in_the_future() {
                     FireDecision::Wait { .. } => {}
                 }
             }
-            now += Duration::minutes(5);
+            now += SignedDuration::from_mins(5);
         }
     }
 }

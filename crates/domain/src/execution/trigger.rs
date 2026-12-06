@@ -1,6 +1,6 @@
 //! Why a run was launched.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::shared::RunId;
 
@@ -9,7 +9,7 @@ use crate::shared::RunId;
 pub enum RunTrigger {
     Manual,
     Scheduled {
-        fire_time: DateTime<Utc>,
+        fire_time: Timestamp,
     },
     /// Manual retry of a previous failed run (`RetryRun` command).
     Retry {

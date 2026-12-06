@@ -6,7 +6,7 @@
 //! no forecast. Too little history (fewer than [`MIN_DAYS`] days with data) has none either:
 //! one big first copy is not a trend.
 
-use chrono::{DateTime, Duration, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::shared::ByteSize;
 
@@ -28,9 +28,9 @@ pub struct Forecast {
 impl Forecast {
     /// The day it fills up, from `now`.
     #[must_use]
-    pub fn full_at(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn full_at(&self, now: Timestamp) -> Option<Timestamp> {
         self.days_until_full
-            .map(|d| now + Duration::days(i64::from(d)))
+            .map(|d| now + SignedDuration::from_hours(i64::from(d) * 24))
     }
 }
 
@@ -42,10 +42,7 @@ impl GrowthForecast {
     /// `points`: (day, total bytes kept that day), one per day, oldest first. `free`: the free
     /// space of the destination now (`None`: unknown, only the pace is computed).
     #[must_use]
-    pub fn estimate(
-        points: &[(DateTime<Utc>, ByteSize)],
-        free: Option<ByteSize>,
-    ) -> Option<Forecast> {
+    pub fn estimate(points: &[(Timestamp, ByteSize)], free: Option<ByteSize>) -> Option<Forecast> {
         // The days before the first copy are not history.
         let first = points.iter().position(|(_, b)| b.bytes() > 0)?;
         let data = &points[first..];
@@ -56,7 +53,7 @@ impl GrowthForecast {
         #[allow(clippy::cast_precision_loss)]
         let xs: Vec<f64> = data
             .iter()
-            .map(|(at, _)| (*at - origin).num_seconds() as f64 / 86_400.0)
+            .map(|(at, _)| (*at - origin).as_secs() as f64 / 86_400.0)
             .collect();
         #[allow(clippy::cast_precision_loss)]
         let ys: Vec<f64> = data.iter().map(|(_, b)| b.bytes() as f64).collect();
@@ -90,18 +87,17 @@ impl GrowthForecast {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
 
-    fn series(sizes: &[u64]) -> Vec<(DateTime<Utc>, ByteSize)> {
-        let start = Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap();
+    fn series(sizes: &[u64]) -> Vec<(Timestamp, ByteSize)> {
+        let start = arka_time::utc_at(2026, 11, 1, 0, 0, 0).unwrap();
         sizes
             .iter()
             .enumerate()
             .map(|(i, b)| {
                 (
-                    start + Duration::days(i64::try_from(i).unwrap()),
+                    start + SignedDuration::from_hours(i64::try_from(i).unwrap() * 24),
                     ByteSize::new(*b),
                 )
             })
@@ -116,10 +112,10 @@ mod tests {
         let f = GrowthForecast::estimate(&points, Some(ByteSize::new(120 * GB))).unwrap();
         assert!((f.bytes_per_day - GB as f64).abs() < 1.0);
         assert_eq!(f.days_until_full, Some(120));
-        let now = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let now = arka_time::utc_at(2026, 12, 1, 0, 0, 0).unwrap();
         assert_eq!(
             f.full_at(now),
-            Some(Utc.with_ymd_and_hms(2027, 3, 31, 0, 0, 0).unwrap())
+            Some(arka_time::utc_at(2027, 3, 31, 0, 0, 0).unwrap())
         );
     }
 

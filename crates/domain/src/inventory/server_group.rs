@@ -4,7 +4,7 @@
 //! Membership lives in [`super::Server`] (`server.move_to_group(..)`), not here: moving a
 //! server changes one aggregate and the group does not grow with lists of ids.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::shared::text::text_newtype;
 use crate::shared::{Appearance, DomainError, DomainEvent, IdentityColor, ServerGroupId};
@@ -52,7 +52,7 @@ impl ServerGroup {
         name: ServerGroupName,
         color: Option<IdentityColor>,
         position: u32,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Self {
         let mut group = Self {
             id,
@@ -85,7 +85,7 @@ impl ServerGroup {
     }
 
     /// Renames the group. Emits `ServerGroupRenamed` only if the name changed.
-    pub fn rename(&mut self, name: ServerGroupName, now: DateTime<Utc>) {
+    pub fn rename(&mut self, name: ServerGroupName, now: Timestamp) {
         if self.name == name {
             return;
         }
@@ -100,7 +100,7 @@ impl ServerGroup {
 
     /// Changes colour and icon (`None` = accent / default icon). Emits
     /// `ServerGroupAppearanceChanged` only if it changed.
-    pub fn set_appearance(&mut self, appearance: Appearance, now: DateTime<Utc>) {
+    pub fn set_appearance(&mut self, appearance: Appearance, now: Timestamp) {
         if self.appearance == appearance {
             return;
         }
@@ -114,14 +114,14 @@ impl ServerGroup {
     }
 
     /// Changes only the colour, keeping the icon (the former `RecolorServerGroup`).
-    pub fn recolor(&mut self, color: Option<IdentityColor>, now: DateTime<Utc>) {
+    pub fn recolor(&mut self, color: Option<IdentityColor>, now: Timestamp) {
         let appearance = Appearance::new(color, self.appearance.icon);
         self.set_appearance(appearance, now);
     }
 
     /// Marks the group as deleted. Its servers must be moved to "Sin grupo" first (same
     /// transaction). Emits `ServerGroupDeleted`.
-    pub fn delete(&mut self, now: DateTime<Utc>) {
+    pub fn delete(&mut self, now: Timestamp) {
         self.events.push(DomainEvent::ServerGroupDeleted {
             group_id: self.id,
             name: self.name.clone(),
@@ -174,7 +174,7 @@ impl ServerGroup {
 pub fn reorder_groups(
     groups: &mut [ServerGroup],
     order: &[ServerGroupId],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Option<DomainEvent>, DomainError> {
     if order.len() != groups.len() {
         return Err(DomainError::GroupOrderMismatch);
@@ -220,14 +220,13 @@ pub fn compact_positions(groups: &mut [ServerGroup]) -> Vec<ServerGroupId> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::shared::{IconKey, IconRef, PaletteColor};
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap()
     }
 
     fn group(name: &str, position: u32) -> ServerGroup {

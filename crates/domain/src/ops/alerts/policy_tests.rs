@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use chrono::{TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -46,7 +46,7 @@ fn failed(plan: PlanId, server: ServerId, code: &str) -> DomainEvent {
         plan_id: plan,
         server_id: server,
         error: RunError::permanent(ErrorCode::new(code).unwrap(), "Credenciales rechazadas"),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     }
 }
 
@@ -56,7 +56,7 @@ fn succeeded(plan: PlanId, server: ServerId) -> DomainEvent {
         plan_id: plan,
         server_id: server,
         version_id: VersionId::new(),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     }
 }
 
@@ -96,7 +96,7 @@ fn host_key_changed_is_its_own_kind_resolved_by_confirming() {
         server_id: server,
         name: crate::inventory::ServerName::new("web-01").unwrap(),
         host: crate::inventory::Host::parse("10.0.0.1").unwrap(),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     assert_eq!(
         summary(&p.on_event(&confirmed, &facts())),
@@ -111,7 +111,7 @@ fn restores_open_and_never_resolve_by_themselves() {
     let failed = DomainEvent::Restore(RestoreEvent::RestoreFailed {
         restore_id: id,
         error: None,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&failed, &facts())),
@@ -121,7 +121,7 @@ fn restores_open_and_never_resolve_by_themselves() {
         restore_id: id,
         succeeded: 1,
         failed: 1,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&partial, &facts())),
@@ -129,7 +129,7 @@ fn restores_open_and_never_resolve_by_themselves() {
     );
 }
 
-fn health(server: ServerId, current: ServerHealth, at: chrono::DateTime<Utc>) -> DomainEvent {
+fn health(server: ServerId, current: ServerHealth, at: Timestamp) -> DomainEvent {
     DomainEvent::ServerHealthChanged {
         server_id: server,
         previous: ServerHealth::Online,
@@ -142,34 +142,45 @@ fn health(server: ServerId, current: ServerHealth, at: chrono::DateTime<Utc>) ->
 fn a_server_is_down_only_after_five_minutes() {
     let mut p = AlertPolicy::new();
     let server = ServerId::new();
-    let t = Utc::now();
+    let t = Timestamp::now();
     assert!(
         p.on_event(&health(server, ServerHealth::Offline, t), &facts())
             .is_empty()
     );
-    assert!(p.tick(t + TimeDelta::minutes(4)).is_empty(), "a short cut");
-    let out = p.tick(t + TimeDelta::minutes(5));
+    assert!(
+        p.tick(t + SignedDuration::from_mins(4)).is_empty(),
+        "a short cut"
+    );
+    let out = p.tick(t + SignedDuration::from_mins(5));
     assert_eq!(
         summary(&out),
         vec![(AlertKind::ServerDown, Some(Severity::Critical))]
     );
-    assert!(p.tick(t + TimeDelta::minutes(9)).is_empty(), "once");
+    assert!(p.tick(t + SignedDuration::from_mins(9)).is_empty(), "once");
     let out = p.on_event(
-        &health(server, ServerHealth::Online, t + TimeDelta::minutes(10)),
+        &health(
+            server,
+            ServerHealth::Online,
+            t + SignedDuration::from_mins(10),
+        ),
         &facts(),
     );
     assert_eq!(summary(&out), vec![(AlertKind::ServerDown, None)]);
     // A cut of seconds: no alert, nothing to resolve.
     p.on_event(&health(server, ServerHealth::Offline, t), &facts());
     let out = p.on_event(
-        &health(server, ServerHealth::Online, t + TimeDelta::seconds(20)),
+        &health(
+            server,
+            ServerHealth::Online,
+            t + SignedDuration::from_secs(20),
+        ),
         &facts(),
     );
     assert!(out.is_empty());
-    assert!(p.tick(t + TimeDelta::hours(1)).is_empty());
+    assert!(p.tick(t + SignedDuration::from_hours(1)).is_empty());
     // Seeded at start-up with its alert already open: no second one.
     p.seed_offline(server, "web-01".into(), t, true);
-    assert!(p.tick(t + TimeDelta::hours(1)).is_empty());
+    assert!(p.tick(t + SignedDuration::from_hours(1)).is_empty());
 }
 
 #[test]
@@ -181,14 +192,14 @@ fn retention_quota_resolves_with_a_run_that_meets_it() {
         plan_id: plan,
         server_id: server,
         attempt: 1,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     let quota = DomainEvent::RetentionQuotaExceeded {
         plan_id: plan,
         server_id: server,
         kept_size: ByteSize::new(30),
         limit: ByteSize::new(20),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     p.on_event(&started, &facts());
     assert_eq!(
@@ -211,12 +222,12 @@ fn damaged_versions_resolve_when_verified_or_deleted() {
     let corrupt = DomainEvent::VersionCorruptDetected {
         version_id: version,
         plan_id: plan,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     let missing = DomainEvent::VersionMissingDetected {
         version_id: version,
         plan_id: plan,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     assert_eq!(
         summary(&p.on_event(&corrupt, &facts())),
@@ -229,7 +240,7 @@ fn damaged_versions_resolve_when_verified_or_deleted() {
     let verified = DomainEvent::VersionVerified {
         version_id: version,
         plan_id: plan,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     assert_eq!(
         summary(&p.on_event(&verified, &facts())),
@@ -246,7 +257,7 @@ fn level(to: SpaceLevel) -> DomainEvent {
         free: Some(ByteSize::new(3)),
         total: Some(ByteSize::new(100)),
         shortfall: None,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     })
 }
 
@@ -285,7 +296,7 @@ fn state(to: ContainerState) -> impl FnOnce(ServerId, ContainerName) -> Containe
         name,
         from: ContainerState::Running,
         to,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     }
 }
 
@@ -317,7 +328,7 @@ fn containers_only_with_always_monitoring() {
             name,
             from: ContainerHealth::Healthy,
             to: ContainerHealth::Unhealthy,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         }
     });
     assert_eq!(
@@ -329,7 +340,7 @@ fn containers_only_with_always_monitoring() {
         server_id: server,
         from: MonitoringMode::Always,
         to: MonitoringMode::OnDemand,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&mode, &facts())),
@@ -341,7 +352,7 @@ fn containers_only_with_always_monitoring() {
 fn restart_loops_calm_down_and_docker_comes_back() {
     let mut p = AlertPolicy::new();
     let server = ServerId::new();
-    let t = Utc::now();
+    let t = Timestamp::now();
     let looping = container(server, |server_id, name| {
         ContainerEvent::ContainerRestartLoopDetected {
             server_id,
@@ -360,9 +371,9 @@ fn restart_loops_calm_down_and_docker_comes_back() {
         unreachable!()
     };
     assert_eq!(params["restarts"], "4");
-    assert!(p.tick(t + TimeDelta::minutes(5)).is_empty());
+    assert!(p.tick(t + SignedDuration::from_mins(5)).is_empty());
     assert_eq!(
-        summary(&p.tick(t + TimeDelta::minutes(11))),
+        summary(&p.tick(t + SignedDuration::from_mins(11))),
         vec![(AlertKind::ContainerProblem, None)]
     );
     let unreachable = DomainEvent::Containers(ContainerEvent::DockerUnreachable {
@@ -420,17 +431,20 @@ fn restart_loops_calm_down_and_docker_comes_back() {
 fn copies_pending_more_than_three_days() {
     let mut p = AlertPolicy::new();
     let (destination, version) = (DestinationId::new(), VersionId::new());
-    let t = Utc::now();
+    let t = Timestamp::now();
     p.copy_pending(destination, version, t);
-    assert!(p.tick(t + TimeDelta::days(2)).is_empty());
-    let out = p.tick(t + TimeDelta::days(3));
+    assert!(p.tick(t + SignedDuration::from_hours(48)).is_empty());
+    let out = p.tick(t + SignedDuration::from_hours(72));
     assert_eq!(
         summary(&out),
         vec![(AlertKind::CopiesPending, Some(Severity::Warning))]
     );
-    assert!(p.tick(t + TimeDelta::days(4)).is_empty(), "same count");
+    assert!(
+        p.tick(t + SignedDuration::from_hours(96)).is_empty(),
+        "same count"
+    );
     assert_eq!(
-        summary(&p.copy_settled(destination, version, t + TimeDelta::days(4))),
+        summary(&p.copy_settled(destination, version, t + SignedDuration::from_hours(96))),
         vec![(AlertKind::CopiesPending, None)]
     );
 }
@@ -442,7 +456,7 @@ fn deleted_plans_and_removed_servers_resolve_their_alerts() {
     let deleted = DomainEvent::PlanDeleted {
         plan_id: plan,
         server_id: server,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     assert_eq!(
         summary(&p.on_event(&deleted, &facts())),
@@ -453,7 +467,7 @@ fn deleted_plans_and_removed_servers_resolve_their_alerts() {
     );
     let removed = DomainEvent::ServerRemoved {
         server_id: server,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     assert!(matches!(
         p.on_event(&removed, &facts()).as_slice(),
@@ -463,7 +477,7 @@ fn deleted_plans_and_removed_servers_resolve_their_alerts() {
     let enabled = DomainEvent::PlanEnabled {
         plan_id: plan,
         server_id: server,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     assert!(p.on_event(&enabled, &facts()).is_empty());
 }
@@ -496,7 +510,7 @@ fn remote_or_primary_destinations_alert_after_five_minutes() {
     use crate::storage::{DestinationKind, DestinationName, StorageEvent as S};
     let mut p = AlertPolicy::new();
     let id = DestinationId::new();
-    let t = Utc::now();
+    let t = Timestamp::now();
     let name = DestinationName::new("NAS").unwrap();
     let down = storage(S::DestinationDisconnected {
         destination_id: id,
@@ -505,8 +519,8 @@ fn remote_or_primary_destinations_alert_after_five_minutes() {
         occurred_at: t,
     });
     assert!(p.on_event(&down, &destination_facts(true)).is_empty());
-    assert!(p.tick(t + TimeDelta::minutes(4)).is_empty());
-    let out = p.tick(t + TimeDelta::minutes(5));
+    assert!(p.tick(t + SignedDuration::from_mins(4)).is_empty());
+    let out = p.tick(t + SignedDuration::from_mins(5));
     assert_eq!(
         summary(&out),
         vec![(AlertKind::DestinationDisconnected, Some(Severity::Warning))]
@@ -518,12 +532,15 @@ fn remote_or_primary_destinations_alert_after_five_minutes() {
         params.get("destinationName").map(String::as_str),
         Some("Pendrive azul")
     );
-    assert!(p.tick(t + TimeDelta::minutes(6)).is_empty(), "opened once");
+    assert!(
+        p.tick(t + SignedDuration::from_mins(6)).is_empty(),
+        "opened once"
+    );
     let up = storage(S::DestinationConnected {
         destination_id: id,
         name,
         kind: DestinationKind::Sftp,
-        occurred_at: t + TimeDelta::minutes(7),
+        occurred_at: t + SignedDuration::from_mins(7),
     });
     assert_eq!(
         summary(&p.on_event(&up, &destination_facts(true))),
@@ -539,7 +556,7 @@ fn an_unplugged_pen_drive_only_alerts_with_old_pending_copies() {
     use crate::storage::{DestinationKind, DestinationName, StorageEvent as S};
     let mut p = AlertPolicy::new();
     let (id, version, plan) = (DestinationId::new(), VersionId::new(), PlanId::new());
-    let t = Utc::now();
+    let t = Timestamp::now();
     let down = storage(S::DestinationDisconnected {
         destination_id: id,
         name: DestinationName::new("Pendrive azul").unwrap(),
@@ -547,16 +564,16 @@ fn an_unplugged_pen_drive_only_alerts_with_old_pending_copies() {
         occurred_at: t,
     });
     p.on_event(&down, &destination_facts(false));
-    assert!(p.tick(t + TimeDelta::days(1)).is_empty());
+    assert!(p.tick(t + SignedDuration::from_hours(24)).is_empty());
     let pending = storage(S::VersionCopyPending {
         version_id: version,
         plan_id: plan,
         destination_id: id,
-        occurred_at: t + TimeDelta::days(1),
+        occurred_at: t + SignedDuration::from_hours(24),
     });
     assert!(p.on_event(&pending, &destination_facts(false)).is_empty());
-    assert!(p.tick(t + TimeDelta::days(2)).is_empty());
-    let kinds = summary(&p.tick(t + TimeDelta::days(4)));
+    assert!(p.tick(t + SignedDuration::from_hours(48)).is_empty());
+    let kinds = summary(&p.tick(t + SignedDuration::from_hours(96)));
     assert!(kinds.contains(&(AlertKind::CopiesPending, Some(Severity::Warning))));
     assert!(kinds.contains(&(AlertKind::DestinationDisconnected, Some(Severity::Warning))));
     // Delivered when it is plugged in: the pending alert resolves.
@@ -565,7 +582,7 @@ fn an_unplugged_pen_drive_only_alerts_with_old_pending_copies() {
         plan_id: plan,
         destination_id: id,
         stored_size: ByteSize::new(1),
-        occurred_at: t + TimeDelta::days(5),
+        occurred_at: t + SignedDuration::from_hours(120),
     });
     let kinds = summary(&p.on_event(&stored, &destination_facts(false)));
     assert!(kinds.contains(&(AlertKind::CopiesPending, None)));
@@ -583,7 +600,7 @@ fn destination_errors_and_failed_copies() {
         kind: DestinationKind::Sftp,
         code: "AuthFailed".into(),
         message: "Credenciales rechazadas".into(),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&error, &destination_facts(true))),
@@ -595,7 +612,7 @@ fn destination_errors_and_failed_copies() {
         destination_id: id,
         code: "FileTooLarge".into(),
         message: "FAT32".into(),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&failed, &destination_facts(false))),
@@ -604,7 +621,7 @@ fn destination_errors_and_failed_copies() {
     let removed = storage(S::DestinationRemoved {
         destination_id: id,
         name: DestinationName::new("SFTP").unwrap(),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(p.on_event(&removed, &destination_facts(false)).len(), 5);
 }
@@ -621,7 +638,7 @@ fn destination_quota_and_failed_transfers() {
         name: name(),
         used: ByteSize::new(12),
         max: ByteSize::new(10),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&exceeded, &destination_facts(false))),
@@ -632,7 +649,7 @@ fn destination_quota_and_failed_transfers() {
         name: name(),
         used: ByteSize::new(8),
         max: ByteSize::new(10),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&restored, &destination_facts(false))),
@@ -647,7 +664,7 @@ fn destination_quota_and_failed_transfers() {
         culprit: other,
         resumable: true,
         reason: "Desconectado".into(),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     let signals = p.on_event(&failed, &destination_facts(false));
     assert_eq!(
@@ -669,7 +686,7 @@ fn destination_quota_and_failed_transfers() {
         skipped: 0,
         failed: 0,
         bytes: ByteSize::new(1),
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     });
     assert_eq!(
         summary(&p.on_event(&done, &destination_facts(false))),
@@ -684,7 +701,7 @@ fn drilled(version: VersionId, plan: PlanId, outcome: crate::drill::DrillOutcome
     DomainEvent::VersionDrilled {
         drill_id: crate::shared::DrillId::new(),
         version_id: version,
-        version_created_at: Utc::now(),
+        version_created_at: Timestamp::now(),
         plan_id: plan,
         server_id: ServerId::new(),
         trigger: crate::drill::DrillTrigger::Scheduled,
@@ -694,7 +711,7 @@ fn drilled(version: VersionId, plan: PlanId, outcome: crate::drill::DrillOutcome
         total: 3,
         reduced: false,
         duration_ms: 1_000,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     }
 }
 
@@ -737,7 +754,7 @@ fn a_failed_drill_is_critical_a_skipped_one_opens_nothing_and_a_pass_resolves() 
         version_id: version,
         plan_id: plan,
         reason: crate::catalog::DeletionReason::Manual,
-        occurred_at: Utc::now(),
+        occurred_at: Timestamp::now(),
     };
     assert_eq!(
         summary(&p.on_event(&deleted, &facts())),

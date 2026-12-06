@@ -1,6 +1,6 @@
 //! `BackupPlan` aggregate (SDD §6.3).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     BackupOptions, MisfirePolicy, PlanName, PlanTargets, RepoSubdir, RetentionPolicy, Schedule,
@@ -129,7 +129,7 @@ impl BackupPlan {
         new: NewPlan,
         server: &Server,
         taken_subdirs: &[RepoSubdir],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         check_source_on_server(&new.source, server)?;
         check_schedule(&new.schedule, &new.source)?;
@@ -185,7 +185,7 @@ impl BackupPlan {
         server: &Server,
         folder: Option<RepoSubdir>,
         taken_subdirs: &[RepoSubdir],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         let mut plan = Self::create(new, server, taken_subdirs, now)?;
         if let Some(folder) = folder.filter(|f| !taken_subdirs.contains(f)) {
@@ -233,7 +233,7 @@ impl BackupPlan {
     }
 
     /// Renames the plan (the repository folder does not change). Emits `PlanUpdated`.
-    pub fn rename(&mut self, name: PlanName, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn rename(&mut self, name: PlanName, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.name != name {
             self.name = name;
@@ -248,7 +248,7 @@ impl BackupPlan {
         &mut self,
         source: Source,
         server: &Server,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if server.id() != self.server {
@@ -271,7 +271,7 @@ impl BackupPlan {
         &mut self,
         schedule: Schedule,
         misfire: MisfirePolicy,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         check_schedule(&schedule, &self.source)?;
@@ -289,7 +289,7 @@ impl BackupPlan {
     pub fn change_options(
         &mut self,
         options: BackupOptions,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         check_format(&options, &self.source)?;
@@ -309,7 +309,7 @@ impl BackupPlan {
     }
 
     /// `PlanFormatChanged` from `from` to the current mode (SDD §6.3.3, audit).
-    fn push_format_changed(&mut self, from: VersionFormat, now: DateTime<Utc>) {
+    fn push_format_changed(&mut self, from: VersionFormat, now: Timestamp) {
         self.events.push(DomainEvent::PlanFormatChanged {
             plan_id: self.id,
             server_id: self.server,
@@ -320,7 +320,7 @@ impl BackupPlan {
     }
 
     /// `PlanHooksChanged` with the current scripts (SDD §10.12, audit).
-    fn push_hooks_changed(&mut self, now: DateTime<Utc>) {
+    fn push_hooks_changed(&mut self, now: Timestamp) {
         let hooks = self.options.hooks();
         let event = DomainEvent::PlanHooksChanged {
             plan_id: self.id,
@@ -337,7 +337,7 @@ impl BackupPlan {
     pub fn change_retention(
         &mut self,
         retention: RetentionPolicy,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.retention != retention {
@@ -359,7 +359,7 @@ impl BackupPlan {
     pub fn change_targets(
         &mut self,
         targets: PlanTargets,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.targets != targets {
@@ -376,7 +376,7 @@ impl BackupPlan {
     }
 
     /// Emits `PlanEnabled` if it was disabled.
-    pub fn enable(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn enable(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if !self.enabled {
             self.enabled = true;
@@ -390,7 +390,7 @@ impl BackupPlan {
     }
 
     /// Emits `PlanDisabled` if it was enabled.
-    pub fn disable(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn disable(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.enabled {
             self.enabled = false;
@@ -404,7 +404,7 @@ impl BackupPlan {
     }
 
     /// Deletes the plan (its versions stay in the catalog). Emits `PlanDeleted`.
-    pub fn delete(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn delete(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_alive()?;
         self.deleted = true;
         self.enabled = false;
@@ -429,7 +429,7 @@ impl BackupPlan {
         }
     }
 
-    fn push_updated(&mut self, now: DateTime<Utc>) {
+    fn push_updated(&mut self, now: Timestamp) {
         self.events.push(DomainEvent::PlanUpdated {
             plan_id: self.id,
             server_id: self.server,
@@ -515,7 +515,6 @@ impl BackupPlan {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -526,8 +525,8 @@ mod tests {
         CronExpr, DbName, Glob, RemotePath, TableFilter, TableName, TableSelection,
     };
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap()
     }
 
     fn server() -> Server {

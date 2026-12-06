@@ -8,11 +8,11 @@ use arka_domain::execution::{
     SkipReason,
 };
 use arka_domain::shared::{ByteSize, DomainError, DomainEvent, RunId, VersionId};
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use common::{at, snapshot};
 use pretty_assertions::assert_eq;
 
-fn now() -> DateTime<Utc> {
+fn now() -> Timestamp {
     at(2026, 11, 26, 3, 15)
 }
 
@@ -153,10 +153,11 @@ fn running_advances_through_phases_and_succeeds() {
     assert_eq!(run.state(), RunState::Running);
     assert_eq!(run.current_phase(), Some(RunPhase::Cleanup));
     let version = VersionId::new();
-    run.succeed(version, now() + TimeDelta::minutes(2)).unwrap();
+    run.succeed(version, now() + SignedDuration::from_mins(2))
+        .unwrap();
     assert_eq!(run.state(), RunState::Succeeded);
     assert_eq!(run.produced_version(), Some(version));
-    assert_eq!(run.duration(), Some(TimeDelta::minutes(2)));
+    assert_eq!(run.duration(), Some(SignedDuration::from_mins(2)));
     let events = names(&mut run);
     assert_eq!(events.len(), RunPhase::ALL.len() * 2 + 1);
     assert_eq!(events.last(), Some(&"RunSucceeded"));

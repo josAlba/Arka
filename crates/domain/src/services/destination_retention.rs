@@ -1,7 +1,7 @@
 //! Retention per destination (SDD §7.4): the [`RetentionEvaluator`] applied to the copies of
 //! one destination.
 
-use chrono::{DateTime, TimeZone, Utc};
+use arka_time::{TimeZone, Timestamp};
 
 use super::{RetentionDecision, RetentionEvaluator};
 use crate::catalog::BackupVersion;
@@ -22,13 +22,13 @@ pub struct DestinationRetention;
 
 impl DestinationRetention {
     #[must_use]
-    pub fn evaluate_in<Tz: TimeZone>(
-        tz: &Tz,
+    pub fn evaluate_in(
+        tz: &TimeZone,
         policy: &RetentionPolicy,
         versions: &[BackupVersion],
         destination: DestinationId,
         is_primary: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision {
         let view: Vec<BackupVersion> = versions
@@ -46,11 +46,11 @@ impl DestinationRetention {
         versions: &[BackupVersion],
         destination: DestinationId,
         is_primary: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision {
         Self::evaluate_in(
-            &Utc,
+            &TimeZone::UTC,
             policy,
             versions,
             destination,
@@ -65,7 +65,7 @@ impl DestinationRetention {
 mod tests {
     use std::num::NonZeroU32;
 
-    use chrono::{TimeDelta, TimeZone};
+    use arka_time::SignedDuration;
     use proptest::prelude::*;
 
     use super::*;
@@ -73,12 +73,12 @@ mod tests {
     use crate::shared::{ByteSize, PlanId, RunId, ServerId, Sha256};
     use crate::tasks::{SourceKind, TargetRole};
 
-    fn base() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, 1, 3, 0, 0).unwrap()
+    fn base() -> Timestamp {
+        arka_time::utc_at(2026, 1, 1, 3, 0, 0).unwrap()
     }
 
     fn version(i: i64, primary: DestinationId) -> BackupVersion {
-        let created = base() + TimeDelta::hours(i * 7);
+        let created = base() + SignedDuration::from_hours(i * 7);
         let mut v = BackupVersion::record_delivered(
             NewVersion {
                 id: VersionId::new(),
@@ -131,7 +131,7 @@ mod tests {
             &versions,
             primary,
             true,
-            base() + TimeDelta::days(30),
+            base() + SignedDuration::from_hours(720),
             None,
         );
         let deleted: Vec<VersionId> = decision.delete.iter().map(|(id, _)| *id).collect();
@@ -143,7 +143,7 @@ mod tests {
                 .delete_copy(
                     primary,
                     DeletionReason::Manual,
-                    base() + TimeDelta::days(30)
+                    base() + SignedDuration::from_hours(720)
                 )
                 .is_err()
         );
@@ -168,7 +168,7 @@ mod tests {
             &versions,
             usb,
             false,
-            base() + TimeDelta::days(30),
+            base() + SignedDuration::from_hours(720),
             None,
         );
         assert_eq!(
@@ -243,7 +243,7 @@ mod tests {
                 }
             }
             let policy = keep_last(keep, min_keep);
-            let now = base() + TimeDelta::days(400);
+            let now = base() + SignedDuration::from_hours(9600);
             for (destination, is_primary) in [(primary, true), (usb, false)] {
                 let available_before = versions
                     .iter()

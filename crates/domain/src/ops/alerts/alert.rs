@@ -2,7 +2,7 @@
 //! while open (one more time, back to unread), is read and is resolved — by itself when the
 //! problem goes away or by the user.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{AlertEvent, AlertKind, AlertParams, AlertState, AlertSubject, ResolvedBy, Severity};
 use crate::DomainEvent;
@@ -16,11 +16,11 @@ pub struct Alert {
     severity: Severity,
     subject: AlertSubject,
     params: AlertParams,
-    first_at: DateTime<Utc>,
-    last_at: DateTime<Utc>,
+    first_at: Timestamp,
+    last_at: Timestamp,
     count: u32,
     state: AlertState,
-    read_at: Option<DateTime<Utc>>,
+    read_at: Option<Timestamp>,
     version: u64,
     events: Vec<DomainEvent>,
 }
@@ -33,11 +33,11 @@ pub struct AlertParts {
     pub severity: Severity,
     pub subject: AlertSubject,
     pub params: AlertParams,
-    pub first_at: DateTime<Utc>,
-    pub last_at: DateTime<Utc>,
+    pub first_at: Timestamp,
+    pub last_at: Timestamp,
     pub count: u32,
     pub state: AlertState,
-    pub read_at: Option<DateTime<Utc>>,
+    pub read_at: Option<Timestamp>,
     pub version: u64,
 }
 
@@ -49,7 +49,7 @@ impl Alert {
         severity: Severity,
         subject: AlertSubject,
         params: AlertParams,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Self {
         let id = AlertId::new();
         let mut alert = Self {
@@ -104,7 +104,7 @@ impl Alert {
         &mut self,
         severity: Severity,
         params: AlertParams,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         if !self.is_open() {
             return Err(DomainError::InvalidTransition {
@@ -131,7 +131,7 @@ impl Alert {
     }
 
     /// Closes it (`AlertResolved`). A resolved alert stays resolved.
-    pub fn resolve(&mut self, by: ResolvedBy, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn resolve(&mut self, by: ResolvedBy, now: Timestamp) -> Result<(), DomainError> {
         if !self.is_open() {
             return Err(DomainError::InvalidTransition {
                 from: "resolved",
@@ -152,7 +152,7 @@ impl Alert {
 
     /// Marks it read; `false` if it already was. No event of its own: the handler emits one
     /// `AlertsRead` for every alert it marks.
-    pub fn mark_read(&mut self, now: DateTime<Utc>) -> bool {
+    pub fn mark_read(&mut self, now: Timestamp) -> bool {
         if self.read_at.is_some() {
             return false;
         }
@@ -191,12 +191,12 @@ impl Alert {
     }
 
     #[must_use]
-    pub const fn first_at(&self) -> DateTime<Utc> {
+    pub const fn first_at(&self) -> Timestamp {
         self.first_at
     }
 
     #[must_use]
-    pub const fn last_at(&self) -> DateTime<Utc> {
+    pub const fn last_at(&self) -> Timestamp {
         self.last_at
     }
 
@@ -211,7 +211,7 @@ impl Alert {
     }
 
     #[must_use]
-    pub const fn read_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn read_at(&self) -> Option<Timestamp> {
         self.read_at
     }
 
@@ -231,7 +231,7 @@ impl Alert {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
 
     use super::*;
     use crate::shared::{PlanId, ServerId};
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn raise_repeat_read_and_resolve() {
-        let t = Utc::now();
+        let t = Timestamp::now();
         let mut a = Alert::raise(
             AlertKind::RunFailed,
             Severity::Critical,
@@ -262,12 +262,12 @@ mod tests {
         a.repeat(
             Severity::Critical,
             AlertParams::from([("message".into(), "y".into())]),
-            t + TimeDelta::hours(1),
+            t + SignedDuration::from_hours(1),
         )
         .unwrap();
         assert_eq!(a.count(), 2);
         assert_eq!(a.read_at(), None, "unread again");
-        assert_eq!(a.last_at(), t + TimeDelta::hours(1));
+        assert_eq!(a.last_at(), t + SignedDuration::from_hours(1));
         assert_eq!(a.first_at(), t);
         assert_eq!(a.params()["message"], "y");
         assert!(matches!(
@@ -277,7 +277,7 @@ mod tests {
                 ..
             })]
         ));
-        a.resolve(ResolvedBy::Auto, t + TimeDelta::hours(2))
+        a.resolve(ResolvedBy::Auto, t + SignedDuration::from_hours(2))
             .unwrap();
         assert!(!a.is_open());
         assert!(a.resolve(ResolvedBy::Manual, t).is_err());

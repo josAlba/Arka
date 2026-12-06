@@ -1,7 +1,7 @@
 //! `RestoreDrill`: the record of one restore drill of a version (SDD §10.11). A drill is
 //! recorded once it ends (passed, failed or skipped); a cancelled drill leaves nothing.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::values::{DrillMethod, DrillOutcome, DrillTrigger};
 use crate::shared::{DomainError, DomainEvent, DrillId, PlanId, ServerId, VersionId};
@@ -15,7 +15,7 @@ pub struct DrillParts {
     pub id: DrillId,
     pub version: VersionId,
     /// When the version was made.
-    pub version_created_at: DateTime<Utc>,
+    pub version_created_at: Timestamp,
     pub plan: PlanId,
     pub server: ServerId,
     pub trigger: DrillTrigger,
@@ -30,8 +30,8 @@ pub struct DrillParts {
     pub reduced: bool,
     /// What did not match (at most [`MAX_FINDINGS`]), or why it was skipped.
     pub findings: Vec<String>,
-    pub started_at: DateTime<Utc>,
-    pub finished_at: DateTime<Utc>,
+    pub started_at: Timestamp,
+    pub finished_at: Timestamp,
 }
 
 /// See the module docs.
@@ -112,7 +112,7 @@ impl RestoreDrill {
     }
 
     #[must_use]
-    pub const fn version_created_at(&self) -> DateTime<Utc> {
+    pub const fn version_created_at(&self) -> Timestamp {
         self.parts.version_created_at
     }
 
@@ -162,12 +162,12 @@ impl RestoreDrill {
     }
 
     #[must_use]
-    pub const fn started_at(&self) -> DateTime<Utc> {
+    pub const fn started_at(&self) -> Timestamp {
         self.parts.started_at
     }
 
     #[must_use]
-    pub const fn finished_at(&self) -> DateTime<Utc> {
+    pub const fn finished_at(&self) -> Timestamp {
         self.parts.finished_at
     }
 
@@ -178,19 +178,19 @@ impl RestoreDrill {
     }
 }
 
-fn duration_ms(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
-    u64::try_from((to - from).num_milliseconds()).unwrap_or(0)
+fn duration_ms(from: Timestamp, to: Timestamp) -> u64 {
+    u64::try_from((to - from).as_millis()).unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
 
     use super::*;
     use crate::drill::DrillSkipReason;
 
     fn parts(outcome: DrillOutcome) -> DrillParts {
-        let at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let at = arka_time::from_unix_seconds(1_800_000_000).unwrap();
         DrillParts {
             id: DrillId::new(),
             version: VersionId::new(),
@@ -205,7 +205,7 @@ mod tests {
             reduced: false,
             findings: Vec::new(),
             started_at: at,
-            finished_at: at + TimeDelta::seconds(42),
+            finished_at: at + SignedDuration::from_secs(42),
         }
     }
 
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn invariants_are_checked() {
         let mut p = parts(DrillOutcome::Passed);
-        p.finished_at = p.started_at - TimeDelta::seconds(1);
+        p.finished_at = p.started_at - SignedDuration::from_secs(1);
         assert!(RestoreDrill::record(p).is_err());
         let mut p = parts(DrillOutcome::Skipped {
             reason: DrillSkipReason::InsufficientSpace,

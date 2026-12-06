@@ -18,10 +18,10 @@ use arka_domain::shared::{
     ByteSize, PlanId, RestoreId, RestoreItemId, RunId, ServerId, Sha256, VersionId,
 };
 use arka_domain::tasks::{DbName, RemotePath, SourceKind, TableFilter, TableName};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use common::at;
 
-fn now() -> DateTime<Utc> {
+fn now() -> Timestamp {
     at(2026, 11, 26, 10, 0)
 }
 

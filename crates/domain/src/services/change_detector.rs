@@ -1,7 +1,7 @@
 //! `ChangeDetector` (ADR-013 §9, SDD §10.15): whether an incremental copy reuses the row of
 //! a file from the previous tree or reads the file again.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::shared::{ByteSize, DedupKeyId};
 
@@ -21,14 +21,14 @@ pub enum TimePrecision {
 pub struct LocalIdentity {
     pub inode: u64,
     pub device: u64,
-    pub ctime: DateTime<Utc>,
+    pub ctime: Timestamp,
 }
 
 /// A file as the listing of the source sees it now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObservedFile {
     pub size: ByteSize,
-    pub mtime: Option<DateTime<Utc>>,
+    pub mtime: Option<Timestamp>,
     /// Only local sources.
     pub local: Option<LocalIdentity>,
 }
@@ -40,7 +40,7 @@ pub struct PreviousFile {
     /// has no content to reuse.
     pub stored: bool,
     pub size: ByteSize,
-    pub mtime: Option<DateTime<Utc>>,
+    pub mtime: Option<Timestamp>,
     pub local: Option<LocalIdentity>,
     /// The epoch of the key its chunks were made with.
     pub key: DedupKeyId,
@@ -55,7 +55,7 @@ pub struct DetectionContext {
     pub key: DedupKeyId,
     pub precision: TimePrecision,
     /// When the listing started: a file modified less than 2 s before is being written.
-    pub listing_started_at: DateTime<Utc>,
+    pub listing_started_at: Timestamp,
     /// The periodic full read is due (`full_read_every`, or "Leer todo en la próxima
     /// copia").
     pub full_read: bool,
@@ -110,7 +110,7 @@ pub struct ChangeDetector;
 
 impl ChangeDetector {
     /// How close to the start of the listing a modification makes a file "being written".
-    pub const RACY_WINDOW: TimeDelta = TimeDelta::seconds(2);
+    pub const RACY_WINDOW: SignedDuration = SignedDuration::from_secs(2);
 
     #[must_use]
     pub fn decide(
@@ -161,25 +161,24 @@ impl ChangeDetector {
     }
 }
 
-fn same_time(a: DateTime<Utc>, b: DateTime<Utc>, precision: TimePrecision) -> bool {
+fn same_time(a: Timestamp, b: Timestamp, precision: TimePrecision) -> bool {
     match precision {
         TimePrecision::Nanoseconds => a == b,
-        TimePrecision::Seconds => a.timestamp() == b.timestamp(),
+        TimePrecision::Seconds => a.as_second() == b.as_second(),
         TimePrecision::Coarse => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use proptest::prelude::*;
 
     use super::*;
 
     const KEY: DedupKeyId = DedupKeyId::from_bytes([7; 8]);
 
-    fn started() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 1, 3, 15, 0).unwrap()
+    fn started() -> Timestamp {
+        arka_time::utc_at(2026, 12, 1, 3, 15, 0).unwrap()
     }
 
     fn context(precision: TimePrecision) -> DetectionContext {
@@ -191,11 +190,11 @@ mod tests {
         }
     }
 
-    fn yesterday() -> DateTime<Utc> {
-        started() - TimeDelta::days(1)
+    fn yesterday() -> Timestamp {
+        started() - SignedDuration::from_hours(24)
     }
 
-    fn file(size: u64, mtime: DateTime<Utc>) -> ObservedFile {
+    fn file(size: u64, mtime: Timestamp) -> ObservedFile {
         ObservedFile {
             size: ByteSize::new(size),
             mtime: Some(mtime),
@@ -203,7 +202,7 @@ mod tests {
         }
     }
 
-    fn previous(size: u64, mtime: DateTime<Utc>) -> PreviousFile {
+    fn previous(size: u64, mtime: Timestamp) -> PreviousFile {
         PreviousFile {
             stored: true,
             size: ByteSize::new(size),
@@ -223,7 +222,7 @@ mod tests {
             ChangeDecision::Reuse
         );
         // Seconds: a sub-second difference is invisible to SFTP.
-        let later = yesterday() + TimeDelta::milliseconds(400);
+        let later = yesterday() + SignedDuration::from_millis(400);
         assert!(ChangeDetector::decide(&ctx, &file(10, later), Some(&prev)).is_reuse());
         assert_eq!(
             ChangeDetector::decide(
@@ -278,7 +277,7 @@ mod tests {
             read(&ctx, &no_mtime, Some(&p)),
             ChangeDecision::Read(R::NoMtime)
         );
-        let racy = started() - TimeDelta::seconds(1);
+        let racy = started() - SignedDuration::from_secs(1);
         let p_racy = previous(10, racy);
         assert_eq!(
             read(&ctx, &file(10, racy), Some(&p_racy)),
@@ -287,7 +286,7 @@ mod tests {
         assert_eq!(
             read(
                 &ctx,
-                &file(10, yesterday() + TimeDelta::seconds(1)),
+                &file(10, yesterday() + SignedDuration::from_secs(1)),
                 Some(&p)
             ),
             ChangeDecision::Read(R::MtimeChanged)
@@ -352,11 +351,11 @@ mod tests {
                 listing_started_at: started(),
                 full_read,
             };
-            let observed = file(size_a, base + TimeDelta::nanoseconds(mtime_a));
+            let observed = file(size_a, base + SignedDuration::from_nanos(mtime_a));
             let prev = PreviousFile {
                 stored,
                 size: ByteSize::new(size_b),
-                mtime: Some(base + TimeDelta::nanoseconds(mtime_b)),
+                mtime: Some(base + SignedDuration::from_nanos(mtime_b)),
                 local: None,
                 key: DedupKeyId::from_bytes([key_b; 8]),
                 chunks_lost: lost,
@@ -370,7 +369,7 @@ mod tests {
                 let (a, b) = (observed.mtime.unwrap(), prev.mtime.unwrap());
                 match precision {
                     TimePrecision::Nanoseconds => prop_assert_eq!(a, b),
-                    _ => prop_assert_eq!(a.timestamp(), b.timestamp()),
+                    _ => prop_assert_eq!(a.as_second(), b.as_second()),
                 }
             }
         }

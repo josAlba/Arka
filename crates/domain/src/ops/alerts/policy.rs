@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::{AlertKind, AlertParams, AlertSubject, Severity};
 use crate::DomainEvent;
@@ -32,21 +32,21 @@ pub enum AlertSignal {
         severity: Severity,
         subject: AlertSubject,
         params: AlertParams,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     /// Resolve the open alert of this kind and subject, if any.
     Resolve {
         kind: AlertKind,
         subject: AlertSubject,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     /// Resolve every open alert of a server (it was removed).
-    ResolveServer { server: ServerId, at: DateTime<Utc> },
+    ResolveServer { server: ServerId, at: Timestamp },
 }
 
 impl AlertSignal {
     #[must_use]
-    pub const fn at(&self) -> DateTime<Utc> {
+    pub const fn at(&self) -> Timestamp {
         match self {
             Self::Open { at, .. } | Self::Resolve { at, .. } | Self::ResolveServer { at, .. } => {
                 *at
@@ -73,7 +73,7 @@ pub struct EventFacts {
 /// A destination that is not connected.
 #[derive(Debug, Clone)]
 struct DestinationDown {
-    since: DateTime<Utc>,
+    since: Timestamp,
     strict: bool,
     open: bool,
 }
@@ -84,7 +84,7 @@ struct ContainerTrack {
     server_name: String,
     stopped: Option<(&'static str, i32)>,
     unhealthy: bool,
-    loop_at: Option<DateTime<Utc>>,
+    loop_at: Option<Timestamp>,
     restarts: u32,
     /// The problem currently signalled (`None`: no open alert).
     open: Option<&'static str>,
@@ -94,7 +94,7 @@ struct ContainerTrack {
 #[derive(Debug, Clone, Default)]
 pub struct AlertPolicy {
     /// Servers `Offline`: since when, and their name.
-    offline: BTreeMap<ServerId, (DateTime<Utc>, String)>,
+    offline: BTreeMap<ServerId, (Timestamp, String)>,
     /// Servers whose `ServerDown` is open.
     down: BTreeSet<ServerId>,
     /// Plans whose run in flight exceeded the retention quota.
@@ -103,7 +103,7 @@ pub struct AlertPolicy {
     /// Servers whose Docker is unreachable (an open alert).
     docker_down: BTreeSet<ServerId>,
     /// Copies `Pending` per destination (SDD §10.6): since when.
-    pending: BTreeMap<DestinationId, BTreeMap<VersionId, DateTime<Utc>>>,
+    pending: BTreeMap<DestinationId, BTreeMap<VersionId, Timestamp>>,
     /// Destinations whose `CopiesPending` is open, with the count it was opened with.
     pending_open: BTreeMap<DestinationId, usize>,
     /// Destinations disconnected.
@@ -114,13 +114,13 @@ pub struct AlertPolicy {
 
 impl AlertPolicy {
     /// A server `Offline` for longer than this is down.
-    pub const SERVER_DOWN_AFTER: TimeDelta = TimeDelta::minutes(5);
+    pub const SERVER_DOWN_AFTER: SignedDuration = SignedDuration::from_mins(5);
     /// A copy `Pending` for longer than this needs attention.
-    pub const PENDING_TOO_LONG: TimeDelta = TimeDelta::days(3);
+    pub const PENDING_TOO_LONG: SignedDuration = SignedDuration::from_hours(72);
     /// A remote destination or a primary disconnected for longer than this is an alert.
-    pub const DESTINATION_DOWN_AFTER: TimeDelta = TimeDelta::minutes(5);
+    pub const DESTINATION_DOWN_AFTER: SignedDuration = SignedDuration::from_mins(5);
     /// A restart loop counts as a problem this long after it was detected.
-    pub const RESTART_LOOP_WINDOW: TimeDelta = TimeDelta::minutes(10);
+    pub const RESTART_LOOP_WINDOW: SignedDuration = SignedDuration::from_mins(10);
 
     #[must_use]
     pub fn new() -> Self {
@@ -132,7 +132,7 @@ impl AlertPolicy {
         &mut self,
         server: ServerId,
         name: String,
-        since: DateTime<Utc>,
+        since: Timestamp,
         already_open: bool,
     ) {
         self.offline.insert(server, (since, name));
@@ -146,7 +146,7 @@ impl AlertPolicy {
         &mut self,
         destination: DestinationId,
         name: String,
-        since: DateTime<Utc>,
+        since: Timestamp,
         strict: bool,
         already_open: bool,
     ) {
@@ -166,7 +166,7 @@ impl AlertPolicy {
         &mut self,
         destination: DestinationId,
         version: VersionId,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) {
         self.pending
             .entry(destination)
@@ -180,7 +180,7 @@ impl AlertPolicy {
         &mut self,
         destination: DestinationId,
         version: VersionId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<AlertSignal> {
         if let Some(versions) = self.pending.get_mut(&destination) {
             versions.remove(&version);
@@ -190,7 +190,7 @@ impl AlertPolicy {
 
     /// What became due with the time: servers down, copies pending too long, restart loops
     /// that calmed down.
-    pub fn tick(&mut self, now: DateTime<Utc>) -> Vec<AlertSignal> {
+    pub fn tick(&mut self, now: Timestamp) -> Vec<AlertSignal> {
         let mut out = Vec::new();
         for (server, (since, name)) in &self.offline {
             if now - *since >= Self::SERVER_DOWN_AFTER && self.down.insert(*server) {
@@ -201,7 +201,7 @@ impl AlertPolicy {
                     params: params([
                         ("serverName", name.clone()),
                         ("serverId", server.to_string()),
-                        ("since", since.to_rfc3339()),
+                        ("since", arka_time::format_rfc3339(*since)),
                     ]),
                     at: now,
                 });
@@ -216,7 +216,7 @@ impl AlertPolicy {
         out
     }
 
-    fn pending_signals(&mut self, now: DateTime<Utc>) -> Vec<AlertSignal> {
+    fn pending_signals(&mut self, now: Timestamp) -> Vec<AlertSignal> {
         let mut out = Vec::new();
         let destinations: BTreeSet<DestinationId> = self
             .pending
@@ -225,7 +225,7 @@ impl AlertPolicy {
             .copied()
             .collect();
         for destination in destinations {
-            let overdue: Vec<DateTime<Utc>> = self
+            let overdue: Vec<Timestamp> = self
                 .pending
                 .get(&destination)
                 .map(|v| {
@@ -254,7 +254,7 @@ impl AlertPolicy {
                         subject,
                         params: params([
                             ("count", n.to_string()),
-                            ("since", oldest.to_rfc3339()),
+                            ("since", arka_time::format_rfc3339(oldest)),
                             ("destinationId", destination.to_string()),
                             (
                                 "destinationName",
@@ -275,7 +275,7 @@ impl AlertPolicy {
 
     /// Disconnected destinations that became a problem: strict ones after 5 minutes, the
     /// others once they hold a copy pending for more than 3 days.
-    fn destination_down_signals(&mut self, now: DateTime<Utc>) -> Vec<AlertSignal> {
+    fn destination_down_signals(&mut self, now: Timestamp) -> Vec<AlertSignal> {
         let mut out = Vec::new();
         for (destination, down) in &mut self.destinations_down {
             if down.open {
@@ -305,7 +305,7 @@ impl AlertPolicy {
                                 .unwrap_or_default(),
                         ),
                         ("destinationId", destination.to_string()),
-                        ("since", down.since.to_rfc3339()),
+                        ("since", arka_time::format_rfc3339(down.since)),
                         ("pending", pending.to_string()),
                     ]),
                     at: now,
@@ -787,7 +787,10 @@ impl AlertPolicy {
                             ("serverId", server_id.to_string()),
                             ("versionId", version_id.to_string()),
                             ("drillId", drill_id.to_string()),
-                            ("versionCreatedAt", version_created_at.to_rfc3339()),
+                            (
+                                "versionCreatedAt",
+                                arka_time::format_rfc3339(*version_created_at),
+                            ),
                             ("message", reason.clone()),
                         ]),
                         at: *occurred_at,
@@ -1069,7 +1072,7 @@ impl AlertPolicy {
     fn container_signal(
         &mut self,
         key: &(ServerId, String),
-        now: DateTime<Utc>,
+        now: Timestamp,
         new_loop: bool,
     ) -> Vec<AlertSignal> {
         let Some(t) = self.containers.get_mut(key) else {

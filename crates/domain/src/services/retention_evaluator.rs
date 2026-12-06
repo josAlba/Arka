@@ -1,6 +1,6 @@
 //! Decides which versions retention deletes (SDD §7.2).
 
-use chrono::{DateTime, Datelike, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, TimeZone, Timestamp};
 
 use crate::catalog::{BackupVersion, DeletionReason, RetentionRule};
 use crate::shared::{ByteSize, VersionId};
@@ -26,7 +26,7 @@ pub struct RetentionDecision {
 /// 2. A version is kept if it is pinned, among the `keep_last` newest, younger than
 ///    `keep_within` days, or the newest of its day / ISO week / month / year within the GFS
 ///    quotas. Those buckets are calendar periods of a time zone: the Mac's in the app
-///    ([`Self::evaluate_in`] with `chrono::Local`, the zone the scheduler fires in), UTC in
+///    ([`Self::evaluate_in`] with the system zone, the zone the scheduler fires in), UTC in
 ///    [`Self::evaluate`].
 /// 3. The rest is deleted (`Retention{KeepRules}`), except that the newest ones are rescued
 ///    until at least `min_keep` remain.
@@ -43,20 +43,20 @@ impl RetentionEvaluator {
     pub fn evaluate(
         policy: &RetentionPolicy,
         versions: &[BackupVersion],
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision {
-        Self::evaluate_in(&Utc, policy, versions, now, just_created)
+        Self::evaluate_in(&TimeZone::UTC, policy, versions, now, just_created)
     }
 
     /// Evaluates `policy` with the GFS days, ISO weeks, months and years of `tz`. It never
     /// reads the clock: `now` is a parameter.
     #[must_use]
-    pub fn evaluate_in<Tz: TimeZone>(
-        tz: &Tz,
+    pub fn evaluate_in(
+        tz: &TimeZone,
         policy: &RetentionPolicy,
         versions: &[BackupVersion],
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision {
         let mut available: Vec<&BackupVersion> = versions
@@ -87,7 +87,7 @@ impl RetentionEvaluator {
                 keep.iter_mut().take(last).for_each(|k| *k = true);
             }
             if let Some(days) = policy.keep_within_days() {
-                let window = TimeDelta::days(i64::from(days.get()));
+                let window = SignedDuration::from_hours(i64::from(days.get()) * 24);
                 for (i, v) in available.iter().enumerate() {
                     if now - v.created_at() < window {
                         keep[i] = true;
@@ -155,12 +155,12 @@ impl RetentionEvaluator {
 
 /// Keeps the newest version of each of the latest `quota` periods (calendar periods of `tz`),
 /// for every GFS level.
-fn apply_gfs<Tz: TimeZone>(tz: &Tz, gfs: Gfs, newest_first: &[&BackupVersion], keep: &mut [bool]) {
+fn apply_gfs(tz: &TimeZone, gfs: Gfs, newest_first: &[&BackupVersion], keep: &mut [bool]) {
     fn level<K: PartialEq>(
         quota: u32,
         newest_first: &[&BackupVersion],
         keep: &mut [bool],
-        key: impl Fn(DateTime<Utc>) -> K,
+        key: impl Fn(Timestamp) -> K,
     ) {
         let quota = usize::try_from(quota).unwrap_or(usize::MAX);
         let mut buckets = 0usize;
@@ -177,9 +177,12 @@ fn apply_gfs<Tz: TimeZone>(tz: &Tz, gfs: Gfs, newest_first: &[&BackupVersion], k
             }
         }
     }
-    let local = |t: DateTime<Utc>| t.with_timezone(tz);
-    level(gfs.daily(), newest_first, keep, |t| local(t).date_naive());
-    level(gfs.weekly(), newest_first, keep, |t| local(t).iso_week());
+    let local = |t: Timestamp| t.to_zoned_datetime(tz.clone()).date();
+    level(gfs.daily(), newest_first, keep, local);
+    level(gfs.weekly(), newest_first, keep, |t| {
+        let week = local(t).iso_week_date();
+        (week.year(), week.week())
+    });
     level(gfs.monthly(), newest_first, keep, |t| {
         let l = local(t);
         (l.year(), l.month())

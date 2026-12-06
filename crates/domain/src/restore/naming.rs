@@ -1,16 +1,16 @@
 //! Name of the restored copy kept next to an existing file (`ConflictPolicy::KeepBoth`).
 
-use chrono::NaiveDate;
+use arka_time::civil::Date;
 
 /// `informe.pdf` → `informe (restaurado 2026-11-26).pdf`. `attempt` > 1 adds a counter for
 /// when that name is taken too (`informe (restaurado 2026-11-26 2).pdf`). The extension is
 /// the part after the last dot (a leading dot, as in `.env`, is part of the name).
 #[must_use]
-pub fn keep_both_name(file_name: &str, date: NaiveDate, attempt: u32) -> String {
+pub fn keep_both_name(file_name: &str, date: Date, attempt: u32) -> String {
     let suffix = if attempt > 1 {
-        format!(" (restaurado {} {attempt})", date.format("%Y-%m-%d"))
+        format!(" (restaurado {} {attempt})", date.strftime("%Y-%m-%d"))
     } else {
-        format!(" (restaurado {})", date.format("%Y-%m-%d"))
+        format!(" (restaurado {})", date.strftime("%Y-%m-%d"))
     };
     match file_name.rfind('.') {
         Some(dot) if dot > 0 && dot + 1 < file_name.len() => {
@@ -25,8 +25,8 @@ pub fn keep_both_name(file_name: &str, date: NaiveDate, attempt: u32) -> String 
 mod tests {
     use super::*;
 
-    fn day() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 11, 26).unwrap()
+    fn day() -> Date {
+        Date::new(2026, 11, 26).unwrap()
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! When a schedule fires next, and what to do with missed fires (SDD §10.1).
 
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, TimeZone, Timestamp};
 
 use crate::tasks::{MisfirePolicy, Schedule};
 
@@ -8,49 +8,47 @@ use crate::tasks::{MisfirePolicy, Schedule};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FireDecision {
     /// Nothing is due. `next` is the next fire (`None` for manual schedules).
-    Wait { next: Option<DateTime<Utc>> },
+    Wait { next: Option<Timestamp> },
     /// Run now. `scheduled_for` is the latest due fire (record it as the new `last_fire`);
     /// `missed` counts due fires that were not run on time and are coalesced into this one.
     Fire {
-        scheduled_for: DateTime<Utc>,
+        scheduled_for: Timestamp,
         missed: u32,
     },
     /// `MisfirePolicy::Skip`: the missed fires are dropped. Record `latest_missed` as the new
     /// `last_fire` and wait for `next`.
     SkipMissed {
         missed: u32,
-        latest_missed: DateTime<Utc>,
-        next: Option<DateTime<Utc>>,
+        latest_missed: Timestamp,
+        next: Option<Timestamp>,
     },
 }
 
 /// Computes fire times of a [`Schedule`]. Cron expressions are evaluated in the calculator's
-/// time zone (e.g. `chrono::Local` in the app, `Utc` in tests); inputs and outputs are UTC.
+/// time zone (e.g. the system zone in the app, UTC in tests); inputs and outputs are UTC.
 /// It never reads the clock: `now` is always a parameter.
-#[derive(Debug, Clone, Copy)]
-pub struct NextFireCalculator<Tz: TimeZone = Utc> {
-    tz: Tz,
-    grace: TimeDelta,
+#[derive(Debug, Clone)]
+pub struct NextFireCalculator {
+    tz: TimeZone,
+    grace: SignedDuration,
 }
 
-impl NextFireCalculator<Utc> {
+impl NextFireCalculator {
     #[must_use]
-    pub const fn utc() -> Self {
+    pub fn utc() -> Self {
         Self {
-            tz: Utc,
+            tz: TimeZone::UTC,
             grace: Self::DEFAULT_GRACE,
         }
     }
-}
 
-impl<Tz: TimeZone> NextFireCalculator<Tz> {
     /// A due fire at most this late is "on time", not a misfire.
-    pub const DEFAULT_GRACE: TimeDelta = TimeDelta::seconds(60);
+    pub const DEFAULT_GRACE: SignedDuration = SignedDuration::from_secs(60);
     /// Upper bound when counting missed fires.
     pub const MAX_COUNTED_MISSES: u32 = 10_000;
 
     #[must_use]
-    pub const fn new(tz: Tz) -> Self {
+    pub fn new(tz: TimeZone) -> Self {
         Self {
             tz,
             grace: Self::DEFAULT_GRACE,
@@ -59,42 +57,36 @@ impl<Tz: TimeZone> NextFireCalculator<Tz> {
 
     /// The time zone cron expressions (and the calendar periods of retention) use.
     #[must_use]
-    pub const fn time_zone(&self) -> &Tz {
+    pub fn time_zone(&self) -> &TimeZone {
         &self.tz
     }
 
     /// Changes the on-time tolerance (negative values are treated as zero).
     #[must_use]
-    pub fn with_grace(mut self, grace: TimeDelta) -> Self {
-        self.grace = grace.max(TimeDelta::zero());
+    pub fn with_grace(mut self, grace: SignedDuration) -> Self {
+        self.grace = grace.max(SignedDuration::ZERO);
         self
     }
 
     /// First fire strictly after `after`. For intervals it is `after + interval` (pass the
     /// last fire as `after`). `None` for manual schedules.
     #[must_use]
-    pub fn next_after(&self, schedule: &Schedule, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn next_after(&self, schedule: &Schedule, after: Timestamp) -> Option<Timestamp> {
         match schedule {
             // «Al conectarlo» fires on the mount of its volume, never by time.
             Schedule::Manual | Schedule::WhenConnected { .. } => None,
-            Schedule::Interval(every) => {
-                let every = TimeDelta::from_std(every.get()).ok()?;
-                after.checked_add_signed(every)
-            }
+            Schedule::Interval(every) => after
+                .checked_add(arka_time::signed_from_std(every.get()))
+                .ok(),
             Schedule::Cron(cron) => cron
-                .next_after(&after.with_timezone(&self.tz))
-                .map(|t| t.with_timezone(&Utc)),
+                .next_after(&after.to_zoned_datetime(self.tz.clone()))
+                .map(|t| t.timestamp()),
         }
     }
 
     /// The next `count` fires after `after` (schedule preview).
     #[must_use]
-    pub fn upcoming(
-        &self,
-        schedule: &Schedule,
-        after: DateTime<Utc>,
-        count: usize,
-    ) -> Vec<DateTime<Utc>> {
+    pub fn upcoming(&self, schedule: &Schedule, after: Timestamp, count: usize) -> Vec<Timestamp> {
         let mut out = Vec::with_capacity(count.min(64));
         let mut cursor = after;
         while out.len() < count {
@@ -118,8 +110,8 @@ impl<Tz: TimeZone> NextFireCalculator<Tz> {
         &self,
         schedule: &Schedule,
         policy: MisfirePolicy,
-        last_fire: DateTime<Utc>,
-        now: DateTime<Utc>,
+        last_fire: Timestamp,
+        now: Timestamp,
     ) -> FireDecision {
         let Some(first_due) = self.next_after(schedule, last_fire) else {
             return FireDecision::Wait { next: None };
@@ -154,18 +146,18 @@ impl<Tz: TimeZone> NextFireCalculator<Tz> {
     fn latest_due(
         &self,
         schedule: &Schedule,
-        last_fire: DateTime<Utc>,
-        first_due: DateTime<Utc>,
-        now: DateTime<Utc>,
-    ) -> (DateTime<Utc>, u32) {
+        last_fire: Timestamp,
+        first_due: Timestamp,
+        now: Timestamp,
+    ) -> (Timestamp, u32) {
         match schedule {
             Schedule::Interval(every) => {
                 let step = every.get().as_secs().max(1);
-                let elapsed = u64::try_from((now - last_fire).num_seconds()).unwrap_or(0);
+                let elapsed = u64::try_from((now - last_fire).as_secs()).unwrap_or(0);
                 let count = elapsed / step;
                 let latest = i64::try_from(count.saturating_mul(step))
                     .ok()
-                    .and_then(|secs| last_fire.checked_add_signed(TimeDelta::seconds(secs)))
+                    .and_then(|secs| last_fire.checked_add(SignedDuration::from_secs(secs)).ok())
                     .unwrap_or(first_due);
                 let count = u32::try_from(count)
                     .unwrap_or(u32::MAX)
@@ -187,8 +179,8 @@ impl<Tz: TimeZone> NextFireCalculator<Tz> {
                 // On the fall-back night an ambiguous wall time may resolve to its second
                 // pass, which is still in the future: never report a fire after `now`.
                 let latest = cron
-                    .previous_at_or_before(&now.with_timezone(&self.tz))
-                    .map(|t| t.with_timezone(&Utc))
+                    .previous_at_or_before(&now.to_zoned_datetime(self.tz.clone()))
+                    .map(|t| t.timestamp())
                     .filter(|t| *t <= now)
                     .map_or(cursor, |t| t.max(cursor));
                 (latest, count)
@@ -198,7 +190,7 @@ impl<Tz: TimeZone> NextFireCalculator<Tz> {
     }
 }
 
-impl Default for NextFireCalculator<Utc> {
+impl Default for NextFireCalculator {
     fn default() -> Self {
         Self::utc()
     }

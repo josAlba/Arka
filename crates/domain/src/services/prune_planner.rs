@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::shared::{ByteSize, ChunkId, PackId};
 
@@ -19,7 +19,7 @@ pub struct PackInfo {
     /// that was cut: it is deleted once older than the grace period.
     pub indexed: bool,
     /// When it was written (from the listing of the destination).
-    pub written_at: DateTime<Utc>,
+    pub written_at: Timestamp,
 }
 
 /// The thresholds of a compaction (SDD §10.16).
@@ -34,7 +34,7 @@ pub struct PruneSettings {
     /// delete). 2 GiB in remote destinations.
     pub max_rewrite: Option<ByteSize>,
     /// Packs without a segment younger than this are kept (24 h).
-    pub orphan_grace: TimeDelta,
+    pub orphan_grace: SignedDuration,
     /// Packs can be read and rewritten (the destination is in clear or unlocked).
     pub can_rewrite: bool,
 }
@@ -47,7 +47,7 @@ impl PruneSettings {
             repack_below_percent: if remote { 50 } else { 80 },
             small_pack: ByteSize::from_mib(8),
             max_rewrite: remote.then(|| ByteSize::from_gib(2)),
-            orphan_grace: TimeDelta::hours(24),
+            orphan_grace: SignedDuration::from_hours(24),
             can_rewrite: true,
         }
     }
@@ -92,7 +92,7 @@ impl PrunePlanner {
         packs: &[PackInfo],
         alive: &BTreeSet<ChunkId>,
         settings: &PruneSettings,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> PrunePlan {
         let mut plan = PrunePlan::default();
         let alive_in = |p: &PackInfo| -> ByteSize {
@@ -215,15 +215,14 @@ impl PrunePlanner {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use proptest::prelude::*;
 
     use super::*;
 
     const MIB: u64 = 1024 * 1024;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 1, 3, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 12, 1, 3, 0, 0).unwrap()
     }
 
     fn chunk(n: u8) -> ChunkId {
@@ -240,7 +239,7 @@ mod tests {
             size: chunks.iter().map(|(_, s)| *s).sum(),
             chunks,
             indexed,
-            written_at: now() - TimeDelta::hours(age_h),
+            written_at: now() - SignedDuration::from_hours(age_h),
         }
     }
 
@@ -378,7 +377,7 @@ mod tests {
                 repack_below_percent: c.percent,
                 small_pack: ByteSize::new(8 * MIB),
                 max_rewrite: c.max_rewrite.map(|m| ByteSize::new(m * MIB)),
-                orphan_grace: TimeDelta::hours(24),
+                orphan_grace: SignedDuration::from_hours(24),
                 can_rewrite: c.can_rewrite,
             };
             let plan = PrunePlanner::plan(&packs, &alive, &settings, now());

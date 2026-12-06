@@ -1,6 +1,6 @@
 //! Domain events of every aggregate, collected with `pull_events()` and stored in the outbox.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::DrillId;
 use super::{
@@ -29,85 +29,85 @@ pub enum DomainEvent {
         name: ServerName,
         host: Host,
         accesses: Vec<AccessKind>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Name, host, tags or the configuration of an existing access changed.
     ServerUpdated {
         server_id: ServerId,
         name: ServerName,
         host: Host,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     AccessAdded {
         server_id: ServerId,
         access: AccessKind,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     AccessRemoved {
         server_id: ServerId,
         access: AccessKind,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ServerHealthChanged {
         server_id: ServerId,
         previous: ServerHealth,
         current: ServerHealth,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ServerRemoved {
         server_id: ServerId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The server changed group (`None` = "Sin grupo").
     ServerMovedToGroup {
         server_id: ServerId,
         from: Option<ServerGroupId>,
         to: Option<ServerGroupId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Colour and icon of a server changed (SDD §6.10.1).
     ServerAppearanceChanged {
         server_id: ServerId,
         previous: Appearance,
         appearance: Appearance,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ServerGroupCreated {
         group_id: ServerGroupId,
         name: ServerGroupName,
         /// `None` = the app accent.
         color: Option<IdentityColor>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ServerGroupRenamed {
         group_id: ServerGroupId,
         previous: ServerGroupName,
         name: ServerGroupName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Colour and icon of a group changed (`RecolorServerGroup` is one case of it).
     ServerGroupAppearanceChanged {
         group_id: ServerGroupId,
         previous: Appearance,
         appearance: Appearance,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The whole list of groups, in its new order.
     ServerGroupsReordered {
         order: Vec<ServerGroupId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ServerGroupDeleted {
         group_id: ServerGroupId,
         name: ServerGroupName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The bandwidth limit of a server changed (SDD §10.17, audit; `None` = no limit).
     ServerBandwidthChanged {
         server_id: ServerId,
         from: Option<ServerBandwidth>,
         to: Option<ServerBandwidth>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     // --- Tasks -----------------------------------------------------------------------------
@@ -116,35 +116,35 @@ pub enum DomainEvent {
         server_id: ServerId,
         name: PlanName,
         kind: SourceKind,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Name, source details, schedule or options changed.
     PlanUpdated {
         plan_id: PlanId,
         server_id: ServerId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     PlanEnabled {
         plan_id: PlanId,
         server_id: ServerId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     PlanDisabled {
         plan_id: PlanId,
         server_id: ServerId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     PlanDeleted {
         plan_id: PlanId,
         server_id: ServerId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RetentionChanged {
         plan_id: PlanId,
         server_id: ServerId,
         previous: RetentionPolicy,
         current: RetentionPolicy,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Retention could not bring the plan under `max_total_size` without going below
     /// `min_keep` or deleting protected versions (SDD §7.2 step 4). Raised by the
@@ -154,7 +154,7 @@ pub enum DomainEvent {
         server_id: ServerId,
         kept_size: ByteSize,
         limit: ByteSize,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     /// The destinations of the plan changed (SDD §6.3): its primary and its copies.
@@ -163,7 +163,7 @@ pub enum DomainEvent {
         server_id: ServerId,
         primary: DestinationId,
         copies: Vec<DestinationId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     /// The backup mode of the plan changed (SDD §6.3.3, audit): only the next versions use
@@ -173,7 +173,7 @@ pub enum DomainEvent {
         server_id: ServerId,
         from: VersionFormat,
         to: VersionFormat,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     // --- Execution -------------------------------------------------------------------------
@@ -182,7 +182,7 @@ pub enum DomainEvent {
         plan_id: PlanId,
         server_id: ServerId,
         trigger: RunTrigger,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The run started (attempt 1) or restarted after a retry (attempt > 1).
     RunStarted {
@@ -190,7 +190,7 @@ pub enum DomainEvent {
         plan_id: PlanId,
         server_id: ServerId,
         attempt: u8,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RunPhaseStarted {
         run_id: RunId,
@@ -198,7 +198,7 @@ pub enum DomainEvent {
         server_id: ServerId,
         phase: RunPhase,
         attempt: u8,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RunPhaseCompleted {
         run_id: RunId,
@@ -208,7 +208,7 @@ pub enum DomainEvent {
         attempt: u8,
         bytes: ByteSize,
         items: u64,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RunRetrying {
         run_id: RunId,
@@ -216,41 +216,41 @@ pub enum DomainEvent {
         server_id: ServerId,
         attempt: u8,
         error: RunError,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// `Running → Cancelling`: cleanup is in progress.
     RunCancellationRequested {
         run_id: RunId,
         plan_id: PlanId,
         server_id: ServerId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RunSucceeded {
         run_id: RunId,
         plan_id: PlanId,
         server_id: ServerId,
         version_id: VersionId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RunFailed {
         run_id: RunId,
         plan_id: PlanId,
         server_id: ServerId,
         error: RunError,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RunCancelled {
         run_id: RunId,
         plan_id: PlanId,
         server_id: ServerId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RunSkipped {
         run_id: RunId,
         plan_id: PlanId,
         server_id: ServerId,
         reason: SkipReason,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     // --- Catalog ---------------------------------------------------------------------------
@@ -264,38 +264,38 @@ pub enum DomainEvent {
         /// `Dedup` exactly when `dedup` is `Some` (ADR-013).
         format: VersionFormat,
         dedup: Option<DedupStats>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     VersionPinned {
         version_id: VersionId,
         plan_id: PlanId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     VersionUnpinned {
         version_id: VersionId,
         plan_id: PlanId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     VersionDeleted {
         version_id: VersionId,
         plan_id: PlanId,
         reason: DeletionReason,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     VersionVerified {
         version_id: VersionId,
         plan_id: PlanId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     VersionCorruptDetected {
         version_id: VersionId,
         plan_id: PlanId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     VersionMissingDetected {
         version_id: VersionId,
         plan_id: PlanId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     // --- Restore ---------------------------------------------------------------------------
@@ -329,7 +329,7 @@ pub enum DomainEvent {
         server_id: ServerId,
         before: Option<String>,
         after: Option<String>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     // --- Restore drills ----------------------------------------------------------
@@ -338,7 +338,7 @@ pub enum DomainEvent {
         drill_id: DrillId,
         version_id: VersionId,
         /// When the drilled version was made ("la copia del 26/11").
-        version_created_at: DateTime<Utc>,
+        version_created_at: Timestamp,
         plan_id: PlanId,
         server_id: ServerId,
         trigger: DrillTrigger,
@@ -351,14 +351,14 @@ pub enum DomainEvent {
         /// Only the archive was checked (no index): "comprobación reducida".
         reduced: bool,
         duration_ms: u64,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 }
 
 impl DomainEvent {
     /// When the event happened.
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         match self {
             Self::ServerRegistered { occurred_at, .. }
             | Self::ServerUpdated { occurred_at, .. }
