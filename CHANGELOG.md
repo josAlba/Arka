@@ -5,6 +5,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-06
+
+### Corregido
+
+- **macOS ya no pide permiso al llavero varias veces seguidas**: guardar o borrar un secreto ya no lee antes su contenido (cada escritura costaba un aviso más), y si se deniega o cierra el aviso, Arka no vuelve a preguntar por cada contraseña que lee al arrancar (espera 5 minutos; guardar una contraseña sí pregunta al momento). Tras actualizar, macOS sigue preguntando una vez: «Permitir siempre» lo evita hasta la siguiente versión.
+- El instalador `.dmg` de macOS ya no muestra el fichero `.VolumeIcon.icns` junto a Arka y Aplicaciones.
+- El icono de macOS sigue la rejilla de Apple (forma de 824 px centrada en 1024, opaca): macOS 26 ya no lo encierra en un marco gris en el Dock y el Finder.
+
 ## [0.4.1] - 2026-12-06
 
 ### Cambiado
@@ -235,7 +243,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/josAlba/Arka/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/josAlba/Arka/compare/v0.4.0...v0.4.1
 [0.2.1]: https://github.com/josAlba/Arka/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/josAlba/Arka/compare/v0.1.4...v0.2.0

@@ -10,9 +10,15 @@
 //! stored in the OS credential store. It is only wired on macOS: the Windows Credential
 //! Manager limits each credential to 1280 characters and the Secret Service of Linux does
 //! not ask per item.
+//!
+//! A vault that could not be read (the user pressed "Deny", closed the sheet, or the keychain
+//! is locked) is not asked again for [`DEFAULT_LOAD_BACKOFF`]: the app reads many different
+//! secrets at start-up (health, space, monitors) and each one used to try again, which showed
+//! one sheet after another. Writes (a user action) always try again.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use arka_application::ports::{SecretError, SecretStore};
 use arka_domain::inventory::SecretRef;
@@ -23,6 +29,9 @@ use tokio::sync::Mutex;
 
 /// The account of the vault inside the OS credential store.
 pub const VAULT_ACCOUNT: &str = "arka-secrets-v1";
+
+/// How long a vault that could not be read is left alone by reads.
+pub const DEFAULT_LOAD_BACKOFF: Duration = Duration::from_secs(5 * 60);
 
 /// The persistent side of a vault (one credential in the OS store).
 #[async_trait]
@@ -54,6 +63,8 @@ impl Default for VaultFile {
 struct State {
     loaded: bool,
     secrets: HashMap<String, SecretString>,
+    /// The last failed load and when it happened.
+    failure: Option<(Instant, String)>,
 }
 
 /// A [`SecretStore`] that keeps every secret in one item of the OS store.
@@ -61,6 +72,7 @@ pub struct VaultSecretStore {
     backend: Arc<dyn VaultBackend>,
     /// The per-secret items of previous versions (and of older Arka builds).
     legacy: Arc<dyn SecretStore>,
+    load_backoff: Duration,
     state: Mutex<State>,
 }
 
@@ -77,17 +89,49 @@ fn copy(secret: &SecretString) -> SecretString {
 impl VaultSecretStore {
     #[must_use]
     pub fn new(backend: Arc<dyn VaultBackend>, legacy: Arc<dyn SecretStore>) -> Self {
+        Self::with_load_backoff(backend, legacy, DEFAULT_LOAD_BACKOFF)
+    }
+
+    /// Like [`Self::new`]; a failed load is not retried by reads before `load_backoff`.
+    #[must_use]
+    pub fn with_load_backoff(
+        backend: Arc<dyn VaultBackend>,
+        legacy: Arc<dyn SecretStore>,
+        load_backoff: Duration,
+    ) -> Self {
         Self {
             backend,
             legacy,
+            load_backoff,
             state: Mutex::new(State::default()),
         }
     }
 
-    async fn load(&self, state: &mut State) -> Result<(), SecretError> {
+    /// Loads the vault once. Reads (`retry = false`) do not ask the OS again while a recent
+    /// load failed; writes do (the user asked for them).
+    async fn load(&self, state: &mut State, retry: bool) -> Result<(), SecretError> {
         if state.loaded {
             return Ok(());
         }
+        if !retry
+            && let Some((at, message)) = &state.failure
+            && at.elapsed() < self.load_backoff
+        {
+            return Err(SecretError::Unavailable(message.clone()));
+        }
+        match self.read_vault(state).await {
+            Ok(()) => {
+                state.failure = None;
+                Ok(())
+            }
+            Err(e) => {
+                state.failure = Some((Instant::now(), e.to_string()));
+                Err(e)
+            }
+        }
+    }
+
+    async fn read_vault(&self, state: &mut State) -> Result<(), SecretError> {
         if let Some(contents) = self.backend.load().await? {
             let file: VaultFile = serde_json::from_str(&contents).map_err(|e| {
                 SecretError::Unavailable(format!("the secret vault is damaged: {e}"))
@@ -128,7 +172,7 @@ impl VaultSecretStore {
 impl SecretStore for VaultSecretStore {
     async fn put(&self, reference: &SecretRef, secret: &SecretString) -> Result<(), SecretError> {
         let mut state = self.state.lock().await;
-        self.load(&mut state).await?;
+        self.load(&mut state, true).await?;
         let previous = state
             .secrets
             .insert(reference.as_str().to_owned(), copy(secret));
@@ -150,7 +194,7 @@ impl SecretStore for VaultSecretStore {
 
     async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
         let mut state = self.state.lock().await;
-        self.load(&mut state).await?;
+        self.load(&mut state, false).await?;
         if let Some(secret) = state.secrets.get(reference.as_str()) {
             return Ok(copy(secret));
         }
@@ -172,7 +216,7 @@ impl SecretStore for VaultSecretStore {
 
     async fn delete(&self, reference: &SecretRef) -> Result<(), SecretError> {
         let mut state = self.state.lock().await;
-        self.load(&mut state).await?;
+        self.load(&mut state, true).await?;
         let previous = state.secrets.remove(reference.as_str());
         if let Err(e) = self.persist(&state).await {
             if let Some(previous) = previous {
@@ -191,7 +235,7 @@ impl SecretStore for VaultSecretStore {
 
     async fn exists(&self, reference: &SecretRef) -> Result<bool, SecretError> {
         let mut state = self.state.lock().await;
-        self.load(&mut state).await?;
+        self.load(&mut state, false).await?;
         if state.secrets.contains_key(reference.as_str()) {
             return Ok(true);
         }
@@ -217,6 +261,7 @@ impl KeyringVault {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     async fn run<T, F>(&self, op: F) -> Result<T, SecretError>
     where
         T: Send + 'static,
@@ -236,6 +281,35 @@ impl KeyringVault {
 
 #[async_trait]
 impl VaultBackend for KeyringVault {
+    #[cfg(target_os = "macos")]
+    async fn load(&self) -> Result<Option<String>, SecretError> {
+        let (service, account) = (self.service.clone(), self.account.clone());
+        tokio::task::spawn_blocking(move || {
+            super::keychain::read(&service, &account)?
+                .map(|data| {
+                    String::from_utf8(data).map_err(|_| {
+                        SecretError::Unavailable("the secret vault is not UTF-8".to_owned())
+                    })
+                })
+                .transpose()
+        })
+        .await
+        .map_err(|e| SecretError::Unavailable(format!("secret store task failed: {e}")))?
+    }
+
+    /// Replaces the data without reading it first (`keyring` reads it: one more sheet).
+    #[cfg(target_os = "macos")]
+    async fn save(&self, contents: &str) -> Result<(), SecretError> {
+        let (service, account) = (self.service.clone(), self.account.clone());
+        let contents = SecretString::from(contents.to_owned());
+        tokio::task::spawn_blocking(move || {
+            super::keychain::write(&service, &account, contents.expose_secret().as_bytes())
+        })
+        .await
+        .map_err(|e| SecretError::Unavailable(format!("secret store task failed: {e}")))?
+    }
+
+    #[cfg(not(target_os = "macos"))]
     async fn load(&self) -> Result<Option<String>, SecretError> {
         self.run(|entry| match entry.get_password() {
             Ok(contents) => Ok(Some(contents)),
@@ -245,6 +319,7 @@ impl VaultBackend for KeyringVault {
         .await
     }
 
+    #[cfg(not(target_os = "macos"))]
     async fn save(&self, contents: &str) -> Result<(), SecretError> {
         let contents = contents.to_owned();
         self.run(move |entry| {
@@ -269,12 +344,17 @@ mod tests {
         contents: StdMutex<Option<String>>,
         loads: AtomicUsize,
         saves: AtomicUsize,
+        /// Reads fail as if the user had denied the keychain sheet.
+        denied: std::sync::atomic::AtomicBool,
     }
 
     #[async_trait]
     impl VaultBackend for MemoryVault {
         async fn load(&self) -> Result<Option<String>, SecretError> {
             self.loads.fetch_add(1, Ordering::SeqCst);
+            if self.denied.load(Ordering::SeqCst) {
+                return Err(SecretError::Unavailable("denied".to_owned()));
+            }
             Ok(self
                 .contents
                 .lock()
@@ -390,6 +470,52 @@ mod tests {
         assert!(store.exists(&reference("remembered")).await.unwrap());
         assert_eq!(legacy.exists.load(Ordering::SeqCst), 1);
         assert_eq!(legacy.gets.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_denied_vault_is_not_asked_again_by_every_read() {
+        let backend = Arc::new(MemoryVault::default());
+        backend.denied.store(true, Ordering::SeqCst);
+        let legacy = Arc::new(CountingLegacy::default());
+        let store = VaultSecretStore::new(backend.clone(), legacy.clone());
+        // Start-up: many different secrets are read and checked one after another.
+        for name in ["a", "b", "c", "d", "e", "f", "g"] {
+            assert!(matches!(
+                store.get(&reference(name)).await,
+                Err(SecretError::Unavailable(_))
+            ));
+            assert!(store.exists(&reference(name)).await.is_err());
+        }
+        assert_eq!(backend.loads.load(Ordering::SeqCst), 1);
+        // Nothing falls through to the per-secret items either.
+        assert_eq!(legacy.gets.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn reads_try_again_after_the_backoff_and_writes_at_once() {
+        let backend = Arc::new(MemoryVault::default());
+        backend.denied.store(true, Ordering::SeqCst);
+        let store = VaultSecretStore::with_load_backoff(
+            backend.clone(),
+            Arc::new(MemorySecretStore::new()),
+            Duration::ZERO,
+        );
+        assert!(store.get(&reference("a")).await.is_err());
+        assert!(store.get(&reference("a")).await.is_err());
+        assert_eq!(backend.loads.load(Ordering::SeqCst), 2);
+
+        let store = VaultSecretStore::new(backend.clone(), Arc::new(MemorySecretStore::new()));
+        assert!(store.get(&reference("a")).await.is_err());
+        backend.denied.store(false, Ordering::SeqCst);
+        // A write is a user action: it asks again despite the recent failure.
+        store
+            .put(&reference("a"), &SecretString::from("one"))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get(&reference("a")).await.unwrap().expose_secret(),
+            "one"
+        );
     }
 
     #[tokio::test]

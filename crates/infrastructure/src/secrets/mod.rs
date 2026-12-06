@@ -10,10 +10,14 @@
 //!   secrets survive a reboot; it must be installed and unlocked.
 
 mod caching;
+#[cfg(target_os = "macos")]
+mod keychain;
 mod vault;
 
 pub use caching::{CachingSecretStore, DEFAULT_ERROR_BACKOFF};
-pub use vault::{KeyringVault, VAULT_ACCOUNT, VaultBackend, VaultSecretStore};
+pub use vault::{
+    DEFAULT_LOAD_BACKOFF, KeyringVault, VAULT_ACCOUNT, VaultBackend, VaultSecretStore,
+};
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -42,6 +46,7 @@ impl Default for OsSecretStore {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn unavailable(e: &keyring::Error) -> SecretError {
     SecretError::Unavailable(e.to_string())
 }
@@ -61,6 +66,12 @@ impl OsSecretStore {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn names(&self, reference: &SecretRef) -> (String, String) {
+        (self.service.clone(), reference.as_str().to_owned())
+    }
+
+    #[cfg(not(target_os = "macos"))]
     async fn run<T, F>(&self, reference: &SecretRef, op: F) -> Result<T, SecretError>
     where
         T: Send + 'static,
@@ -81,6 +92,16 @@ impl OsSecretStore {
 impl SecretStore for OsSecretStore {
     async fn put(&self, reference: &SecretRef, secret: &SecretString) -> Result<(), SecretError> {
         let secret = SecretString::from(secret.expose_secret().to_owned());
+        #[cfg(target_os = "macos")]
+        {
+            // Without reading the old secret first (`keyring` does): no extra sheet.
+            let (service, account) = self.names(reference);
+            return blocking(move || {
+                keychain::write(&service, &account, secret.expose_secret().as_bytes())
+            })
+            .await;
+        }
+        #[cfg(not(target_os = "macos"))]
         self.run(reference, move |entry| {
             entry
                 .set_password(secret.expose_secret())
@@ -91,6 +112,18 @@ impl SecretStore for OsSecretStore {
 
     async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
         let name = reference.to_string();
+        #[cfg(target_os = "macos")]
+        {
+            let (service, account) = self.names(reference);
+            return blocking(move || match keychain::read(&service, &account)? {
+                Some(data) => String::from_utf8(data)
+                    .map(SecretString::from)
+                    .map_err(|_| SecretError::Unavailable(format!("{name} is not UTF-8"))),
+                None => Err(SecretError::NotFound(name)),
+            })
+            .await;
+        }
+        #[cfg(not(target_os = "macos"))]
         self.run(reference, move |entry| match entry.get_password() {
             Ok(secret) => Ok(SecretString::from(secret)),
             Err(keyring::Error::NoEntry) => Err(SecretError::NotFound(name)),
@@ -100,6 +133,13 @@ impl SecretStore for OsSecretStore {
     }
 
     async fn delete(&self, reference: &SecretRef) -> Result<(), SecretError> {
+        #[cfg(target_os = "macos")]
+        {
+            // `keyring` reads the secret before deleting it (a sheet); `SecItemDelete` does not.
+            let (service, account) = self.names(reference);
+            return blocking(move || keychain::delete(&service, &account)).await;
+        }
+        #[cfg(not(target_os = "macos"))]
         self.run(reference, |entry| match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(unavailable(&e)),
@@ -112,11 +152,8 @@ impl SecretStore for OsSecretStore {
     async fn exists(&self, reference: &SecretRef) -> Result<bool, SecretError> {
         #[cfg(target_os = "macos")]
         {
-            let service = self.service.clone();
-            let account = reference.as_str().to_owned();
-            return tokio::task::spawn_blocking(move || keychain_has_item(&service, &account))
-                .await
-                .map_err(|e| SecretError::Unavailable(format!("secret store task failed: {e}")))?;
+            let (service, account) = self.names(reference);
+            return blocking(move || keychain::exists(&service, &account)).await;
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -129,23 +166,16 @@ impl SecretStore for OsSecretStore {
     }
 }
 
+/// Runs a blocking keychain call (macOS may wait for the user on its sheet).
 #[cfg(target_os = "macos")]
-fn keychain_has_item(service: &str, account: &str) -> Result<bool, SecretError> {
-    use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
-    let mut query = ItemSearchOptions::new();
-    query
-        .class(ItemClass::generic_password())
-        .service(service)
-        .account(account)
-        .load_attributes(true)
-        .load_data(false)
-        .limit(Limit::Max(1));
-    match query.search() {
-        Ok(items) => Ok(!items.is_empty()),
-        // errSecItemNotFound.
-        Err(e) if e.code() == -25300 => Ok(false),
-        Err(e) => Err(SecretError::Unavailable(e.to_string())),
-    }
+async fn blocking<T, F>(op: F) -> Result<T, SecretError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, SecretError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(op)
+        .await
+        .map_err(|e| SecretError::Unavailable(format!("secret store task failed: {e}")))?
 }
 
 /// An in-memory [`SecretStore`] (tests and previews). Not persistent.

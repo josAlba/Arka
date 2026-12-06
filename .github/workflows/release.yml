@@ -221,6 +221,58 @@ jobs:
           args=(--config "$GITHUB_WORKSPACE/app/tauri.tools.conf.json")
           if [ -n "$BUNDLE_TARGET" ]; then args+=(--target "$BUNDLE_TARGET"); fi
           pnpm --dir ui exec tauri bundle "${args[@]}"
+      # El bundle_dmg de Tauri copia el icono de la app a la raíz del DMG como
+      # `.VolumeIcon.icns` y solo lo aparta de la vista si hay imagen de fondo (y en la CI ni
+      # siquiera maqueta la ventana con Finder, `--skip-jenkins`). Con "mostrar ficheros
+      # ocultos" activado en Finder aparecía junto a Arka y Applications: se quita aquí,
+      # convirtiendo el DMG a lectura y escritura y de vuelta. El volumen montado usa entonces
+      # el icono de disco genérico. La licencia (recurso SLA), si la hay, se vuelve a poner y
+      # el DMG se vuelve a firmar con la misma identidad que la app.
+      - name: Quitar el icono del volumen del DMG (macOS)
+        if: runner.os == 'macOS'
+        env:
+          IDENTITY: ${{ steps.sign.outputs.identity }}
+        run: |
+          set -euo pipefail
+          BUNDLE="target/${BUNDLE_TARGET:+$BUNDLE_TARGET/}release/bundle"
+          shopt -s nullglob
+          dmgs=("$BUNDLE"/dmg/*.dmg)
+          if [ ${#dmgs[@]} -eq 0 ]; then
+            echo "::error::No hay ningún .dmg en $BUNDLE/dmg"
+            exit 1
+          fi
+          for dmg in "${dmgs[@]}"; do
+            work="$RUNNER_TEMP/dmg-fix"
+            rm -rf "$work"
+            mkdir -p "$work/mnt"
+            sla=""
+            if hdiutil udifderez -xml "$dmg" > "$work/rsrc.xml" 2>/dev/null \
+              && grep -q "LPic" "$work/rsrc.xml"; then
+              sla="$work/rsrc.xml"
+            fi
+            hdiutil convert "$dmg" -quiet -format UDRW -o "$work/rw.dmg"
+            hdiutil attach "$work/rw.dmg" -quiet -nobrowse -noverify -noautoopen -mountpoint "$work/mnt"
+            rm -f "$work/mnt/.VolumeIcon.icns"
+            # Sin icono propio en la raíz: el volumen deja de buscar `.VolumeIcon.icns`.
+            SetFile -a c "$work/mnt"
+            ls -la "$work/mnt"
+            for i in 1 2 3 4 5; do
+              if hdiutil detach "$work/mnt" -quiet; then break; fi
+              sleep 2
+              if [ "$i" -eq 5 ]; then hdiutil detach "$work/mnt" -force; fi
+            done
+            rm -f "$dmg"
+            hdiutil convert "$work/rw.dmg" -quiet -format UDZO -imagekey zlib-level=9 -o "$dmg"
+            if [ -n "$sla" ]; then
+              hdiutil udifrez -xml "$sla" '' -quiet "$dmg" \
+                || echo "::warning::No se pudo volver a poner la licencia en $(basename "$dmg")"
+            fi
+            if [ -n "${IDENTITY:-}" ]; then
+              codesign --force --timestamp=none -s "$IDENTITY" "$dmg"
+            fi
+            hdiutil verify -quiet "$dmg"
+            echo "Quitado .VolumeIcon.icns de $(basename "$dmg")"
+          done
       - name: Cerrar el llavero de firma (macOS)
         if: always() && runner.os == 'macOS' && steps.sign.outputs.keychain != ''
         env:
