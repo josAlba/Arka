@@ -34,7 +34,7 @@ test('bell · unread badge, dropdown grouped by day, read after a moment', async
   await bell(page).click();
   await expect(panel(page)).toBeVisible();
   // The mock alerts are relative to "now": around midnight they fall in "Ayer".
-  await expect(panel(page).getByRole('heading', { name: /^(Hoy|Ayer)$/ })).toBeVisible();
+  await expect(panel(page).getByRole('heading', { name: /^(Hoy|Ayer)$/ }).first()).toBeVisible();
   await expect(panel(page).getByText('crm-db sin conexión')).toBeVisible();
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}/14x-bell-dropdown.png` });
