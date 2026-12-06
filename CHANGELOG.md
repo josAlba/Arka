@@ -5,6 +5,35 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
+### Añadido
+
+- **Logo e iconos nuevos**: el barco de carga sustituye al antiguo logo en la app, la barra superior, el Dock, Windows y Linux.
+- **SFTP a través de un bastión (`ProxyJump`)**: un acceso SFTP puede saltar por otro servidor con su propio login y su propia huella TOFU; también al importar desde `~/.ssh/config`.
+- **Destinos SFTP/FTP a la altura de los accesos de servidor**: clave privada o contraseña, «Usar el acceso SFTP de…», FTPS implícito en el 990, huella obligatoria con «Probar» automático, exploración de la carpeta remota antes de guardar y selector de clave privada.
+- **Velocidades legibles**: la app muestra B/s, KB/s, MB/s o GB/s según el valor (nunca «0 MB/s»), y los límites de ancho de banda se pueden escribir en KB/s; el mínimo pasa a 64 KB/s en la UI y en el dominio.
+- **Llavero único en macOS**: todos los secretos viven en un solo elemento del llavero, así que macOS pide permiso una vez por sesión en vez de una vez por contraseña; listar destinos ya no lee secretos.
+- **Asistentes más accesibles**: foco en el título del paso, «Paso N de M» anunciado, Enter para avanzar, todos los errores del paso visibles y confirmación antes de descartar cambios.
+- **Formularios más claros**: retención en lenguaje natural, tiempo máximo sugerido según la estimación, aviso del destino principal junto a su tarjeta, palabra del nivel de velocidad, «Cancelar» en el espacio máximo y `validateGlob` fuera del mock.
+- **Arrastrar servidores entre grupos** en la pantalla Servidores, con eventos de puntero compatibles con el arrastre de ficheros del sistema.
+- **SQLite 3.54**: `sqlx` 0.9 y `rusqlite` 0.43 empaquetan SQLite 3.54.1; se retira la excepción de `deny.toml` por RUSTSEC-2026-0459.
+
+### Rendimiento
+
+- **Arranque mucho más ligero**: pantallas, hosts, terminal y paleta se cargan en diferido y el backend simulado solo en modo mock. El JS inicial baja de ~3,48 MB a ~1,68 MB (~1,01 MB a ~0,56 MB gzip) y el chunk principal de ~2,0 MB a ~185 kB.
+- **Copias de ficheros en streaming**: el listado se vuelca a un fichero temporal acotado y el índice se escribe por lotes mientras se comprime; `export_zip` copia el índice sin leerlo entero.
+- **El outbox se compacta**: tras proyectar y despachar, se conserva solo la última telemetría necesaria para reconstruir los read models, con índices para la compactación y la actividad.
+- **Menos trabajo por consulta**: `GetDedupRepository` tiene su propia clave, se comprueba barato si hay incrementales, `quota_inputs` se filtra por destino, el esquema guarda tránsito/destinos/volumen en `rm_resources` y `RepositorySpace` se cachea.
+- **Invalidaciones agrupadas y actividad por cursor**: ráfagas de eventos se agrupan en 150 ms y la actividad pagina por `(ts, id)` sin `OFFSET` ni `COUNT(*)`.
+- **CPU en reposo**: la salud se comprueba por TCP/banner sin credenciales ni llavero, los volúmenes de macOS usan `getfsstat` en vez de `/sbin/mount` cada 2 s, `system_profiler` va en segundo plano, los muestreadores duermen en `Notify`, el outbox se sondea cada 60 s y la ventana oculta pausa refetch/rAF/progreso. El esquema ya no se reconstruye cada 5 s ni en cada sonda.
+
+### Corregido
+
+- Un destino que había quedado en error (`Unavailable`) vuelve a «Conectado» tras una entrega correcta o la siguiente reconciliación periódica de volúmenes, aunque nunca se haya desmontado.
+- La lista del explorador de ficheros ya no monta miles de filas y el selector de restauraciones de la bandeja es estable.
+- El asistente de restaurar cabe en la ventana mínima y el de destinos no deja avanzar sin confirmar la huella.
+
 ## [0.3.3] - 2026-12-05
 
 ### Añadido
