@@ -202,8 +202,17 @@ fn put_opt_date(out: &mut Vec<u8>, value: Option<Timestamp>) {
     match value {
         Some(value) => {
             put_u8(out, 1);
-            put_i64(out, value.as_second());
-            put_u32(out, u32::try_from(value.subsec_nanosecond()).unwrap_or(0));
+            // Floor seconds and a fraction in 0..1e9 (`as_second` truncates toward zero and
+            // `subsec_nanosecond` is negative before 1970).
+            let nanos = value.as_nanosecond();
+            put_i64(
+                out,
+                i64::try_from(nanos.div_euclid(1_000_000_000)).unwrap_or(i64::MIN),
+            );
+            put_u32(
+                out,
+                u32::try_from(nanos.rem_euclid(1_000_000_000)).unwrap_or(0),
+            );
         }
         None => put_u8(out, 0),
     }
@@ -384,6 +393,20 @@ async fn read_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_before_1970_keep_their_fraction() {
+        for at in [
+            arka_time::from_unix(-2, 500_000_000).unwrap(),
+            arka_time::from_unix(-1, 0).unwrap(),
+            arka_time::from_unix(1_700_000_001, 123).unwrap(),
+        ] {
+            let mut out = Vec::new();
+            put_opt_date(&mut out, Some(at));
+            let mut pos = 0;
+            assert_eq!(get_opt_date(&out, &mut pos).unwrap(), Some(at));
+        }
+    }
     use crate::ports::FileStat;
 
     fn entry(index: usize) -> RemoteEntry {

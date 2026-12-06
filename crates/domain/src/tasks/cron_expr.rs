@@ -35,6 +35,9 @@ impl CronExpr {
         let cron = CronParser::builder()
             .seconds(Seconds::Disallowed)
             .year(Year::Disallowed)
+            // croner 4+ rejects `0/15` (it wants `0-59/15`); the UI and v0.4.0 accept it, so
+            // the schedules already stored keep loading.
+            .sloppy_ranges(true)
             .build()
             .parse(&expr)
             .map_err(|e| DomainError::invalid("cron", format!("'{expr}': {e}")))?;
@@ -138,6 +141,14 @@ impl TryFrom<&str> for CronExpr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_from_a_single_value_still_parses() {
+        // Stored by v0.4.0 (croner 3): `N/M` means `N-max/M`.
+        let cron = CronExpr::new("0/15 * * * *").unwrap();
+        assert_eq!(cron.as_str(), "0/15 * * * *");
+        CronExpr::new("5/30 2 * * *").unwrap();
+    }
 
     #[test]
     fn valid_expressions() {

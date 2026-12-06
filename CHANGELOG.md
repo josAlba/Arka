@@ -5,6 +5,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Cambiado
+
+- **Fechas con `jiff`** en lugar de `chrono` (sin mantenimiento, RUSTSEC-2026-0543) en todo el workspace, a través del crate `arka-time`. Los formatos guardados no cambian.
+- **La programación sigue la zona horaria del sistema** sin reiniciar Arka: si el equipo cambia de zona (un portátil de viaje), las próximas copias, las vistas previas y la retención GFS usan la nueva.
+- **Cambio de hora de primavera**: una copia programada en la hora anterior al salto (p. ej. `30 1 * * *` el último domingo de marzo en Madrid) ya no se ejecuta dos veces (01:30 y 03:00), y una franja de verificación que empieza dentro de la hora que no existe se dibuja desde el final del salto.
+
+### Corregido
+
+- Las programaciones cron con un paso desde un valor (`0/15 * * * *`), que la interfaz acepta, se siguen leyendo con croner 5.
+- Las fechas de ficheros anteriores a 1970 con fracción de segundo ya no pierden la fracción en el listado temporal (evitaba releerlos en cada copia incremental).
+
 ## [0.4.0] - 2026-12-06
 
 ### Añadido

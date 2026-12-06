@@ -24,8 +24,9 @@ crates/infrastructure/  Adaptadores: SQLite, conectores, destinos, cifrado, zip,
 app/                    Binario Tauri: composition root (wiring.rs), comandos IPC, eventos y bandeja.
 crates/engines/         Protocolos de bajo nivel (SSH, SFTP, FTP, clientes de BD, zip, S3, WebDAV…). Sin dominio.
 crates/dedup/           Formato de los repositorios deduplicados (ADR-013): troceado, paquetes, índice, árbol y caché. Síncrono, sin red ni dominio.
-crates/restore-cli/     `arka-restore`: CLI para recuperar las copias sin Arka (ADR-013 punto 8). Solo depende de `dedup`; sin dominio ni Tauri.
+crates/restore-cli/     `arka-restore`: CLI para recuperar las copias sin Arka (ADR-013 punto 8). Solo depende de `dedup` (y `arka-time`); sin dominio ni Tauri.
 crates/platform/        FFI con el sistema (energía, red, despertar, VSS): el único crate con `unsafe` (ADR-012).
+crates/time/            `arka-time`: tipos de fecha y hora sobre `jiff` y los formatos RFC 3339 que se guardan. Puro, sin I/O.
 ui/                     Frontend React. ui/src/bindings.ts está GENERADO: no se edita a mano.
 docs/                   SDD.md, adr/ y ui/ (tokens y catálogo de animaciones).
 ```

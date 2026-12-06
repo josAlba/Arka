@@ -402,6 +402,7 @@ backups/
 │   ├── domain/src/{inventory, tasks, execution, catalog, storage, shared}/
 │   ├── application/src/{commands, queries, ports, projections, bus}/
 │   ├── platform/src/   # FFI con el sistema (energía, red, despertar, VSS): el único crate con `unsafe` (ADR-012)
+│   ├── time/src/       # arka-time: fechas y horas sobre jiff y los formatos RFC 3339 persistidos (issue #71)
 │   └── infrastructure/
 │       ├── src/{persistence, connectors, repository, destinations, encryption, compression, scheduling, execution, secrets, events, system}/
 │       └── migrations/
@@ -773,7 +774,7 @@ Todos se validan en el constructor (`TryFrom`).
 ### 6.7 Servicios de dominio
 
 - `RetentionEvaluator`: es puro. Recibe la política, las versiones y la hora actual, y devuelve las versiones que se borran con su motivo (§7).
-- `NextFireCalculator`: recibe `Schedule` y `Clock`, y devuelve la próxima ejecución y las N siguientes, que se usan en la vista previa.
+- `NextFireCalculator`: recibe `Schedule` y `Clock`, y devuelve la próxima ejecución y las N siguientes, que se usan en la vista previa. Trabaja en la zona horaria que recibe; la app usa `SystemCalendar` (infraestructura), que lee la zona del sistema en cada cálculo, así que un cambio de zona se sigue sin reiniciar. Las expresiones cron se leen con croner 5 con `sloppy_ranges` (`0/15` sigue siendo válido).
 - `VersionNamer`: genera `2026-11-26_031500.zip` (UTC, ordenable). Si coincide con un nombre existente añade `_2`. En modo incremental, el mismo nombre con `.tree.zst`.
 - `ChangeDetector` (ADR-013): decide, fichero a fichero, si una versión deduplicada **reutiliza** la fila del árbol anterior o **lee** el fichero (§10.15).
 - `PrunePlanner` (ADR-013): con los árboles presentes y el índice, decide qué paquetes se borran y cuáles se rehacen (§10.16).

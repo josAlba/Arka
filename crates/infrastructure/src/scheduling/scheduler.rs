@@ -42,7 +42,7 @@ use arka_application::ports::{Clock, PlanRepository, RepoError};
 use arka_domain::services::{FireDecision, NextFireCalculator};
 use arka_domain::shared::PlanId;
 use arka_domain::tasks::{MisfirePolicy, Schedule};
-use arka_time::{SignedDuration, TimeZone, Timestamp};
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
@@ -196,6 +196,24 @@ trait Decide: Send + Sync {
     fn next_after(&self, schedule: &Schedule, after: Timestamp) -> Option<Timestamp>;
 }
 
+impl Decide for super::SystemCalendar {
+    fn decide(
+        &self,
+        schedule: &Schedule,
+        policy: MisfirePolicy,
+        last_fire: Timestamp,
+        now: Timestamp,
+    ) -> FireDecision {
+        Self::decide(schedule, policy, last_fire, now)
+    }
+
+    fn next_after(&self, schedule: &Schedule, after: Timestamp) -> Option<Timestamp> {
+        arka_application::FireCalendar::upcoming(self, schedule, after, 1)
+            .into_iter()
+            .next()
+    }
+}
+
 impl Decide for NextFireCalculator {
     fn decide(
         &self,
@@ -320,7 +338,7 @@ impl Scheduler {
             dispatcher,
             clock,
             fire_log,
-            calculator: Box::new(NextFireCalculator::new(TimeZone::system())),
+            calculator: Box::new(super::SystemCalendar),
             state: tokio::sync::Mutex::new(State::default()),
             dirty: AtomicBool::new(true),
             pause: None,
