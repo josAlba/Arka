@@ -50,8 +50,8 @@ use arka_infrastructure::persistence::{Database, Persistence};
 use arka_infrastructure::source_control::{
     SqliteCapabilityStore, SqliteGitRepositoryRepository, default_commands, default_engines,
 };
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use secrecy::SecretString;
 use testcontainers::core::{CmdWaitFor, ExecCommand, IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
@@ -164,7 +164,7 @@ async fn register(p: &Persistence, name: &str, access: Access) -> ServerId {
         Host::parse("127.0.0.1").unwrap(),
         vec![access],
         vec![],
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     p.servers.save(&mut server).await.unwrap();

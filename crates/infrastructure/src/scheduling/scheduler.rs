@@ -42,8 +42,8 @@ use arka_application::ports::{Clock, PlanRepository, RepoError};
 use arka_domain::services::{FireDecision, NextFireCalculator};
 use arka_domain::shared::PlanId;
 use arka_domain::tasks::{MisfirePolicy, Schedule};
+use arka_time::{SignedDuration, TimeZone, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
@@ -51,26 +51,26 @@ use tokio_util::sync::CancellationToken;
 /// Persistence of the last fire of every plan (misfires across restarts).
 #[async_trait]
 pub trait FireLog: Send + Sync {
-    async fn load(&self) -> Result<HashMap<PlanId, DateTime<Utc>>, RepoError>;
-    async fn record(&self, plan: PlanId, fired_at: DateTime<Utc>) -> Result<(), RepoError>;
+    async fn load(&self) -> Result<HashMap<PlanId, Timestamp>, RepoError>;
+    async fn record(&self, plan: PlanId, fired_at: Timestamp) -> Result<(), RepoError>;
 }
 
 /// In-memory [`FireLog`] (tests, or no catch-up after a restart).
 #[derive(Debug, Default)]
 pub struct MemoryFireLog {
-    fires: Mutex<HashMap<PlanId, DateTime<Utc>>>,
+    fires: Mutex<HashMap<PlanId, Timestamp>>,
 }
 
 impl MemoryFireLog {
     #[must_use]
-    pub fn with(fires: HashMap<PlanId, DateTime<Utc>>) -> Self {
+    pub fn with(fires: HashMap<PlanId, Timestamp>) -> Self {
         Self {
             fires: Mutex::new(fires),
         }
     }
 
     #[must_use]
-    pub fn get(&self, plan: PlanId) -> Option<DateTime<Utc>> {
+    pub fn get(&self, plan: PlanId) -> Option<Timestamp> {
         self.fires
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -81,7 +81,7 @@ impl MemoryFireLog {
 
 #[async_trait]
 impl FireLog for MemoryFireLog {
-    async fn load(&self) -> Result<HashMap<PlanId, DateTime<Utc>>, RepoError> {
+    async fn load(&self) -> Result<HashMap<PlanId, Timestamp>, RepoError> {
         Ok(self
             .fires
             .lock()
@@ -89,7 +89,7 @@ impl FireLog for MemoryFireLog {
             .clone())
     }
 
-    async fn record(&self, plan: PlanId, fired_at: DateTime<Utc>) -> Result<(), RepoError> {
+    async fn record(&self, plan: PlanId, fired_at: Timestamp) -> Result<(), RepoError> {
         self.fires
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -103,7 +103,7 @@ impl FireLog for MemoryFireLog {
 #[derive(Debug)]
 pub struct FileFireLog {
     path: PathBuf,
-    cache: tokio::sync::Mutex<Option<HashMap<PlanId, DateTime<Utc>>>>,
+    cache: tokio::sync::Mutex<Option<HashMap<PlanId, Timestamp>>>,
 }
 
 fn backend(e: impl std::fmt::Display) -> RepoError {
@@ -119,18 +119,18 @@ impl FileFireLog {
         }
     }
 
-    fn parse(text: &str) -> HashMap<PlanId, DateTime<Utc>> {
+    fn parse(text: &str) -> HashMap<PlanId, Timestamp> {
         text.lines()
             .filter_map(|line| {
                 let (id, at) = line.split_once('\t')?;
                 let id: PlanId = id.trim().parse().ok()?;
-                let at = DateTime::parse_from_rfc3339(at.trim()).ok()?;
-                Some((id, at.with_timezone(&Utc)))
+                let at = arka_time::parse(at.trim()).ok()?;
+                Some((id, at))
             })
             .collect()
     }
 
-    async fn read(&self) -> Result<HashMap<PlanId, DateTime<Utc>>, RepoError> {
+    async fn read(&self) -> Result<HashMap<PlanId, Timestamp>, RepoError> {
         match tokio::fs::read_to_string(&self.path).await {
             Ok(text) => Ok(Self::parse(&text)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
@@ -141,7 +141,7 @@ impl FileFireLog {
 
 #[async_trait]
 impl FireLog for FileFireLog {
-    async fn load(&self) -> Result<HashMap<PlanId, DateTime<Utc>>, RepoError> {
+    async fn load(&self) -> Result<HashMap<PlanId, Timestamp>, RepoError> {
         let mut cache = self.cache.lock().await;
         if cache.is_none() {
             *cache = Some(self.read().await?);
@@ -149,7 +149,7 @@ impl FireLog for FileFireLog {
         Ok(cache.clone().unwrap_or_default())
     }
 
-    async fn record(&self, plan: PlanId, fired_at: DateTime<Utc>) -> Result<(), RepoError> {
+    async fn record(&self, plan: PlanId, fired_at: Timestamp) -> Result<(), RepoError> {
         let mut cache = self.cache.lock().await;
         if cache.is_none() {
             *cache = Some(self.read().await?);
@@ -158,7 +158,7 @@ impl FireLog for FileFireLog {
         fires.insert(plan, fired_at);
         let mut text = String::new();
         for (id, at) in fires.iter() {
-            text.push_str(&format!("{id}\t{}\n", at.to_rfc3339()));
+            text.push_str(&format!("{id}\t{}\n", arka_time::format_rfc3339(*at)));
         }
         if let Some(dir) = self.path.parent() {
             tokio::fs::create_dir_all(dir).await.map_err(backend)?;
@@ -188,30 +188,26 @@ trait Decide: Send + Sync {
         &self,
         schedule: &Schedule,
         policy: MisfirePolicy,
-        last_fire: DateTime<Utc>,
-        now: DateTime<Utc>,
+        last_fire: Timestamp,
+        now: Timestamp,
     ) -> FireDecision;
 
     /// The first fire strictly after `after`.
-    fn next_after(&self, schedule: &Schedule, after: DateTime<Utc>) -> Option<DateTime<Utc>>;
+    fn next_after(&self, schedule: &Schedule, after: Timestamp) -> Option<Timestamp>;
 }
 
-impl<Tz> Decide for NextFireCalculator<Tz>
-where
-    Tz: TimeZone + Send + Sync,
-    Tz::Offset: Send + Sync,
-{
+impl Decide for NextFireCalculator {
     fn decide(
         &self,
         schedule: &Schedule,
         policy: MisfirePolicy,
-        last_fire: DateTime<Utc>,
-        now: DateTime<Utc>,
+        last_fire: Timestamp,
+        now: Timestamp,
     ) -> FireDecision {
         Self::decide(self, schedule, policy, last_fire, now)
     }
 
-    fn next_after(&self, schedule: &Schedule, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    fn next_after(&self, schedule: &Schedule, after: Timestamp) -> Option<Timestamp> {
         Self::upcoming(self, schedule, after, 1).into_iter().next()
     }
 }
@@ -220,7 +216,7 @@ where
 struct Entry {
     schedule: Schedule,
     misfire: MisfirePolicy,
-    last_fire: DateTime<Utc>,
+    last_fire: Timestamp,
 }
 
 #[derive(Default)]
@@ -233,7 +229,7 @@ struct State {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickReport {
     /// `(plan, fire time)` dispatched.
-    pub fired: Vec<(PlanId, DateTime<Utc>)>,
+    pub fired: Vec<(PlanId, Timestamp)>,
     /// `(plan, missed fires)` dropped by `MisfirePolicy::Skip`.
     pub skipped: Vec<(PlanId, u32)>,
     /// The scheduled copies are paused (or suspended): nothing was decided.
@@ -254,9 +250,8 @@ enum Gate {
 }
 
 /// How often a deferred fire is checked again.
-fn recheck_every() -> chrono::TimeDelta {
-    chrono::TimeDelta::from_std(DeferredRuns::RECHECK_EVERY)
-        .unwrap_or(chrono::TimeDelta::minutes(5))
+fn recheck_every() -> SignedDuration {
+    arka_time::signed_from_std(DeferredRuns::RECHECK_EVERY)
 }
 
 /// Told when the scheduler ends a pause by itself.
@@ -325,7 +320,7 @@ impl Scheduler {
             dispatcher,
             clock,
             fire_log,
-            calculator: Box::new(NextFireCalculator::new(chrono::Local)),
+            calculator: Box::new(NextFireCalculator::new(TimeZone::system())),
             state: tokio::sync::Mutex::new(State::default()),
             dirty: AtomicBool::new(true),
             pause: None,
@@ -366,8 +361,8 @@ impl Scheduler {
         &self,
         plan: PlanId,
         schedule: &Schedule,
-        fire_time: DateTime<Utc>,
-        now: DateTime<Utc>,
+        fire_time: Timestamp,
+        now: Timestamp,
         report: &mut TickReport,
     ) {
         if let Some(c) = &self.conditions
@@ -404,7 +399,7 @@ impl Scheduler {
 
     /// The deferred fires: dropped when their plan's next fire comes (or the plan is gone),
     /// dispatched once their conditions hold, checked again every 5 minutes otherwise.
-    async fn recheck_deferred(&self, state: &State, now: DateTime<Utc>, report: &mut TickReport) {
+    async fn recheck_deferred(&self, state: &State, now: Timestamp, report: &mut TickReport) {
         let Some(c) = &self.conditions else {
             return;
         };
@@ -481,7 +476,7 @@ impl Scheduler {
     }
 
     /// Whether fires may be decided at `now`; ends an expired pause.
-    async fn gate(&self, now: DateTime<Utc>) -> Gate {
+    async fn gate(&self, now: Timestamp) -> Gate {
         if self.is_suspended() {
             return Gate::Closed;
         }
@@ -528,11 +523,7 @@ impl Scheduler {
 
     /// Another calculator (e.g. `NextFireCalculator::utc()` in tests).
     #[must_use]
-    pub fn with_calculator<Tz>(mut self, calculator: NextFireCalculator<Tz>) -> Self
-    where
-        Tz: TimeZone + Send + Sync + 'static,
-        Tz::Offset: Send + Sync,
-    {
+    pub fn with_calculator(mut self, calculator: NextFireCalculator) -> Self {
         self.calculator = Box::new(calculator);
         self
     }
@@ -543,7 +534,7 @@ impl Scheduler {
     }
 
     /// Last fire known for a plan.
-    pub async fn last_fire(&self, plan: PlanId) -> Option<DateTime<Utc>> {
+    pub async fn last_fire(&self, plan: PlanId) -> Option<Timestamp> {
         self.state
             .lock()
             .await
@@ -552,7 +543,7 @@ impl Scheduler {
             .map(|e| e.last_fire)
     }
 
-    async fn reload(&self, state: &mut State, now: DateTime<Utc>) -> Result<(), AppError> {
+    async fn reload(&self, state: &mut State, now: Timestamp) -> Result<(), AppError> {
         let plans = self.plans.list().await?;
         let stored = if state.loaded {
             HashMap::new()
@@ -657,7 +648,7 @@ impl Scheduler {
         Ok(report)
     }
 
-    async fn advance(&self, state: &mut State, plan: PlanId, fire: DateTime<Utc>) {
+    async fn advance(&self, state: &mut State, plan: PlanId, fire: Timestamp) {
         // A newer fire replaces a deferred one of the same plan.
         if let Some(c) = &self.conditions
             && c.deferred.get(plan).is_some_and(|d| d.fire_time < fire)

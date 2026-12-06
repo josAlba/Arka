@@ -42,7 +42,7 @@ use arka_infrastructure::execution::{ExecutorDeps, ExecutorLimits, TokioRunExecu
 use arka_infrastructure::repository::{LocalStaging, LocalStorage, StoreConfig, VolumeDestination};
 use arka_infrastructure::system::{MacPowerGuard, TokioSleeper};
 use arka_infrastructure::version_index::{SqliteIndexReader, SqliteIndexWriter};
-use chrono::TimeDelta;
+use arka_time::SignedDuration;
 use sha2::Digest;
 use sqlx::Connection;
 
@@ -553,7 +553,7 @@ async fn retention_deletes_the_index_with_the_version() {
     let plan = h.plan(&server, "web", src.path(), Some(1)).await;
     let first = h.version_of(&h.run(&plan).await);
     assert!(h.sidecar(&first).is_file());
-    h.env.clock.advance(TimeDelta::hours(1));
+    h.env.clock.advance(SignedDuration::from_hours(1));
     let second = h.version_of(&h.run(&plan).await);
     assert!(!h.zip(&first).exists());
     assert!(
@@ -798,7 +798,7 @@ async fn compare_and_search_two_versions() {
     .unwrap();
     std::fs::write(src.path().join("new.txt"), b"hola").unwrap();
     std::fs::remove_file(src.path().join("src/app/a.php")).unwrap();
-    h.env.clock.advance(TimeDelta::hours(1));
+    h.env.clock.advance(SignedDuration::from_hours(1));
     let b = h.version_of(&h.run(&plan).await);
 
     let c = h

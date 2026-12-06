@@ -23,7 +23,7 @@ use arka_domain::shared::{ByteSize, PlanId, ServerId};
 use arka_infrastructure::alerts::{SqliteAlertReader, SqliteAlertRepository};
 use arka_infrastructure::persistence::{Database, Persistence};
 use arka_infrastructure::space::SqliteSpaceRepository;
-use chrono::{TimeDelta, TimeZone, Utc};
+use arka_time::SignedDuration;
 use pretty_assertions::assert_eq;
 
 const GB: u64 = 1_000_000_000;
@@ -49,7 +49,7 @@ async fn the_space_watch_round_trips_and_feeds_rm_space_and_the_activity() {
     let (_dir, p) = persistence().await;
     let repo = SqliteSpaceRepository::new(p.db.clone());
     let subject = SpaceSubject::ThisMac;
-    let t = Utc.with_ymd_and_hms(2026, 11, 27, 9, 0, 0).unwrap();
+    let t = arka_time::utc_at(2026, 11, 27, 9, 0, 0).unwrap();
     let mut watch = SpaceWatch::new(subject);
     watch
         .observe(
@@ -118,7 +118,7 @@ async fn alerts_round_trip_and_rm_alerts_rebuilds_from_the_outbox() {
     let (_dir, p) = persistence().await;
     let repo = SqliteAlertRepository::new(p.db.clone());
     let reader = SqliteAlertReader::new(p.db.clone());
-    let t = Utc.with_ymd_and_hms(2026, 11, 27, 9, 0, 0).unwrap();
+    let t = arka_time::utc_at(2026, 11, 27, 9, 0, 0).unwrap();
     let server = ServerId::new();
     let plan = AlertSubject::Plan {
         plan: PlanId::new(),
@@ -147,7 +147,7 @@ async fn alerts_round_trip_and_rm_alerts_rebuilds_from_the_outbox() {
         .repeat(
             Severity::Critical,
             params("Timeout"),
-            t + TimeDelta::hours(1),
+            t + SignedDuration::from_hours(1),
         )
         .unwrap();
     repo.save(&mut failed).await.unwrap();
@@ -160,17 +160,17 @@ async fn alerts_round_trip_and_rm_alerts_rebuilds_from_the_outbox() {
         Severity::Warning,
         space.clone(),
         AlertParams::new(),
-        t + TimeDelta::hours(2),
+        t + SignedDuration::from_hours(2),
     );
     repo.save(&mut low).await.unwrap();
-    low.resolve(ResolvedBy::Auto, t + TimeDelta::hours(3))
+    low.resolve(ResolvedBy::Auto, t + SignedDuration::from_hours(3))
         .unwrap();
     repo.save(&mut low).await.unwrap();
     // Read one, through the event the handler records.
     p.outbox
         .append(vec![DomainEvent::Alert(AlertEvent::AlertsRead {
             alert_ids: vec![low.id()],
-            occurred_at: t + TimeDelta::hours(4),
+            occurred_at: t + SignedDuration::from_hours(4),
         })])
         .await
         .unwrap();
@@ -188,7 +188,7 @@ async fn alerts_round_trip_and_rm_alerts_rebuilds_from_the_outbox() {
     );
     assert_eq!(repo.resolved(None).await.unwrap(), vec![low.id()]);
 
-    let after = t - TimeDelta::days(90);
+    let after = t - SignedDuration::from_hours(2160);
     let all = AlertFilter {
         resolved_after: Some(after),
         ..AlertFilter::default()
@@ -228,7 +228,7 @@ async fn alerts_round_trip_and_rm_alerts_rebuilds_from_the_outbox() {
     p.outbox
         .append(vec![DomainEvent::Alert(AlertEvent::AlertsCleared {
             alert_ids: vec![low.id()],
-            occurred_at: t + TimeDelta::hours(5),
+            occurred_at: t + SignedDuration::from_hours(5),
         })])
         .await
         .unwrap();

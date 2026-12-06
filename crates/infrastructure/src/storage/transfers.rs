@@ -8,8 +8,8 @@ use arka_domain::storage::{
     DestinationName, DestinationTransfer, TransferMode, TransferParts, TransferProgress,
     TransferScope, TransferState,
 };
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::persistence::Database;
@@ -212,7 +212,7 @@ impl TransferRepository for SqliteTransferRepository {
         let state = t.state().as_str();
         let progress = to_json(&ProgressJson::from(t.progress()))?;
         let finished = t.finished_at().map(ts);
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         let created = ts(t.created_at());
         let (from, to) = (t.from().to_string(), t.to().to_string());
         let (from_name, to_name) = (

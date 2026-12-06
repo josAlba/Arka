@@ -18,7 +18,6 @@ use arka_domain::catalog::{ContentsSummary, RepositoryPath};
 use arka_domain::shared::{ByteSize, Sha256};
 use arka_domain::tasks::SourceKind;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::Row;
 
@@ -230,8 +229,7 @@ fn from_manifest(found: &Found, sha256: Sha256) -> Result<ScannedVersion, String
     let (contents, warnings) = manifest_contents(kind, &manifest);
     let created_at = manifest["created_at"]
         .as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.with_timezone(&Utc));
+        .and_then(|t| arka_time::parse(t).ok());
     Ok(ScannedVersion {
         file: RepositoryPath::new(&found.relative).map_err(|e| e.to_string())?,
         stored_size: ByteSize::new(found.size),

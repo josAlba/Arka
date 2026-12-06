@@ -143,11 +143,11 @@ pub(crate) fn describe(event: &SourceControlEvent, server: &str) -> GitEntry {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use arka_time::Timestamp;
 
     use arka_domain::shared::GitRepoId;
     use arka_domain::source_control::{BranchName, CommitId, CommitRef};
     use arka_domain::tasks::RemotePath;
-    use chrono::Utc;
 
     use super::*;
 
@@ -162,7 +162,7 @@ mod tests {
             to_commit: Some(CommitId::new("bbbbbbbbbb").unwrap()),
             outcome,
             safety,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         };
         let ok = describe(
             &base(

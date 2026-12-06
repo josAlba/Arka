@@ -235,7 +235,7 @@ pub(crate) async fn write_meta(
         )
         .bind(&ph.phase)
         .bind(i64::from(ph.attempt))
-        .bind(ph.started_at.timestamp())
+        .bind(ph.started_at.as_second())
         .bind(secs(ph.finished_at))
         .bind(to_i64(ph.bytes))
         .bind(to_i64(ph.items))
@@ -279,7 +279,7 @@ pub(crate) async fn write_meta(
     }
     for w in &meta.warnings {
         sqlx::query("INSERT INTO warnings (at, code, path, message) VALUES (?, ?, ?, ?)")
-            .bind(w.at.timestamp())
+            .bind(w.at.as_second())
             .bind(&w.code)
             .bind(w.path.as_deref())
             .bind(&w.message)
@@ -298,7 +298,7 @@ pub(crate) async fn write_meta(
     }
     for l in &meta.log {
         sqlx::query("INSERT INTO log (at, level, message) VALUES (?, ?, ?)")
-            .bind(l.at.timestamp())
+            .bind(l.at.as_second())
             .bind(&l.level)
             .bind(&l.message)
             .execute(&mut *tx)

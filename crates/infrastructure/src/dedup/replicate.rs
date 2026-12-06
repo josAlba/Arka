@@ -351,11 +351,11 @@ impl DedupService {
         let segment = Segment {
             repo_id: target.repo_id,
             kind: SegmentKind::Write,
-            created_at: now.timestamp(),
+            created_at: now.as_second(),
             packs: written.to_vec(),
         };
         let bytes = segment.encode().map_err(dedup_error)?;
-        let name = target.segment_name(now.timestamp());
+        let name = target.segment_name(now.as_second());
         let put = match key(&arka_dedup::repo::segment_path(&name)) {
             Ok(k) => target.put_plain(&k, bytes).await,
             Err(e) => Err(e),

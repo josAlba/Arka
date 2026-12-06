@@ -33,7 +33,7 @@ use arka_infrastructure::destinations::{
     RemoteObjects, StaticVolumeWatcher, VolumeObjects,
 };
 use arka_infrastructure::repository::{LocalStorage, StoreConfig, VolumeDestination};
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use futures::io::AsyncReadExt;
 use secrecy::SecretString;
 use testcontainers::core::{IntoContainerPort, WaitFor};
@@ -334,11 +334,8 @@ async fn cut_contract(objects: &dyn RepositoryObjects, raw: &dyn Raw) {
     objects.delete(&key(CUT)).await.unwrap();
 }
 
-fn at(minutes: i64) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-11-29T10:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc)
-        + TimeDelta::minutes(minutes)
+fn at(minutes: i64) -> Timestamp {
+    arka_time::parse("2026-11-29T10:00:00Z").unwrap() + SignedDuration::from_mins(minutes)
 }
 
 fn owner(id: &str, host: &str) -> LockOwner {
@@ -548,7 +545,7 @@ async fn the_registry_resolves_the_objects_of_every_destination() {
             root: RelativePath::new("Arka").unwrap(),
             share: None,
         },
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     let a = registry.objects(&usb).await.unwrap();
@@ -562,7 +559,8 @@ async fn the_registry_resolves_the_objects_of_every_destination() {
     assert_eq!(registry.in_flight(usb.id()), 0);
 
     // Este Mac: the folder of the settings.
-    let this_mac = Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Utc::now());
+    let this_mac =
+        Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
     assert_eq!(this_mac.id(), THIS_MAC_DESTINATION);
     let mac = registry.objects(&this_mac).await.unwrap();
     mac.put_bytes(&key(REPO), b"mac".to_vec()).await.unwrap();

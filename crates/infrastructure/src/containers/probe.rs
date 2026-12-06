@@ -27,8 +27,8 @@ use arka_engines::docker::{
 };
 use arka_engines::sftp::SftpAuth;
 use arka_engines::ssh_tunnel::SshTunnelInfo;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::StreamExt;
 
 use crate::connectors::map_engine_error;
@@ -166,9 +166,8 @@ fn ports(mappings: &[PortMapping]) -> Vec<PublishedPort> {
         .collect()
 }
 
-fn time(raw: Option<&str>) -> Option<DateTime<Utc>> {
-    raw.and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.with_timezone(&Utc))
+fn time(raw: Option<&str>) -> Option<Timestamp> {
+    raw.and_then(|t| arka_time::parse(t).ok())
 }
 
 fn protocol(message: impl Into<String>) -> ConnectorError {
@@ -341,7 +340,7 @@ impl ContainerSession for DockerSession {
     async fn stats(&self, id: &ContainerId) -> Result<RawContainerStats, ConnectorError> {
         let s = self.client.stats(id.as_str()).await.map_err(engine_error)?;
         Ok(RawContainerStats {
-            read_at: time(s.read_at.as_deref()).unwrap_or_else(Utc::now),
+            read_at: time(s.read_at.as_deref()).unwrap_or_else(Timestamp::now),
             cpu: match s.cpu {
                 CpuStats::Counters {
                     total,

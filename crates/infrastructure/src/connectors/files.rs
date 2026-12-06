@@ -13,7 +13,6 @@ use arka_engines::{
     EntryKind as EngineKind, IgnoreFileContent, IgnoreHook, ListHooks, ListOptions, Listing,
     RemoteEntry as EngineEntry, ScanProgress, ScanSink,
 };
-use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use sha2::Digest;
 use tokio_util::sync::CancellationToken;
@@ -179,21 +178,12 @@ pub(crate) fn to_port_entry(e: EngineEntry) -> RemoteEntry {
             EngineKind::Symlink => EntryKind::Symlink,
         },
         size: e.size,
-        modified: e.mtime.and_then(|s| DateTime::<Utc>::from_timestamp(s, 0)),
+        modified: e.mtime.and_then(arka_time::from_unix_seconds),
         mode: e.mode,
         stat: FileStat {
-            accessed: e
-                .stat
-                .atime
-                .and_then(|s| DateTime::<Utc>::from_timestamp(s, 0)),
-            changed: e
-                .stat
-                .ctime
-                .and_then(|s| DateTime::<Utc>::from_timestamp(s, 0)),
-            created: e
-                .stat
-                .btime
-                .and_then(|s| DateTime::<Utc>::from_timestamp(s, 0)),
+            accessed: e.stat.atime.and_then(arka_time::from_unix_seconds),
+            changed: e.stat.ctime.and_then(arka_time::from_unix_seconds),
+            created: e.stat.btime.and_then(arka_time::from_unix_seconds),
             uid: e.stat.uid,
             gid: e.stat.gid,
             owner: e.stat.owner,
@@ -276,10 +266,10 @@ mod tests {
             },
         });
         assert_eq!(entry.stat.uid, Some(501));
-        assert_eq!(entry.stat.created.unwrap().timestamp(), 1_764_000_000);
+        assert_eq!(entry.stat.created.unwrap().as_second(), 1_764_000_000);
         assert_eq!(entry.relative, "a/b.txt");
         assert_eq!(entry.kind, EntryKind::File);
-        assert_eq!(entry.modified.unwrap().timestamp(), 1_764_126_900);
+        assert_eq!(entry.modified.unwrap().as_second(), 1_764_126_900);
 
         let filter = FileFilter {
             include: vec![Glob::new("*.php").unwrap()],

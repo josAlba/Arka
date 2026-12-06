@@ -1,5 +1,6 @@
 //! `SettingsRepository` over the key/value `settings` table.
 
+use arka_time::Timestamp;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -109,9 +110,7 @@ const VERIFICATION_LAST_PASS: &str = "verification_last_pass_at";
 
 impl SqliteSettingsRepository {
     /// The end of the last complete verification pass.
-    pub async fn verification_last_pass(
-        &self,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, RepoError> {
+    pub async fn verification_last_pass(&self) -> Result<Option<Timestamp>, RepoError> {
         let raw: Option<String> = read(&self.db, |c| {
             Box::pin(async move {
                 sqlx::query_scalar("SELECT value_json FROM settings WHERE key = ?")
@@ -126,10 +125,7 @@ impl SqliteSettingsRepository {
             .transpose()
     }
 
-    pub async fn record_verification_pass(
-        &self,
-        at: chrono::DateTime<chrono::Utc>,
-    ) -> Result<(), RepoError> {
+    pub async fn record_verification_pass(&self, at: Timestamp) -> Result<(), RepoError> {
         let value = to_json(&ts(at))?;
         write(&self.db, move |c| {
             Box::pin(async move {

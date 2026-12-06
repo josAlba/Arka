@@ -30,7 +30,7 @@ use arka_domain::execution::RunState;
 use arka_domain::shared::{DestinationId, PlanId, RunId};
 use arka_domain::storage::VolumeUuid;
 use arka_domain::tasks::{BackupPlan, Schedule};
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::Timestamp;
 use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
 
@@ -68,7 +68,7 @@ pub struct DestinationMonitor {
     remote_every: Duration,
     /// Last «Al conectarlo» fire of each plan (a second mount within `min_interval` while
     /// the first copy runs does not fire again).
-    fired: Mutex<HashMap<PlanId, DateTime<Utc>>>,
+    fired: Mutex<HashMap<PlanId, Timestamp>>,
 }
 
 impl DestinationMonitor {
@@ -212,7 +212,7 @@ impl DestinationMonitor {
             if plan.source().volume().map(|v| v.uuid()) != Some(uuid) {
                 continue;
             }
-            let interval = TimeDelta::from_std(min_interval.get()).unwrap_or(TimeDelta::hours(12));
+            let interval = arka_time::signed_from_std(min_interval.get());
             let last = self.last_copy(plan).await;
             if last.is_some_and(|at| now - at < interval) {
                 tracing::info!(plan_id = %plan.id(), "«Al conectarlo»: copied recently, not due");
@@ -241,7 +241,7 @@ impl DestinationMonitor {
     }
 
     /// The last good copy of `plan`, or the last time it was fired here.
-    async fn last_copy(&self, plan: &BackupPlan) -> Option<DateTime<Utc>> {
+    async fn last_copy(&self, plan: &BackupPlan) -> Option<Timestamp> {
         let version = self
             .d
             .versions

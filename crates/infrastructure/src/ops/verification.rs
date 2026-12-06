@@ -22,8 +22,9 @@ use arka_application::ports::{Clock, RepoError, RunRepository, SettingsRepositor
 use arka_application::storage::commands::{CheckRepositories, RepositoriesCheckDto};
 use arka_domain::catalog::BackupVersion;
 use arka_domain::shared::VersionId;
+use arka_time::CivilDateTime;
+use arka_time::{SignedDuration, TimeZone, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -59,32 +60,32 @@ impl VerifyDispatcher for CommandBus {
 /// Where the end of the last complete pass is kept.
 #[async_trait]
 pub trait VerificationLog: Send + Sync {
-    async fn last_pass(&self) -> Result<Option<DateTime<Utc>>, RepoError>;
-    async fn record_pass(&self, at: DateTime<Utc>) -> Result<(), RepoError>;
+    async fn last_pass(&self) -> Result<Option<Timestamp>, RepoError>;
+    async fn record_pass(&self, at: Timestamp) -> Result<(), RepoError>;
 }
 
 #[async_trait]
 impl VerificationLog for SqliteSettingsRepository {
-    async fn last_pass(&self) -> Result<Option<DateTime<Utc>>, RepoError> {
+    async fn last_pass(&self) -> Result<Option<Timestamp>, RepoError> {
         self.verification_last_pass().await
     }
 
-    async fn record_pass(&self, at: DateTime<Utc>) -> Result<(), RepoError> {
+    async fn record_pass(&self, at: Timestamp) -> Result<(), RepoError> {
         self.record_verification_pass(at).await
     }
 }
 
 /// In memory (tests).
 #[derive(Debug, Default)]
-pub struct MemoryVerificationLog(Mutex<Option<DateTime<Utc>>>);
+pub struct MemoryVerificationLog(Mutex<Option<Timestamp>>);
 
 #[async_trait]
 impl VerificationLog for MemoryVerificationLog {
-    async fn last_pass(&self) -> Result<Option<DateTime<Utc>>, RepoError> {
+    async fn last_pass(&self) -> Result<Option<Timestamp>, RepoError> {
         Ok(*lock(&self.0))
     }
 
-    async fn record_pass(&self, at: DateTime<Utc>) -> Result<(), RepoError> {
+    async fn record_pass(&self, at: Timestamp) -> Result<(), RepoError> {
         *lock(&self.0) = Some(at);
         Ok(())
     }
@@ -95,7 +96,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The local time of an instant (the quiet hours are in the time zone of this computer).
-pub type LocalTime = Arc<dyn Fn(DateTime<Utc>) -> NaiveDateTime + Send + Sync>;
+pub type LocalTime = Arc<dyn Fn(Timestamp) -> CivilDateTime + Send + Sync>;
 
 /// What the service needs.
 #[derive(Clone)]
@@ -137,7 +138,7 @@ struct State {
     requested: bool,
     checked: u32,
     total: u32,
-    last_pass: Option<DateTime<Utc>>,
+    last_pass: Option<Timestamp>,
     /// The last schedule read from the settings (to show the next pass).
     schedule: Option<VerificationSchedule>,
 }
@@ -174,7 +175,7 @@ impl VerificationService {
         Self {
             deps,
             timing: VerificationTiming::default(),
-            local: Arc::new(|t: DateTime<Utc>| t.with_timezone(&chrono::Local).naive_local()),
+            local: Arc::new(|t: Timestamp| t.to_zoned_datetime(TimeZone::system()).datetime()),
             state: Mutex::new(State::default()),
             wake: Notify::new(),
             on_progress: None,
@@ -207,13 +208,13 @@ impl VerificationService {
     }
 
     /// The first instant at or after `from` inside the quiet hours.
-    fn next_window(&self, schedule: &VerificationSchedule, from: DateTime<Utc>) -> DateTime<Utc> {
+    fn next_window(&self, schedule: &VerificationSchedule, from: Timestamp) -> Timestamp {
         let mut at = from;
         for _ in 0..48 {
             if schedule.in_window(&(self.local)(at)) {
                 return at;
             }
-            at += TimeDelta::hours(1);
+            at += SignedDuration::from_hours(1);
             // Round to the hour so the window is entered at its start.
             at = at.with_minute_second(0, 0).unwrap_or(at);
         }
@@ -425,12 +426,19 @@ trait StartOfHour: Sized {
     fn with_minute_second(self, minute: u32, second: u32) -> Option<Self>;
 }
 
-impl StartOfHour for DateTime<Utc> {
+impl StartOfHour for Timestamp {
     fn with_minute_second(self, minute: u32, second: u32) -> Option<Self> {
-        use chrono::Timelike as _;
-        self.with_minute(minute)?
-            .with_second(second)?
-            .with_nanosecond(0)
+        let local = self.to_zoned_datetime(TimeZone::UTC).datetime();
+        local
+            .with()
+            .minute(i8::try_from(minute).ok()?)
+            .second(i8::try_from(second).ok()?)
+            .subsec_nanosecond(0)
+            .build()
+            .ok()?
+            .to_zoned_datetime(TimeZone::UTC)
+            .ok()
+            .map(|z| z.timestamp())
     }
 }
 
@@ -470,13 +478,14 @@ impl VerificationRunner for VerificationService {
 impl VerificationService {
     /// When the next scheduled pass starts (`None` if disabled).
     #[must_use]
-    pub fn next_pass(&self, schedule: &VerificationSchedule) -> Option<DateTime<Utc>> {
+    pub fn next_pass(&self, schedule: &VerificationSchedule) -> Option<Timestamp> {
         if !schedule.enabled {
             return None;
         }
         let now = self.deps.clock.now();
         let due = lock(&self.state).last_pass.map_or(now, |last| {
-            (last + TimeDelta::days(i64::from(schedule.every_days.max(1)))).max(now)
+            (last + SignedDuration::from_hours(24 * (i64::from(schedule.every_days.max(1)))))
+                .max(now)
         });
         Some(self.next_window(schedule, due))
     }

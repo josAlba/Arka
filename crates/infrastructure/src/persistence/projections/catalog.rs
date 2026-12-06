@@ -5,8 +5,8 @@ use arka_application::ports::RepoError;
 use arka_application::projections::Projector;
 use arka_domain::DomainEvent;
 use arka_domain::catalog::ContentsSummary;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::SqliteConnection;
 
 use super::RebuildableProjector;
@@ -207,8 +207,8 @@ async fn refresh_version(c: &mut SqliteConnection, id: &str) -> Result<(), RepoE
     let server_name = name_of(c, SERVER, &v.server_id).await?;
     let contents: ContentsSummary = from_json::<ContentsJson>(&v.contents_json)?.into();
     let duration_ms = match (v.started_at.as_deref(), v.finished_at.as_deref()) {
-        (Some(start), Some(end)) => (parse_ts(end)? - parse_ts(start)?)
-            .num_milliseconds()
+        (Some(start), Some(end)) => i64::try_from((parse_ts(end)? - parse_ts(start)?).as_millis())
+            .unwrap_or(i64::MAX)
             .max(0),
         _ => 0,
     };
@@ -247,7 +247,7 @@ async fn refresh_version(c: &mut SqliteConnection, id: &str) -> Result<(), RepoE
     .bind(&v.deleted_reason)
     .bind(v.trigger.as_deref().unwrap_or("manual"))
     .bind(v.warnings)
-    .bind(ts(Utc::now()))
+    .bind(ts(Timestamp::now()))
     .bind(&v.run_id)
     .execute(&mut *c)
     .await

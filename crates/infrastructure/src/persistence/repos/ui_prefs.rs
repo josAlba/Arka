@@ -3,8 +3,8 @@
 
 use arka_application::ports::RepoError;
 use arka_application::ui_prefs::ports::UiPreferencesStore;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::persistence::Database;
 use crate::persistence::codec::{db_err, ts};
@@ -39,12 +39,7 @@ impl UiPreferencesStore for SqliteUiPreferencesStore {
         .await
     }
 
-    async fn put(
-        &self,
-        key: &str,
-        value: Option<String>,
-        at: DateTime<Utc>,
-    ) -> Result<(), RepoError> {
+    async fn put(&self, key: &str, value: Option<String>, at: Timestamp) -> Result<(), RepoError> {
         if let Some(value) = &value {
             serde_json::from_str::<serde::de::IgnoredAny>(value)
                 .map_err(|e| RepoError::Backend(format!("ui preference {key} is not JSON: {e}")))?;

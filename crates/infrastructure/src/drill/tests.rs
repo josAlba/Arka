@@ -19,7 +19,7 @@ use arka_domain::drill::{
 };
 use arka_domain::inventory::AccessKind;
 use arka_domain::shared::{DrillId, PlanId, ServerId, VersionId};
-use chrono::{TimeZone, Utc};
+use arka_time::SignedDuration;
 
 use super::{
     DrillProjector, Sha256FileDigester, SqliteDrillReader, SqliteDrillStore, TokioDrillRuntime,
@@ -33,7 +33,7 @@ async fn db() -> (tempfile::TempDir, Database) {
 }
 
 fn drill(plan: PlanId, version: VersionId, outcome: DrillOutcome, day: u32) -> RestoreDrill {
-    let at = Utc.with_ymd_and_hms(2026, 11, day, 3, 0, 0).unwrap();
+    let at = arka_time::utc_at(2026, 11, day, 3, 0, 0).unwrap();
     RestoreDrill::record(DrillParts {
         id: DrillId::new(),
         version,
@@ -48,7 +48,7 @@ fn drill(plan: PlanId, version: VersionId, outcome: DrillOutcome, day: u32) -> R
         reduced: false,
         findings: vec![],
         started_at: at,
-        finished_at: at + chrono::TimeDelta::seconds(5),
+        finished_at: at + SignedDuration::from_secs(5),
     })
     .unwrap()
 }
@@ -89,7 +89,7 @@ async fn settings_plans_and_the_journal_round_trip() {
             access: AccessKind::Postgres,
             database: arka_domain::drill::drill_database(id).unwrap(),
         }),
-        started_at: Utc.with_ymd_and_hms(2026, 11, 26, 3, 0, 0).unwrap(),
+        started_at: arka_time::utc_at(2026, 11, 26, 3, 0, 0).unwrap(),
     };
     store.begin(&entry).await.unwrap();
     assert_eq!(store.leftovers().await.unwrap(), vec![entry]);
@@ -159,8 +159,8 @@ async fn drills_are_saved_with_their_event_projected_and_read() {
 
     let summary = super::drills_between(
         &db,
-        Utc.with_ymd_and_hms(2026, 11, 21, 0, 0, 0).unwrap(),
-        Utc.with_ymd_and_hms(2026, 11, 30, 0, 0, 0).unwrap(),
+        arka_time::utc_at(2026, 11, 21, 0, 0, 0).unwrap(),
+        arka_time::utc_at(2026, 11, 30, 0, 0, 0).unwrap(),
     )
     .await
     .unwrap();

@@ -13,8 +13,8 @@ use arka_domain::catalog::{ContentsItem, ContentsSummary};
 use arka_domain::execution::RunPhase;
 use arka_domain::inventory::ServerHealth;
 use arka_domain::shared::ServerId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::SqliteConnection;
 
 use super::RebuildableProjector;
@@ -317,7 +317,7 @@ async fn refresh_group(c: &mut SqliteConnection, id: &str) -> Result<(), RepoErr
     .bind(color)
     .bind(icon)
     .bind(position)
-    .bind(ts(Utc::now()))
+    .bind(ts(Timestamp::now()))
     .execute(&mut *c)
     .await
     .map_err(db_err)?;
@@ -395,7 +395,7 @@ async fn refresh_server(c: &mut SqliteConnection, id: &str) -> Result<(), RepoEr
     .bind(s.icon)
     .bind(s.group_color)
     .bind(s.created_at)
-    .bind(ts(Utc::now()))
+    .bind(ts(Timestamp::now()))
     .execute(&mut *c)
     .await
     .map_err(db_err)?;
@@ -427,7 +427,9 @@ struct FinishedRun {
 fn duration_ms(started: Option<&str>, finished: &str) -> Result<i64, RepoError> {
     let Some(started) = started else { return Ok(0) };
     Ok((parse_ts(finished)? - parse_ts(started)?)
-        .num_milliseconds()
+        .as_millis()
+        .try_into()
+        .unwrap_or(i64::MAX)
         .max(0))
 }
 
@@ -643,7 +645,7 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
     .bind(&plan.targets_json)
     .bind(source_volume_json)
     .bind(&plan.created_at)
-    .bind(ts(Utc::now()))
+    .bind(ts(Timestamp::now()))
     .execute(&mut *c)
     .await
     .map_err(db_err)?;

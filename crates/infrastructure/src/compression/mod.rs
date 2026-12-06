@@ -178,7 +178,7 @@ impl ArchiveWriter for ZipArchiveWriter {
             return Err(ArchiveError::Cancelled);
         }
         let engine_meta = archive::EntryMeta {
-            mtime: meta.modified.map(|m| m.timestamp()),
+            mtime: meta.modified.map(|m| m.as_second()),
             unix_mode: meta.unix_mode,
             size_hint: meta.size,
         };

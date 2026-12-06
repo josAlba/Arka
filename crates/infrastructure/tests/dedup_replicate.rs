@@ -9,6 +9,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use arka_time::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -41,7 +42,6 @@ use arka_infrastructure::repository::{LocalStorage, StoreConfig, VolumeDestinati
 use arka_infrastructure::scheduling::DestinationLocks;
 use arka_infrastructure::system::SystemClock;
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::io::{AsyncRead, AsyncReadExt};
 use secrecy::SecretString;
 use sha2::Digest;
@@ -229,7 +229,8 @@ fn env() -> Env {
         destination_keys: Some(keys.clone()),
         clock: Arc::new(SystemClock),
     });
-    let this_mac = Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Utc::now());
+    let this_mac =
+        Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
     Env {
         dir,
         watcher,
@@ -257,10 +258,10 @@ impl Env {
                 root: RelativePath::new("Arka").unwrap(),
                 share: None,
             },
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
-        d.mark_connected(Utc::now()).unwrap();
+        d.mark_connected(Timestamp::now()).unwrap();
         d.pull_events();
         (d, mount.join("Arka"))
     }
@@ -273,7 +274,7 @@ impl Env {
             key.recipient.clone(),
             key.key.clone(),
             Vec::new(),
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
         d.pull_events();
@@ -377,7 +378,7 @@ async fn write(e: &Env, plan: PlanId, files: &Files, previous: Option<&Version>)
     for (path, bytes) in files {
         let mut row = IndexFile::new(path, IndexFileKind::File, IndexFileStatus::Stored);
         row.size = bytes.len() as u64;
-        row.mtime = Some(Utc::now() - chrono::TimeDelta::hours(1));
+        row.mtime = Some(Timestamp::now() - SignedDuration::from_hours(1));
         let data: Box<dyn AsyncRead + Unpin + Send> =
             Box::new(futures::io::Cursor::new(bytes.clone()));
         writer.add_file(row, None, data, &ctx()).await.unwrap();
@@ -394,7 +395,7 @@ async fn write(e: &Env, plan: PlanId, files: &Files, previous: Option<&Version>)
         backup: IndexBackup {
             version_id: id.to_string(),
             run_id: run.to_string(),
-            created_at: Some(Utc::now()),
+            created_at: Some(Timestamp::now()),
             kind: "files".into(),
             format_version: 3,
             ..IndexBackup::default()
@@ -784,7 +785,7 @@ async fn a_copy_from_a_volume_to_minio_resumes_after_a_cut() {
         DestinationName::new("MinIO").unwrap(),
         DestinationKind::S3Compatible,
         location.clone(),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     minio.pull_events();

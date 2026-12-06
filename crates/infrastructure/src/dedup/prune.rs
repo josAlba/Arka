@@ -37,7 +37,7 @@ use arka_domain::catalog::RepositoryPath;
 use arka_domain::services::{PackInfo, PrunePlan, PrunePlanner, PruneSettings, RepositorySpace};
 use arka_domain::shared::{ByteSize, DestinationId, PlanId, VersionId};
 use arka_domain::storage::Destination;
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 use super::repo::{Repo, Temp, blocking, dedup_error, key, lock};
@@ -320,15 +320,15 @@ impl DedupService {
         .await?;
         let threshold = (stats.physical_bytes * GARBAGE_PERCENT / 100).max(GARBAGE_MIN);
         let every = if destination.kind().is_remote() {
-            TimeDelta::days(7)
+            SignedDuration::from_hours(168)
         } else {
-            TimeDelta::hours(24)
+            SignedDuration::from_hours(24)
         };
         let now = self.d.clock.now();
         let recent = last
             .as_deref()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .is_some_and(|t| now - t.with_timezone(&Utc) < every);
+            .and_then(|t| arka_time::parse(t).ok())
+            .is_some_and(|t| now - t < every);
         Ok(stats.garbage_bytes > threshold && !recent)
     }
 
@@ -603,11 +603,11 @@ impl DedupService {
             let segment = Segment {
                 repo_id: repo.repo_id,
                 kind: SegmentKind::Consolidated,
-                created_at: now.timestamp(),
+                created_at: now.as_second(),
                 packs: staying,
             };
             let bytes = segment.encode().map_err(dedup_error)?;
-            let name = repo.segment_name(now.timestamp());
+            let name = repo.segment_name(now.as_second());
             if let Err(e) = repo.put_plain(&key(&segment_path(&name))?, bytes).await {
                 discard(&repo, &written, &listing.packs).await;
                 return Err(e.into());
@@ -665,9 +665,9 @@ impl DedupService {
     }
 
     /// Remembers when the last compaction ended (the trigger after a retention).
-    async fn finished(&self, repo: &Repo, now: DateTime<Utc>) -> Result<(), StoreError> {
+    async fn finished(&self, repo: &Repo, now: Timestamp) -> Result<(), StoreError> {
         let cache = repo.cache.clone();
-        let stamp = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let stamp = arka_time::format_secs(now);
         blocking(move || {
             lock(&cache)
                 .set_meta(LAST_PRUNE, &stamp)

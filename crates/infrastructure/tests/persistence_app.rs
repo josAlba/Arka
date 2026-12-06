@@ -27,7 +27,7 @@ use arka_domain::services::NextFireCalculator;
 use arka_domain::shared::{PlanId, RunId, ServerId};
 use arka_infrastructure::events::{EventBus, OutboxRelay};
 use arka_infrastructure::persistence::{Database, Persistence};
-use chrono::TimeDelta;
+use arka_time::SignedDuration;
 use pretty_assertions::assert_eq;
 use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
@@ -166,7 +166,7 @@ impl App {
             .execute(run, CancellationToken::new())
             .await
             .unwrap();
-        self.env.clock.advance(TimeDelta::days(1));
+        self.env.clock.advance(SignedDuration::from_hours(24));
         (run, outcome)
     }
 }

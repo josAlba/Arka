@@ -13,6 +13,7 @@ mod lock;
 mod remote;
 mod volume;
 
+use arka_time::Timestamp;
 use std::collections::HashSet;
 use std::io;
 use std::pin::Pin;
@@ -140,10 +141,8 @@ impl<R: AsyncRead + Unpin> AsyncRead for RangeReader<R> {
 }
 
 /// An ISO 8601 / RFC 3339 date of a listing.
-pub(crate) fn parse_date(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|d| d.with_timezone(&chrono::Utc))
+pub(crate) fn parse_date(text: &str) -> Option<Timestamp> {
+    arka_time::parse(text).ok()
 }
 
 #[cfg(test)]
@@ -191,7 +190,7 @@ mod tests {
             io::ErrorKind::UnexpectedEof
         );
         assert_eq!(
-            parse_date("2026-11-29T10:00:00.000Z").unwrap().timestamp(),
+            parse_date("2026-11-29T10:00:00.000Z").unwrap().as_second(),
             1_795_946_400
         );
         assert!(parse_date("nope").is_none());

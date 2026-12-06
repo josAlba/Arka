@@ -13,19 +13,20 @@ use arka_application::ports::{
 };
 use arka_domain::inventory::ServerBandwidth;
 use arka_domain::shared::{BandwidthLimits, BandwidthPolicy, DestinationId, ServerId};
+use arka_time::CivilDateTime;
+use arka_time::{TimeZone, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDateTime, Utc};
 
 use super::bucket::TokenBucket;
 use super::clock::MonotonicClock;
 
 /// Converts an instant to the local time the windows are written in.
-pub type LocalTime = Arc<dyn Fn(DateTime<Utc>) -> NaiveDateTime + Send + Sync>;
+pub type LocalTime = Arc<dyn Fn(Timestamp) -> CivilDateTime + Send + Sync>;
 
 /// The local time of this computer (its time zone, daylight saving included).
 #[must_use]
 pub fn system_local_time() -> LocalTime {
-    Arc::new(|at: DateTime<Utc>| at.with_timezone(&chrono::Local).naive_local())
+    Arc::new(|at: Timestamp| at.to_zoned_datetime(TimeZone::system()).datetime())
 }
 
 /// The longest single sleep of a throttled chunk: a changed limit is noticed this fast.
@@ -105,7 +106,7 @@ impl Inner {
     /// Recomputes the rates of every bucket when the minute changed (or a policy did).
     fn refresh(&self, state: &mut State) {
         let now = self.clock.now();
-        let minute = now.timestamp().div_euclid(60);
+        let minute = now.as_second().div_euclid(60);
         if state.refreshed == Some(minute) {
             return;
         }
@@ -310,7 +311,8 @@ mod tests {
     use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
     use arka_domain::shared::{BandwidthWindow, DaySet, RateLimit};
-    use chrono::{FixedOffset, NaiveTime, TimeZone};
+    use arka_time::civil::Time;
+    use arka_time::{Offset, TimeZone};
     use futures::executor::block_on;
     use futures::future::BoxFuture;
 
@@ -327,9 +329,9 @@ mod tests {
     }
 
     impl SimTime {
-        fn starting_at(at: DateTime<Utc>) -> Arc<Self> {
+        fn starting_at(at: Timestamp) -> Arc<Self> {
             let t = Self::default();
-            t.epoch.store(at.timestamp(), Ordering::SeqCst);
+            t.epoch.store(at.as_second(), Ordering::SeqCst);
             Arc::new(t)
         }
 
@@ -355,13 +357,13 @@ mod tests {
     }
 
     impl Clock for SimTime {
-        fn now(&self) -> DateTime<Utc> {
-            let base = DateTime::from_timestamp(self.epoch.load(Ordering::SeqCst), 0).unwrap();
-            base + chrono::TimeDelta::from_std(self.elapsed()).unwrap()
+        fn now(&self) -> Timestamp {
+            let base = arka_time::from_unix_seconds(self.epoch.load(Ordering::SeqCst)).unwrap();
+            base + arka_time::signed_from_std(self.elapsed())
         }
     }
 
-    fn governor_at(at: DateTime<Utc>, local: LocalTime) -> (TokenBucketGovernor, Arc<SimTime>) {
+    fn governor_at(at: Timestamp, local: LocalTime) -> (TokenBucketGovernor, Arc<SimTime>) {
         let time = SimTime::starting_at(at);
         (
             TokenBucketGovernor::new(time.clone(), time.clone(), local),
@@ -370,7 +372,7 @@ mod tests {
     }
 
     fn utc_local() -> LocalTime {
-        Arc::new(|at: DateTime<Utc>| at.naive_utc())
+        Arc::new(|at: Timestamp| at.to_zoned_datetime(TimeZone::UTC).datetime())
     }
 
     fn limit(bps: u64) -> RateLimit {
@@ -381,13 +383,13 @@ mod tests {
         BandwidthPolicy::new(upload.map(limit), download.map(limit), vec![]).unwrap()
     }
 
-    fn t(h: u32, m: u32) -> NaiveTime {
-        NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    fn t(h: u32, m: u32) -> Time {
+        Time::new(i8::try_from(h).unwrap(), i8::try_from(m).unwrap(), 0, 0).unwrap()
     }
 
     /// Monday 2026-11-30 at `h:m` UTC.
-    fn monday(h: u32, m: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 30, h, m, 0).unwrap()
+    fn monday(h: u32, m: u32) -> Timestamp {
+        arka_time::utc_at(2026, 11, 30, h, m, 0).unwrap()
     }
 
     /// Sends `total` bytes in chunks of 64 KiB; the simulated seconds it took.
@@ -606,11 +608,11 @@ mod tests {
 
     /// Europe/Madrid on 2026-03-29: UTC+1 until 01:00 UTC, UTC+2 after (02:00 → 03:00).
     fn madrid() -> LocalTime {
-        let switch = Utc.with_ymd_and_hms(2026, 3, 29, 1, 0, 0).unwrap();
-        Arc::new(move |at: DateTime<Utc>| {
+        let switch = arka_time::utc_at(2026, 3, 29, 1, 0, 0).unwrap();
+        Arc::new(move |at: Timestamp| {
             let offset = if at < switch { 3600 } else { 7200 };
-            at.with_timezone(&FixedOffset::east_opt(offset).unwrap())
-                .naive_local()
+            at.to_zoned_datetime(TimeZone::fixed(Offset::from_seconds(offset).unwrap()))
+                .datetime()
         })
     }
 
@@ -623,10 +625,7 @@ mod tests {
                 .unwrap();
         let policy = BandwidthPolicy::new(None, None, vec![window]).unwrap();
         // 00:59 UTC = 01:59 local (UTC+1).
-        let (g, time) = governor_at(
-            Utc.with_ymd_and_hms(2026, 3, 29, 0, 59, 0).unwrap(),
-            madrid(),
-        );
+        let (g, time) = governor_at(arka_time::utc_at(2026, 3, 29, 0, 59, 0).unwrap(), madrid());
         g.set_general(Some(policy));
         let th = g
             .throttle(&[BandwidthScope::General], BandwidthDirection::Upload)
@@ -645,10 +644,7 @@ mod tests {
     #[test]
     fn office_hours_follow_the_local_clock_after_the_change() {
         // 08:00 local is 07:00 UTC in winter and 06:00 UTC in summer.
-        let (g, _) = governor_at(
-            Utc.with_ymd_and_hms(2026, 3, 30, 6, 0, 0).unwrap(),
-            madrid(),
-        );
+        let (g, _) = governor_at(arka_time::utc_at(2026, 3, 30, 6, 0, 0).unwrap(), madrid());
         g.set_general(Some(office_hours(MB)));
         assert_eq!(
             g.limit_now(&[BandwidthScope::General], BandwidthDirection::Upload),

@@ -8,7 +8,6 @@ use arka_domain::inventory::AccessKind;
 use arka_domain::tasks::RemotePath;
 use arka_engines::local_write::{self, FileStat, WriteMeta};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::AsyncRead;
 
 use super::compat::FuturesRead;
@@ -18,7 +17,7 @@ use super::{LocalConnector, SftpConnector};
 
 fn write_meta(meta: &EntryMeta) -> WriteMeta {
     WriteMeta {
-        mtime: meta.modified.map(|m| m.timestamp()),
+        mtime: meta.modified.map(|m| m.as_second()),
         mode: meta.unix_mode,
     }
 }
@@ -27,7 +26,7 @@ fn stat(s: FileStat) -> RemoteStat {
     RemoteStat {
         is_dir: s.is_dir,
         size: s.size,
-        modified: s.mtime.and_then(|t| DateTime::<Utc>::from_timestamp(t, 0)),
+        modified: s.mtime.and_then(arka_time::from_unix_seconds),
     }
 }
 
@@ -204,7 +203,7 @@ mod tests {
         w.create_dir_all(&conn(), &RemotePath::new(format!("{root}/a")).unwrap())
             .await
             .unwrap();
-        let modified = DateTime::<Utc>::from_timestamp(1_700_000_000, 0);
+        let modified = arka_time::from_unix_seconds(1_700_000_000);
         let n = w
             .write_atomic(
                 &conn(),

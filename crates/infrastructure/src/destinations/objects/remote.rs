@@ -7,6 +7,7 @@
 //! (`posix-rename`, or `RNFR`/`RNTO`), then the size written is checked; a wrong size
 //! removes the object.
 
+use arka_time::Timestamp;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -147,7 +148,7 @@ impl RemoteObjects {
         &self,
         conn: &ResolvedAccess,
         relative: &str,
-    ) -> Result<Vec<(String, u64, Option<chrono::DateTime<chrono::Utc>>)>, StoreError> {
+    ) -> Result<Vec<(String, u64, Option<Timestamp>)>, StoreError> {
         let mut out = Vec::new();
         let mut pending = vec![(relative.to_owned(), 0usize)];
         while let Some((dir, depth)) = pending.pop() {

@@ -8,8 +8,8 @@ use arka_application::ops::ports::NotificationPrefs;
 use arka_application::ports::RepoError;
 use arka_domain::inventory::SecretRef;
 use arka_domain::tasks::RunConditions;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::persistence::Database;
@@ -224,14 +224,14 @@ impl DailyStore for SqliteDailyStore {
         self.put(SETTINGS, to_json(&encode(settings))?).await
     }
 
-    async fn report_sent_at(&self) -> Result<Option<DateTime<Utc>>, RepoError> {
+    async fn report_sent_at(&self) -> Result<Option<Timestamp>, RepoError> {
         match self.value(REPORT_SENT_AT).await? {
             Some(raw) => Ok(Some(parse_ts(&from_json::<String>(&raw)?)?)),
             None => Ok(None),
         }
     }
 
-    async fn set_report_sent_at(&self, at: DateTime<Utc>) -> Result<(), RepoError> {
+    async fn set_report_sent_at(&self, at: Timestamp) -> Result<(), RepoError> {
         self.put(REPORT_SENT_AT, to_json(&ts(at))?).await
     }
 }

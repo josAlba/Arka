@@ -21,7 +21,7 @@ use arka_dedup::segment::Segment;
 use arka_dedup::{DedupError, FORMAT_VERSION, PackId};
 use arka_domain::shared::DestinationId;
 use arka_domain::storage::{Destination, KeyId};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use futures::AsyncReadExt;
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt};
@@ -512,7 +512,7 @@ pub(crate) async fn read_config(
 /// destination encrypts (then every object but those two and the locks is an `age` file).
 pub(crate) async fn initialise(
     objects: &dyn RepositoryObjects,
-    now: DateTime<Utc>,
+    now: Timestamp,
     encrypted: bool,
 ) -> Result<RepoConfig, StoreError> {
     let repo_id = uuid::Uuid::now_v7().into_bytes();

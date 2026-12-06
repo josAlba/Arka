@@ -23,7 +23,6 @@ use arka_domain::tasks::RemotePath;
 use arka_engines::ftp::{self, FtpClient, FtpConnInfo, FtpTls};
 use arka_engines::local_write::WriteMeta;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
 
@@ -415,7 +414,7 @@ impl AccessTester for FtpHealthTester {
 
 fn write_meta(meta: &EntryMeta) -> WriteMeta {
     WriteMeta {
-        mtime: meta.modified.map(|m| m.timestamp()),
+        mtime: meta.modified.map(|m| m.as_second()),
         mode: meta.unix_mode,
     }
 }
@@ -451,7 +450,7 @@ impl FileWriter for FtpConnector {
         Ok(res?.map(|s| RemoteStat {
             is_dir: s.is_dir,
             size: s.size,
-            modified: s.mtime.and_then(|t| DateTime::<Utc>::from_timestamp(t, 0)),
+            modified: s.mtime.and_then(arka_time::from_unix_seconds),
         }))
     }
 

@@ -42,7 +42,6 @@ use arka_domain::tasks::SourceKind;
 use arka_engines::NoProgress;
 use arka_engines::archive;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::repository::{VolumeDestination, native_join};
@@ -336,8 +335,8 @@ impl VersionAdopter for ZipVersionAdopter {
         let (contents, warnings) = contents(kind, manifest);
         let created_at = manifest["created_at"]
             .as_str()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map_or_else(|| self.clock.now(), |t| t.with_timezone(&Utc));
+            .and_then(|t| arka_time::parse(t).ok())
+            .unwrap_or_else(|| self.clock.now());
         let mut version = BackupVersion::record(
             NewVersion {
                 id: VersionId::new(),
@@ -368,6 +367,7 @@ impl VersionAdopter for ZipVersionAdopter {
 
 #[cfg(test)]
 mod tests {
+    use arka_time::Timestamp;
     use std::time::Duration;
 
     use arka_application::ports::{
@@ -516,7 +516,7 @@ mod tests {
         );
         assert_eq!(version.original_size().bytes(), 25);
         assert_eq!(
-            version.created_at().to_rfc3339(),
+            arka_time::format_rfc3339(version.created_at()),
             "2026-11-26T03:15:00+00:00"
         );
         assert!(matches!(
@@ -696,10 +696,8 @@ mod tests {
             executor,
         };
         let run = interrupted_run(&f).await;
-        let this_mac = Destination::this_mac(
-            DestinationName::new("Este Mac").unwrap(),
-            chrono::Utc::now(),
-        );
+        let this_mac =
+            Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
         let mut writer = dedup
             .begin_write(
                 &this_mac,

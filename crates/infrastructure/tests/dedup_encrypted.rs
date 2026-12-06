@@ -13,6 +13,7 @@
 
 mod tofu;
 
+use arka_time::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,7 +43,6 @@ use arka_infrastructure::repository::{LocalStorage, StoreConfig, VolumeDestinati
 use arka_infrastructure::scheduling::DestinationLocks;
 use arka_infrastructure::system::SystemClock;
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::io::{AsyncRead, AsyncReadExt};
 use secrecy::{ExposeSecret, SecretString};
 use sha2::Digest;
@@ -173,13 +173,13 @@ impl Fixture {
         let encryptor = Arc::new(AgeEncryptor::with_work_factor(2));
         let key = encryptor.new_key().await.unwrap();
         let mut destination =
-            Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Utc::now());
+            Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
         destination
             .enable_encryption(
                 key.recipient.clone(),
                 key.key.clone(),
                 Vec::new(),
-                Utc::now(),
+                Timestamp::now(),
             )
             .unwrap();
         let recovery = encryptor.recovery_key();
@@ -317,7 +317,7 @@ fn meta(run: RunId) -> IndexMeta {
         backup: IndexBackup {
             version_id: VersionId::new().to_string(),
             run_id: run.to_string(),
-            created_at: Some(Utc::now()),
+            created_at: Some(Timestamp::now()),
             kind: "files".into(),
             format_version: 3,
             ..IndexBackup::default()
@@ -370,7 +370,7 @@ async fn write(
     for (path, bytes) in files {
         let mut row = IndexFile::new(path, IndexFileKind::File, IndexFileStatus::Stored);
         row.size = bytes.len() as u64;
-        row.mtime = Some(Utc::now() - chrono::TimeDelta::hours(1));
+        row.mtime = Some(Timestamp::now() - SignedDuration::from_hours(1));
         if writer
             .previous(path)
             .is_some_and(|p| p.size.bytes() == bytes.len() as u64)
@@ -657,7 +657,7 @@ async fn a_key_age_sealed_by_someone_else_is_refused() {
     // Anyone who writes to the destination can seal a key of their own to its public key.
     let recipient = f.destination.encryption().unwrap().recipient.clone();
     let mut forged = arka_dedup::repo::KeyFile::default();
-    forged.push(&arka_dedup::DedupKey::from_bytes([7; 32]), Utc::now());
+    forged.push(&arka_dedup::DedupKey::from_bytes([7; 32]), Timestamp::now());
     let sealed = f
         .encryptor
         .encrypt_bytes(&recipient, forged.to_json().unwrap())
@@ -706,7 +706,7 @@ async fn rotating_the_key_of_the_destination_keeps_older_versions_readable() {
     let new = f.encryptor.new_key().await.unwrap();
     f.identity = f.encryptor.combine(&new.identity, &f.identity);
     f.destination
-        .rotate_key(new.recipient.clone(), new.key.clone(), Utc::now())
+        .rotate_key(new.recipient.clone(), new.key.clone(), Timestamp::now())
         .unwrap();
     f.write_identity().await;
 
@@ -844,7 +844,7 @@ async fn an_encrypted_repository_is_compacted_and_only_deletes_whole_packs_while
             .unwrap()
     );
     let settings = arka_domain::services::PruneSettings {
-        orphan_grace: chrono::TimeDelta::zero(),
+        orphan_grace: SignedDuration::ZERO,
         ..arka_domain::services::PruneSettings::defaults(false)
     };
 
@@ -1091,7 +1091,7 @@ async fn remote_round_trip(remote: Arc<dyn RepositoryObjects>) {
             .unwrap()
     );
     let settings = arka_domain::services::PruneSettings {
-        orphan_grace: chrono::TimeDelta::zero(),
+        orphan_grace: SignedDuration::ZERO,
         ..arka_domain::services::PruneSettings::defaults(true)
     };
     let first = arka

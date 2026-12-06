@@ -127,7 +127,7 @@ pub(crate) fn describe(event: &SpaceEvent, name: Option<&str>) -> Option<SpaceEn
 mod tests {
     use arka_domain::ops::{SpacePath, SpaceSubject};
     use arka_domain::shared::ByteSize;
-    use chrono::Utc;
+    use arka_time::Timestamp;
 
     use super::*;
 
@@ -141,7 +141,7 @@ mod tests {
             free: Some(ByteSize::new(3_100_000_000)),
             total: Some(ByteSize::new(80_000_000_000)),
             shortfall: None,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         };
         let e = describe(&event, Some("web-01")).unwrap();
         assert_eq!(e.level, ActivityLevel::Error);
@@ -158,7 +158,7 @@ mod tests {
             free: None,
             total: None,
             shortfall: None,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         };
         let e = describe(&back, None).unwrap();
         assert_eq!(

@@ -44,8 +44,8 @@ use super::service::SpaceCache;
 use arka_domain::catalog::{DedupStats, DedupStatsParts, RepositoryPath};
 use arka_domain::services::{LocalIdentity, PreviousFile};
 use arka_domain::shared::{ByteSize, DedupKeyId, PlanId, Sha256, VersionId};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncReadExt};
 use sqlx::SqliteConnection;
 use tokio::sync::mpsc;
@@ -93,8 +93,8 @@ pub(crate) struct PreviousTree {
     pub rows: HashMap<String, PreviousRow>,
 }
 
-fn secs_time(secs: Option<i64>) -> Option<DateTime<Utc>> {
-    secs.and_then(|s| DateTime::<Utc>::from_timestamp(s, 0))
+fn secs_time(secs: Option<i64>) -> Option<Timestamp> {
+    secs.and_then(arka_time::from_unix_seconds)
 }
 
 fn to_i64(n: u64) -> i64 {
@@ -1088,11 +1088,11 @@ impl DedupWriter for DedupFileWriter {
             let segment = Segment {
                 repo_id: self.repo.repo_id,
                 kind: SegmentKind::Write,
-                created_at: now.timestamp(),
+                created_at: now.as_second(),
                 packs: packs.clone(),
             };
             let bytes = segment.encode().map_err(dedup_error)?;
-            let name = self.repo.segment_name(now.timestamp());
+            let name = self.repo.segment_name(now.as_second());
             ctx.check()
                 .map_err(|_| StoreError::Io("cancelled".into()))?;
             segment_bytes = self

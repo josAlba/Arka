@@ -12,7 +12,7 @@ use arka_application::daily::report_service::ReportService;
 use arka_application::dto::{ActivityCategory, ActivityLevel};
 use arka_application::ops::ports::ActivityRecorder;
 use arka_application::ports::{Clock, PlanRepository};
-use chrono::{DateTime, Utc};
+use arka_time::{TimeZone, Timestamp};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -51,7 +51,7 @@ impl ReportScheduler {
                 return false;
             }
         };
-        if !report_due(&settings.report, last, now, &chrono::Local) {
+        if !report_due(&settings.report, last, now, &TimeZone::system()) {
             return false;
         }
         // Stored first: a report that fails is not retried every minute.
@@ -119,12 +119,12 @@ pub struct WakePlanner {
     pub store: Arc<dyn DailyStore>,
     pub power: Arc<dyn PowerConditions>,
     pub clock: Arc<dyn Clock>,
-    pub scheduled: tokio::sync::Mutex<Option<DateTime<Utc>>>,
+    pub scheduled: tokio::sync::Mutex<Option<Timestamp>>,
 }
 
 impl WakePlanner {
     /// One pass: (re)schedules or cancels. Returns the wake-up in place.
-    pub async fn tick(&self) -> Option<DateTime<Utc>> {
+    pub async fn tick(&self) -> Option<Timestamp> {
         let enabled = self.store.settings().await.is_ok_and(|s| s.wake_for_copies);
         let mut scheduled = self.scheduled.lock().await;
         let wanted = if enabled {

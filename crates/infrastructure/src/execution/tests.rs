@@ -1,3 +1,4 @@
+use arka_time::Timestamp;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -59,7 +60,7 @@ impl RunHandler for Gate {
             if self.start_before_panic {
                 let repo = self.runs.clone().unwrap();
                 let mut stored = repo.get(run).await.unwrap().unwrap();
-                stored.start(chrono::Utc::now()).unwrap();
+                stored.start(Timestamp::now()).unwrap();
                 repo.save(&mut stored).await.unwrap();
             }
             panic!("boom in {run}");

@@ -1,5 +1,6 @@
 //! What the user dropped from the Finder / Explorer, and the SHA-256 of the editor.
 
+use arka_time::Timestamp;
 use std::path::{Path, PathBuf};
 
 use arka_application::files::ports::{ContentHasher, LocalFileInspector, LocalItem};
@@ -26,7 +27,7 @@ pub(crate) struct LocalEntry {
     pub path: PathBuf,
     pub is_dir: bool,
     pub size: u64,
-    pub modified: Option<chrono::DateTime<chrono::Utc>>,
+    pub modified: Option<Timestamp>,
 }
 
 /// Every folder and file under `root` (depth first, folders before their content). Symbolic
@@ -64,10 +65,7 @@ pub(crate) async fn walk(root: &Path) -> Result<Vec<LocalEntry>, ConnectorError>
             } else {
                 format!("{prefix}/{name}")
             };
-            let modified = md
-                .modified()
-                .ok()
-                .map(chrono::DateTime::<chrono::Utc>::from);
+            let modified = md.modified().ok().and_then(|m| Timestamp::try_from(m).ok());
             if md.is_dir() {
                 out.push(LocalEntry {
                     relative: relative.clone(),

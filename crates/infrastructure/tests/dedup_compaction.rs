@@ -9,6 +9,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use arka_time::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,7 +35,6 @@ use arka_infrastructure::repository::{LocalStorage, StoreConfig, VolumeDestinati
 use arka_infrastructure::scheduling::DestinationLocks;
 use arka_infrastructure::system::SystemClock;
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::io::{AsyncRead, AsyncReadExt};
 use proptest::prelude::*;
 use tokio_util::sync::CancellationToken;
@@ -160,7 +160,8 @@ fn fixture() -> Fixture {
         Arc::new(StaticVolumeWatcher::new()),
         Arc::new(MemorySecretStore::default()),
     ));
-    let destination = Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Utc::now());
+    let destination =
+        Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
     let inner = futures::executor::block_on(registry.objects(&destination)).unwrap();
     let objects = Arc::new(Cutting {
         inner,
@@ -233,7 +234,7 @@ fn meta(run: RunId) -> IndexMeta {
         backup: IndexBackup {
             version_id: VersionId::new().to_string(),
             run_id: run.to_string(),
-            created_at: Some(Utc::now()),
+            created_at: Some(Timestamp::now()),
             kind: "files".into(),
             format_version: 3,
             ..IndexBackup::default()
@@ -262,7 +263,7 @@ async fn write(f: &Fixture, files: &Files, name: &str) -> (RepositoryPath, Sha25
     for (path, bytes) in files {
         let mut row = IndexFile::new(path, IndexFileKind::File, IndexFileStatus::Stored);
         row.size = bytes.len() as u64;
-        row.mtime = Some(Utc::now() - chrono::TimeDelta::hours(1));
+        row.mtime = Some(Timestamp::now() - SignedDuration::from_hours(1));
         let data: Box<dyn AsyncRead + Unpin + Send> =
             Box::new(futures::io::Cursor::new(bytes.clone()));
         writer.add_file(row, None, data, &ctx()).await.unwrap();
@@ -323,7 +324,7 @@ fn bytes_under(dir: &Path) -> u64 {
 /// Volume thresholds without the 24 h grace for leftovers (a test lives seconds).
 fn settings() -> PruneSettings {
     PruneSettings {
-        orphan_grace: chrono::TimeDelta::zero(),
+        orphan_grace: SignedDuration::ZERO,
         ..PruneSettings::defaults(false)
     }
 }

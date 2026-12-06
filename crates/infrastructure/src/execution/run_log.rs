@@ -14,8 +14,8 @@ use arka_application::ports::{
     Clock, RunLogLevel, RunLogLine, RunLogReader, Settings, SettingsRepository, StoreError,
 };
 use arka_domain::shared::RunId;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 pub const MAX_LINES: usize = 5_000;
 
 /// Run logs not modified for this long are deleted ([`spawn_run_log_rotation`]).
-pub const RUN_LOG_MAX_AGE: TimeDelta = TimeDelta::days(90);
+pub const RUN_LOG_MAX_AGE: SignedDuration = SignedDuration::from_hours(2160);
 
 /// How often the rotation runs (besides at start-up).
 pub const RUN_LOG_ROTATION_EVERY: Duration = Duration::from_secs(24 * 3600);
@@ -56,10 +56,10 @@ fn level_of(raw: &str) -> Option<RunLogLevel> {
 
 fn parse_line(line: &str) -> Option<RunLogLine> {
     let mut parts = line.splitn(3, '\t');
-    let at = DateTime::parse_from_rfc3339(parts.next()?).ok()?;
+    let at = arka_time::parse(parts.next()?).ok()?;
     let level = level_of(parts.next()?)?;
     Some(RunLogLine {
-        at: at.with_timezone(&Utc),
+        at,
         level,
         message: parts.next().unwrap_or_default().to_owned(),
     })
@@ -87,7 +87,7 @@ impl FileRunLog {
     pub fn append(
         &self,
         run: RunId,
-        at: DateTime<Utc>,
+        at: Timestamp,
         level: RunLogLevel,
         message: &str,
     ) -> std::io::Result<()> {
@@ -100,7 +100,7 @@ impl FileRunLog {
         writeln!(
             file,
             "{}\t{}\t{message}",
-            at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            arka_time::format_millis(at),
             level_str(level)
         )
     }
@@ -111,8 +111,8 @@ impl FileRunLog {
     /// Returns how many were deleted. A missing folder is not an error.
     pub async fn purge_older_than(
         &self,
-        max_age: TimeDelta,
-        now: DateTime<Utc>,
+        max_age: SignedDuration,
+        now: Timestamp,
     ) -> std::io::Result<u32> {
         let dir = self.dir.clone();
         let limit = now - max_age;
@@ -135,7 +135,7 @@ impl FileRunLog {
                 let Ok(modified) = meta.modified() else {
                     continue;
                 };
-                if DateTime::<Utc>::from(modified) < limit {
+                if Timestamp::try_from(modified).unwrap_or(Timestamp::UNIX_EPOCH) < limit {
                     match std::fs::remove_file(&path) {
                         Ok(()) => removed += 1,
                         Err(e) => {
@@ -205,7 +205,7 @@ pub fn spawn_run_log_rotation_with_settings(
                     Settings::DEFAULT_RUN_LOG_RETENTION_DAYS
                 }
             };
-            let max_age = TimeDelta::days(i64::from(days.max(1)));
+            let max_age = SignedDuration::from_hours(24 * (i64::from(days.max(1))));
             match log.purge_older_than(max_age, clock.now()).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(removed = n, days, "old run logs purged"),
@@ -246,7 +246,7 @@ mod tests {
         let log = FileRunLog::new(dir.path().join("runs"));
         let run = RunId::new();
         assert!(log.read(run).await.unwrap().is_empty(), "no log yet");
-        let at = Utc::now();
+        let at = Timestamp::now();
         log.append(run, at, RunLogLevel::Info, "Preparación: inicio")
             .unwrap();
         log.append(run, at, RunLogLevel::Warn, "a\nb\tc").unwrap();
@@ -267,7 +267,7 @@ mod tests {
     async fn purges_only_old_run_logs() {
         let dir = tempfile::tempdir().unwrap();
         let log = FileRunLog::new(dir.path());
-        let now = Utc::now();
+        let now = Timestamp::now();
         let old = dir.path().join("old.log");
         let recent = dir.path().join("recent.log");
         let other = dir.path().join("old.txt");

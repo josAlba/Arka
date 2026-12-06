@@ -94,7 +94,7 @@ fn manifest(info: &TreeInfo, entries: &[(String, u64)]) -> Vec<u8> {
         &mut o,
         &m.backup
             .created_at
-            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .map(arka_time::format_secs)
             .unwrap_or_default(),
     );
     o.push_str(",\n  \"source\": { \"access\": ");

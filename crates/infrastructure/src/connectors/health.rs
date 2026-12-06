@@ -311,6 +311,7 @@ impl HealthProbe for CompositeHealthProbe {
 
 #[cfg(test)]
 mod tests {
+    use arka_time::Timestamp;
     use std::net::TcpListener;
 
     use arka_application::testing::FINGERPRINT;
@@ -328,7 +329,7 @@ mod tests {
             Host::parse("127.0.0.1").unwrap(),
             accesses,
             vec![],
-            chrono::Utc::now(),
+            Timestamp::now(),
         )
         .unwrap()
     }

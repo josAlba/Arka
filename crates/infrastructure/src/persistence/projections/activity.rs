@@ -11,8 +11,8 @@ use arka_domain::inventory::ServerHealth;
 use arka_domain::restore::RestoreEvent;
 use arka_domain::shared::{ByteSize, PlanId, RunId, ServerGroupId, ServerId, VersionId};
 use arka_domain::tasks::RetentionPolicy;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
 
@@ -43,7 +43,7 @@ struct Entry {
 
 impl Entry {
     fn new(
-        at: DateTime<Utc>,
+        at: Timestamp,
         category: ActivityCategory,
         level: ActivityLevel,
         key: &'static str,
@@ -178,7 +178,7 @@ impl SqliteActivityLog {
     /// Spanish text shown in the log.
     pub async fn record(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         category: ActivityCategory,
         level: ActivityLevel,
         key: &'static str,
@@ -199,7 +199,7 @@ impl SqliteActivityLog {
 impl arka_application::ops::ports::ActivityRecorder for SqliteActivityLog {
     async fn record(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         category: ActivityCategory,
         level: ActivityLevel,
         key: &'static str,
@@ -435,7 +435,7 @@ async fn phase_duration(
     run: RunId,
     phase: &str,
     attempt: u8,
-    end: DateTime<Utc>,
+    end: Timestamp,
 ) -> Result<Option<i64>, RepoError> {
     let started = sqlx::query_scalar::<_, String>(
         "SELECT started_at FROM run_phases WHERE run_id = ? AND phase = ? AND attempt = ?
@@ -448,7 +448,12 @@ async fn phase_duration(
     .await
     .map_err(db_err)?;
     started
-        .map(|s| Ok((end - parse_ts(&s)?).num_milliseconds()))
+        .map(|s| {
+            Ok((end - parse_ts(&s)?)
+                .as_millis()
+                .try_into()
+                .unwrap_or(i64::MAX))
+        })
         .transpose()
 }
 
@@ -1133,7 +1138,10 @@ async fn describe(
                     .map_err(db_err)?
                     .flatten();
             let took = started
-                .map(|s| parse_ts(&s).map(|s| duration((at - s).num_milliseconds())))
+                .map(|s| {
+                    parse_ts(&s)
+                        .map(|s| duration((at - s).as_millis().try_into().unwrap_or(i64::MAX)))
+                })
                 .transpose()?;
             let sizes = sqlx::query_as::<_, (i64, i64, i64)>(
                 "SELECT original_size, stored_size, warnings FROM versions WHERE id = ?",

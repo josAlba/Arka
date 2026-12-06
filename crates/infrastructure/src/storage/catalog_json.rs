@@ -58,9 +58,7 @@ fn entry(e: EntryJson) -> Result<SnapshotEntry, StoreError> {
             "files" => SourceKind::Files,
             other => return Err(bad(format!("unknown kind {other}"))),
         },
-        created_at: chrono::DateTime::parse_from_rfc3339(&e.created_at)
-            .map_err(bad)?
-            .with_timezone(&chrono::Utc),
+        created_at: arka_time::parse(&e.created_at).map_err(bad)?,
         original_size: ByteSize::new(e.original_size),
         stored_size: ByteSize::new(e.stored_size),
         sha256: Sha256::new(&e.sha256).map_err(bad)?,
@@ -89,9 +87,7 @@ impl CatalogSnapshotCodec for JsonCatalogSnapshot {
                     plan_id: e.plan_id.to_string(),
                     server_id: e.server_id.to_string(),
                     kind: e.kind.as_str().to_owned(),
-                    created_at: e
-                        .created_at
-                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                    created_at: arka_time::format_secs(e.created_at),
                     original_size: e.original_size.bytes(),
                     stored_size: e.stored_size.bytes(),
                     sha256: e.sha256.as_str().to_owned(),
@@ -182,9 +178,7 @@ mod tests {
             plan_id: arka_domain::shared::PlanId::new(),
             server_id: arka_domain::shared::ServerId::new(),
             kind: SourceKind::Database,
-            created_at: chrono::DateTime::parse_from_rfc3339("2026-11-26T03:15:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            created_at: arka_time::parse("2026-11-26T03:15:00Z").unwrap(),
             original_size: ByteSize::new(10),
             stored_size: ByteSize::new(5),
             sha256: Sha256::new("a".repeat(64)).unwrap(),

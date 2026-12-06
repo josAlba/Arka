@@ -14,7 +14,7 @@ use arka_infrastructure::events::{EventBus, OutboxRelay};
 use arka_infrastructure::persistence::{
     Database, ProjectionRunner, SqliteOutbox, SqliteSchematicReader, SqliteServerRepository,
 };
-use chrono::{TimeZone, Utc};
+use arka_time::Timestamp;
 use pretty_assertions::assert_eq;
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio_util::sync::CancellationToken;
@@ -23,7 +23,7 @@ fn plan_event(n: u32) -> DomainEvent {
     DomainEvent::PlanEnabled {
         plan_id: PlanId::new(),
         server_id: ServerId::new(),
-        occurred_at: Utc.with_ymd_and_hms(2026, 11, 26, 3, n, 0).unwrap(),
+        occurred_at: arka_time::utc_at(2026, 11, 26, 3, n, 0).unwrap(),
     }
 }
 
@@ -116,7 +116,7 @@ async fn a_commit_wakes_the_relay_and_projections_run_before_publishing() {
         Host::parse("10.0.0.12").unwrap(),
         vec![mysql_access()],
         vec![],
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     SqliteServerRepository::new(db.clone())

@@ -15,7 +15,7 @@ use arka_application::ports::{Clock, PowerGuard};
 use arka_application::storage::ports::SyncTrigger;
 use arka_application::storage::{CopySynchronizer, SyncReport};
 use arka_domain::shared::DestinationId;
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -24,8 +24,8 @@ use tokio_util::sync::CancellationToken;
 pub const MAX_PARALLEL: usize = 2;
 /// The periodic pass.
 pub const TICK: Duration = Duration::from_secs(60);
-const BACKOFF_MIN: TimeDelta = TimeDelta::minutes(1);
-const BACKOFF_MAX: TimeDelta = TimeDelta::hours(1);
+const BACKOFF_MIN: SignedDuration = SignedDuration::from_mins(1);
+const BACKOFF_MAX: SignedDuration = SignedDuration::from_hours(1);
 
 /// The [`SyncTrigger`] the handlers use: a channel to the runtime (created before it, so the
 /// `StorageContext` can hold it).
@@ -162,7 +162,7 @@ impl Drop for DestinationLease {
 #[derive(Debug, Clone, Copy)]
 struct Backoff {
     failures: u32,
-    next_at: DateTime<Utc>,
+    next_at: Timestamp,
 }
 
 /// See the module docs.
@@ -326,7 +326,7 @@ impl SyncRuntime {
 
     /// When the next automatic retry of `id` is due (tests and diagnostics).
     #[must_use]
-    pub fn next_retry(&self, id: DestinationId) -> Option<DateTime<Utc>> {
+    pub fn next_retry(&self, id: DestinationId) -> Option<Timestamp> {
         lock(&self.backoff).get(&id).map(|b| b.next_at)
     }
 }

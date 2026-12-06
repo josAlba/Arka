@@ -2,8 +2,8 @@
 
 use arka_application::ports::{OutboxWriter, RepoError};
 use arka_domain::DomainEvent;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::SqliteConnection;
 
 use crate::persistence::Database;
@@ -36,7 +36,7 @@ pub(crate) async fn insert_events(
     conn: &mut SqliteConnection,
     events: &[EncodedEvent],
 ) -> Result<(), RepoError> {
-    let created_at = ts(Utc::now());
+    let created_at = ts(Timestamp::now());
     for e in events {
         sqlx::query(
             "INSERT INTO outbox (event_type, payload_json, occurred_at, created_at)
@@ -154,7 +154,7 @@ impl SqliteOutbox {
     /// Marks every event with `id <= up_to` as dispatched.
     pub async fn mark_dispatched(&self, up_to: u64) -> Result<(), RepoError> {
         let up_to = i64::try_from(up_to).unwrap_or(i64::MAX);
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         write(&self.db, move |c| {
             Box::pin(async move {
                 sqlx::query(

@@ -51,8 +51,8 @@ use arka_infrastructure::source_control::{
     CliGitReader, ReadOnlyGitReader, SqliteCapabilityStore, SqliteGitRepositoryRepository,
     default_commands, default_engines,
 };
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use tokio_util::sync::CancellationToken;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -258,7 +258,7 @@ async fn lab() -> Lab {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(dir.path().join("arka.db")).await.unwrap();
     let clock = Arc::new(FixedClock::at(
-        Utc.with_ymd_and_hms(2026, 11, 27, 10, 0, 0).unwrap(),
+        arka_time::utc_at(2026, 11, 27, 10, 0, 0).unwrap(),
     ));
     let p = Persistence::new(
         db.clone(),
@@ -272,7 +272,7 @@ async fn lab() -> Lab {
         Host::parse("localhost").unwrap(),
         vec![Access::local()],
         vec![],
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     p.servers.save(&mut server).await.unwrap();
@@ -528,7 +528,7 @@ async fn repositories_and_capabilities_persist() {
         Host::parse("10.0.0.12").unwrap(),
         vec![Access::local()],
         vec![],
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     p.servers.save(&mut server).await.unwrap();
@@ -539,7 +539,7 @@ async fn repositories_and_capabilities_persist() {
         AccessKind::Local,
         path.clone(),
         GitMode::ReadOnly,
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     repos.save(&mut repo).await.unwrap();
@@ -563,7 +563,7 @@ async fn repositories_and_capabilities_persist() {
         AccessKind::Local,
         path.clone(),
         GitMode::ReadOnly,
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     assert!(repos.save(&mut twin).await.is_err());
@@ -576,7 +576,7 @@ async fn repositories_and_capabilities_persist() {
         access: AccessKind::Local,
         can_exec: true,
         git_version: Some("2.43.0".into()),
-        checked_at: Utc.with_ymd_and_hms(2026, 11, 27, 10, 0, 0).unwrap(),
+        checked_at: arka_time::utc_at(2026, 11, 27, 10, 0, 0).unwrap(),
     };
     caps.put(&cap).await.unwrap();
     caps.put(&ExecCapability {
@@ -615,7 +615,7 @@ async fn repositories_and_capabilities_persist() {
 
     // Removing the server forgets its repositories and capabilities.
     let mut server = p.servers.get(server.id()).await.unwrap().unwrap();
-    server.remove(0, Utc::now()).unwrap();
+    server.remove(0, Timestamp::now()).unwrap();
     p.servers.delete(&mut server).await.unwrap();
     assert!(repos.list(None).await.unwrap().is_empty());
     assert!(caps.list(None).await.unwrap().is_empty());

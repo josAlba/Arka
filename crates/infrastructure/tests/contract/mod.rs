@@ -17,7 +17,6 @@ use arka_domain::restore::DbRestoreMode;
 use arka_domain::tasks::{
     DbName, FileSelectionOptions, Glob, RemotePath, TableFilter, TableSelection,
 };
-use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use futures::io::{AsyncReadExt, Cursor};
 use tokio_util::sync::CancellationToken;
@@ -143,7 +142,7 @@ pub async fn file_writer(writer: &dyn FileWriter, conn: &ResolvedAccess, dir: &s
     writer.create_dir_all(conn, &sub).await.unwrap();
     let file = RemotePath::new(format!("{dir}/a/b/r é.txt")).unwrap();
     assert_eq!(writer.exists(conn, &file).await.unwrap(), None);
-    let modified = DateTime::<Utc>::from_timestamp(1_700_000_000, 0);
+    let modified = arka_time::from_unix(1_700_000_000, 0);
     let progress = Arc::new(Mutex::new(0u64));
     let seen = progress.clone();
     let tctx = TransferContext::new(CancellationToken::new(), move |t| {

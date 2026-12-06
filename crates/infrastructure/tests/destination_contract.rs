@@ -8,6 +8,7 @@
 mod phase2;
 mod tofu;
 
+use arka_time::Timestamp;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -415,7 +416,7 @@ async fn scans_encrypted_without_a_catalog(store: Arc<dyn DestinationStore>, bac
         key.recipient.clone(),
         key.key.clone(),
         Vec::new(),
-        chrono::Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     let destinations = Arc::new(MemoryDestinations::new(Arc::new(MemoryOutbox::default())));
@@ -458,7 +459,7 @@ async fn scans_encrypted_without_a_catalog(store: Arc<dyn DestinationStore>, bac
     let keys = Arc::new(DestinationKeys::new(
         encryptor.clone(),
         secrets(&[]),
-        Arc::new(arka_application::testing::FixedClock::at(chrono::Utc::now())),
+        Arc::new(arka_application::testing::FixedClock::at(Timestamp::now())),
     ));
     let scanner = arka_infrastructure::storage::DestinationsScanner::new(
         Arc::new(Nothing),
@@ -690,7 +691,7 @@ fn destination(kind: DestinationKind, location: DestinationLocation) -> Destinat
         DestinationName::new("Pendrive azul").unwrap(),
         kind,
         location,
-        chrono::Utc::now(),
+        Timestamp::now(),
     )
     .unwrap()
 }
@@ -772,7 +773,7 @@ async fn the_registry_caches_stores_and_the_read_store_finds_every_copy() {
     assert_eq!(registry.in_flight(usb_dest.id()), 0);
     // Removed destinations have no store.
     let mut removed = usb_dest.clone();
-    removed.remove(0, chrono::Utc::now()).unwrap();
+    removed.remove(0, Timestamp::now()).unwrap();
     assert!(registry.store(&removed).await.is_err());
     let _ = DestinationRepository::list(&*destinations).await.unwrap();
     let _ = watcher.mounted();

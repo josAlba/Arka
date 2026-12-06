@@ -20,15 +20,15 @@ use arka_domain::storage::{SpeedDirection, SpeedOrigin, StorageEvent};
 use arka_infrastructure::persistence::{Database, ProjectionRunner, SqliteOutbox, StoredEvent};
 use arka_infrastructure::space::{SpaceProjector, SqliteSpaceRepository};
 use arka_infrastructure::storage::{DestinationStatsProjector, SqliteDestinationStats};
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 use sqlx::{Connection, SqliteConnection};
 use tempfile::TempDir;
 
 const GB: u64 = 1_000_000_000;
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 5, 3, 15, 0).unwrap()
+fn t0() -> Timestamp {
+    arka_time::utc_at(2026, 12, 5, 3, 15, 0).unwrap()
 }
 
 async fn database() -> (TempDir, Database, SqliteOutbox) {
@@ -38,7 +38,7 @@ async fn database() -> (TempDir, Database, SqliteOutbox) {
     (dir, db, outbox)
 }
 
-fn space_observed(subject: SpaceSubject, free_gb: u64, at: DateTime<Utc>) -> DomainEvent {
+fn space_observed(subject: SpaceSubject, free_gb: u64, at: Timestamp) -> DomainEvent {
     DomainEvent::Space(SpaceEvent::SpaceObserved {
         subject,
         paths: vec![WatchedPath {
@@ -56,7 +56,7 @@ fn space_observed(subject: SpaceSubject, free_gb: u64, at: DateTime<Utc>) -> Dom
     })
 }
 
-fn inventory_observed(server: ServerId, at: DateTime<Utc>) -> DomainEvent {
+fn inventory_observed(server: ServerId, at: Timestamp) -> DomainEvent {
     DomainEvent::Containers(ContainerEvent::ContainerInventoryObserved {
         server_id: server,
         containers: 2,
@@ -65,7 +65,7 @@ fn inventory_observed(server: ServerId, at: DateTime<Utc>) -> DomainEvent {
     })
 }
 
-fn speed_measured(destination: DestinationId, at: DateTime<Utc>, bytes: u64) -> DomainEvent {
+fn speed_measured(destination: DestinationId, at: Timestamp, bytes: u64) -> DomainEvent {
     DomainEvent::Storage(StorageEvent::DestinationSpeedMeasured {
         destination_id: destination,
         direction: SpeedDirection::Write,
@@ -77,7 +77,7 @@ fn speed_measured(destination: DestinationId, at: DateTime<Utc>, bytes: u64) -> 
     })
 }
 
-fn server_health(id: ServerId, at: DateTime<Utc>) -> DomainEvent {
+fn server_health(id: ServerId, at: Timestamp) -> DomainEvent {
     DomainEvent::ServerHealthChanged {
         server_id: id,
         previous: ServerHealth::Online,
@@ -104,9 +104,9 @@ async fn space_observations_keep_the_newest_of_each_subject() {
     outbox
         .append(vec![
             space_observed(a, 50, t),
-            space_observed(a, 40, t + TimeDelta::minutes(1)),
+            space_observed(a, 40, t + SignedDuration::from_mins(1)),
             space_observed(b, 60, t),
-            space_observed(a, 30, t + TimeDelta::minutes(2)),
+            space_observed(a, 30, t + SignedDuration::from_mins(2)),
         ])
         .await
         .unwrap();
@@ -141,10 +141,10 @@ async fn container_inventories_keep_one_per_server() {
     outbox
         .append(vec![
             inventory_observed(a, t),
-            inventory_observed(a, t + TimeDelta::minutes(1)),
+            inventory_observed(a, t + SignedDuration::from_mins(1)),
             inventory_observed(b, t),
-            inventory_observed(a, t + TimeDelta::minutes(2)),
-            inventory_observed(b, t + TimeDelta::minutes(3)),
+            inventory_observed(a, t + SignedDuration::from_mins(2)),
+            inventory_observed(b, t + SignedDuration::from_mins(3)),
         ])
         .await
         .unwrap();
@@ -182,14 +182,14 @@ async fn destination_speed_samples_keep_the_newest_forty_per_destination() {
     for i in 0u64..45 {
         events.push(speed_measured(
             a,
-            t + TimeDelta::seconds(i64::try_from(i).unwrap()),
+            t + SignedDuration::from_secs(i64::try_from(i).unwrap()),
             i,
         ));
     }
     for i in 0u64..3 {
         events.push(speed_measured(
             b,
-            t + TimeDelta::seconds(i64::try_from(i).unwrap()),
+            t + SignedDuration::from_secs(i64::try_from(i).unwrap()),
             i,
         ));
     }
@@ -229,8 +229,8 @@ async fn compaction_skips_newer_undispatched_and_non_telemetry_rows() {
     outbox
         .append(vec![
             space_observed(subject, 50, t),
-            space_observed(subject, 40, t + TimeDelta::minutes(1)),
-            space_observed(subject, 30, t + TimeDelta::minutes(2)),
+            space_observed(subject, 40, t + SignedDuration::from_mins(1)),
+            space_observed(subject, 30, t + SignedDuration::from_mins(2)),
             server_health(server, t),
         ])
         .await
@@ -239,8 +239,8 @@ async fn compaction_skips_newer_undispatched_and_non_telemetry_rows() {
     // A newer observation that the relay has not dispatched yet, and one after `up_to`.
     outbox
         .append(vec![
-            space_observed(subject, 20, t + TimeDelta::minutes(3)),
-            space_observed(subject, 10, t + TimeDelta::minutes(4)),
+            space_observed(subject, 20, t + SignedDuration::from_mins(3)),
+            space_observed(subject, 10, t + SignedDuration::from_mins(4)),
         ])
         .await
         .unwrap();
@@ -269,8 +269,8 @@ async fn catch_up_compacts_only_after_the_relay_dispatched() {
     outbox
         .append(vec![
             space_observed(subject, 50, t),
-            space_observed(subject, 40, t + TimeDelta::minutes(1)),
-            space_observed(subject, 30, t + TimeDelta::minutes(2)),
+            space_observed(subject, 40, t + SignedDuration::from_mins(1)),
+            space_observed(subject, 30, t + SignedDuration::from_mins(2)),
         ])
         .await
         .unwrap();
@@ -300,13 +300,13 @@ async fn rebuilding_after_compaction_reproduces_space_and_destination_stats() {
     let t = t0();
     let mut events = vec![
         space_observed(subject, 50, t),
-        space_observed(subject, 40, t + TimeDelta::minutes(1)),
-        space_observed(subject, 30, t + TimeDelta::minutes(2)),
+        space_observed(subject, 40, t + SignedDuration::from_mins(1)),
+        space_observed(subject, 30, t + SignedDuration::from_mins(2)),
     ];
     for i in 0u64..45 {
         events.push(speed_measured(
             destination,
-            t + TimeDelta::seconds(i64::try_from(i).unwrap()),
+            t + SignedDuration::from_secs(i64::try_from(i).unwrap()),
             i,
         ));
     }

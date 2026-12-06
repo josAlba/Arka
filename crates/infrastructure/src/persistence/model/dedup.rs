@@ -8,7 +8,7 @@ use arka_domain::inventory::ServerBandwidth;
 use arka_domain::shared::{
     BandwidthPolicy, BandwidthWindow, ByteSize, DaySet, DedupKeyId, RateLimit,
 };
-use chrono::NaiveTime;
+use arka_time::civil::Time;
 use serde::{Deserialize, Serialize};
 
 use crate::persistence::codec::{corrupt, parse, valid};
@@ -112,8 +112,8 @@ fn rate(raw: Option<u64>) -> Result<Option<RateLimit>, RepoError> {
     raw.map(|r| valid(RateLimit::new(r))).transpose()
 }
 
-fn time(raw: &str) -> Result<NaiveTime, RepoError> {
-    NaiveTime::parse_from_str(raw, "%H:%M").map_err(|e| corrupt(format!("time '{raw}': {e}")))
+fn time(raw: &str) -> Result<Time, RepoError> {
+    Time::strptime("%H:%M", raw).map_err(|e| corrupt(format!("time '{raw}': {e}")))
 }
 
 impl From<&BandwidthPolicy> for BandwidthJson {
@@ -126,8 +126,8 @@ impl From<&BandwidthPolicy> for BandwidthJson {
                 .iter()
                 .map(|w| WindowJson {
                     days: w.days().mask(),
-                    from: w.from().format("%H:%M").to_string(),
-                    to: w.to().format("%H:%M").to_string(),
+                    from: w.from().strftime("%H:%M").to_string(),
+                    to: w.to().strftime("%H:%M").to_string(),
                     upload: w.upload().map(RateLimit::bytes_per_sec),
                     download: w.download().map(RateLimit::bytes_per_sec),
                 })
@@ -228,8 +228,8 @@ mod tests {
     fn bandwidth_and_stats_roundtrip() {
         let window = BandwidthWindow::new(
             DaySet::WEEKDAYS,
-            NaiveTime::from_hms_opt(22, 0, 0).unwrap(),
-            NaiveTime::from_hms_opt(6, 30, 0).unwrap(),
+            Time::new(22, 0, 0, 0).unwrap(),
+            Time::new(6, 30, 0, 0).unwrap(),
             Some(RateLimit::new(2_000_000).unwrap()),
             None,
         )
