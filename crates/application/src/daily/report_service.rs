@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use secrecy::SecretString;
 
 use super::DailyContext;
@@ -57,11 +57,7 @@ impl ReportService {
     }
 
     /// The report of `[from, to)`.
-    pub async fn build(
-        &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
-    ) -> Result<WeeklyReport, AppError> {
+    pub async fn build(&self, from: Timestamp, to: Timestamp) -> Result<WeeklyReport, AppError> {
         let resources = self.schematic.resources().await?;
         let servers = self.schematic.servers().await?;
         let runs = self.daily.reader.runs_between(from, to).await?;

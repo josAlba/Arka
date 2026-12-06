@@ -8,7 +8,7 @@ use arka_domain::services::{
 };
 use arka_domain::shared::{DestinationId, VersionId};
 use arka_domain::tasks::{RetentionPolicy, Schedule};
-use chrono::{DateTime, TimeZone, Utc};
+use arka_time::Timestamp;
 
 use crate::ports::{
     ActivityReader, CatalogReader, Clock, ConnectorRegistry, DestinationStore, ImageNormalizer,
@@ -21,19 +21,14 @@ use crate::ports::{
 /// match real fires), and the same days / weeks / months / years for GFS retention.
 pub trait FireCalendar: Send + Sync {
     /// The next `count` fires strictly after `after`.
-    fn upcoming(
-        &self,
-        schedule: &Schedule,
-        after: DateTime<Utc>,
-        count: usize,
-    ) -> Vec<DateTime<Utc>>;
+    fn upcoming(&self, schedule: &Schedule, after: Timestamp, count: usize) -> Vec<Timestamp>;
 
     /// [`RetentionEvaluator::evaluate_in`] with this calendar's time zone.
     fn retention(
         &self,
         policy: &RetentionPolicy,
         versions: &[BackupVersion],
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision;
 
@@ -44,22 +39,13 @@ pub trait FireCalendar: Send + Sync {
         versions: &[BackupVersion],
         destination: DestinationId,
         is_primary: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision;
 }
 
-impl<Tz> FireCalendar for NextFireCalculator<Tz>
-where
-    Tz: TimeZone + Send + Sync,
-    Tz::Offset: Send + Sync,
-{
-    fn upcoming(
-        &self,
-        schedule: &Schedule,
-        after: DateTime<Utc>,
-        count: usize,
-    ) -> Vec<DateTime<Utc>> {
+impl FireCalendar for NextFireCalculator {
+    fn upcoming(&self, schedule: &Schedule, after: Timestamp, count: usize) -> Vec<Timestamp> {
         Self::upcoming(self, schedule, after, count)
     }
 
@@ -67,7 +53,7 @@ where
         &self,
         policy: &RetentionPolicy,
         versions: &[BackupVersion],
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision {
         RetentionEvaluator::evaluate_in(self.time_zone(), policy, versions, now, just_created)
@@ -79,7 +65,7 @@ where
         versions: &[BackupVersion],
         destination: DestinationId,
         is_primary: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         just_created: Option<VersionId>,
     ) -> RetentionDecision {
         DestinationRetention::evaluate_in(
@@ -126,7 +112,7 @@ pub struct AppContext {
     pub executor: Arc<dyn RunExecutor>,
     /// Detailed log of each run (`GetRunDetail`).
     pub run_logs: Arc<dyn RunLogReader>,
-    /// `NextFireCalculator::new(chrono::Local)` in the app, UTC in tests.
+    /// `NextFireCalculator::new(TimeZone::system())` in the app, UTC in tests.
     pub calendar: Arc<dyn FireCalendar>,
     /// Decodes uploads into normalised PNGs.
     pub image_normalizer: Arc<dyn ImageNormalizer>,

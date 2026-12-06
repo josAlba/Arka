@@ -3,6 +3,7 @@
 //! errors of the repository, and a cancellation in every phase that never leaves a version
 //! and always cleans the write up.
 
+use arka_time::SignedDuration;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -413,7 +414,7 @@ fn unchanged_files_are_reused_and_the_previous_tree_is_named() {
         panic!("{first:?}");
     };
     // The previous tree says `index.php` and `app.css` did not change.
-    let listed = lab.env.clock.now() - chrono::TimeDelta::days(1);
+    let listed = lab.env.clock.now() - SignedDuration::from_hours(24);
     for path in [
         "/var/www/index.php",
         "/var/www/assets/app.js",

@@ -367,7 +367,7 @@ impl From<&BackupRun> for RunDetailDto {
             finished_at: run.finished_at().map(timestamp),
             duration_ms: run
                 .duration()
-                .and_then(|d| u64::try_from(d.num_milliseconds()).ok()),
+                .and_then(|d| u64::try_from(d.as_millis()).ok()),
             version_id: run.produced_version().map(|v| v.to_string()),
             error: run.error().map(|e| RunErrorDto {
                 kind: match e.kind() {

@@ -12,6 +12,7 @@
 //! of [`arka_domain::services::ChangeDetector`]) and when each step happens; the writer does
 //! the chunking, the packing and the atomic writes.
 
+use arka_time::Timestamp;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -139,7 +140,7 @@ pub struct FoundTree {
     pub key: Option<arka_domain::storage::KeyId>,
     pub stats: DedupStats,
     /// `created_at` of the tree.
-    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub created_at: Option<Timestamp>,
     pub files: u64,
     pub directories: u64,
     pub warnings: u32,

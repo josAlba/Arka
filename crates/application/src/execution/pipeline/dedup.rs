@@ -26,7 +26,7 @@ use arka_domain::services::{
 use arka_domain::shared::{ByteSize, DestinationId, VersionId};
 use arka_domain::storage::{Destination, SpeedDirection, SpeedOrigin};
 use arka_domain::tasks::{Source, TargetRole};
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::{BackupPipeline, Exec, StorageDeps, Work, check, clamp, with_item};
 use crate::dto::EntryKind;
@@ -140,7 +140,7 @@ fn local_identity(entry: &RemoteEntry) -> Option<LocalIdentity> {
 
 /// The tree name of a new version: the zip name of the same moment with the tree suffix
 /// (unique among the zips and trees of the plan).
-fn tree_name(created_at: DateTime<Utc>, existing: &[String]) -> String {
+fn tree_name(created_at: Timestamp, existing: &[String]) -> String {
     let as_zip: Vec<String> = existing
         .iter()
         .map(|n| match tree_stem(n) {
@@ -169,7 +169,7 @@ impl BackupPipeline {
         exec: &mut Exec,
         conn: &ResolvedAccess,
         work: Work,
-        listed_at: DateTime<Utc>,
+        listed_at: Timestamp,
     ) -> Result<BackupVersion, Failure> {
         let snapshot = exec.run.plan().clone();
         let run_id = exec.run.id();
@@ -237,7 +237,7 @@ impl BackupPipeline {
             .max();
         let full_read = match (snapshot.options().full_read_every(), last_full) {
             (Some(every), Some(last)) => {
-                self.now() - last >= TimeDelta::days(i64::from(every.days()))
+                self.now() - last >= SignedDuration::from_hours(24 * (i64::from(every.days())))
             }
             _ => false,
         };
@@ -767,7 +767,7 @@ impl BackupPipeline {
         &self,
         exec: &Exec,
         version_id: VersionId,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
         stats: &crate::storage::dedup::WriteStats,
         ignore: &crate::ports::IgnoreReport,
     ) -> IndexMeta {
@@ -832,13 +832,12 @@ impl BackupPipeline {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
 
     #[test]
     fn tree_names_never_collide_with_zips_or_trees() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap();
+        let at = arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap();
         assert_eq!(tree_name(at, &[]), "2026-11-26_031500.tree.zst");
         assert_eq!(
             tree_name(at, &["2026-11-26_031500.zip".into()]),

@@ -26,6 +26,7 @@
 //! - The events of the job (`Restore*`) reach the outbox with every save, and every log
 //!   line goes to `runs/<restore_id>.log` (span [`RUN_LOG_SPAN`]).
 
+use arka_time::civil::Date;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,8 +42,8 @@ use arka_domain::restore::{
 };
 use arka_domain::shared::{ByteSize, PlanId, RestoreId, RestoreItemId, RunId, ServerId, VersionId};
 use arka_domain::tasks::{Glob, RemotePath, TableFilter};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::future::{Either, join_all, select};
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 use futures::lock::Mutex;
@@ -165,7 +166,7 @@ struct Shared<'a> {
 impl Shared<'_> {
     async fn update(
         &self,
-        f: impl FnOnce(&mut RestoreJob, DateTime<Utc>) -> Result<(), DomainError>,
+        f: impl FnOnce(&mut RestoreJob, Timestamp) -> Result<(), DomainError>,
     ) -> Result<(), Failure> {
         let mut job = self.job.lock().await;
         f(&mut job, self.clock.now())?;
@@ -193,7 +194,7 @@ impl RestorePipeline {
         Self { d: deps }
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.d.clock.now()
     }
 
@@ -1114,7 +1115,7 @@ impl RestorePipeline {
             expected: total_files,
             ..FilesResult::default()
         };
-        let today = self.now().date_naive();
+        let today = arka_time::timestamp_to_date(self.now());
         let mut dirs: HashSet<String> = HashSet::new();
         let mut warnings: Vec<String> = Vec::new();
         for (index, rel) in &selected {
@@ -1234,7 +1235,7 @@ impl RestorePipeline {
         writer: &dyn crate::ports::FileWriter,
         conn: &ResolvedAccess,
         target: &RemotePath,
-        today: chrono::NaiveDate,
+        today: Date,
     ) -> Result<RemotePath, Failure> {
         let (dir, name) = target
             .as_str()

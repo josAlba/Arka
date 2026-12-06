@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::dto::{SourceKindDto, VersionReportDto, VersionStatusDto, timestamp};
 use crate::format;
@@ -79,13 +79,9 @@ fn date(raw: Option<&str>) -> String {
     raw.map_or_else(
         || "—".to_owned(),
         |r| {
-            DateTime::parse_from_rfc3339(r).map_or_else(
+            arka_time::parse(r).map_or_else(
                 |_| e(r),
-                |d| {
-                    d.with_timezone(&Utc)
-                        .format("%d/%m/%Y %H:%M:%S UTC")
-                        .to_string()
-                },
+                |d| d.strftime("%d/%m/%Y %H:%M:%S UTC").to_string(),
             )
         },
     )
@@ -152,7 +148,7 @@ pub(crate) fn ignore_summary(ignore: &crate::dto::ReportIgnoreDto) -> String {
 pub(crate) fn render_report(
     report: &VersionReportDto,
     files: &[IndexFile],
-    generated_at: DateTime<Utc>,
+    generated_at: Timestamp,
 ) -> String {
     let s = &report.summary;
     let mut o = String::with_capacity(32 * 1024 + files.len() * 256);
@@ -476,7 +472,7 @@ pub(crate) fn render_report(
     let _ = writeln!(
         o,
         "<footer>Generado por Arka el {} · índice formato {}</footer></main></body></html>",
-        generated_at.format("%d/%m/%Y %H:%M UTC"),
+        generated_at.strftime("%d/%m/%Y %H:%M UTC"),
         report
             .format_version
             .map_or_else(|| "—".to_owned(), |v| v.to_string())

@@ -7,8 +7,8 @@ use arka_domain::ops::{
     LowSpacePolicy, Shortfall, SpaceLevel, SpacePath, SpaceReading, SpaceSubject, SpaceUnavailable,
     SpaceWatch,
 };
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::error::AppError;
 use crate::ports::{ConnectorError, RepoError, ResolvedAccess, TransferContext};
@@ -102,8 +102,8 @@ pub struct SpacePathRow {
     pub reading: Option<SpaceReading>,
     pub shortfall: Option<Shortfall>,
     pub unavailable: Option<SpaceUnavailable>,
-    pub measured_at: Option<DateTime<Utc>>,
-    pub observed_at: DateTime<Utc>,
+    pub measured_at: Option<Timestamp>,
+    pub observed_at: Timestamp,
 }
 
 /// `rm_space`.

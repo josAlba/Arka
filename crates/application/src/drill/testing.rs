@@ -6,6 +6,7 @@
     clippy::missing_panics_doc
 )]
 
+use arka_time::Timestamp;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -342,7 +343,7 @@ impl RecordingActivity {
 impl ActivityRecorder for RecordingActivity {
     async fn record(
         &self,
-        _at: chrono::DateTime<chrono::Utc>,
+        _at: Timestamp,
         _category: crate::dto::ActivityCategory,
         _level: crate::dto::ActivityLevel,
         key: &'static str,

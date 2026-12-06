@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use arka_domain::inventory::{Access, AccessKind, FtpSecurity, Port, SecretRef, Username};
 use arka_domain::tasks::RemotePath;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::executor::block_on;
 
 use super::dto::{TerminalKindDto, TerminalUnavailableDto};
@@ -33,7 +33,7 @@ struct Activity(Mutex<Vec<(ActivityCategory, ActivityLevel, &'static str, String
 impl ActivityRecorder for Activity {
     async fn record(
         &self,
-        _at: DateTime<Utc>,
+        _at: Timestamp,
         category: ActivityCategory,
         level: ActivityLevel,
         key: &'static str,

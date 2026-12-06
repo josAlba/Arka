@@ -1,7 +1,7 @@
 //! Ports of Arka in the background (SDD §14.15): the pause of the scheduled copies.
 
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::ports::RepoError;
 
@@ -49,15 +49,15 @@ impl DockIcon {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SchedulePause {
     /// When the pause started.
-    pub since: DateTime<Utc>,
+    pub since: Timestamp,
     /// When it ends by itself (`None`: until the user resumes).
-    pub until: Option<DateTime<Utc>>,
+    pub until: Option<Timestamp>,
 }
 
 impl SchedulePause {
     /// The pause still holds at `now`.
     #[must_use]
-    pub fn is_active(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_active(&self, now: Timestamp) -> bool {
         self.until.is_none_or(|until| now < until)
     }
 }
@@ -72,7 +72,7 @@ pub trait SchedulePauseStore: Send + Sync {
     async fn set(&self, pause: Option<SchedulePause>) -> Result<(), RepoError>;
     /// Clears the pause if it expired at `now` and answers it (atomic with respect to
     /// [`Self::set`]: a pause set meanwhile is never cleared).
-    async fn expire(&self, now: DateTime<Utc>) -> Result<Option<SchedulePause>, RepoError>;
+    async fn expire(&self, now: Timestamp) -> Result<Option<SchedulePause>, RepoError>;
 }
 
 /// In-memory [`SchedulePauseStore`] (tests and headless runs).
@@ -106,7 +106,7 @@ impl SchedulePauseStore for MemorySchedulePauseStore {
         Ok(())
     }
 
-    async fn expire(&self, now: DateTime<Utc>) -> Result<Option<SchedulePause>, RepoError> {
+    async fn expire(&self, now: Timestamp) -> Result<Option<SchedulePause>, RepoError> {
         let mut guard = self.lock();
         match *guard {
             Some(pause) if !pause.is_active(now) => {

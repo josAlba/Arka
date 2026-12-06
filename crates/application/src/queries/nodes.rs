@@ -4,7 +4,7 @@ use std::path::Path;
 
 use arka_domain::inventory::ServerHealth;
 use arka_domain::tasks::Schedule;
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::line_state::{LineFacts, line_state};
 use crate::context::FireCalendar;
@@ -51,12 +51,12 @@ pub(crate) fn server_summary(row: &ServerRow) -> ServerSummaryDto {
 pub(crate) fn expected_interval(
     schedule: &Schedule,
     calendar: &dyn FireCalendar,
-    now: DateTime<Utc>,
-) -> Option<TimeDelta> {
+    now: Timestamp,
+) -> Option<SignedDuration> {
     match schedule {
         // «Al conectarlo» has no expected rhythm: an absent pen drive is not "late".
         Schedule::Manual | Schedule::WhenConnected { .. } => None,
-        Schedule::Interval(every) => TimeDelta::from_std(every.get()).ok(),
+        Schedule::Interval(every) => Some(arka_time::signed_from_std(every.get())),
         Schedule::Cron(_) => match calendar.upcoming(schedule, now, 2).as_slice() {
             [a, b] => Some(*b - *a),
             _ => None,
@@ -85,7 +85,7 @@ pub(crate) fn resource_node(
     row: &ResourceRow,
     server: Option<&ServerRow>,
     calendar: &dyn FireCalendar,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> ResourceNodeDto {
     let server_health = server.map_or(ServerHealth::Unknown, |s| s.health);
     let facts = LineFacts {
@@ -144,7 +144,7 @@ pub(crate) fn plan_summary(
     row: &ResourceRow,
     server: Option<&ServerRow>,
     calendar: &dyn FireCalendar,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> PlanSummaryDto {
     let node = resource_node(row, server, calendar, now);
     PlanSummaryDto {

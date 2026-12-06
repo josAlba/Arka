@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::dto::EntryKind;
@@ -198,12 +198,12 @@ fn put_opt_u64(out: &mut Vec<u8>, value: Option<u64>) {
     }
 }
 
-fn put_opt_date(out: &mut Vec<u8>, value: Option<DateTime<Utc>>) {
+fn put_opt_date(out: &mut Vec<u8>, value: Option<Timestamp>) {
     match value {
         Some(value) => {
             put_u8(out, 1);
-            put_i64(out, value.timestamp());
-            put_u32(out, value.timestamp_subsec_nanos());
+            put_i64(out, value.as_second());
+            put_u32(out, u32::try_from(value.subsec_nanosecond()).unwrap_or(0));
         }
         None => put_u8(out, 0),
     }
@@ -303,12 +303,12 @@ fn get_opt_u64(data: &[u8], at: &mut usize) -> Result<Option<u64>, StoreError> {
     }
 }
 
-fn get_opt_date(data: &[u8], at: &mut usize) -> Result<Option<DateTime<Utc>>, StoreError> {
+fn get_opt_date(data: &[u8], at: &mut usize) -> Result<Option<Timestamp>, StoreError> {
     match get_u8(data, at)? {
         1 => {
             let secs = get_i64(data, at)?;
             let nanos = get_u32(data, at)?;
-            DateTime::from_timestamp(secs, nanos)
+            arka_time::from_unix(secs, i32::try_from(nanos).unwrap_or(0))
                 .map(Some)
                 .ok_or_else(|| StoreError::Io("listing: bad date".into()))
         }
@@ -398,14 +398,11 @@ mod tests {
                 EntryKind::File
             },
             size: u64::try_from(index).unwrap_or(0) * 3,
-            modified: DateTime::from_timestamp(
-                1_700_000_000 + i64::try_from(index).unwrap_or(0),
-                0,
-            ),
+            modified: arka_time::from_unix(1_700_000_000 + i64::try_from(index).unwrap_or(0), 0),
             mode: Some(0o644),
             stat: FileStat {
                 accessed: None,
-                changed: DateTime::from_timestamp(1_700_000_001, 123),
+                changed: arka_time::from_unix(1_700_000_001, 123),
                 created: None,
                 uid: Some(501),
                 gid: Some(20),

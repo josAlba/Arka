@@ -47,6 +47,7 @@ impl CommandHandler<ObserveSpace> for ObserveSpaceHandler {
 mod tests {
     use arka_domain::ops::{SpaceLevel, SpacePath, SpaceReading};
     use arka_domain::shared::ByteSize;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
 
     use super::*;
@@ -77,7 +78,7 @@ mod tests {
         assert_eq!(env.events_named("SpaceLevelChanged"), 1);
         let watch = env.watch(SpaceSubject::ThisMac).unwrap();
         assert_eq!(watch.worst(), SpaceLevel::Critical);
-        env.base.clock.advance(chrono::TimeDelta::minutes(16));
+        env.base.clock.advance(SignedDuration::from_mins(16));
         observe(&env, 4_000_000_000);
         assert_eq!(env.watch_saves(), 3, "refreshed every 15 min");
         assert_eq!(env.events_named("SpaceLevelChanged"), 1);

@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use arka_domain::inventory::SecretRef;
 use arka_domain::shared::{DestinationId, Sha256};
 use arka_domain::storage::{AgeRecipient, Destination, KeyId};
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
 
@@ -303,7 +303,7 @@ pub struct DestinationKeys {
     encryptor: Arc<dyn Encryptor>,
     secrets: Arc<dyn SecretStore>,
     clock: Arc<dyn Clock>,
-    unlocked: Mutex<HashMap<DestinationId, (UnlockedIdentity, DateTime<Utc>)>>,
+    unlocked: Mutex<HashMap<DestinationId, (UnlockedIdentity, Timestamp)>>,
     /// Destinations whose password is in the keychain. Kept in memory so `ListDestinations`
     /// never asks the keychain (the commands that remember or forget update it; it is seeded
     /// once at start-up).
@@ -339,13 +339,13 @@ impl DestinationKeys {
 
     fn map(
         &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<DestinationId, (UnlockedIdentity, DateTime<Utc>)>> {
+    ) -> std::sync::MutexGuard<'_, HashMap<DestinationId, (UnlockedIdentity, Timestamp)>> {
         self.unlocked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Keeps `identity` unlocked for a while.
     pub fn put(&self, destination: DestinationId, identity: UnlockedIdentity) {
-        let until = self.clock.now() + Duration::minutes(UNLOCK_TTL_MINUTES);
+        let until = self.clock.now() + SignedDuration::from_mins(UNLOCK_TTL_MINUTES);
         self.map().insert(destination, (identity, until));
     }
 
@@ -400,7 +400,7 @@ impl DestinationKeys {
         let mut map = self.map();
         match map.get_mut(&destination) {
             Some((identity, until)) if *until > now => {
-                *until = now + Duration::minutes(UNLOCK_TTL_MINUTES);
+                *until = now + SignedDuration::from_mins(UNLOCK_TTL_MINUTES);
                 Some(identity.clone())
             }
             Some(_) => {

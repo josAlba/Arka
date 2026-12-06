@@ -46,6 +46,7 @@ pub(crate) async fn update_version<T>(
 
 #[cfg(test)]
 mod tests {
+    use arka_time::Timestamp;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -62,7 +63,7 @@ mod tests {
         use arka_domain::catalog::{ContentsSummary, NewVersion, RepositoryPath};
         use arka_domain::shared::{ByteSize, RunId, ServerId};
         use arka_domain::tasks::SourceKind;
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let mut v = BackupVersion::record(
             NewVersion {
                 id: VersionId::new(),
@@ -119,7 +120,7 @@ mod tests {
         async fn save(&self, version: &mut BackupVersion) -> Result<(), RepoError> {
             if self.saves.fetch_add(1, Ordering::SeqCst) == 0 {
                 let mut other = self.inner.get(version.id()).await?.unwrap();
-                other.pin(chrono::Utc::now()).unwrap();
+                other.pin(Timestamp::now()).unwrap();
                 self.inner.save(&mut other).await?;
             }
             self.inner.save(version).await
@@ -153,9 +154,9 @@ mod tests {
         block_on(repo.save(&mut v)).unwrap();
         let mut a = repo.get_sync(v.id()).unwrap();
         let mut b = a.clone();
-        a.pin(chrono::Utc::now()).unwrap();
+        a.pin(Timestamp::now()).unwrap();
         block_on(repo.save(&mut a)).unwrap();
-        b.unpin(chrono::Utc::now()).unwrap();
+        b.unpin(Timestamp::now()).unwrap();
         assert!(matches!(
             block_on(repo.save(&mut b)),
             Err(RepoError::Conflict { .. })

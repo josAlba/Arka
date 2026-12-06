@@ -16,8 +16,8 @@ use arka_domain::ops::{
 };
 use arka_domain::shared::ByteSize;
 use arka_domain::tasks::{BackupOptions, Source};
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 use tokio_util::sync::CancellationToken;
 
 use super::SpaceContext;
@@ -27,7 +27,7 @@ use crate::ports::{ConnectorError, ConnectorErrorKind, ResolvedAccess, TransferC
 use crate::support::resolve_access;
 
 /// Copies due within this window count for "the next copy does not fit".
-pub const UPCOMING_WINDOW: TimeDelta = TimeDelta::hours(24);
+pub const UPCOMING_WINDOW: SignedDuration = SignedDuration::from_hours(24);
 
 /// The size of the next version of a plan: its last one (average of the kept ones) × 1.2.
 fn next_version_bytes(stored: ByteSize, kept: u32, source: Option<u64>) -> ByteSize {

@@ -13,7 +13,7 @@ use arka_domain::containers::ContainerEvent;
 use arka_domain::inventory::{MonitoringMode, ServerHealth};
 use arka_domain::ops::{AlertKind, AlertPolicy, AlertSubject, EventFacts, SpaceEvent};
 use arka_domain::shared::{PlanId, ServerId};
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::ports::{AlertRepository, AlertSignalSink};
 use crate::ops::lock;
@@ -45,7 +45,7 @@ pub struct AlertStorage {
 pub struct AlertEngine {
     deps: AlertEngineDeps,
     policy: Mutex<AlertPolicy>,
-    last_purge: Mutex<Option<DateTime<Utc>>>,
+    last_purge: Mutex<Option<Timestamp>>,
 }
 
 /// The server and the plan an event is about (to name them in the alert).
@@ -235,7 +235,7 @@ impl AlertEngine {
         self.apply(signals).await;
         let due = {
             let mut last = lock(&self.last_purge);
-            let due = last.is_none_or(|at| now - at >= TimeDelta::days(1));
+            let due = last.is_none_or(|at| now - at >= SignedDuration::from_hours(24));
             if due {
                 *last = Some(now);
             }

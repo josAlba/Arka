@@ -12,6 +12,7 @@
 //! the source untouched. The infrastructure drives it (one transfer per destination with
 //! the semaphore of the synchronizer, the power assertion); this runs one transfer.
 
+use arka_time::{SignedDuration, Timestamp};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -416,7 +417,7 @@ impl DestinationTransferService {
         t: &DestinationTransfer,
         sides: &Sides,
         version: &BackupVersion,
-        started: chrono::DateTime<chrono::Utc>,
+        started: Timestamp,
         cancel: &CancellationToken,
     ) -> Result<Copied, (DestinationId, String)> {
         if version.format().is_dedup() {
@@ -535,7 +536,7 @@ impl DestinationTransferService {
         t: &DestinationTransfer,
         sides: &Sides,
         version: &BackupVersion,
-        started: chrono::DateTime<chrono::Utc>,
+        started: Timestamp,
         cancel: &CancellationToken,
     ) -> Result<Copied, (DestinationId, String)> {
         let source_key = version.copy(t.from()).and_then(|c| c.key().cloned());
@@ -729,7 +730,7 @@ impl DestinationTransferService {
         &self,
         t: &DestinationTransfer,
         version: &BackupVersion,
-        started: chrono::DateTime<chrono::Utc>,
+        started: Timestamp,
         cancel: &CancellationToken,
     ) -> TransferContext {
         let (progress, lines, clock) = (
@@ -780,7 +781,7 @@ impl DestinationTransferService {
         t: &DestinationTransfer,
         version: &BackupVersion,
         bytes_in_version: u64,
-        started: chrono::DateTime<chrono::Utc>,
+        started: Timestamp,
     ) {
         let p = t.progress();
         let throughput = throughput(p.bytes_done.bytes(), self.ctx.clock.now() - started);
@@ -998,15 +999,9 @@ fn done_of(t: &DestinationTransfer) -> u32 {
     p.copied + p.already_present + p.too_large + p.failed
 }
 
-fn throughput(bytes: u64, elapsed: chrono::TimeDelta) -> u64 {
-    let ms = elapsed.num_milliseconds().max(1);
-    u64::try_from(
-        i64::try_from(bytes)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(1000)
-            / ms,
-    )
-    .unwrap_or(0)
+fn throughput(bytes: u64, elapsed: SignedDuration) -> u64 {
+    let ms = u64::try_from(elapsed.as_millis().max(1)).unwrap_or(1);
+    bytes.saturating_mul(1000) / ms
 }
 
 fn eta(left: u64, throughput: u64) -> Option<u64> {

@@ -3,7 +3,7 @@
 
 use arka_domain::shared::ByteSize;
 use arka_domain::storage::{DestinationKind, availability, summarize};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::dto::{DestinationSpeedDto, SpeedTierDto};
 use super::ports::DestinationStatsRow;
@@ -24,7 +24,7 @@ fn permille(share: f64) -> u32 {
 
 /// The summary of a destination (`None`: no statistics yet).
 #[must_use]
-pub fn speed_of(row: Option<&DestinationStatsRow>, now: DateTime<Utc>) -> DestinationSpeedDto {
+pub fn speed_of(row: Option<&DestinationStatsRow>, now: Timestamp) -> DestinationSpeedDto {
     let Some(row) = row else {
         return DestinationSpeedDto::unmeasured();
     };
@@ -80,13 +80,13 @@ pub fn write_estimate(
 mod tests {
     use arka_domain::shared::DestinationId;
     use arka_domain::storage::{SpeedDirection, SpeedOrigin, SpeedSample};
-    use chrono::TimeZone;
+    use arka_time::SignedDuration;
 
     use super::*;
 
     #[test]
     fn summary_and_estimates() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 20, 0, 0, 0).unwrap();
+        let now = arka_time::utc_at(2026, 11, 20, 0, 0, 0).unwrap();
         assert_eq!(speed_of(None, now), DestinationSpeedDto::unmeasured());
         let row = DestinationStatsRow {
             destination: DestinationId::new(),
@@ -98,7 +98,7 @@ mod tests {
                 elapsed_ms: 1000,
                 open_ms: None,
             }],
-            changes: vec![(now - chrono::Duration::days(1), true)],
+            changes: vec![(now - SignedDuration::from_hours(1), true)],
             delivered: 3,
             failed: 1,
         };

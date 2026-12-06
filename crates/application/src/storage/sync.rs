@@ -277,7 +277,7 @@ impl CopySynchronizer {
         let trace = Arc::new(crate::ports::BandwidthTrace::default());
         let limit = trace.clone();
         let ctx = TransferContext::new(cancel.clone(), move |t: Transfer| {
-            let secs = (clock.now() - started).num_milliseconds().max(1);
+            let secs = (clock.now() - started).as_millis().max(1);
             progress.publish(DeliveryProgressDto {
                 destination_id: dest.clone(),
                 version_id: version_str.clone(),
@@ -285,10 +285,7 @@ impl CopySynchronizer {
                 bytes_done: t.bytes,
                 bytes_total: Some(total),
                 remaining,
-                throughput_bps: u64::try_from(
-                    i64::try_from(t.bytes).unwrap_or(i64::MAX) * 1000 / secs,
-                )
-                .unwrap_or(0),
+                throughput_bps: u64::try_from(i128::from(t.bytes) * 1000 / secs).unwrap_or(0),
                 limit_bps: limit.limit_bps(),
             });
         })
@@ -392,7 +389,7 @@ impl CopySynchronizer {
         let trace = Arc::new(crate::ports::BandwidthTrace::default());
         let limit = trace.clone();
         let ctx = TransferContext::new(cancel.clone(), move |t: Transfer| {
-            let secs = (clock.now() - started).num_milliseconds().max(1);
+            let secs = (clock.now() - started).as_millis().max(1);
             progress.publish(DeliveryProgressDto {
                 destination_id: dest.clone(),
                 version_id: version_str.clone(),
@@ -400,10 +397,7 @@ impl CopySynchronizer {
                 bytes_done: t.bytes,
                 bytes_total: None,
                 remaining,
-                throughput_bps: u64::try_from(
-                    i64::try_from(t.bytes).unwrap_or(i64::MAX) * 1000 / secs,
-                )
-                .unwrap_or(0),
+                throughput_bps: u64::try_from(i128::from(t.bytes) * 1000 / secs).unwrap_or(0),
                 limit_bps: limit.limit_bps(),
             });
         })

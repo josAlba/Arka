@@ -7,6 +7,7 @@
     clippy::missing_panics_doc
 )]
 
+use arka_time::Timestamp;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -377,7 +378,7 @@ impl SpaceEnv {
             access: AccessKind::Sftp,
             can_exec: true,
             git_version: None,
-            checked_at: chrono::Utc::now(),
+            checked_at: Timestamp::now(),
         }))
         .unwrap();
     }

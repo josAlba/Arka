@@ -2,6 +2,7 @@
 //! cron and its next 5 fires — or that the editor must open (SDD §14.16). Saving is an
 //! ordinary `UpdatePlan` with the new schedule.
 
+use arka_time::Timestamp;
 use std::sync::Arc;
 
 use arka_domain::shared::PlanId;
@@ -61,8 +62,10 @@ impl QueryHandler<PreviewRetime> for PreviewRetimeHandler {
         let plan = load_plan(&*self.plans, id).await?;
         let from = parse_time("from", Some(&q.from))?.unwrap_or_default();
         let to = parse_time("to", Some(&q.to))?.unwrap_or_default();
-        let local =
-            |at: chrono::DateTime<chrono::Utc>| at.with_timezone(&chrono::Local).naive_local();
+        let local = |at: Timestamp| {
+            at.to_zoned_datetime(arka_time::TimeZone::system())
+                .datetime()
+        };
         Ok(match retime(plan.schedule(), local(from), local(to)) {
             Retime::Cron(cron) => {
                 let schedule = Schedule::Cron(CronExpr::new(&cron)?);

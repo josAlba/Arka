@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use arka_domain::DomainError;
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 
 use crate::background::BackgroundContext;
 use crate::background::ports::{SchedulePause, SchedulePauseStore};
@@ -47,9 +47,9 @@ impl Command for PauseSchedule {
 
 /// "durante 1 h", "durante 2 h 30 min", "durante 3 días".
 #[must_use]
-pub fn duration_label(span: TimeDelta) -> String {
+pub fn duration_label(span: SignedDuration) -> String {
     // Rounded: a pause chosen as "1 h" a few seconds ago still reads "1 h".
-    let minutes = ((span.num_seconds() + 30) / 60).max(1);
+    let minutes = ((span.as_secs() + 30) / 60).max(1);
     if minutes < 60 {
         return format!("durante {minutes} min");
     }
@@ -96,7 +96,7 @@ impl CommandHandler<PauseSchedule> for PauseScheduleHandler {
                 }
                 .into());
             }
-            if until - now > TimeDelta::days(PauseSchedule::MAX_DAYS) {
+            if until - now > SignedDuration::from_hours(24 * (PauseSchedule::MAX_DAYS)) {
                 return Err(DomainError::InvalidValue {
                     field: "until",
                     reason: "a pause lasts a year at most".to_owned(),

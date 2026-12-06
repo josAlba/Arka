@@ -7,8 +7,8 @@ use std::time::Duration;
 use arka_domain::inventory::AccessKind;
 use arka_domain::shared::PlanId;
 use arka_domain::tasks::{NetworkCost, PowerState};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::DailyContext;
 use super::hooks::HookRunner;
@@ -29,7 +29,7 @@ use crate::testing::{TestEnv, lock};
 #[derive(Debug, Default)]
 pub struct FakePower {
     state: Mutex<PowerState>,
-    wakes: Mutex<Vec<DateTime<Utc>>>,
+    wakes: Mutex<Vec<Timestamp>>,
     cancels: Mutex<u32>,
     refuse_wake: Mutex<bool>,
 }
@@ -48,7 +48,7 @@ impl FakePower {
     }
 
     #[must_use]
-    pub fn wakes(&self) -> Vec<DateTime<Utc>> {
+    pub fn wakes(&self) -> Vec<Timestamp> {
         lock(&self.wakes).clone()
     }
 
@@ -72,7 +72,7 @@ impl PowerConditions for FakePower {
         lock(&self.state).ssid.clone()
     }
 
-    async fn schedule_wake(&self, at: DateTime<Utc>) -> Result<(), WakeError> {
+    async fn schedule_wake(&self, at: Timestamp) -> Result<(), WakeError> {
         if *lock(&self.refuse_wake) {
             return Err(WakeError::NotPermitted("administrator rights".into()));
         }
@@ -136,7 +136,7 @@ pub struct FakeDailyReader {
     pub averages: Mutex<HashMap<PlanId, Duration>>,
     /// Bytes stored before and from `stored_split` on (`None`: always the second).
     pub stored: Mutex<(u64, u64)>,
-    pub stored_split: Mutex<Option<DateTime<Utc>>>,
+    pub stored_split: Mutex<Option<Timestamp>>,
     pub alerts: Mutex<Vec<OpenAlert>>,
     pub space: Mutex<Vec<SpaceSample>>,
     pub verification: Mutex<VerificationSummary>,
@@ -146,8 +146,8 @@ pub struct FakeDailyReader {
 impl DailyReader for FakeDailyReader {
     async fn runs_between(
         &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
+        from: Timestamp,
+        to: Timestamp,
     ) -> Result<Vec<RunSpan>, RepoError> {
         Ok(lock(&self.runs)
             .iter()
@@ -160,7 +160,7 @@ impl DailyReader for FakeDailyReader {
         Ok(lock(&self.averages).clone())
     }
 
-    async fn stored_bytes_at(&self, at: DateTime<Utc>) -> Result<u64, RepoError> {
+    async fn stored_bytes_at(&self, at: Timestamp) -> Result<u64, RepoError> {
         let (before, now) = *lock(&self.stored);
         Ok(match *lock(&self.stored_split) {
             Some(split) if at < split => before,
@@ -178,8 +178,8 @@ impl DailyReader for FakeDailyReader {
 
     async fn verification_between(
         &self,
-        _from: DateTime<Utc>,
-        _to: DateTime<Utc>,
+        _from: Timestamp,
+        _to: Timestamp,
     ) -> Result<VerificationSummary, RepoError> {
         Ok(*lock(&self.verification))
     }

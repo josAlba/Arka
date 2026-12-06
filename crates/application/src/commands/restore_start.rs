@@ -141,7 +141,7 @@ impl CommandHandler<StartRestore> for StartRestoreHandler {
 mod tests {
     use arka_domain::restore::RestoreState;
     use arka_domain::shared::RestoreId;
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
 
     use super::*;
@@ -187,7 +187,7 @@ mod tests {
                 file: None,
             },
         );
-        let version = env.seed_version(&plan, env.clock.now() - TimeDelta::hours(1), 10);
+        let version = env.seed_version(&plan, env.clock.now() - SignedDuration::from_hours(1), 10);
         let id = block_on(env.restore_commands().dispatch(StartRestore {
             items: vec![RestoreItemInput {
                 version_id: version.id().to_string(),
@@ -210,8 +210,16 @@ mod tests {
         let server = env.seed_server("web-01", vec![mysql_access(), sftp_access(None)]);
         let db_plan = env.seed_db_plan(&server, "shop");
         let files_plan = env.seed_files_plan(&server, "/var/www");
-        let db_v = env.seed_version(&db_plan, env.clock.now() - TimeDelta::hours(2), 10);
-        let files_v = env.seed_version(&files_plan, env.clock.now() - TimeDelta::hours(1), 10);
+        let db_v = env.seed_version(
+            &db_plan,
+            env.clock.now() - SignedDuration::from_hours(2),
+            10,
+        );
+        let files_v = env.seed_version(
+            &files_plan,
+            env.clock.now() - SignedDuration::from_hours(1),
+            10,
+        );
         let id = block_on(env.restore_commands().dispatch(StartRestore {
             items: vec![
                 RestoreItemInput {

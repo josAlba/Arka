@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use arka_domain::execution::RunPhase;
 use arka_domain::shared::{PlanId, RunId, ServerId};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::dto::RunProgressDto;
 use crate::ports::{Clock, ProgressRegistry, ProgressSink, ProgressUpdate};
@@ -15,8 +15,8 @@ struct Entry {
     plan: PlanId,
     server: ServerId,
     last: Option<ProgressUpdate>,
-    sampled_at: Option<DateTime<Utc>>,
-    speed_sample: Option<(DateTime<Utc>, u64, u64)>,
+    sampled_at: Option<Timestamp>,
+    speed_sample: Option<(Timestamp, u64, u64)>,
     files_per_second: Option<u64>,
     attempt: u8,
     /// On a revised estimate, distribute the remaining fraction over the remaining bytes.
@@ -110,7 +110,7 @@ impl ProgressSink for Sink {
             entry.speed_sample = Some(sample);
             entry.throughput_bps = 0;
         } else {
-            let ms = u64::try_from((now - at).num_milliseconds()).unwrap_or(0);
+            let ms = u64::try_from((now - at).as_millis()).unwrap_or(0);
             if ms >= 100 {
                 let instant = (update.bytes_done - bytes).saturating_mul(1000) / ms;
                 entry.speed_sample = Some(sample);
@@ -189,7 +189,7 @@ impl ProgressRegistry for MemoryProgressRegistry {
             .iter()
             .filter_map(|(id, e)| {
                 let last = e.last.as_ref()?;
-                let stale = e.sampled_at.is_some_and(|at| (now - at).num_seconds() >= 5);
+                let stale = e.sampled_at.is_some_and(|at| (now - at).as_secs() >= 5);
                 let throughput_bps = if stale { 0 } else { e.throughput_bps };
                 let eta_s = last.bytes_total.filter(|_| !stale).and_then(|total| {
                     crate::ports::eta_seconds(
@@ -230,7 +230,7 @@ impl ProgressRegistry for MemoryProgressRegistry {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
 
     use super::*;
     use crate::testing::FixedClock;
@@ -295,14 +295,14 @@ mod tests {
         let sink = registry.open(run, PlanId::new(), ServerId::new());
         assert!(registry.snapshot().is_empty(), "no sample yet");
         sink.publish(update(0));
-        clock.advance(TimeDelta::seconds(1));
+        clock.advance(SignedDuration::from_secs(1));
         sink.publish(update(1000));
         let snap = registry.snapshot();
         assert_eq!(snap.len(), 1);
         assert_eq!(snap[0].throughput_bps, 1000);
         assert_eq!(snap[0].eta_s, Some(9));
         assert_eq!(snap[0].current_item.as_deref(), Some("orders"));
-        clock.advance(TimeDelta::seconds(5));
+        clock.advance(SignedDuration::from_secs(5));
         let stale = registry.snapshot();
         assert_eq!(stale[0].throughput_bps, 0);
         assert_eq!(stale[0].eta_s, None);

@@ -7,23 +7,23 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::ops::ports::{Notification, NotificationKind};
 
 /// How long notifications of one kind are grouped after one goes out.
-pub const DEFAULT_WINDOW: TimeDelta = TimeDelta::minutes(2);
+pub const DEFAULT_WINDOW: SignedDuration = SignedDuration::from_mins(2);
 
 #[derive(Debug, Clone)]
 struct Bucket {
-    opened_at: DateTime<Utc>,
+    opened_at: Timestamp,
     held: Vec<Notification>,
 }
 
 /// See the module docs.
 #[derive(Debug, Clone)]
 pub struct NotificationThrottle {
-    window: TimeDelta,
+    window: SignedDuration,
     buckets: BTreeMap<NotificationKind, Bucket>,
 }
 
@@ -35,7 +35,7 @@ impl Default for NotificationThrottle {
 
 impl NotificationThrottle {
     #[must_use]
-    pub const fn new(window: TimeDelta) -> Self {
+    pub const fn new(window: SignedDuration) -> Self {
         Self {
             window,
             buckets: BTreeMap::new(),
@@ -44,7 +44,7 @@ impl NotificationThrottle {
 
     /// A new notification: what must be delivered now (itself, or nothing if it is held;
     /// plus a grouped one if the window of its kind had expired).
-    pub fn offer(&mut self, notification: Notification, now: DateTime<Utc>) -> Vec<Notification> {
+    pub fn offer(&mut self, notification: Notification, now: Timestamp) -> Vec<Notification> {
         let mut out = self.flush(now);
         let kind = notification.kind;
         match self.buckets.get_mut(&kind) {
@@ -64,7 +64,7 @@ impl NotificationThrottle {
     }
 
     /// The grouped notifications whose window has ended (call it periodically).
-    pub fn flush(&mut self, now: DateTime<Utc>) -> Vec<Notification> {
+    pub fn flush(&mut self, now: Timestamp) -> Vec<Notification> {
         let mut out = Vec::new();
         let expired: Vec<NotificationKind> = self
             .buckets
@@ -115,7 +115,7 @@ fn subjects(titles: &[String]) -> String {
 
 /// One notification for the held ones (`None` if there are none). A single one leaves as it
 /// is.
-fn group(mut held: Vec<Notification>, now: DateTime<Utc>) -> Option<Notification> {
+fn group(mut held: Vec<Notification>, now: Timestamp) -> Option<Notification> {
     if held.len() <= 1 {
         return held.pop();
     }
@@ -170,14 +170,13 @@ fn group(mut held: Vec<Notification>, now: DateTime<Utc>) -> Option<Notification
 #[cfg(test)]
 mod tests {
     use arka_domain::shared::RunId;
-    use chrono::TimeZone;
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::ops::ports::{NotificationLevel, NotificationTarget};
 
-    fn at(min: i64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 27, 3, 0, 0).unwrap() + TimeDelta::minutes(min)
+    fn at(min: i64) -> Timestamp {
+        arka_time::utc_at(2026, 11, 27, 3, 0, 0).unwrap() + SignedDuration::from_mins(min)
     }
 
     fn failed(plan: &str, run: RunId) -> Notification {
@@ -194,14 +193,14 @@ mod tests {
 
     #[test]
     fn the_first_goes_out_and_a_burst_is_grouped() {
-        let mut t = NotificationThrottle::new(TimeDelta::minutes(2));
+        let mut t = NotificationThrottle::new(SignedDuration::from_mins(2));
         let out = t.offer(failed("shop", RunId::new()), at(0));
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].title, "Copia fallida: shop");
         for (i, plan) in ["crm", "blog", "wiki", "api"].iter().enumerate() {
             let held = t.offer(
                 failed(plan, RunId::new()),
-                at(0) + TimeDelta::seconds(i as i64),
+                at(0) + SignedDuration::from_secs(i as i64),
             );
             assert!(held.is_empty(), "held inside the window");
         }

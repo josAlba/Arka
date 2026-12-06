@@ -4,7 +4,7 @@
 use arka_domain::DomainError;
 use arka_domain::inventory::ServerBandwidth;
 use arka_domain::shared::{BandwidthPolicy, BandwidthWindow, DaySet, RateLimit};
-use chrono::NaiveTime;
+use arka_time::civil::Time;
 
 /// A time window of a policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,15 +46,15 @@ fn rate(raw: Option<u64>) -> Result<Option<RateLimit>, DomainError> {
     raw.map(RateLimit::new).transpose()
 }
 
-fn time(field: &'static str, raw: &str) -> Result<NaiveTime, DomainError> {
-    NaiveTime::parse_from_str(raw, "%H:%M").map_err(|_| DomainError::InvalidValue {
+fn time(field: &'static str, raw: &str) -> Result<Time, DomainError> {
+    Time::strptime("%H:%M", raw).map_err(|_| DomainError::InvalidValue {
         field,
         reason: format!("'{raw}' is not a time (HH:MM)"),
     })
 }
 
-fn hhmm(t: NaiveTime) -> String {
-    t.format("%H:%M").to_string()
+fn hhmm(t: Time) -> String {
+    t.strftime("%H:%M").to_string()
 }
 
 impl TryFrom<&BandwidthPolicyDto> for BandwidthPolicy {

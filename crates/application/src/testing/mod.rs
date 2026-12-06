@@ -35,7 +35,7 @@ use arka_domain::tasks::{
     RetentionPolicy, Schedule, Source, SourceKind, TableSelection,
 };
 use arka_domain::{DomainEvent, catalog::DeletionReason};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use futures::executor::block_on;
 
 pub use connectors::{FakeAccessTester, FakeDumper, FakeFileSource};
@@ -611,7 +611,7 @@ impl TestEnv {
     pub fn seed_version(
         &self,
         plan: &BackupPlan,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
         size: u64,
     ) -> BackupVersion {
         let existing: Vec<String> = self

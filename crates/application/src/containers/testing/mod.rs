@@ -22,8 +22,8 @@ use arka_domain::inventory::{
     SocketPath,
 };
 use arka_domain::shared::{Appearance, ServerId};
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::TimeDelta;
 use futures::executor::block_on;
 
 use super::ContainersContext;
@@ -417,7 +417,7 @@ impl MetricsHistoryReader for MemoryHistory {
         server: ServerId,
         container: &str,
         resolution: HistoryResolution,
-        from: chrono::DateTime<chrono::Utc>,
+        from: Timestamp,
     ) -> Result<Vec<MetricsPoint>, RepoError> {
         Ok(lock(&self.points)
             .iter()
@@ -659,7 +659,7 @@ impl ContainersEnv {
         self.inventories.saves()
     }
 
-    pub fn advance(&self, by: TimeDelta) {
+    pub fn advance(&self, by: SignedDuration) {
         self.clock.advance(by);
     }
 }

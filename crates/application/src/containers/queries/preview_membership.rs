@@ -8,8 +8,8 @@ use arka_domain::containers::{
     MembershipSelector, ObservedContainer,
 };
 use arka_domain::shared::{IdentityColor, PaletteColor, ServerId};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 
 use super::get_container_map::unmatched;
 use crate::bus::{Query, QueryHandler};
@@ -90,7 +90,7 @@ impl QueryHandler<PreviewGroupMembership> for PreviewGroupMembershipHandler {
         // The groups as they would be: the edited one with the new rules (a draft is never
         // saved; it only feeds the pure resolver).
         let mut proposed: Vec<ContainerGroup> = current.clone();
-        let epoch = Utc.timestamp_opt(0, 0).single().unwrap_or_default();
+        let epoch = Timestamp::UNIX_EPOCH;
         match proposed.iter_mut().find(|g| g.id() == target) {
             Some(g) => g.set_selectors(selectors, epoch)?,
             None => {

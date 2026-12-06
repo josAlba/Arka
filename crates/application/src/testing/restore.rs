@@ -1,5 +1,6 @@
 //! Fakes of the restore ports and the restore helpers of [`TestEnv`].
 
+use arka_time::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::Path;
@@ -408,7 +409,7 @@ pub(crate) fn version_file(
     store: &MemoryStorage,
     versions: &MemoryVersionRepository,
     plan: &BackupPlan,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: Timestamp,
     bytes: &[u8],
 ) -> BackupVersion {
     let existing: Vec<String> = versions
@@ -977,7 +978,7 @@ impl TestEnv {
         }
         // A different instant per version (version names are unique per second).
         let n = self.versions.all().len() as i64;
-        let at = self.clock.now() - chrono::TimeDelta::minutes(n + 1);
+        let at = self.clock.now() - SignedDuration::from_mins(n + 1);
         let mut version = version_file(&self.store, &self.versions, plan, at, &bytes);
         block_on(self.versions.save(&mut version)).unwrap_or_else(|e| panic!("{e}"));
         version

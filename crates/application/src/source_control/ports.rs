@@ -8,8 +8,8 @@ use arka_domain::inventory::AccessKind;
 use arka_domain::shared::{GitRepoId, ServerId};
 use arka_domain::source_control::{CommitId, GitOperation, GitRepository, OperationImpact};
 use arka_domain::tasks::RemotePath;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::dto::{GitCommitDetailDto, GitGraphDto, GitStatusDto};
 use crate::ports::{
@@ -212,7 +212,7 @@ pub struct ExecCapability {
     pub access: AccessKind,
     pub can_exec: bool,
     pub git_version: Option<String>,
-    pub checked_at: DateTime<Utc>,
+    pub checked_at: Timestamp,
 }
 
 impl ExecCapability {

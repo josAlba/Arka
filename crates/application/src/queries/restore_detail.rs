@@ -118,7 +118,7 @@ mod tests {
     use arka_domain::restore::{ConflictPolicy, NewRestoreItem, RestoreJob, RestoreTarget};
     use arka_domain::shared::RestoreItemId;
     use arka_domain::tasks::RemotePath;
-    use chrono::Utc;
+    use arka_time::Timestamp;
     use futures::executor::block_on;
 
     use super::*;
@@ -156,7 +156,7 @@ mod tests {
         env.run_logs.push(
             restore_log_id(job.id()),
             RunLogLine {
-                at: Utc::now(),
+                at: Timestamp::now(),
                 level: RunLogLevel::Info,
                 message: "Restauración: inicio".into(),
             },

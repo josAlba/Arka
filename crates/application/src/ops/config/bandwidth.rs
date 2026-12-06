@@ -3,18 +3,19 @@
 use arka_domain::DomainError;
 use arka_domain::inventory::ServerBandwidth;
 use arka_domain::shared::{BandwidthPolicy, BandwidthWindow, DaySet, RateLimit};
-use chrono::{NaiveTime, Weekday};
+use arka_time::Weekday;
+use arka_time::civil::Time;
 
 use super::document::{BandwidthNode, BandwidthWindowNode};
 
 const DAYS: [(Weekday, &str); 7] = [
-    (Weekday::Mon, "mon"),
-    (Weekday::Tue, "tue"),
-    (Weekday::Wed, "wed"),
-    (Weekday::Thu, "thu"),
-    (Weekday::Fri, "fri"),
-    (Weekday::Sat, "sat"),
-    (Weekday::Sun, "sun"),
+    (Weekday::Monday, "mon"),
+    (Weekday::Tuesday, "tue"),
+    (Weekday::Wednesday, "wed"),
+    (Weekday::Thursday, "thu"),
+    (Weekday::Friday, "fri"),
+    (Weekday::Saturday, "sat"),
+    (Weekday::Sunday, "sun"),
 ];
 
 fn invalid(field: &'static str, reason: impl Into<String>) -> DomainError {
@@ -35,8 +36,8 @@ fn rate(field: &'static str, raw: Option<&String>) -> Result<Option<RateLimit>, 
     .transpose()
 }
 
-fn time(field: &'static str, raw: &str) -> Result<NaiveTime, DomainError> {
-    NaiveTime::parse_from_str(raw.trim(), "%H:%M")
+fn time(field: &'static str, raw: &str) -> Result<Time, DomainError> {
+    Time::strptime("%H:%M", raw.trim())
         .map_err(|_| invalid(field, format!("'{raw}' is not a time (HH:MM)")))
 }
 
@@ -74,8 +75,8 @@ pub(crate) fn node(policy: &BandwidthPolicy, apply_to_databases: Option<bool>) -
             .iter()
             .map(|w| BandwidthWindowNode {
                 days: day_names(w.days()),
-                from: w.from().format("%H:%M").to_string(),
-                to: w.to().format("%H:%M").to_string(),
+                from: w.from().strftime("%H:%M").to_string(),
+                to: w.to().strftime("%H:%M").to_string(),
                 upload: bps(w.upload()),
                 download: bps(w.download()),
             })
@@ -132,8 +133,8 @@ mod tests {
     fn a_policy_round_trips_through_its_node() {
         let window = BandwidthWindow::new(
             DaySet::WEEKDAYS,
-            NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
-            NaiveTime::from_hms_opt(20, 0, 0).unwrap(),
+            Time::new(8, 0, 0, 0).unwrap(),
+            Time::new(20, 0, 0, 0).unwrap(),
             Some(RateLimit::new(1_000_000).unwrap()),
             None,
         )

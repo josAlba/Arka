@@ -12,7 +12,7 @@ use arka_domain::storage::{
     S3Region, ShareUrl, VolumeUuid,
 };
 use arka_domain::tasks::RemotePath;
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::document::{DestinationNode, SecretNode};
 use super::export::S3_SECRET;
@@ -233,7 +233,7 @@ pub(crate) fn secret_count(node: &DestinationNode) -> u32 {
 /// Validates a destination of the file.
 pub(crate) fn destination_draft(
     node: &DestinationNode,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<DestinationDraft, DomainError> {
     let name = DestinationName::new(&node.name)?;
     let kind = DestinationKind::parse(node.kind.trim())?;

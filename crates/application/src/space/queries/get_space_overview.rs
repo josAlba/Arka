@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use arka_domain::ops::{SpaceSubject, SpaceWatch, WatchedPath};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::bus::{Query, QueryHandler};
 use crate::error::AppError;
@@ -77,7 +77,7 @@ impl QueryHandler<GetSpaceOverview> for GetSpaceOverviewHandler {
             .into_iter()
             .map(|w| (w.subject(), w))
             .collect();
-        let mut rows: BTreeMap<SpaceSubject, (Vec<WatchedPath>, Option<DateTime<Utc>>)> =
+        let mut rows: BTreeMap<SpaceSubject, (Vec<WatchedPath>, Option<Timestamp>)> =
             BTreeMap::new();
         for row in self.ctx.reader.paths(only).await? {
             let entry = rows.entry(row.subject).or_default();

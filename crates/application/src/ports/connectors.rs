@@ -16,8 +16,8 @@ use arka_domain::inventory::{
 };
 use arka_domain::shared::{ByteSize, ServerId};
 use arka_domain::tasks::{DbName, FileSelectionOptions, Glob, RemotePath, TableSelection};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncWrite};
 use futures::stream::BoxStream;
 use secrecy::SecretString;
@@ -574,7 +574,7 @@ pub struct RemoteEntry {
     pub relative: String,
     pub kind: EntryKind,
     pub size: u64,
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
     /// Unix permissions, when `preserve_metadata`.
     pub mode: Option<u32>,
     /// The rest of the metadata the source gives (index of the version, SDD §12.3).
@@ -585,11 +585,11 @@ pub struct RemoteEntry {
 /// give it: SFTP v3 has `atime`, owner and group but no `ctime` nor creation time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileStat {
-    pub accessed: Option<DateTime<Utc>>,
+    pub accessed: Option<Timestamp>,
     /// Change of the inode (`ctime`).
-    pub changed: Option<DateTime<Utc>>,
+    pub changed: Option<Timestamp>,
     /// Creation (`btime`: macOS, Windows and some Linux file systems).
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<Timestamp>,
     pub uid: Option<u32>,
     pub gid: Option<u32>,
     pub owner: Option<String>,

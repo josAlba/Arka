@@ -9,8 +9,8 @@ use arka_domain::containers::{
 };
 use arka_domain::inventory::{HostKeyFingerprint, MonitoringMode};
 use arka_domain::shared::ServerId;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::dto::DockerViaDto;
 use crate::dto::ActivityLevel;
@@ -47,13 +47,13 @@ pub struct ContainerServerRow {
     pub monitoring: MonitoringMode,
     pub via: DockerViaDto,
     pub reachability: DockerReachability,
-    pub observed_at: Option<DateTime<Utc>>,
+    pub observed_at: Option<Timestamp>,
 }
 
 /// One transition of a container (`rm_container_history`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerHistoryRow {
-    pub ts: DateTime<Utc>,
+    pub ts: Timestamp,
     pub level: ActivityLevel,
     pub message: String,
 }
@@ -118,7 +118,7 @@ pub enum CpuReading {
 /// One raw stats sample of a container (cumulative counters).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RawContainerStats {
-    pub read_at: DateTime<Utc>,
+    pub read_at: Timestamp,
     pub cpu: CpuReading,
     /// `usage − inactive_file`.
     pub memory_used: u64,
@@ -145,7 +145,7 @@ pub struct HealthcheckInfo {
     pub failing_streak: u32,
     pub last_output: Option<String>,
     pub last_exit_code: Option<i64>,
-    pub last_check_at: Option<DateTime<Utc>>,
+    pub last_check_at: Option<Timestamp>,
 }
 
 /// What `inspect` tells beyond the list. **Never the environment variables**: the
@@ -159,7 +159,7 @@ pub struct ContainerDetail {
     pub healthcheck: Option<HealthcheckInfo>,
     pub restart_count: u32,
     pub command: Option<String>,
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
 }
 
 /// An open, read-only connection to one Docker engine. Calls may run concurrently (each
@@ -292,19 +292,19 @@ impl HistoryResolution {
 
     /// Length of one point.
     #[must_use]
-    pub const fn step(self) -> chrono::TimeDelta {
+    pub const fn step(self) -> SignedDuration {
         match self {
-            Self::Minute => chrono::TimeDelta::minutes(1),
-            Self::Hour => chrono::TimeDelta::hours(1),
+            Self::Minute => SignedDuration::from_mins(1),
+            Self::Hour => SignedDuration::from_hours(1),
         }
     }
 
     /// How long its points are kept.
     #[must_use]
-    pub const fn keep(self) -> chrono::TimeDelta {
+    pub const fn keep(self) -> SignedDuration {
         match self {
-            Self::Minute => chrono::TimeDelta::hours(24),
-            Self::Hour => chrono::TimeDelta::days(30),
+            Self::Minute => SignedDuration::from_hours(24),
+            Self::Hour => SignedDuration::from_hours(720),
         }
     }
 }
@@ -313,7 +313,7 @@ impl HistoryResolution {
 /// in bytes/s).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MetricsPoint {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub samples: u32,
     pub cpu_avg: f64,
     pub cpu_max: f64,
@@ -336,6 +336,6 @@ pub trait MetricsHistoryReader: Send + Sync {
         server: ServerId,
         container: &str,
         resolution: HistoryResolution,
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<Vec<MetricsPoint>, RepoError>;
 }

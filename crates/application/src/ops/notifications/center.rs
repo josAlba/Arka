@@ -321,7 +321,7 @@ fn alert_texts(
 mod tests {
     use arka_domain::ops::AlertSubject;
     use arka_domain::shared::{AlertId, RunId, VersionId};
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
     use pretty_assertions::assert_eq;
 
@@ -514,7 +514,7 @@ mod tests {
         assert_eq!(fakes.notifier.shown().len(), 1, "the rest are held");
         block_on(c.tick());
         assert_eq!(fakes.notifier.shown().len(), 1, "the window is still open");
-        env.clock.advance(TimeDelta::minutes(3));
+        env.clock.advance(SignedDuration::from_mins(3));
         block_on(c.tick());
         let shown = fakes.notifier.shown();
         assert_eq!(shown.len(), 2);

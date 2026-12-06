@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use arka_domain::ops::{AlertKind, Severity};
 use arka_domain::shared::{DestinationId, PlanId, ServerId};
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 
 use crate::bus::{Query, QueryHandler};
 use crate::context::AppContext;
@@ -112,7 +112,8 @@ impl QueryHandler<ListAlerts> for ListAlertsHandler {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty()),
             resolved_after: Some(
-                self.clock.now() - TimeDelta::days(i64::from(RESOLVED_RETENTION_DAYS)),
+                self.clock.now()
+                    - SignedDuration::from_hours(24 * (i64::from(RESOLVED_RETENTION_DAYS))),
             ),
         };
         let page = PageRequest {

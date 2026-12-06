@@ -9,7 +9,7 @@ use arka_domain::catalog::{CopyState, DeletionReason, RetentionRule};
 use arka_domain::shared::{ByteSize, DestinationId, TransferId};
 use arka_domain::storage::{DestinationKind, DestinationQuota, QuotaPolicy, TransferState};
 use arka_domain::tasks::{PlanTarget, PlanTargets};
-use chrono::{TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use futures::executor::block_on;
 use pretty_assertions::assert_eq;
 use tokio_util::sync::CancellationToken;
@@ -60,11 +60,14 @@ impl World {
     }
 
     fn versions(&self, n: i64, gb: u64) -> Vec<arka_domain::catalog::BackupVersion> {
-        let base = Utc::now() - TimeDelta::days(30);
+        let base = Timestamp::now() - SignedDuration::from_hours(720);
         (0..n)
             .map(|i| {
-                self.env
-                    .seed_version(&self.plan, base + TimeDelta::days(i), gb * GB)
+                self.env.seed_version(
+                    &self.plan,
+                    base + SignedDuration::from_hours(24 * (i)),
+                    gb * GB,
+                )
             })
             .collect()
     }
@@ -329,7 +332,7 @@ fn versions_too_large_for_fat32_are_skipped_and_kept() {
         w.fakes.this_mac(),
         arka_domain::tasks::TargetRole::Primary,
         (ByteSize::new(5 * GB), v.sha256().clone()),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     block_on(crate::ports::VersionRepository::save(
@@ -426,7 +429,7 @@ fn the_new_copy_destination_becomes_the_primary() {
             PlanTarget::copy(disk.id()),
         ])
         .unwrap(),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     block_on(crate::ports::PlanRepository::save(&*w.env.plans, &mut plan)).unwrap();
@@ -513,7 +516,7 @@ fn pinned_and_min_keep_hold_and_the_quota_stays_exceeded() {
     let versions = w.versions(3, 5);
     for v in &versions[..2] {
         let mut v = w.env.version(v.id());
-        v.pin(Utc::now()).unwrap();
+        v.pin(Timestamp::now()).unwrap();
         block_on(crate::ports::VersionRepository::save(
             &*w.env.versions,
             &mut v,
@@ -574,7 +577,7 @@ fn stop_and_warn_fails_a_copy_that_does_not_fit() {
             PlanTarget::copy(disk.id()),
         ])
         .unwrap(),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     block_on(crate::ports::PlanRepository::save(&*w.env.plans, &mut plan)).unwrap();
@@ -585,7 +588,7 @@ fn stop_and_warn_fails_a_copy_that_does_not_fit() {
         disk.id(),
         arka_domain::tasks::TargetRole::Copy,
         (ByteSize::new(GB), old.sha256().clone()),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     block_on(crate::ports::VersionRepository::save(
@@ -664,7 +667,7 @@ fn the_retention_waits_while_a_transfer_runs() {
             std::num::NonZeroU32::MIN,
         )
         .unwrap(),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     block_on(crate::ports::PlanRepository::save(&*w.env.plans, &mut plan)).unwrap();
@@ -692,8 +695,8 @@ mod dedup {
     use arka_domain::shared::{ByteSize, DedupKeyId, DestinationId, RunId, Sha256, VersionId};
     use arka_domain::storage::Destination;
     use arka_domain::tasks::{PlanTarget, PlanTargets, TargetRole};
+    use arka_time::{SignedDuration, Timestamp};
     use async_trait::async_trait;
-    use chrono::{TimeDelta, Utc};
     use futures::executor::block_on;
     use tokio_util::sync::CancellationToken;
 
@@ -809,7 +812,7 @@ mod dedup {
     }
 
     fn dedup_version(w: &World, day: i64, pending_in: Option<DestinationId>) -> BackupVersion {
-        let created = Utc::now() - TimeDelta::days(20 - day);
+        let created = Timestamp::now() - SignedDuration::from_hours(24 * (20 - day));
         let file = RepositoryPath::new(format!("web-01/db-shop/v{day}.tree.zst")).unwrap();
         w.env.store.put_file(file.as_str(), b"tree");
         let stats = DedupStats::new(DedupStatsParts {
@@ -868,7 +871,7 @@ mod dedup {
                 PlanTarget::copy(usb.id()),
             ])
             .unwrap(),
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
         block_on(PlanRepository::save(&*w.env.plans, &mut plan)).unwrap();

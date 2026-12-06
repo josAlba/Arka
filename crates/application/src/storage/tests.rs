@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use arka_time::{SignedDuration, Timestamp};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -261,7 +262,7 @@ fn retention_runs_per_destination_and_waits_for_disconnected_ones() {
         ],
     );
     for _ in 0..3 {
-        env.clock.advance(chrono::TimeDelta::hours(1));
+        env.clock.advance(SignedDuration::from_hours(1));
         let (_, outcome) = run(&env, &fakes, &plan);
         assert!(matches!(outcome, RunOutcome::Succeeded { .. }));
     }
@@ -817,10 +818,9 @@ fn cloud_destinations_keep_their_secrets_in_the_keychain() {
 fn only_repository_changes_invalidate_the_dedup_card() {
     use arka_domain::shared::{ByteSize, DestinationId, PlanId, VersionId};
     use arka_domain::storage::{DestinationKind, DestinationName, StorageEvent};
-    use chrono::Utc;
 
     let id = DestinationId::new();
-    let at = Utc::now();
+    let at = Timestamp::now();
     let connected = StorageEvent::DestinationConnected {
         destination_id: id,
         name: DestinationName::new("USB").unwrap(),

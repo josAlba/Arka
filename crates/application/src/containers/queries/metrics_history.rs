@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use arka_domain::containers::ContainerName;
 use arka_domain::shared::ServerId;
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 
 use crate::bus::{Query, QueryHandler};
 use crate::containers::ContainersContext;
@@ -45,11 +45,11 @@ impl Query for GetContainerMetricsHistory {
 
 /// The resolution and the length of a range.
 #[must_use]
-pub const fn window(range: MetricsHistoryRangeDto) -> (HistoryResolution, TimeDelta) {
+pub const fn window(range: MetricsHistoryRangeDto) -> (HistoryResolution, SignedDuration) {
     match range {
-        MetricsHistoryRangeDto::Day => (HistoryResolution::Minute, TimeDelta::hours(24)),
-        MetricsHistoryRangeDto::Week => (HistoryResolution::Hour, TimeDelta::days(7)),
-        MetricsHistoryRangeDto::Month => (HistoryResolution::Hour, TimeDelta::days(30)),
+        MetricsHistoryRangeDto::Day => (HistoryResolution::Minute, SignedDuration::from_hours(24)),
+        MetricsHistoryRangeDto::Week => (HistoryResolution::Hour, SignedDuration::from_hours(168)),
+        MetricsHistoryRangeDto::Month => (HistoryResolution::Hour, SignedDuration::from_hours(720)),
     }
 }
 
@@ -106,14 +106,14 @@ impl QueryHandler<GetContainerMetricsHistory> for GetContainerMetricsHistoryHand
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use arka_time::Timestamp;
     use futures::executor::block_on;
 
     use super::*;
     use crate::containers::ports::MetricsPoint;
     use crate::containers::testing::ContainersEnv;
 
-    fn point(at: chrono::DateTime<Utc>, cpu: f64) -> MetricsPoint {
+    fn point(at: Timestamp, cpu: f64) -> MetricsPoint {
         MetricsPoint {
             at,
             samples: 30,
@@ -140,25 +140,25 @@ mod tests {
                 server,
                 "shop-db".into(),
                 HistoryResolution::Minute,
-                point(now - TimeDelta::minutes(5), 10.0),
+                point(now - SignedDuration::from_mins(5), 10.0),
             ));
             points.push((
                 server,
                 "shop-db".into(),
                 HistoryResolution::Minute,
-                point(now - TimeDelta::hours(30), 99.0),
+                point(now - SignedDuration::from_hours(30), 99.0),
             ));
             points.push((
                 server,
                 "shop-db".into(),
                 HistoryResolution::Hour,
-                point(now - TimeDelta::days(3), 20.0),
+                point(now - SignedDuration::from_hours(72), 20.0),
             ));
             points.push((
                 server,
                 "shop-db".into(),
                 HistoryResolution::Hour,
-                point(now - TimeDelta::days(20), 30.0),
+                point(now - SignedDuration::from_hours(480), 30.0),
             ));
         }
         let ask = |range| {

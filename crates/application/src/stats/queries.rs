@@ -5,8 +5,8 @@ use std::sync::Arc;
 use arka_domain::ops::space::SpaceSubject;
 use arka_domain::shared::{DestinationId, PlanId};
 use arka_domain::storage::THIS_MAC_DESTINATION;
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::Duration;
 
 use super::StatsContext;
 use super::dto::{PlanStatsDto, StatsRangeDto, StorageGrowthDto};
@@ -61,7 +61,7 @@ impl QueryHandler<GetPlanStats> for GetPlanStatsHandler {
     async fn handle(&self, query: GetPlanStats) -> Result<PlanStatsDto, AppError> {
         let plan: PlanId = parse_id(&query.plan_id)?;
         let now = self.clock.now();
-        let from = now - Duration::days(query.range.days());
+        let from = now - SignedDuration::from_hours(24 * (query.range.days()));
         let rows = self.reader.plan_runs(plan, from).await?;
         Ok(PlanStatsDto {
             plan_id: plan.to_string(),
@@ -125,7 +125,7 @@ impl QueryHandler<GetStorageGrowth> for GetStorageGrowthHandler {
             None => THIS_MAC_DESTINATION,
         };
         let now = self.clock.now();
-        let from = now - Duration::days(query.range.days() - 1);
+        let from = now - SignedDuration::from_hours(24 * (query.range.days() - 1));
         let copies = self.reader.stored_copies(destination, from).await?;
         let points = series::daily(&copies, from, now);
         let (used_bytes, versions) = points.last().map_or((0, 0), |p| (p.bytes, p.versions));
@@ -155,7 +155,8 @@ impl QueryHandler<GetStorageGrowth> for GetStorageGrowthHandler {
             total_bytes,
             bytes_per_day: forecast.map(|(pace, _)| pace),
             days_until_full,
-            full_at: days_until_full.map(|d| timestamp(now + Duration::days(i64::from(d)))),
+            full_at: days_until_full
+                .map(|d| timestamp(now + SignedDuration::from_hours(24 * (i64::from(d))))),
             breakdown: series::breakdown(&copies, now),
             points,
         })

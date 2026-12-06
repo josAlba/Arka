@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use arka_domain::inventory::{ImageFormat, NORMALIZED_SIZE};
 use arka_domain::shared::ImageId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::{MemoryServerGroupRepository, MemoryServerRepository, fake_sha256, lock};
 use crate::ports::{
@@ -67,7 +67,7 @@ impl ImageRepository for MemoryImageRepository {
         &self,
         id: ImageId,
         image: &NormalizedImage,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<ImageId, RepoError> {
         let mut items = lock(&self.items);
         if let Some(existing) = items.iter().find(|i| i.sha256 == image.sha256) {
@@ -102,7 +102,7 @@ impl ImageRepository for MemoryImageRepository {
         Ok(items.len() < before)
     }
 
-    async fn purge_unreferenced(&self, before: DateTime<Utc>) -> Result<u64, RepoError> {
+    async fn purge_unreferenced(&self, before: Timestamp) -> Result<u64, RepoError> {
         let candidates: Vec<_> = lock(&self.items)
             .iter()
             .filter(|i| i.created_at < before)

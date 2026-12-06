@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 
 use crate::bus::{Query, QueryHandler};
 use crate::context::AppContext;
@@ -44,7 +44,8 @@ impl GetAlertSummaryHandler {
 #[async_trait]
 impl QueryHandler<GetAlertSummary> for GetAlertSummaryHandler {
     async fn handle(&self, _: GetAlertSummary) -> Result<AlertSummaryDto, AppError> {
-        let after = self.clock.now() - TimeDelta::days(i64::from(RESOLVED_RETENTION_DAYS));
+        let after = self.clock.now()
+            - SignedDuration::from_hours(24 * (i64::from(RESOLVED_RETENTION_DAYS)));
         Ok(self.reader.counts(after).await?.into())
     }
 }

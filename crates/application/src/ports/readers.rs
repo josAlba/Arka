@@ -9,8 +9,8 @@ use arka_domain::shared::{
     Appearance, ByteSize, IdentityColor, PlanId, RunId, ServerGroupId, ServerId,
 };
 use arka_domain::tasks::{RetentionPolicy, Schedule, SourceKind};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::RepoError;
 use crate::dto::{
@@ -30,7 +30,7 @@ pub struct ServerRow {
     pub tags: Vec<String>,
     pub health: ServerHealth,
     pub latency_ms: Option<u32>,
-    pub offline_since: Option<DateTime<Utc>>,
+    pub offline_since: Option<Timestamp>,
     pub accesses: Vec<AccessKind>,
     /// Live plans of the server.
     pub plan_count: u32,
@@ -56,7 +56,7 @@ pub struct ServerGroupRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LastRunRow {
     pub run_id: RunId,
-    pub finished_at: DateTime<Utc>,
+    pub finished_at: Timestamp,
     pub succeeded: bool,
     pub duration_ms: u64,
     /// Message of the error when it failed.
@@ -101,10 +101,10 @@ pub struct ResourceRow {
     pub schedule: Schedule,
     pub retention: RetentionPolicy,
     pub enabled: bool,
-    pub next_run_at: Option<DateTime<Utc>>,
+    pub next_run_at: Option<Timestamp>,
     pub last_run: Option<LastRunRow>,
     /// When the last successful run finished.
-    pub last_success_at: Option<DateTime<Utc>>,
+    pub last_success_at: Option<Timestamp>,
     pub active_run: Option<ActiveRunRow>,
     /// Available versions.
     pub versions_kept: u32,
@@ -188,8 +188,8 @@ pub struct VersionFilter {
     pub server_ids: Option<Vec<ServerId>>,
     pub kind: Option<SourceKindDto>,
     pub statuses: Vec<VersionStatusDto>,
-    pub from: Option<DateTime<Utc>>,
-    pub to: Option<DateTime<Utc>>,
+    pub from: Option<Timestamp>,
+    pub to: Option<Timestamp>,
     pub pinned_only: bool,
     /// Free text over plan, server and file names.
     pub search: Option<String>,
@@ -205,8 +205,8 @@ pub struct ActivityFilter {
     pub server_ids: Option<Vec<ServerId>>,
     pub plan_id: Option<PlanId>,
     pub run_id: Option<RunId>,
-    pub from: Option<DateTime<Utc>>,
-    pub to: Option<DateTime<Utc>>,
+    pub from: Option<Timestamp>,
+    pub to: Option<Timestamp>,
     pub search: Option<String>,
 }
 
@@ -253,7 +253,7 @@ impl Default for ActivityPageRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishedRunFilter {
     /// Runs that ended at or after this instant.
-    pub from: DateTime<Utc>,
+    pub from: Timestamp,
     /// Empty = every server.
     pub server_ids: Vec<ServerId>,
     /// Empty = every plan.

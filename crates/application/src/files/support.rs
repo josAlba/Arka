@@ -9,7 +9,7 @@ use arka_domain::DomainError;
 use arka_domain::inventory::Server;
 use arka_domain::shared::ServerId;
 use arka_domain::tasks::{BackupPlan, RemotePath, Source};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::dto::{FsAccessDto, FsEncodingDto, FsLineEndingDto, FsStampDto};
 use crate::dto::timestamp;
@@ -292,7 +292,7 @@ pub fn encode_text(
 
 /// The stamp of what was read.
 #[must_use]
-pub fn stamp(size: u64, modified: Option<DateTime<Utc>>, sha256: String) -> FsStampDto {
+pub fn stamp(size: u64, modified: Option<Timestamp>, sha256: String) -> FsStampDto {
     FsStampDto {
         size,
         modified_at: modified.map(timestamp),

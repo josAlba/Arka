@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::missing_panics_doc)]
 
+use arka_time::Timestamp;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,10 +41,8 @@ pub struct MemoryDestinations {
 impl MemoryDestinations {
     #[must_use]
     pub fn new(outbox: Arc<MemoryOutbox>) -> Self {
-        let mac = Destination::this_mac(
-            DestinationName::new("Este Mac").unwrap(),
-            chrono::Utc::now(),
-        );
+        let mac =
+            Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
         Self {
             items: Mutex::new(vec![Destination::restore(parts(&mac, 1))]),
             outbox,
@@ -892,10 +891,10 @@ impl StorageFakes {
                 root: RelativePath::new("Arka").unwrap(),
                 share: None,
             },
-            chrono::Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
-        d.mark_connected(chrono::Utc::now()).unwrap();
+        d.mark_connected(Timestamp::now()).unwrap();
         d.pull_events();
         self.destinations.insert(d.clone());
         self.stores.add(d.id(), store.clone());

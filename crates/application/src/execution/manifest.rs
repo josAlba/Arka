@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use arka_domain::execution::PlanSnapshot;
 use arka_domain::shared::RunId;
 use arka_domain::tasks::SourceKind;
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::dto::{DbEngine, timestamp};
 use crate::ports::ArchiveOptions;
@@ -34,7 +34,7 @@ pub(crate) enum ManifestSource<'a> {
 pub(crate) struct Manifest<'a> {
     pub run_id: RunId,
     pub plan: &'a PlanSnapshot,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub source: ManifestSource<'a>,
     pub options: ArchiveOptions,
     /// Path inside the zip and uncompressed size.

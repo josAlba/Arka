@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use arka_domain::inventory::AccessKind;
 use arka_domain::tasks::RemotePath;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::AsyncRead;
 
 use super::dto::{ConflictChoiceDto, TransferDto};
@@ -34,7 +34,7 @@ pub enum Precondition {
     /// when given, the same SHA-256 (hex). Otherwise `ConnectorErrorKind::Conflict`.
     Unchanged {
         size: u64,
-        modified: Option<DateTime<Utc>>,
+        modified: Option<Timestamp>,
         sha256: Option<String>,
     },
 }

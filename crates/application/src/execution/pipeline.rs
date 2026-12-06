@@ -43,7 +43,7 @@ use arka_domain::tasks::{
     HookFailurePolicy, HookOutcome, HookVariables, RemotePath, Source, TargetRole,
 };
 use arka_domain::{DomainError, DomainEvent};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use futures::future::{Either, select};
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 use futures::{StreamExt, pin_mut};
@@ -347,7 +347,7 @@ impl IndexBuild {
         exec: &mut Exec,
         writer: &mut dyn ArchiveWriter,
         version_id: VersionId,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
         content: IndexContent,
     ) -> Result<(), Failure> {
         let Some(mut sink) = self.sink.take() else {
@@ -564,7 +564,7 @@ impl BackupPipeline {
         self
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.d.clock.now()
     }
 
@@ -1462,7 +1462,7 @@ impl BackupPipeline {
         ignore: IgnoreReport,
         zip_path: &std::path::Path,
         options: ArchiveOptions,
-        version: (VersionId, DateTime<Utc>),
+        version: (VersionId, Timestamp),
     ) -> Result<Packed, Failure> {
         let (files_total, directories, skipped) = listed;
         let (version_id, created_at) = version;
@@ -2547,7 +2547,7 @@ impl BackupPipeline {
                 .iter()
                 .rev()
                 .find(|p| p.phase() == phase)
-                .map(|p| (finished - p.started_at()).num_milliseconds()),
+                .map(|p| (finished - p.started_at()).as_millis()),
             "{}: completada · {} · {} elementos",
             phase_label(phase),
             crate::format::bytes(bytes),

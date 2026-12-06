@@ -3,7 +3,7 @@
 use arka_domain::ops::{
     LowSpacePolicy, PathObservation, SpaceLevel, SpaceSubject, SpaceWatch, WatchedPath,
 };
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::SpaceContext;
 use super::dto::{
@@ -14,7 +14,7 @@ use crate::error::AppError;
 use crate::ports::RepoError;
 
 /// An unchanged observation is still saved this often (its date stays fresh in the panel).
-pub const REFRESH_EVERY: TimeDelta = TimeDelta::minutes(15);
+pub const REFRESH_EVERY: SignedDuration = SignedDuration::from_mins(15);
 
 /// Whether two observations differ in something the user sees: a path, a level, a reason,
 /// the copies that do not fit, or the free space by more than 1 % of the volume (or 100 MB).
@@ -101,7 +101,7 @@ pub(crate) fn subject_dto(
     name: Option<String>,
     watch: Option<&SpaceWatch>,
     paths: &[WatchedPath],
-    observed_at: Option<DateTime<Utc>>,
+    observed_at: Option<Timestamp>,
     global: &LowSpacePolicy,
 ) -> SpaceSubjectDto {
     let level = paths

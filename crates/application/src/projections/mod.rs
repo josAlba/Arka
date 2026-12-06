@@ -224,7 +224,7 @@ fn restore_keys(
 #[cfg(test)]
 mod tests {
     use arka_domain::shared::{PlanId, ServerId, VersionId};
-    use chrono::Utc;
+    use arka_time::Timestamp;
 
     use super::*;
 
@@ -234,13 +234,13 @@ mod tests {
         let keys = invalidated_keys(&DomainEvent::VersionPinned {
             version_id: VersionId::new(),
             plan_id,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         });
         assert!(keys.contains(&vec!["schematic".to_owned()]));
         assert!(keys.contains(&vec!["plan".to_owned(), plan_id.to_string()]));
         let keys = invalidated_keys(&DomainEvent::ServerRemoved {
             server_id: ServerId::new(),
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         });
         assert!(keys.contains(&vec!["servers".to_owned()]));
     }
@@ -252,7 +252,7 @@ mod tests {
             arka_domain::shared::RunId::new(),
             PlanId::new(),
             ServerId::new(),
-            Utc::now(),
+            Timestamp::now(),
         );
         for event in [
             DomainEvent::RunSucceeded {
@@ -296,7 +296,7 @@ mod tests {
     /// server also regroups the task list.
     #[test]
     fn group_events_invalidate_the_group_screens() {
-        let at = Utc::now();
+        let at = Timestamp::now();
         let group_id = arka_domain::shared::ServerGroupId::new();
         let keys = invalidated_keys(&DomainEvent::ServerGroupAppearanceChanged {
             group_id,
@@ -329,7 +329,7 @@ mod tests {
         let id = RestoreId::new();
         let keys = invalidated_keys(&DomainEvent::Restore(RestoreEvent::RestoreSucceeded {
             restore_id: id,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         }));
         assert!(keys.contains(&vec!["restores".to_owned()]));
         assert!(keys.contains(&vec!["restore".to_owned(), id.to_string()]));
@@ -339,7 +339,7 @@ mod tests {
                 restore_id: id,
                 item_id: RestoreItemId::new(),
                 phase: arka_domain::restore::RestorePhase::Restoring,
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
         ));
         assert!(keys.is_empty());
@@ -351,7 +351,7 @@ mod tests {
         let keys = invalidated_keys(&DomainEvent::VersionPinned {
             version_id: VersionId::new(),
             plan_id: PlanId::new(),
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         });
         assert!(keys.contains(&vec!["plans".to_owned()]));
     }

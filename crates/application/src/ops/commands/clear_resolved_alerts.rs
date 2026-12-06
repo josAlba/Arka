@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use arka_domain::DomainEvent;
 use arka_domain::ops::AlertEvent;
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 
 use crate::bus::{Command, CommandHandler};
 use crate::context::AppContext;
@@ -55,7 +55,7 @@ impl CommandHandler<ClearResolvedAlerts> for ClearResolvedAlertsHandler {
         let now = self.clock.now();
         let before = cmd
             .older_than_days
-            .map(|d| now - TimeDelta::days(i64::from(d)));
+            .map(|d| now - SignedDuration::from_hours(24 * (i64::from(d))));
         let ids = self.alerts.resolved(before).await?;
         if ids.is_empty() {
             return Ok(0);

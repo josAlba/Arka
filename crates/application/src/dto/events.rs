@@ -2,7 +2,7 @@
 
 use arka_domain::DomainEvent;
 use arka_domain::shared::ServerId;
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{Health, timestamp};
 
@@ -36,7 +36,7 @@ impl ServerHealthEvent {
         server: ServerId,
         health: Health,
         latency_ms: Option<u32>,
-        offline_since: Option<DateTime<Utc>>,
+        offline_since: Option<Timestamp>,
     ) -> Self {
         Self {
             server_id: server.to_string(),

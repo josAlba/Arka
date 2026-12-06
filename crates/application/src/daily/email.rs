@@ -176,7 +176,7 @@ impl EmailChannel for EmailAlerts {
 #[cfg(test)]
 mod tests {
     use arka_domain::shared::AlertId;
-    use chrono::Utc;
+    use arka_time::Timestamp;
 
     use super::*;
     use crate::ops::ports::NotificationLevel;
@@ -191,7 +191,7 @@ mod tests {
             body: "web-01 · timeout".into(),
             target: Some(NotificationTarget::Alert(id)),
             count: 3,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         };
         let m = alert_message("Mac mini", &["ana@example.com".into()], &n);
         assert_eq!(m.subject, "Arka · Copia fallida: shop (3 veces)");

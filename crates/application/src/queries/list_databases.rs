@@ -5,6 +5,7 @@
 //! access, with their sizes, is `BrowseSource` (one connection per access, so a server that does
 //! not answer only fails its own rows).
 
+use arka_time::Timestamp;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -160,7 +161,7 @@ impl QueryHandler<ListDatabases> for ListDatabasesHandler {
         }
         let mut covered: Vec<CoveredDatabaseDto> = Vec::new();
         // When the size of each entry was measured (its newest copy).
-        let mut sized_at: Vec<Option<chrono::DateTime<chrono::Utc>>> = Vec::new();
+        let mut sized_at: Vec<Option<Timestamp>> = Vec::new();
         for plan in self.plans.list().await? {
             let Source::Database {
                 access,

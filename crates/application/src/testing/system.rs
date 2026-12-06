@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use arka_domain::inventory::SecretRef;
 use arka_domain::shared::RunId;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use tokio_util::sync::CancellationToken;
 
@@ -22,22 +22,18 @@ use crate::ports::{
 
 /// A clock that only moves when told (default: 2026-11-26 03:15:00 UTC).
 pub struct FixedClock {
-    now: Mutex<DateTime<Utc>>,
+    now: Mutex<Timestamp>,
 }
 
 impl Default for FixedClock {
     fn default() -> Self {
-        Self::at(
-            Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0)
-                .single()
-                .unwrap_or_default(),
-        )
+        Self::at(arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap_or(Timestamp::UNIX_EPOCH))
     }
 }
 
 impl FixedClock {
     #[must_use]
-    pub fn at(now: DateTime<Utc>) -> Self {
+    pub fn at(now: Timestamp) -> Self {
         Self {
             now: Mutex::new(now),
         }
@@ -45,21 +41,21 @@ impl FixedClock {
 
     /// Same as [`Clock::now`], without importing the trait.
     #[must_use]
-    pub fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> Timestamp {
         *lock(&self.now)
     }
 
-    pub fn set(&self, now: DateTime<Utc>) {
+    pub fn set(&self, now: Timestamp) {
         *lock(&self.now) = now;
     }
 
-    pub fn advance(&self, by: TimeDelta) {
+    pub fn advance(&self, by: SignedDuration) {
         *lock(&self.now) += by;
     }
 }
 
 impl Clock for FixedClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         *lock(&self.now)
     }
 }

@@ -113,7 +113,7 @@ impl QueryHandler<PreviewRetention> for PreviewRetentionHandler {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
 
     use super::*;
@@ -126,7 +126,7 @@ mod tests {
         let plan = env.seed_db_plan(&server, "shop");
         let now = env.clock.now();
         for d in 0..5 {
-            env.seed_version(&plan, now - TimeDelta::days(d), 100);
+            env.seed_version(&plan, now - SignedDuration::from_hours(24 * (d)), 100);
         }
         let dto = block_on(env.queries().ask(PreviewRetention {
             plan_id: plan.id().to_string(),

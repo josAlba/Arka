@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use arka_domain::ops::{Alert, AlertKind, AlertSignal, AlertSubject, ResolvedBy, Severity};
 use arka_domain::shared::{AlertId, DestinationId, PlanId, ServerId};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::error::AppError;
 use crate::ports::{PageRequest, RepoError};
@@ -25,7 +25,7 @@ pub trait AlertRepository: Send + Sync {
     /// Every unread alert (open or resolved).
     async fn list_unread(&self) -> Result<Vec<Alert>, RepoError>;
     /// Resolved alerts, those resolved before `before` if given. Open ones never.
-    async fn resolved(&self, before: Option<DateTime<Utc>>) -> Result<Vec<AlertId>, RepoError>;
+    async fn resolved(&self, before: Option<Timestamp>) -> Result<Vec<AlertId>, RepoError>;
     async fn save(&self, alert: &mut Alert) -> Result<(), RepoError>;
     /// Deletes resolved alerts (the caller records `AlertsCleared`).
     async fn remove(&self, ids: &[AlertId]) -> Result<(), RepoError>;
@@ -47,7 +47,7 @@ pub struct AlertFilter {
     /// Case-insensitive, over the names and the reason.
     pub search: Option<String>,
     /// Resolved alerts older than this are not listed (90 days).
-    pub resolved_after: Option<DateTime<Utc>>,
+    pub resolved_after: Option<Timestamp>,
 }
 
 /// One alert as projected in `rm_alerts`.
@@ -62,11 +62,11 @@ pub struct AlertRow {
     pub plan_id: Option<PlanId>,
     pub destination_id: Option<DestinationId>,
     pub params: BTreeMap<String, String>,
-    pub first_at: DateTime<Utc>,
-    pub last_at: DateTime<Utc>,
+    pub first_at: Timestamp,
+    pub last_at: Timestamp,
     pub count: u32,
-    pub resolved: Option<(DateTime<Utc>, ResolvedBy)>,
-    pub read_at: Option<DateTime<Utc>>,
+    pub resolved: Option<(Timestamp, ResolvedBy)>,
+    pub read_at: Option<Timestamp>,
 }
 
 /// Counts for the bell.
@@ -88,7 +88,7 @@ pub trait AlertReader: Send + Sync {
         filter: &AlertFilter,
         page: PageRequest,
     ) -> Result<(Vec<AlertRow>, u64), RepoError>;
-    async fn counts(&self, resolved_after: DateTime<Utc>) -> Result<AlertCounts, RepoError>;
+    async fn counts(&self, resolved_after: Timestamp) -> Result<AlertCounts, RepoError>;
 }
 
 /// Applies the signals of the policy (`ApplyAlertSignals` through the bus).

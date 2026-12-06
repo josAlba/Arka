@@ -4,6 +4,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use arka_time::SignedDuration;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -46,7 +47,7 @@ fn retarget(
 }
 
 fn run(env: &TestEnv, fakes: &StorageFakes, plan: &arka_domain::tasks::BackupPlan) -> VersionId {
-    env.clock.advance(chrono::TimeDelta::hours(1));
+    env.clock.advance(SignedDuration::from_hours(1));
     let id = env.queue_run(plan);
     let pipeline = env.pipeline().with_storage(fakes.ctx.clone());
     match block_on(pipeline.execute(id, CancellationToken::new())).unwrap() {
@@ -379,7 +380,7 @@ fn a_registry_error_on_a_copy_leaves_it_pending_and_the_run_succeeds() {
         inner: fakes.ctx.destinations.clone(),
         broken: usb.id(),
     });
-    env.clock.advance(chrono::TimeDelta::hours(1));
+    env.clock.advance(SignedDuration::from_hours(1));
     let run_id = env.queue_run(&plan);
     let pipeline = env.pipeline().with_storage(ctx);
     let outcome = block_on(pipeline.execute(run_id, CancellationToken::new())).unwrap();
