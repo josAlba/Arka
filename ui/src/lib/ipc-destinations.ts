@@ -62,7 +62,9 @@ export function useVolumes(refetchMs = 5_000) {
     queryKey: destinationKeys.volumes,
     queryFn: () => getBackend().detectVolumes(),
     staleTime: 2_000,
-    refetchInterval: () => (isAppVisible() ? refetchMs : false),
+    // Constant: react-query skips the tick while the app is hidden (`setAppVisible` drives
+    // `focusManager`) and resumes on its own when it is shown again.
+    refetchInterval: refetchMs,
   });
 }
 
@@ -77,7 +79,7 @@ export function useSchematicVolumes() {
     queryKey: destinationKeys.volumes,
     queryFn: () => getBackend().detectVolumes(),
     staleTime: 2_000,
-    refetchInterval: () => (isAppVisible() ? 5_000 : false),
+    refetchInterval: 5_000,
     select: (volumes) => {
       const next = selectSchematicVolumes(volumes);
       const key = schematicVolumeKey(next);
@@ -95,7 +97,7 @@ export function useVolumeFreeBytes(uuid: string | undefined) {
     queryFn: () => getBackend().detectVolumes(),
     enabled: uuid !== undefined,
     staleTime: 2_000,
-    refetchInterval: () => (isAppVisible() ? 5_000 : false),
+    refetchInterval: 5_000,
     select: (volumes) => (uuid === undefined ? undefined : volumes.find((v) => v.uuid === uuid)?.freeBytes),
   });
 }

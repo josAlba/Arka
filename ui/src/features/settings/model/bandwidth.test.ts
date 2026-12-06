@@ -90,6 +90,18 @@ describe('bandwidth editing', () => {
     expect(rateText(1_500_000, 'es')).toBe('1,5 MB/s');
     expect(rateText(64_000, 'en')).toBe('64 KB/s');
     expect(rateText(null, 'es')).toBe('');
+    expect(parseRate('2 GB/s')).toBe(2_000_000_000);
+    expect(parseRate('500 B/s')).toBe(500);
+  });
+
+  it('reads back exactly the rate it shows (also ≥ 1 GB/s and odd values)', () => {
+    const rates = [500, 64_000, 64_123, 1_000_000, 1_234_000, 1_234_567, 999_999_999, 1_000_000_000, 1_234_567_891, 12_500_000_000];
+    for (const locale of ['es', 'en']) {
+      for (const bps of rates) expect(parseRate(rateText(bps, locale))).toBe(bps);
+    }
+    expect(rateText(1_234_000, 'es')).toBe('1,234 MB/s');
+    expect(rateText(1_000_000_000, 'es')).toBe('1 GB/s');
+    expect(rateText(12_500_000_000, 'en')).toBe('12.5 GB/s');
   });
 
   it('validates like the domain', () => {

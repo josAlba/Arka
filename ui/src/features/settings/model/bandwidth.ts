@@ -76,24 +76,35 @@ export function isUnlimited(policy: BandwidthPolicyDto | null | undefined): bool
   return policy.upload == null && policy.download == null && (policy.windows ?? []).every((w) => w.upload == null && w.download == null);
 }
 
+const RATE_UNITS: Record<string, number> = { 'b/s': 1, 'kb/s': 1_000, 'mb/s': 1_000_000, 'gb/s': 1_000_000_000 };
+
 /**
  * Rate typed by the user → bytes per second; `null` for empty, `NaN` if invalid.
- * A bare number is MB/s; an explicit `KB/s` or `MB/s` suffix is honoured (decimal units).
+ * A bare number is MB/s; an explicit `B/s`, `KB/s`, `MB/s` or `GB/s` suffix is honoured
+ * (decimal units). Reads back exactly what `rateText` writes.
  */
 export function parseRate(raw: string): number | null {
   const text = raw.trim().replace(',', '.');
   if (text === '') return null;
-  const match = /^(\d+(?:\.\d+)?)\s*(kb\/s|mb\/s)?$/i.exec(text);
+  const match = /^(\d+(?:\.\d+)?)\s*([kmg]?b\/s)?$/i.exec(text);
   if (!match) return Number.NaN;
   const value = Number(match[1]);
   if (!Number.isFinite(value) || value <= 0) return Number.NaN;
-  return Math.round(value * (match[2]?.toLowerCase() === 'kb/s' ? 1_000 : 1_000_000));
+  const unit = RATE_UNITS[(match[2] ?? 'mb/s').toLowerCase()] ?? 1_000_000;
+  return Math.round(value * unit);
 }
 
-/** Bytes per second → the rate shown in a field, with its unit ("1 MB/s", "64 KB/s"). */
+/**
+ * Bytes per second → the text of a field, with its unit ("1 MB/s", "64 KB/s", "1,234 MB/s").
+ * Unlike `formatRate` it never rounds nor groups thousands: reopening a limit and saving it
+ * again keeps the exact value (`parseRate(rateText(x)) === x`).
+ */
 export function rateText(bps: number | null | undefined, locale: string): string {
   if (bps == null) return '';
-  return formatThroughput(bps, locale);
+  const [div, unit] =
+    bps >= 1_000_000_000 ? [1_000_000_000, 'GB/s'] : bps >= 1_000_000 ? [1_000_000, 'MB/s'] : bps >= 1_000 ? [1_000, 'KB/s'] : [1, 'B/s'];
+  const value = new Intl.NumberFormat(locale, { useGrouping: false, maximumFractionDigits: 9 }).format(bps / div);
+  return `${value} ${unit}`;
 }
 
 /** "1,5 MB/s" / "64 KB/s". */

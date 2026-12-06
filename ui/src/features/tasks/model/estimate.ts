@@ -26,6 +26,16 @@ export function suggestedTimeoutMinutes(estimatedSeconds: number | undefined): n
   return Math.min(1440, Math.max(60, Math.ceil((estimatedSeconds * 3) / 60)));
 }
 
+/**
+ * The maximum time worth proposing to the user ("Usar N min"): only with a real estimate and
+ * only when it raises the current limit (lowering it could cut copies that fit today).
+ */
+export function timeoutSuggestion(estimatedSeconds: number | undefined, currentMinutes: number): number | null {
+  if (estimatedSeconds === undefined || !Number.isFinite(estimatedSeconds) || estimatedSeconds <= 0) return null;
+  const suggested = suggestedTimeoutMinutes(estimatedSeconds);
+  return suggested > currentMinutes ? suggested : null;
+}
+
 export function estimateStoredBytes(kind: ResourceKind, sourceBytes: number, options: Pick<BackupOptionsDto, 'compressionLevel' | 'method'>): number {
   return Math.round(sourceBytes * compressionRatio(kind, options));
 }

@@ -756,13 +756,46 @@ const TERMINAL_RUN_STATES: ReadonlySet<RunStateEvent['state']> = new Set(['succe
 /**
  * Refetches only the mounted (active) queries of each key. The backend coalesces bursts;
  * with `cancelRefetch: false`, invalidating a key that is already fetching does not throw
- * away the request in flight, so an invalidated hidden query never refetches.
+ * away the request in flight (SDD §9.4), so an invalidated hidden query never refetches.
+ *
+ * react-query would answer such an invalidation with the promise in flight and then mark the
+ * query fresh with data read BEFORE the change: the invalidation would be lost. So a query that
+ * is fetching when it is invalidated is invalidated again as soon as that fetch ends.
  */
 export function invalidateReadModels(client: QueryClient, keys: readonly (readonly string[])[]): void {
   for (const key of keys) {
+    for (const query of client.getQueryCache().findAll({ queryKey: key, type: 'active' })) {
+      if (query.state.fetchStatus === 'fetching') reinvalidateAfterFetch(client, query);
+    }
     // `cancelRefetch` is the second argument of v5's `invalidateQueries`, not a filter.
     void client.invalidateQueries({ queryKey: key, refetchType: 'active' }, { cancelRefetch: false });
   }
+}
+
+type CachedQuery = ReturnType<ReturnType<QueryClient['getQueryCache']>['findAll']>[number];
+
+/** Queries already waiting for their fetch to end before being invalidated again. */
+const awaitingReinvalidation = new WeakSet<CachedQuery>();
+
+function reinvalidateAfterFetch(client: QueryClient, query: CachedQuery): void {
+  if (awaitingReinvalidation.has(query)) return;
+  awaitingReinvalidation.add(query);
+  const cache = client.getQueryCache();
+  const unsubscribe = cache.subscribe((event) => {
+    if (event.query !== query) return;
+    if (event.type === 'removed') {
+      unsubscribe();
+      awaitingReinvalidation.delete(query);
+      return;
+    }
+    if (query.state.fetchStatus === 'fetching') return;
+    unsubscribe();
+    awaitingReinvalidation.delete(query);
+    void client.invalidateQueries(
+      { queryKey: query.queryKey, exact: true, refetchType: 'active' },
+      { cancelRefetch: false },
+    );
+  });
 }
 
 export function useBackendEvents(): void {

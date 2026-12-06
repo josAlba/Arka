@@ -7,7 +7,7 @@
  * only renders the rows around the viewport. The list owns its scroll element; in grid view
  * the columns are derived from the measured width and whole rows are virtualized.
  */
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { File, FileCode2, FileImage, FileText, Folder, FolderOpen, Link2, MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -87,6 +87,18 @@ export function FileList(props: FileListProps) {
 
   const lanes = view === 'grid' ? columns : 1;
   const rowCount = view === 'grid' ? Math.ceil(entries.length / lanes) : entries.length;
+  // The roving tab stop: the focused entry, or the first one when none (or a stale one) is.
+  const focusedIndex = entries.findIndex((x) => x.path === focused);
+  const tabIndexEntry = focusedIndex < 0 ? 0 : focusedIndex;
+  const pinnedRow = entries.length > 0 ? (view === 'grid' ? Math.floor(tabIndexEntry / lanes) : tabIndexEntry) : -1;
+  // The row with the tab stop is always mounted, even far outside the overscan: unmounting
+  // it would drop the DOM focus to <body> (the keyboard would stop working) and Tab would
+  // skip the list.
+  const rangeExtractor = (range: Range) => {
+    const rows = defaultRangeExtractor(range);
+    if (pinnedRow < 0 || rows.includes(pinnedRow)) return rows;
+    return [...rows, pinnedRow].sort((a, b) => a - b);
+  };
 
   // TanStack Virtual returns a mutable instance; it is used only during render here.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -96,6 +108,7 @@ export function FileList(props: FileListProps) {
     estimateSize: () => (view === 'grid' ? GRID_ROW_H : LIST_ROW_H),
     getItemKey: (i) => (view === 'grid' ? `row-${i}` : (entries[i]?.path ?? i)),
     overscan: OVERSCAN,
+    rangeExtractor,
     initialRect: { width: 1000, height: 600 },
     scrollMargin: view === 'grid' ? GRID_PAD : 0,
   });
@@ -178,7 +191,7 @@ export function FileList(props: FileListProps) {
     const common = {
       key: entry.path,
       role: 'row' as const,
-      tabIndex: focused === entry.path || (focused === null && entry === entries[0]) ? 0 : -1,
+      tabIndex: entry === entries[tabIndexEntry] ? 0 : -1,
       'aria-selected': isSel,
       'data-path': entry.path,
       'data-testid': `entry-${entry.name}`,
@@ -264,7 +277,13 @@ export function FileList(props: FileListProps) {
           </div>
         </div>
       )}
-      <div ref={scrollRef} className={`min-h-0 flex-1 overflow-auto overscroll-contain ${view === 'grid' ? 'pb-3' : ''}`} data-testid="file-list-scroll">
+      {/* The scroll padding lives on the element that scrolls: a focused row never hides under the run dock. */}
+      <div
+        ref={scrollRef}
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain ${view === 'grid' ? 'pb-3' : ''}`}
+        data-testid="file-list-scroll"
+        style={{ scrollPaddingBottom: 'var(--dock-h, 0px)' }}
+      >
         <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
           {virtualItems.map((vi) => {
             if (view === 'grid') {
