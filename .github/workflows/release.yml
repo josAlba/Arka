@@ -228,6 +228,9 @@ jobs:
       # convirtiendo el DMG a lectura y escritura y de vuelta. El volumen montado usa entonces
       # el icono de disco genérico. La licencia (recurso SLA), si la hay, se vuelve a poner y
       # el DMG se vuelve a firmar con la misma identidad que la app.
+      #
+      # Es un retoque estético: si algo falla, se publica el DMG original con un aviso en vez
+      # de bloquear la release.
       - name: Quitar el icono del volumen del DMG (macOS)
         if: runner.os == 'macOS'
         env:
@@ -241,37 +244,59 @@ jobs:
             echo "::error::No hay ningún .dmg en $BUNDLE/dmg"
             exit 1
           fi
-          for dmg in "${dmgs[@]}"; do
-            work="$RUNNER_TEMP/dmg-fix"
-            rm -rf "$work"
-            mkdir -p "$work/mnt"
-            sla=""
+          work="$RUNNER_TEMP/dmg-fix"
+          mnt="$work/mnt"
+
+          detach() {
+            for i in 1 2 3 4 5 6; do
+              if hdiutil detach "$mnt"; then return 0; fi
+              echo "El volumen sigue ocupado (intento $i)"
+              sleep 3
+            done
+            hdiutil detach "$mnt" -force
+          }
+
+          strip_volume_icon() {
+            local dmg="$1" sla=""
             if hdiutil udifderez -xml "$dmg" > "$work/rsrc.xml" 2>/dev/null \
               && grep -q "LPic" "$work/rsrc.xml"; then
               sla="$work/rsrc.xml"
             fi
-            hdiutil convert "$dmg" -quiet -format UDRW -o "$work/rw.dmg"
-            hdiutil attach "$work/rw.dmg" -quiet -nobrowse -noverify -noautoopen -mountpoint "$work/mnt"
-            rm -f "$work/mnt/.VolumeIcon.icns"
-            # Sin icono propio en la raíz: el volumen deja de buscar `.VolumeIcon.icns`.
-            SetFile -a c "$work/mnt"
-            ls -la "$work/mnt"
-            for i in 1 2 3 4 5; do
-              if hdiutil detach "$work/mnt" -quiet; then break; fi
-              sleep 2
-              if [ "$i" -eq 5 ]; then hdiutil detach "$work/mnt" -force; fi
-            done
-            rm -f "$dmg"
-            hdiutil convert "$work/rw.dmg" -quiet -format UDZO -imagekey zlib-level=9 -o "$dmg"
+            hdiutil convert "$dmg" -format UDRW -o "$work/rw.dmg"
+            hdiutil attach "$work/rw.dmg" -nobrowse -noverify -noautoopen -mountpoint "$mnt"
+            rm -f "$mnt/.VolumeIcon.icns"
+            # Sin icono propio en la raíz; y sin el registro de eventos que deja el montaje.
+            SetFile -a c "$mnt" || echo "::warning::SetFile no pudo quitar la marca de icono propio"
+            rm -rf "$mnt/.fseventsd" || true
+            ls -la "$mnt"
+            detach
+            hdiutil convert "$work/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$work/out.dmg"
             if [ -n "$sla" ]; then
-              hdiutil udifrez -xml "$sla" '' -quiet "$dmg" \
+              hdiutil udifrez -xml "$sla" '' "$work/out.dmg" \
                 || echo "::warning::No se pudo volver a poner la licencia en $(basename "$dmg")"
             fi
             if [ -n "${IDENTITY:-}" ]; then
-              codesign --force --timestamp=none -s "$IDENTITY" "$dmg"
+              codesign --force --timestamp=none -s "$IDENTITY" "$work/out.dmg"
             fi
-            hdiutil verify -quiet "$dmg"
-            echo "Quitado .VolumeIcon.icns de $(basename "$dmg")"
+            hdiutil verify "$work/out.dmg"
+            mv -f "$work/out.dmg" "$dmg"
+          }
+
+          for dmg in "${dmgs[@]}"; do
+            rm -rf "$work"
+            mkdir -p "$mnt"
+            # En un subshell con -e (fuera de un `if`, donde bash ignoraría -e): cualquier
+            # fallo lo termina y el DMG original queda intacto.
+            set +e
+            ( set -e; strip_volume_icon "$dmg" )
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              echo "Quitado .VolumeIcon.icns de $(basename "$dmg")"
+            else
+              [ -d "$mnt/Arka.app" ] && hdiutil detach "$mnt" -force || true
+              echo "::warning::No se pudo quitar .VolumeIcon.icns de $(basename "$dmg"): se publica el DMG original"
+            fi
           done
       - name: Cerrar el llavero de firma (macOS)
         if: always() && runner.os == 'macOS' && steps.sign.outputs.keychain != ''
