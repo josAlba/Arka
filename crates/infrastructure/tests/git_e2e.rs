@@ -203,6 +203,7 @@ async fn ssh_server() -> (ContainerAsync<GenericImage>, u16, String) {
             user: SSH_USER.into(),
             auth: SftpAuth::Password(SecretString::from(SSH_PASSWORD)),
             expected_host_key: Some(key),
+            jump: None,
         };
         match arka_engines::ssh_exec::connect(&info).await {
             Ok(session) => {

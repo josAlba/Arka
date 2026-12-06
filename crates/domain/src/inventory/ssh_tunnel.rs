@@ -199,6 +199,8 @@ impl SshTunnel {
                     user,
                     auth,
                     host_key,
+                    // A login that goes through a bastion is not lent (see `Server`).
+                    jump: None,
                     ..
                 } => SshLogin {
                     port: *port,

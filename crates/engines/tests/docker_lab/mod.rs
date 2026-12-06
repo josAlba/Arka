@@ -209,6 +209,7 @@ async fn wait_for_login(port: u16) {
                 user: SSH_USER.into(),
                 auth: SftpAuth::Password(secrecy::SecretString::from(SSH_PASSWORD.to_owned())),
                 expected_host_key: Some(key),
+                jump: None,
             },
             socket: SOCKET.into(),
         };

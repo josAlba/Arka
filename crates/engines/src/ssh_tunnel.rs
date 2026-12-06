@@ -45,6 +45,10 @@ pub struct SshTunnelInfo {
     pub auth: SftpAuth,
     /// Expected fingerprint (`SHA256:…`). `None` = first use (TOFU).
     pub expected_host_key: Option<String>,
+    /// The bastion to jump through first (`ProxyJump`, SDD §6.2): the TCP connection goes
+    /// through a tunnel opened on it, and the SSH handshake (and this host's TOFU check) is
+    /// still end to end with `host`. A bastion of a bastion is not supported.
+    pub jump: Option<Box<SshTunnelInfo>>,
 }
 
 fn fingerprint_of(key: &PublicKeyOrCertificate) -> String {
@@ -61,6 +65,9 @@ fn fingerprint_of(key: &PublicKeyOrCertificate) -> String {
 pub(crate) struct Checker {
     expected: Option<String>,
     seen: Arc<Mutex<Option<String>>>,
+    /// The tunnel through the bastion, if any: the handler lives as long as the session, so
+    /// the tunnel is closed when the session ends.
+    _via: Option<SshTunnel>,
 }
 
 impl client::Handler for Checker {
@@ -111,14 +118,27 @@ pub(crate) fn map_ssh_err(err: russh::Error) -> EngineError {
 /// never authenticates: [`EngineError::HostKeyUnconfirmed`].
 pub(crate) async fn connect_ssh(info: &SshTunnelInfo) -> Result<(Handle<Checker>, String)> {
     tracing::debug!(host = %info.host, port = info.port, user = %info.user, "opening ssh tunnel");
-    let socket = TcpStream::connect((info.host.as_str(), info.port))
-        .await
-        .map_err(|e| EngineError::from_io(&e, &format!("{}:{}", info.host, info.port)))?;
+    // Through a bastion, the TCP connection goes to the local end of a tunnel on it.
+    let via = match info.jump.as_deref() {
+        None => None,
+        Some(jump) if jump.jump.is_some() => {
+            return Err(EngineError::InvalidInput(
+                "a bastion reached through another bastion is not supported".to_owned(),
+            ));
+        }
+        Some(jump) => Some(Box::pin(open(jump, &info.host, info.port)).await?),
+    };
+    let socket = match &via {
+        None => TcpStream::connect((info.host.as_str(), info.port)).await,
+        Some(tunnel) => TcpStream::connect(("127.0.0.1", tunnel.local_port())).await,
+    }
+    .map_err(|e| EngineError::from_io(&e, &format!("{}:{}", info.host, info.port)))?;
     let _ = socket.set_nodelay(true);
     let seen = Arc::new(Mutex::new(None));
     let handler = Checker {
         expected: info.expected_host_key.clone(),
         seen: Arc::clone(&seen),
+        _via: via,
     };
     let config = Arc::new(client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
@@ -166,6 +186,7 @@ pub async fn scan_host_key(host: &str, port: u16) -> Result<String> {
         user: String::new(),
         auth: SftpAuth::Password(secrecy::SecretString::from(String::new())),
         expected_host_key: None,
+        jump: None,
     };
     match tokio::time::timeout(CONNECT_TIMEOUT, connect_ssh(&info)).await {
         Ok(Err(EngineError::HostKeyUnconfirmed { fingerprint })) => Ok(fingerprint),
@@ -354,6 +375,7 @@ mod tests {
             user: "u".into(),
             auth: SftpAuth::Password(SecretString::from("hunter2")),
             expected_host_key: None,
+            jump: None,
         };
         assert!(!format!("{info:?}").contains("hunter2"));
     }
@@ -366,6 +388,7 @@ mod tests {
             user: "u".into(),
             auth: SftpAuth::Password(SecretString::from("p")),
             expected_host_key: None,
+            jump: None,
         };
         let err = open(&info, "db", 5432).await.unwrap_err();
         assert!(err.is_transient(), "{err:?}");

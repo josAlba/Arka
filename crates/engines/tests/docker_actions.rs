@@ -42,6 +42,7 @@ fn info(lab: &DockerLab, key: Option<String>) -> SshTunnelInfo {
         user: SSH_USER.into(),
         auth: SftpAuth::Password(SecretString::from(SSH_PASSWORD.to_owned())),
         expected_host_key: key,
+        jump: None,
     }
 }
 

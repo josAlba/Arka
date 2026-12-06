@@ -373,7 +373,8 @@ impl Server {
                     user,
                     auth,
                     host_key,
-                    ..
+                    // Through a bastion only the SFTP engine connects (it is not lent).
+                    jump: None,
                 } => Some(DockerTransport::Ssh {
                     port: *port,
                     user: user.clone(),
@@ -459,7 +460,8 @@ impl Server {
                     user: ssh_user,
                     auth,
                     host_key,
-                    ..
+                    // Through a bastion only the SFTP engine connects (it is not lent).
+                    jump: None,
                 } => Some(Access::Redis {
                     port: *port,
                     user: user.clone(),
@@ -704,6 +706,9 @@ fn check_docker_dependency(accesses: &[Access]) -> Result<(), DomainError> {
         }
         | Access::Postgres {
             tunnel: Some(t), ..
+        }
+        | Access::Mongo {
+            tunnel: Some(t), ..
         } => t.uses_sftp_credentials(),
         _ => false,
     });
@@ -716,8 +721,21 @@ fn check_docker_dependency(accesses: &[Access]) -> Result<(), DomainError> {
             }
         )
     });
-    if (needs_sftp || redis_needs_sftp) && !accesses.iter().any(|a| a.kind() == AccessKind::Sftp) {
-        return Err(DomainError::AccessNotFound(AccessKind::Sftp.as_str()));
+    if needs_sftp || redis_needs_sftp {
+        match accesses.iter().find(|a| a.kind() == AccessKind::Sftp) {
+            None => return Err(DomainError::AccessNotFound(AccessKind::Sftp.as_str())),
+            // Docker, Redis and database tunnels connect straight to the server: they cannot
+            // borrow a login that only works through a bastion (they would reach another
+            // machine, or none).
+            Some(Access::Sftp { jump: Some(_), .. }) => {
+                return Err(DomainError::invalid(
+                    "jump",
+                    "the SFTP credentials go through a bastion and cannot be lent to Docker, \
+                     Redis or a database tunnel",
+                ));
+            }
+            Some(_) => {}
+        }
     }
     Ok(())
 }
@@ -972,6 +990,75 @@ mod tests {
             secret: Some(SecretRef::new("arka/web-01/redis").unwrap()),
             copy,
         }
+    }
+
+    fn sftp_through_bastion() -> Access {
+        let Access::Sftp {
+            port,
+            user,
+            auth,
+            host_key,
+            ..
+        } = sftp()
+        else {
+            unreachable!()
+        };
+        Access::Sftp {
+            port,
+            user,
+            auth,
+            host_key,
+            jump: Some(crate::inventory::SftpJump::new(
+                Host::parse("bastion").unwrap(),
+                Port::SSH,
+                Username::new("jump").unwrap(),
+                SshAuth::Password(SecretRef::new("arka/web-01/sftp/jump-password").unwrap()),
+                None,
+            )),
+        }
+    }
+
+    #[test]
+    fn a_login_through_a_bastion_is_not_lent() {
+        let docker = Access::Docker {
+            transport: DockerTransport::SftpCredentials {
+                socket: crate::inventory::SocketPath::standard(),
+            },
+            monitoring: MonitoringMode::OnDemand,
+        };
+        for borrower in [
+            docker,
+            redis(RedisCopy::SftpCredentials),
+            mysql_through(sftp_tunnel()),
+        ] {
+            assert!(matches!(
+                server(vec![borrower.clone(), sftp_through_bastion()]),
+                Err(DomainError::InvalidValue { .. })
+            ));
+            // An existing one (stored before) never resolves to a direct connection.
+            let mut s = server(vec![borrower.clone(), sftp()]).unwrap();
+            s.update_access(sftp_through_bastion(), now()).unwrap_err();
+            s.accesses = vec![borrower.clone(), sftp_through_bastion()];
+            assert_eq!(s.effective_access(borrower.kind()), None, "{borrower:?}");
+        }
+    }
+
+    #[test]
+    fn a_mongo_tunnel_with_the_sftp_credentials_needs_the_sftp_access() {
+        let mongo = Access::Mongo {
+            port: Port::new(27017).unwrap(),
+            user: Username::new("backup").unwrap(),
+            secret: SecretRef::new("arka/web-01/mongo").unwrap(),
+            tls: TlsMode::Disabled,
+            tunnel: Some(sftp_tunnel()),
+            auth_source: crate::tasks::DbName::new("admin").unwrap(),
+            certificate: None,
+        };
+        assert_eq!(
+            server(vec![mongo.clone()]).unwrap_err(),
+            DomainError::AccessNotFound("sftp")
+        );
+        assert!(server(vec![mongo, sftp()]).is_ok());
     }
 
     #[test]

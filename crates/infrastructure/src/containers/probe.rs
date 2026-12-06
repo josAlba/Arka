@@ -146,6 +146,7 @@ pub(crate) fn target(
                     user: user.as_str().to_owned(),
                     auth,
                     expected_host_key: host_key.as_ref().map(|k| k.as_str().to_owned()),
+                    jump: None,
                 },
                 socket: socket.to_string(),
             })

@@ -67,6 +67,9 @@ fn greeting_of(access: &Access) -> Option<&'static [u8]> {
 fn untrusted(access: &Access) -> bool {
     match access {
         Access::Sftp { host_key: None, .. } => true,
+        Access::Sftp {
+            jump: Some(jump), ..
+        } => jump.host_key().is_none(),
         Access::Docker {
             transport: DockerTransport::Ssh { host_key: None, .. },
             ..
@@ -94,6 +97,12 @@ fn endpoint_of(server: &Server, access: &Access) -> Option<(String, u16)> {
         return Some((server.host().to_string(), sftp.port()?.get()));
     }
     match access {
+        // Through a bastion (ProxyJump) only the bastion is reachable from here.
+        Access::Sftp {
+            jump: Some(jump), ..
+        } => jump
+            .endpoint()
+            .map(|endpoint| (endpoint.host.to_string(), endpoint.port.get())),
         Access::Local { .. } => None,
         Access::Docker {
             transport: DockerTransport::Local { .. },

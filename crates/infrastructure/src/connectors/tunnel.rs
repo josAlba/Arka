@@ -116,6 +116,7 @@ pub(crate) fn tunnel_info(
         user: e.user.as_str().to_owned(),
         auth,
         expected_host_key: e.host_key.map(|k| k.as_str().to_owned()),
+        jump: None,
     })
 }
 
