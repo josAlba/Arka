@@ -1,6 +1,7 @@
 //! Queries of the Containers context over the in-memory fakes.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+use arka_time::SignedDuration;
 use std::sync::atomic::Ordering;
 
 use arka_domain::containers::{
@@ -53,7 +54,7 @@ fn the_map_has_servers_containers_and_live_status() {
     // A failed container is the most relevant status of the server.
     let mut failed = observation(1, "shop-db", Some(("shop", "db")));
     failed.state = ContainerState::exited(137, true).unwrap();
-    env.advance(chrono::TimeDelta::seconds(2));
+    env.advance(SignedDuration::from_secs(2));
     block_on(env.commands().dispatch(ObserveContainers {
         server_id: web,
         snapshot: InventorySnapshot {
@@ -101,7 +102,7 @@ fn off_paused_unreachable_and_offline_mean_no_data() {
     block_on(env.commands().dispatch(ResumeContainerMonitoring)).unwrap();
     assert!(!no_data(&env));
     // Docker unreachable: reason and detail.
-    env.advance(chrono::TimeDelta::seconds(2));
+    env.advance(SignedDuration::from_secs(2));
     block_on(env.commands().dispatch(MarkDockerUnreachable {
         server_id: web,
         reason: UnreachableReason::new(UnreachableKind::SocketPermission, "permission denied"),
@@ -115,7 +116,7 @@ fn off_paused_unreachable_and_offline_mean_no_data() {
         Some("permission denied")
     );
     // Back, but the server is offline.
-    env.advance(chrono::TimeDelta::seconds(2));
+    env.advance(SignedDuration::from_secs(2));
     block_on(env.commands().dispatch(ObserveContainers {
         server_id: web,
         snapshot: InventorySnapshot {
@@ -154,7 +155,7 @@ fn groups_resolve_in_the_map_and_a_recreated_container_keeps_its_group() {
     assert_eq!(m.groups[0].container_count, 1);
     assert!(m.groups[0].unmatched_selectors.is_empty());
     // `docker compose up`: another id, same name.
-    env.advance(chrono::TimeDelta::seconds(2));
+    env.advance(SignedDuration::from_secs(2));
     block_on(env.commands().dispatch(ObserveContainers {
         server_id: web,
         snapshot: InventorySnapshot {

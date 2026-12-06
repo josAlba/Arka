@@ -7,8 +7,8 @@ mod power;
 use std::time::Duration;
 
 use arka_application::ports::{Clock, Sleeper};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 pub use info::{
     HostSystemInfo, MacSystemInfo, model_from_identifier, model_from_profiler, windows_name,
@@ -20,8 +20,8 @@ pub use power::{AwakeBackend, HostPowerGuard, KeepAwakeBackend, MacPowerGuard};
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }
 

@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arka_domain::inventory::AccessKind;
 use arka_domain::tasks::RemotePath;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
 use futures::io::{AsyncRead, AsyncReadExt, Cursor};
 
 use super::FilesContext;
@@ -55,11 +55,11 @@ impl ContentHasher for FakeHasher {
 #[derive(Debug, Clone)]
 enum Node {
     Dir {
-        mtime: DateTime<Utc>,
+        mtime: Timestamp,
     },
     File {
         bytes: Vec<u8>,
-        mtime: DateTime<Utc>,
+        mtime: Timestamp,
         mode: u32,
     },
 }
@@ -80,8 +80,8 @@ pub struct MemoryFs {
     state: Arc<Mutex<FsState>>,
 }
 
-fn epoch() -> DateTime<Utc> {
-    DateTime::<Utc>::from_timestamp(1_764_000_000, 0).unwrap()
+fn epoch() -> Timestamp {
+    arka_time::from_unix(1_764_000_000, 0).unwrap()
 }
 
 fn parent_of(path: &str) -> String {
@@ -124,7 +124,7 @@ impl MemoryFs {
         self.mkdir_p(&parent_of(path));
         let mut s = lock(&self.state);
         s.tick += 1;
-        let mtime = epoch() + TimeDelta::seconds(s.tick);
+        let mtime = epoch() + SignedDuration::from_secs(s.tick);
         s.nodes.insert(
             path.into(),
             Node::File {
@@ -329,7 +329,7 @@ impl RemoteFs for MemoryFs {
         s.tick += 1;
         let mtime = meta
             .modified
-            .unwrap_or_else(|| epoch() + TimeDelta::seconds(s.tick));
+            .unwrap_or_else(|| epoch() + SignedDuration::from_secs(s.tick));
         let mode = meta.unix_mode.unwrap_or(match &previous {
             Some(Node::File { mode, .. }) => *mode,
             _ => 0o644,

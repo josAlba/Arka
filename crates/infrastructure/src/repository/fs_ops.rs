@@ -1,5 +1,6 @@
 //! Synchronous file-system helpers of the store (always called inside `spawn_blocking`).
 
+use arka_time::Timestamp;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder};
 use std::io;
@@ -134,7 +135,7 @@ pub(crate) fn ensure_root(config: &StoreConfig) -> Result<(), StoreError> {
         "format": "arka-repository",
         "format_version": 1,
         "repository_id": uuid::Uuid::now_v7().to_string(),
-        "created_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "created_at": arka_time::format_secs(Timestamp::now()),
         "app_version": env!("CARGO_PKG_VERSION"),
     });
     let text = serde_json::to_string_pretty(&content)

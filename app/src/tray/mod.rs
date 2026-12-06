@@ -20,6 +20,7 @@ pub mod pause;
 pub mod quit;
 pub mod state;
 
+use arka_time::{TimeZone, Timestamp};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -286,8 +287,11 @@ fn set_pause<R: Runtime>(app: &AppHandle<R>, choice: Option<PauseChoice>) {
             Some(choice) => {
                 backend
                     .dispatch(PauseSchedule {
-                        until: pause_until(choice, &chrono::Local::now())
-                            .map(arka_application::dto::timestamp),
+                        until: pause_until(
+                            choice,
+                            &Timestamp::now().to_zoned_datetime(TimeZone::system()),
+                        )
+                        .map(arka_application::dto::timestamp),
                     })
                     .await
             }

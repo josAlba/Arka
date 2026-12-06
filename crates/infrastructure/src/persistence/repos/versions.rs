@@ -453,6 +453,7 @@ impl arka_application::ops::ports::VersionCatalog for SqliteVersionRepository {
 mod tests {
     use arka_application::ports::{ServerRepository, VersionRepository, Versioned};
     use arka_domain::shared::VersionFormat;
+    use arka_time::Timestamp;
 
     use crate::persistence::{Database, SqliteServerRepository, SqliteVersionRepository};
 
@@ -523,7 +524,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(dir.path().join("arka.db")).await.unwrap();
         let repo = SqliteVersionRepository::new(db);
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let mut v = BackupVersion::record(
             NewVersion {
                 id: VersionId::new(),

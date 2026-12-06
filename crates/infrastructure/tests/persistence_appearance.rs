@@ -28,13 +28,13 @@ use arka_domain::shared::{
 };
 use arka_infrastructure::images::{PngImageNormalizer, normalize};
 use arka_infrastructure::persistence::{Database, Persistence};
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use image::{DynamicImage, ImageFormat as Codec, Rgba, RgbaImage};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-fn now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+fn now() -> Timestamp {
+    arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap()
 }
 
 async fn persistence() -> (TempDir, Persistence) {
@@ -271,7 +271,7 @@ async fn images_are_deduplicated_and_deleted_when_unused() {
     assert!(!p.images.delete_if_unreferenced(id).await.unwrap());
     assert_eq!(
         p.images
-            .purge_unreferenced(now() + TimeDelta::days(1))
+            .purge_unreferenced(now() + SignedDuration::from_hours(24))
             .await
             .unwrap(),
         0

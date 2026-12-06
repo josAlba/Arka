@@ -29,8 +29,8 @@ pub fn bytes(n: u64) -> String {
 /// Seconds since the epoch → `2026-11-26 03:15:00` (UTC).
 #[must_use]
 pub fn date(secs: i64) -> String {
-    chrono::DateTime::from_timestamp(secs, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
+    arka_time::from_unix_seconds(secs)
+        .map(|d| d.strftime("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
 }
 

@@ -353,7 +353,7 @@ impl CatalogReader for SqliteCatalogReader {
                 let ended = parse_ts(&r.finished_at)?;
                 let started = r.started_at.as_deref().map(parse_ts).transpose()?;
                 let duration_ms = started.map_or(0, |s| {
-                    u64::try_from((ended - s).num_milliseconds().max(0)).unwrap_or(0)
+                    u64::try_from((ended - s).as_millis().max(0)).unwrap_or(0)
                 });
                 let error = r
                     .error_json

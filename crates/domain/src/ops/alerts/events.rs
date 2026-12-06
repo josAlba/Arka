@@ -2,7 +2,7 @@
 //! [`crate::DomainEvent::Alert`] and never reach the activity log (the facts that cause them
 //! are already there).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{AlertKind, AlertParams, AlertSubject, ResolvedBy, Severity};
 use crate::shared::AlertId;
@@ -15,7 +15,7 @@ pub enum AlertEvent {
         severity: Severity,
         subject: AlertSubject,
         params: AlertParams,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The same problem again while open: `count` times now, unread again.
     AlertRepeated {
@@ -25,30 +25,30 @@ pub enum AlertEvent {
         subject: AlertSubject,
         params: AlertParams,
         count: u32,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     AlertResolved {
         alert_id: AlertId,
         kind: AlertKind,
         subject: AlertSubject,
         by: ResolvedBy,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The user read these alerts.
     AlertsRead {
         alert_ids: Vec<AlertId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// "Limpiar resueltas" (or the 90-day purge): these resolved alerts are gone.
     AlertsCleared {
         alert_ids: Vec<AlertId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 }
 
 impl AlertEvent {
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         match self {
             Self::AlertRaised { occurred_at, .. }
             | Self::AlertRepeated { occurred_at, .. }

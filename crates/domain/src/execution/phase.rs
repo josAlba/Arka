@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::shared::ByteSize;
 
@@ -77,15 +77,15 @@ impl PhaseOutcome {
 pub struct PhaseRecord {
     phase: RunPhase,
     attempt: u8,
-    started_at: DateTime<Utc>,
-    finished_at: Option<DateTime<Utc>>,
+    started_at: Timestamp,
+    finished_at: Option<Timestamp>,
     bytes: ByteSize,
     items: u64,
     outcome: Option<PhaseOutcome>,
 }
 
 impl PhaseRecord {
-    pub(crate) const fn started(phase: RunPhase, attempt: u8, at: DateTime<Utc>) -> Self {
+    pub(crate) const fn started(phase: RunPhase, attempt: u8, at: Timestamp) -> Self {
         Self {
             phase,
             attempt,
@@ -102,8 +102,8 @@ impl PhaseRecord {
     pub const fn restore(
         phase: RunPhase,
         attempt: u8,
-        started_at: DateTime<Utc>,
-        finished_at: Option<DateTime<Utc>>,
+        started_at: Timestamp,
+        finished_at: Option<Timestamp>,
         bytes: ByteSize,
         items: u64,
         outcome: Option<PhaseOutcome>,
@@ -124,7 +124,7 @@ impl PhaseRecord {
         outcome: PhaseOutcome,
         bytes: ByteSize,
         items: u64,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) {
         self.outcome = Some(outcome);
         self.bytes = bytes;
@@ -143,12 +143,12 @@ impl PhaseRecord {
     }
 
     #[must_use]
-    pub const fn started_at(&self) -> DateTime<Utc> {
+    pub const fn started_at(&self) -> Timestamp {
         self.started_at
     }
 
     #[must_use]
-    pub const fn finished_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn finished_at(&self) -> Option<Timestamp> {
         self.finished_at
     }
 

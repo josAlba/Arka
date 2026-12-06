@@ -3,8 +3,8 @@
 use arka_application::ports::{RepoError, ServerGroupRepository, Versioned};
 use arka_domain::inventory::{ServerGroup, ServerGroupName, ServerGroupParts};
 use arka_domain::shared::ServerGroupId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 
 use super::outbox::{encode_all, insert_events};
 use crate::persistence::Database;
@@ -97,7 +97,7 @@ impl ServerGroupRepository for SqliteServerGroupRepository {
         let color = color_to_db(group.appearance().color);
         let icon = icon_to_db(group.appearance().icon);
         let position = i64::from(group.position());
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         write(&self.db, move |c| {
             Box::pin(async move {
                 if current == 0 {

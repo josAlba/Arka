@@ -18,8 +18,9 @@ use arka_application::ports::{StoreError, TransferContext};
 use arka_application::testing::{TestEnv, mysql_access};
 use arka_domain::catalog::RepositoryPath;
 use arka_domain::shared::{Sha256, VersionId};
+use arka_time::civil::Date;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{NaiveDate, TimeDelta};
 use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
 
@@ -250,10 +251,9 @@ fn service(
         busy_poll: Duration::from_millis(10),
     })
     .with_local_time(Arc::new(move |_| {
-        NaiveDate::from_ymd_opt(2026, 11, 27)
+        Date::new(2026, 11, 27)
             .unwrap()
-            .and_hms_opt(hour, 30, 0)
-            .unwrap()
+            .at(i8::try_from(hour).unwrap_or(0), 30, 0, 0)
     }));
     (Arc::new(svc), activity)
 }
@@ -273,8 +273,8 @@ async fn a_pass_waits_for_the_runs_and_summarises() {
     let env = TestEnv::new();
     let server = env.seed_server("web-01", vec![mysql_access()]);
     let plan = env.seed_db_plan(&server, "shop");
-    let a = env.seed_version(&plan, env.clock.now() - TimeDelta::days(2), 100);
-    let b = env.seed_version(&plan, env.clock.now() - TimeDelta::days(1), 100);
+    let a = env.seed_version(&plan, env.clock.now() - SignedDuration::from_hours(48), 100);
+    let b = env.seed_version(&plan, env.clock.now() - SignedDuration::from_hours(24), 100);
     let deleted = env.seed_version(&plan, env.clock.now(), 100);
     env.seed_deleted(&deleted);
     let dispatcher = Arc::new(CountingDispatcher::default());
@@ -354,14 +354,14 @@ async fn scheduled_passes_follow_the_quiet_hours() {
     // Not due again until a week later.
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(dispatcher.calls.load(Ordering::SeqCst), 1);
-    env.clock.advance(TimeDelta::days(8));
+    env.clock.advance(SignedDuration::from_hours(192));
     eventually("the weekly pass", || {
         dispatcher.calls.load(Ordering::SeqCst) == 2
     })
     .await;
     // Disabled: nothing.
     env.settings.update(|s| s.verification.enabled = false);
-    env.clock.advance(TimeDelta::days(8));
+    env.clock.advance(SignedDuration::from_hours(192));
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(dispatcher.calls.load(Ordering::SeqCst), 2);
     assert_eq!(inside.progress().next_pass_at, None);
@@ -401,7 +401,7 @@ async fn write_index(path: &Path, version: VersionId, plan: &str) {
         backup: IndexBackup {
             version_id: version.to_string(),
             run_id: arka_domain::shared::RunId::new().to_string(),
-            created_at: Some(chrono::Utc::now()),
+            created_at: Some(Timestamp::now()),
             kind: "database".into(),
             original_bytes: 4096,
             ..IndexBackup::default()

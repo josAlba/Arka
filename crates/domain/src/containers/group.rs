@@ -2,7 +2,7 @@
 //! what each container means, across servers. Pure organisation: a group never changes
 //! anything on the servers or in the monitoring.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     ComposeProject, ComposeService, ContainerEvent, ContainerGroupId, ContainerGroupName,
@@ -182,7 +182,7 @@ impl ContainerGroup {
         color: IdentityColor,
         icon: Option<IconRef>,
         position: u32,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Self {
         let mut group = Self {
             id,
@@ -223,7 +223,7 @@ impl ContainerGroup {
     }
 
     /// Emits `ContainerGroupRenamed` only if the name changed.
-    pub fn rename(&mut self, name: ContainerGroupName, now: DateTime<Utc>) {
+    pub fn rename(&mut self, name: ContainerGroupName, now: Timestamp) {
         if self.name == name {
             return;
         }
@@ -241,7 +241,7 @@ impl ContainerGroup {
         &mut self,
         color: IdentityColor,
         icon: Option<IconRef>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         if self.color == color && self.icon == icon {
             return;
@@ -262,7 +262,7 @@ impl ContainerGroup {
     pub fn set_selectors(
         &mut self,
         selectors: Vec<MembershipSelector>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         check_selectors(&selectors)?;
         if self.selectors == selectors {
@@ -275,7 +275,7 @@ impl ContainerGroup {
 
     /// Removes the exact rules that pin this container (its name, its service or its
     /// project). Returns whether some rule was removed.
-    pub fn release(&mut self, facts: &ContainerFacts<'_>, now: DateTime<Utc>) -> bool {
+    pub fn release(&mut self, facts: &ContainerFacts<'_>, now: Timestamp) -> bool {
         let before = self.selectors.len();
         self.selectors.retain(|s| !s.pins(facts));
         let removed = self.selectors.len() != before;
@@ -292,7 +292,7 @@ impl ContainerGroup {
         &mut self,
         leaving: &ContainerFacts<'_>,
         siblings: &[ContainerFacts<'_>],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> bool {
         let Some(i) = self.selectors.iter().position(|s| {
             matches!(s, MembershipSelector::ComposeProject { .. }) && s.matches(leaving)
@@ -317,7 +317,7 @@ impl ContainerGroup {
         server: ServerId,
         project: &ComposeProject,
         members: &[ContainerFacts<'_>],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> bool {
         let before = self.selectors.len();
         self.selectors.retain(|s| match s {
@@ -341,7 +341,7 @@ impl ContainerGroup {
     }
 
     /// Adds a rule if it is not there yet. Returns whether it was added.
-    pub fn adopt(&mut self, selector: MembershipSelector, now: DateTime<Utc>) -> bool {
+    pub fn adopt(&mut self, selector: MembershipSelector, now: Timestamp) -> bool {
         if self.selectors.contains(&selector) {
             return false;
         }
@@ -350,7 +350,7 @@ impl ContainerGroup {
         true
     }
 
-    fn selectors_changed(&mut self, now: DateTime<Utc>) {
+    fn selectors_changed(&mut self, now: Timestamp) {
         // One event per change: the last one carries the final count.
         self.events.retain(|e| {
             !matches!(
@@ -369,7 +369,7 @@ impl ContainerGroup {
 
     /// Marks the group as deleted: its containers go back to "Sin grupo". Emits
     /// `ContainerGroupDeleted`.
-    pub fn delete(&mut self, now: DateTime<Utc>) {
+    pub fn delete(&mut self, now: Timestamp) {
         self.push(ContainerEvent::ContainerGroupDeleted {
             group_id: self.id,
             name: self.name.clone(),
@@ -429,7 +429,7 @@ impl ContainerGroup {
 pub fn reorder_container_groups(
     groups: &mut [ContainerGroup],
     order: &[ContainerGroupId],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Option<DomainEvent>, DomainError> {
     if order.len() != groups.len() {
         return Err(DomainError::GroupOrderMismatch);

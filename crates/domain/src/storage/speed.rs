@@ -3,7 +3,7 @@
 //! Measured, never declared: the tier, the estimates and the recommendation come from what
 //! the destination really did.
 
-use chrono::{DateTime, Duration, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::shared::{ByteSize, DestinationId};
 
@@ -132,7 +132,7 @@ impl SpeedTier {
 /// One measured transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpeedSample {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub direction: SpeedDirection,
     pub origin: SpeedOrigin,
     pub bytes: ByteSize,
@@ -188,7 +188,7 @@ pub struct SpeedSummary {
     pub open_ms: Option<u64>,
     /// Samples behind the write median.
     pub samples: u32,
-    pub measured_at: Option<DateTime<Utc>>,
+    pub measured_at: Option<Timestamp>,
     /// The last three writes were under half of the median before them ("Más lento de lo
     /// habitual").
     pub degraded: bool,
@@ -253,8 +253,8 @@ pub fn summarize(samples: &[SpeedSample]) -> SpeedSummary {
 /// (`(when, connected)`, oldest first). The time before the first known change does not
 /// count. `None` without history.
 #[must_use]
-pub fn availability(changes: &[(DateTime<Utc>, bool)], now: DateTime<Utc>) -> Option<f64> {
-    let start = now - Duration::days(AVAILABILITY_DAYS);
+pub fn availability(changes: &[(Timestamp, bool)], now: Timestamp) -> Option<f64> {
+    let start = now - SignedDuration::from_hours(AVAILABILITY_DAYS * 24);
     let mut state: Option<bool> = None;
     let mut cursor = start;
     let (mut up, mut total) = (0i64, 0i64);
@@ -262,7 +262,7 @@ pub fn availability(changes: &[(DateTime<Utc>, bool)], now: DateTime<Utc>) -> Op
         let at = (*at).min(now);
         if at > cursor {
             if let Some(was) = state {
-                let span = (at - cursor).num_seconds();
+                let span = (at - cursor).as_secs();
                 total += span;
                 if was {
                     up += span;
@@ -275,7 +275,7 @@ pub fn availability(changes: &[(DateTime<Utc>, bool)], now: DateTime<Utc>) -> Op
     if let Some(was) = state
         && now > cursor
     {
-        let span = (now - cursor).num_seconds();
+        let span = (now - cursor).as_secs();
         total += span;
         if was {
             up += span;
@@ -385,13 +385,12 @@ pub fn primary_warning(candidate: &Candidate) -> Option<PrimaryWarning> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use proptest::prelude::*;
 
     use super::*;
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        arka_time::utc_at(2026, 11, 1, 0, 0, 0).unwrap()
     }
 
     fn write(mb: u64, secs: u64) -> SpeedSample {
@@ -453,14 +452,14 @@ mod tests {
 
     #[test]
     fn availability_is_time_weighted() {
-        let now = t0() + Duration::days(40);
+        let now = t0() + SignedDuration::from_hours(40 * 24);
         assert_eq!(availability(&[], now), None);
         // Connected since long ago.
         assert_eq!(availability(&[(t0(), true)], now), Some(1.0));
         // 10 days connected, then 20 disconnected (inside the window).
         let changes = [
-            (now - Duration::days(30), true),
-            (now - Duration::days(20), false),
+            (now - SignedDuration::from_hours(30 * 24), true),
+            (now - SignedDuration::from_hours(20 * 24), false),
         ];
         let a = availability(&changes, now).unwrap();
         assert!((a - 1.0 / 3.0).abs() < 1e-6);

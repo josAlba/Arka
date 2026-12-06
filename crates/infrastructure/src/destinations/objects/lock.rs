@@ -14,8 +14,8 @@ use arka_application::storage::objects::{
     RepositoryLocks, RepositoryObjects,
 };
 use arka_dedup::repo::{LOCKS_DIR, LockFile, LockKind, lock_path};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
@@ -33,10 +33,8 @@ const fn kind_of(kind: RepositoryLockKind) -> LockKind {
     }
 }
 
-fn date(text: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|d| d.with_timezone(&Utc))
+fn date(text: &str) -> Option<Timestamp> {
+    arka_time::parse(text).ok()
 }
 
 fn holder(lock: &LockFile) -> LockHolder {
@@ -98,7 +96,7 @@ async fn read(
 async fn others_live(
     objects: &dyn RepositoryObjects,
     own: &ObjectKey,
-    now: DateTime<Utc>,
+    now: Timestamp,
     tidy: bool,
 ) -> Result<Option<LockFile>, StoreError> {
     let prefix = ObjectPrefix::new(LOCKS_DIR)?;
@@ -128,7 +126,7 @@ impl ObjectLocks {
         objects: &dyn RepositoryObjects,
         owner: &LockOwner,
         kind: RepositoryLockKind,
-        now: DateTime<Utc>,
+        now: Timestamp,
         keep_acquired: bool,
     ) -> Result<LockOutcome, StoreError> {
         let own = own_key(owner)?;
@@ -166,7 +164,7 @@ impl RepositoryLocks for ObjectLocks {
         objects: &dyn RepositoryObjects,
         owner: &LockOwner,
         kind: RepositoryLockKind,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<LockOutcome, StoreError> {
         Self::take(objects, owner, kind, now, false).await
     }
@@ -176,7 +174,7 @@ impl RepositoryLocks for ObjectLocks {
         objects: &dyn RepositoryObjects,
         owner: &LockOwner,
         kind: RepositoryLockKind,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<LockOutcome, StoreError> {
         Self::take(objects, owner, kind, now, true).await
     }

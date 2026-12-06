@@ -54,7 +54,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # `uploadImage` receives the file as base64 (cheaper than a JSON array of bytes).
 base64 = "0.22"
-chrono = "0.4"
+arka-time = { path = "../crates/time" }
 tracing = "0.1"
 thiserror = "2"
 # Logs to stderr and to ~/Library/Logs/Arka/arka.log (%LOCALAPPDATA%\Arka\logs on Windows, SDD §17).

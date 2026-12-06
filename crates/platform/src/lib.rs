@@ -12,7 +12,7 @@ pub mod vss;
 #[cfg(target_os = "windows")]
 mod windows;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 /// One entry of the mount table (the same shape on every system).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub fn ssid() -> Option<String> {
 }
 
 /// Wakes the computer at `at`, replacing the previous wake-up of Arka.
-pub fn schedule_wake(at: DateTime<Utc>) -> Result<(), WakeError> {
+pub fn schedule_wake(at: Timestamp) -> Result<(), WakeError> {
     #[cfg(target_os = "macos")]
     return macos::schedule_wake(at);
     #[cfg(target_os = "windows")]

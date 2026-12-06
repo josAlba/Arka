@@ -68,20 +68,56 @@ pub struct DedupServiceDeps {
 /// The index cache of a repository (`repo_id`, the cache).
 type OpenCache = ([u8; 16], Arc<Mutex<IndexCache>>);
 
+/// A destination's space and the fingerprint of the catalog it was computed with.
+type CachedSpace = (u64, Option<RepositorySpace>);
+
 /// The last shared space of each repository (`None`: no repository). A query does not list
 /// the whole root every time: writes, deletions, transfers and compactions forget it.
 #[derive(Clone, Default)]
 pub(super) struct SpaceCache {
-    entries: Arc<tokio::sync::Mutex<HashMap<DestinationId, Option<RepositorySpace>>>>,
+    /// Each destination's space, with the fingerprint of the trees the catalog knew when it
+    /// was computed: a catalog that learns or forgets a version (a run's `Cataloging`,
+    /// `RebuildCatalog`) gets a fresh one.
+    entries: Arc<tokio::sync::Mutex<HashMap<DestinationId, CachedSpace>>>,
 }
 
 impl SpaceCache {
-    pub(super) async fn get(&self, destination: DestinationId) -> Option<Option<RepositorySpace>> {
-        self.entries.lock().await.get(&destination).cloned()
+    /// A fingerprint of the trees the catalog knows (order-independent).
+    pub(super) fn fingerprint_of<V: std::hash::Hash>(known: &HashMap<String, V>) -> u64 {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let state =
+            std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default();
+        known.iter().fold(known.len() as u64, |acc, (name, value)| {
+            let mut h = state.build_hasher();
+            name.hash(&mut h);
+            value.hash(&mut h);
+            acc ^ h.finish()
+        })
     }
 
-    pub(super) async fn put(&self, destination: DestinationId, space: Option<RepositorySpace>) {
-        self.entries.lock().await.insert(destination, space);
+    pub(super) async fn get(
+        &self,
+        destination: DestinationId,
+        fingerprint: u64,
+    ) -> Option<Option<RepositorySpace>> {
+        self.entries
+            .lock()
+            .await
+            .get(&destination)
+            .filter(|(f, _)| *f == fingerprint)
+            .map(|(_, space)| space.clone())
+    }
+
+    pub(super) async fn put(
+        &self,
+        destination: DestinationId,
+        fingerprint: u64,
+        space: Option<RepositorySpace>,
+    ) {
+        self.entries
+            .lock()
+            .await
+            .insert(destination, (fingerprint, space));
     }
 
     pub(super) async fn forget(&self, destination: DestinationId) {
@@ -1079,15 +1115,31 @@ mod tests {
     async fn the_space_cache_is_shared_and_forgotten_on_a_write() {
         let cache = SpaceCache::default();
         let id = DestinationId::new();
-        assert_eq!(cache.get(id).await, None);
-        cache.put(id, Some(RepositorySpace::new())).await;
-        assert_eq!(cache.get(id).await, Some(Some(RepositorySpace::new())));
+        assert_eq!(cache.get(id, 1).await, None);
+        cache.put(id, 1, Some(RepositorySpace::new())).await;
+        assert_eq!(cache.get(id, 1).await, Some(Some(RepositorySpace::new())));
         let clone = cache.clone();
         clone.forget(id).await;
         assert_eq!(
-            cache.get(id).await,
+            cache.get(id, 1).await,
             None,
             "all holders see the invalidation"
         );
+    }
+
+    #[tokio::test]
+    async fn the_space_cache_is_recomputed_when_the_catalog_changes() {
+        let cache = SpaceCache::default();
+        let id = DestinationId::new();
+        let mut known = HashMap::new();
+        known.insert("a.tree.zst".to_owned(), 1_u32);
+        let before = SpaceCache::fingerprint_of(&known);
+        cache.put(id, before, Some(RepositorySpace::new())).await;
+        // A run catalogs a new tree: the cached space no longer applies.
+        known.insert("b.tree.zst".to_owned(), 2);
+        let after = SpaceCache::fingerprint_of(&known);
+        assert_ne!(before, after);
+        assert_eq!(cache.get(id, after).await, None);
+        assert!(cache.get(id, before).await.is_some());
     }
 }

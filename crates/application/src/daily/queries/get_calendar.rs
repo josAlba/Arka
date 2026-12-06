@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use arka_domain::shared::PlanId;
 use arka_domain::tasks::Schedule;
+use arka_time::civil::{Date, Time};
+use arka_time::{SignedDuration, TimeZone, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Local, NaiveTime, TimeDelta, TimeZone, Utc};
 
 use crate::background::ports::SchedulePauseStore;
 use crate::bus::{Query, QueryHandler};
@@ -52,7 +53,7 @@ impl Query for GetCalendar {
         let from = parse_time("from", Some(&self.from))?;
         let to = parse_time("to", Some(&self.to))?;
         match (from, to) {
-            (Some(f), Some(t)) if f < t && t - f <= TimeDelta::days(31) => Ok(()),
+            (Some(f), Some(t)) if f < t && t - f <= SignedDuration::from_hours(744) => Ok(()),
             _ => Err(AppError::Validation(
                 arka_domain::DomainError::InvalidValue {
                     field: "range",
@@ -96,10 +97,8 @@ pub fn retime_support(schedule: &Schedule) -> RetimeSupportDto {
         Schedule::Manual | Schedule::WhenConnected { .. } => RetimeSupportDto::None,
         Schedule::Interval(_) => RetimeSupportDto::Editor,
         Schedule::Cron(_) => {
-            let probe = chrono::NaiveDate::from_ymd_opt(2026, 1, 5)
-                .and_then(|d| d.and_hms_opt(3, 0, 0))
-                .unwrap_or_default();
-            match retime(schedule, probe, probe + TimeDelta::hours(1)) {
+            let probe = Date::new(2026, 1, 5).unwrap_or_default().at(3, 0, 0, 0);
+            match retime(schedule, probe, probe + SignedDuration::from_hours(1)) {
                 Retime::Cron(_) => RetimeSupportDto::Drag,
                 Retime::Complex(_) => RetimeSupportDto::Editor,
             }
@@ -121,37 +120,48 @@ pub fn lane_of(schedule: &Schedule) -> CalendarLaneDto {
 fn verification_bands(
     start_hour: u8,
     end_hour: u8,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    from: Timestamp,
+    to: Timestamp,
 ) -> Vec<CalendarBandDto> {
     let mut out = Vec::new();
-    let first = from.with_timezone(&Local).date_naive() - TimeDelta::days(1);
-    let last = to.with_timezone(&Local).date_naive();
+    let local = TimeZone::system();
+    let first = from
+        .to_zoned_datetime(local.clone())
+        .date()
+        .yesterday()
+        .unwrap_or_else(|_| from.to_zoned_datetime(local.clone()).date());
+    let last = to.to_zoned_datetime(local.clone()).date();
     let mut day = first;
+    let zoned = |day: Date, time: Time| {
+        day.to_datetime(time)
+            .to_zoned_datetime(local.clone())
+            .ok()
+            .map(|z| z.timestamp())
+    };
     while day <= last {
-        let start_time = NaiveTime::from_hms_opt(u32::from(start_hour.min(23)), 0, 0);
+        let start_time = i8::try_from(start_hour.min(23))
+            .ok()
+            .and_then(|h| Time::new(h, 0, 0, 0).ok());
         let end_day = if end_hour <= start_hour {
-            day + TimeDelta::days(1)
+            day.tomorrow().unwrap_or(day)
         } else {
             day
         };
-        let end_time = NaiveTime::from_hms_opt(u32::from(end_hour.min(23)), 0, 0);
+        let end_time = i8::try_from(end_hour.min(23))
+            .ok()
+            .and_then(|h| Time::new(h, 0, 0, 0).ok());
         if let (Some(s), Some(e)) = (start_time, end_time)
-            && let (Some(s), Some(e)) = (
-                Local.from_local_datetime(&day.and_time(s)).earliest(),
-                Local.from_local_datetime(&end_day.and_time(e)).earliest(),
-            )
+            && let (Some(s), Some(e)) = (zoned(day, s), zoned(end_day, e))
+            && e > from
+            && s < to
         {
-            let (s, e) = (s.with_timezone(&Utc), e.with_timezone(&Utc));
-            if e > from && s < to {
-                out.push(CalendarBandDto {
-                    kind: "verification".into(),
-                    start: timestamp(s.max(from)),
-                    end: timestamp(e.min(to)),
-                });
-            }
+            out.push(CalendarBandDto {
+                kind: "verification".into(),
+                start: timestamp(s.max(from)),
+                end: timestamp(e.min(to)),
+            });
         }
-        day += TimeDelta::days(1);
+        day = day.tomorrow().unwrap_or(day);
     }
     out
 }
@@ -192,8 +202,7 @@ impl QueryHandler<GetCalendar> for GetCalendarHandler {
             let (average, estimated) = averages
                 .get(&r.plan_id)
                 .map_or((ESTIMATED_DURATION, true), |d| (*d, false));
-            let span = TimeDelta::from_std(average.max(Duration::from_secs(60)))
-                .unwrap_or(TimeDelta::minutes(10));
+            let span = arka_time::signed_from_std(average.max(Duration::from_secs(60)));
             plans.push(CalendarPlanDto {
                 plan_id: r.plan_id.to_string(),
                 plan_name: r.plan_name.clone(),
@@ -249,7 +258,7 @@ impl QueryHandler<GetCalendar> for GetCalendarHandler {
             let end = run
                 .finished_at
                 .unwrap_or(now)
-                .max(run.started_at + TimeDelta::seconds(30));
+                .max(run.started_at + SignedDuration::from_secs(30));
             blocks.push(CalendarBlockDto {
                 plan_id: run.plan_id.to_string(),
                 start: timestamp(run.started_at),

@@ -69,4 +69,18 @@ describe('files · virtualized file list', () => {
     expect(document.querySelectorAll('[data-path]').length).toBeLessThan(1_000);
     expect(screen.queryByTestId('entry-file-04999.txt')).toBeNull();
   });
+
+  it('keeps the focused row mounted (and tabbable) far outside the viewport', async () => {
+    render(<FileList {...props({ focused: '/data/file-04000.txt' })} />);
+    await waitFor(() => expect(screen.getByTestId('entry-file-00000.txt')).toBeTruthy());
+    const focusedRow = screen.getByTestId('entry-file-04000.txt');
+    expect(focusedRow.tabIndex).toBe(0);
+    expect(screen.queryByTestId('entry-file-03000.txt')).toBeNull();
+    expect(document.querySelectorAll('[data-path][tabindex="0"]').length).toBe(1);
+  });
+
+  it('falls back to the first row as the tab stop when the focused entry is gone', async () => {
+    render(<FileList {...props({ focused: '/elsewhere/old.txt' })} />);
+    await waitFor(() => expect(screen.getByTestId('entry-file-00000.txt').tabIndex).toBe(0));
+  });
 });

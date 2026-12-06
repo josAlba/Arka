@@ -277,6 +277,7 @@ async fn databases_through_an_ssh_tunnel() {
         user: "jump".into(),
         auth: SftpAuth::Password(SecretString::from(JUMP_PW)),
         expected_host_key: Some(key.clone()),
+        jump: None,
     };
     let (t1, t2) = tokio::join!(
         ssh_tunnel::open(&info, &lab.pg_host, 5432),

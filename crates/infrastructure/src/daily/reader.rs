@@ -10,8 +10,8 @@ use arka_application::daily::ports::{
 use arka_application::ports::RepoError;
 use arka_domain::ops::{AlertKind, Severity};
 use arka_domain::shared::PlanId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::persistence::Database;
 use crate::persistence::codec::{db_err, parse_opt_ts, parse_ts, ts};
@@ -93,8 +93,8 @@ fn severity(raw: &str) -> Severity {
 impl DailyReader for SqliteDailyReader {
     async fn runs_between(
         &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
+        from: Timestamp,
+        to: Timestamp,
     ) -> Result<Vec<RunSpan>, RepoError> {
         let (from, to) = (ts(from), ts(to));
         let rows: Vec<RunRow> = read(&self.db, move |c| {
@@ -160,9 +160,9 @@ impl DailyReader for SqliteDailyReader {
         let mut sums: HashMap<PlanId, (Duration, u32)> = HashMap::new();
         for r in rows {
             let plan: PlanId = parse(&r.plan_id, "plan id")?;
-            let span = (parse_ts(&r.finished_at)? - parse_ts(&r.started_at)?)
-                .to_std()
-                .unwrap_or_default();
+            let span =
+                arka_time::std_from_signed(parse_ts(&r.finished_at)? - parse_ts(&r.started_at)?)
+                    .unwrap_or_default();
             let entry = sums.entry(plan).or_default();
             entry.0 += span;
             entry.1 += 1;
@@ -173,7 +173,7 @@ impl DailyReader for SqliteDailyReader {
             .collect())
     }
 
-    async fn stored_bytes_at(&self, at: DateTime<Utc>) -> Result<u64, RepoError> {
+    async fn stored_bytes_at(&self, at: Timestamp) -> Result<u64, RepoError> {
         let at = ts(at);
         let sum: i64 = read(&self.db, move |c| {
             Box::pin(async move {
@@ -266,8 +266,8 @@ impl DailyReader for SqliteDailyReader {
 
     async fn verification_between(
         &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
+        from: Timestamp,
+        to: Timestamp,
     ) -> Result<VerificationSummary, RepoError> {
         let (from, to) = (ts(from), ts(to));
         let (passes, damaged, now): (i64, i64, i64) = read(&self.db, move |c| {
@@ -312,8 +312,8 @@ impl DailyReader for SqliteDailyReader {
     /// the restore drills of the period (`rm_drills`).
     async fn drills_between(
         &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
+        from: Timestamp,
+        to: Timestamp,
     ) -> Result<arka_application::daily::ports::DrillReportSummary, RepoError> {
         crate::drill::drills_between(&self.db, from, to).await
     }

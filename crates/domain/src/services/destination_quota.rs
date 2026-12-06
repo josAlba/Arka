@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use arka_time::Timestamp;
+
 use super::SharedSpace;
 use crate::catalog::{BackupVersion, CopyState};
 use crate::shared::{ByteSize, DestinationId, PlanId, VersionId};
@@ -310,8 +312,7 @@ impl DestinationQuotaEvaluator {
         }
         // Available copies of each plan, and its newest one.
         let mut count: HashMap<PlanId, u32> = HashMap::new();
-        let mut newest: HashMap<PlanId, (chrono::DateTime<chrono::Utc>, VersionId)> =
-            HashMap::new();
+        let mut newest: HashMap<PlanId, (Timestamp, VersionId)> = HashMap::new();
         for h in space.held.iter().filter(|h| h.available) {
             let plan = h.version.plan_id();
             *count.entry(plan).or_default() += 1;
@@ -372,7 +373,7 @@ impl DestinationQuotaEvaluator {
 mod tests {
     use std::collections::BTreeSet;
 
-    use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+    use arka_time::{SignedDuration, Timestamp};
     use proptest::prelude::*;
 
     use super::*;
@@ -382,12 +383,12 @@ mod tests {
 
     const GB: u64 = 1_000_000_000;
 
-    fn base() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, 1, 3, 0, 0).unwrap()
+    fn base() -> Timestamp {
+        arka_time::utc_at(2026, 1, 1, 3, 0, 0).unwrap()
     }
 
     fn version(plan: PlanId, i: i64, gb: u64, primary: bool, dest: DestinationId) -> BackupVersion {
-        let created = base() + TimeDelta::hours(i);
+        let created = base() + SignedDuration::from_hours(i);
         let other = DestinationId::from_uuid(uuid::Uuid::from_u128(7));
         let mut v = BackupVersion::record_delivered(
             NewVersion {
@@ -569,7 +570,7 @@ mod tests {
 
     /// A deduplicated version of `plan` (the primary copy in `dest`).
     fn dedup_version(plan: PlanId, i: i64, dest: DestinationId) -> BackupVersion {
-        let created = base() + TimeDelta::hours(i);
+        let created = base() + SignedDuration::from_hours(i);
         let stats = crate::catalog::DedupStats::new(crate::catalog::DedupStatsParts {
             logical_bytes: ByteSize::new(100 * GB),
             new_raw_bytes: ByteSize::ZERO,

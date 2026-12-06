@@ -12,8 +12,9 @@ use arka_domain::drill::{
 };
 use arka_domain::shared::{DrillId, RunId};
 use arka_domain::tasks::BackupPlan;
+use arka_time::civil::Date;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{NaiveDate, TimeDelta, Timelike};
 use futures::executor::block_on;
 use tokio_util::sync::CancellationToken;
 
@@ -553,18 +554,13 @@ fn the_start_up_purge_cleans_what_a_crash_left() {
 
 // --- Scheduler ---------------------------------------------------------------------------------
 
-fn local(hour: u32) -> chrono::NaiveDateTime {
-    NaiveDate::from_ymd_opt(2026, 11, 26)
+fn local(hour: u32) -> arka_time::CivilDateTime {
+    Date::new(2026, 11, 26)
         .unwrap()
-        .and_hms_opt(hour, 0, 0)
-        .unwrap()
+        .at(i8::try_from(hour).unwrap_or(0), 0, 0, 0)
 }
 
-fn recorded(
-    plan: &BackupPlan,
-    version: &BackupVersion,
-    at: chrono::DateTime<chrono::Utc>,
-) -> RestoreDrill {
+fn recorded(plan: &BackupPlan, version: &BackupVersion, at: Timestamp) -> RestoreDrill {
     let mut d = RestoreDrill::record(DrillParts {
         id: DrillId::new(),
         version: version.id(),
@@ -607,9 +603,9 @@ fn scheduled_drills_run_inside_the_quiet_hours_every_thirty_days() {
     // It ran now: not due again for 30 days.
     let now = t.env.clock.now();
     t.fakes.repository.seed(recorded(&t.plan, &t.version, now));
-    t.env.clock.advance(TimeDelta::days(29));
+    t.env.clock.advance(SignedDuration::from_hours(696));
     assert_eq!(block_on(scheduler.tick(local(3))).unwrap(), None);
-    t.env.clock.advance(TimeDelta::days(1));
+    t.env.clock.advance(SignedDuration::from_hours(24));
     assert!(block_on(scheduler.tick(local(3))).unwrap().is_some());
     assert_eq!(t.fakes.runner.submitted().len(), 2);
 }
@@ -638,7 +634,7 @@ fn the_cadence_follows_the_plan_and_the_global_switch() {
     );
     let now = t.env.clock.now();
     assert!(local(2).hour() == 2);
-    let due = block_on(scheduler.due(now + TimeDelta::days(1))).unwrap();
+    let due = block_on(scheduler.due(now + SignedDuration::from_hours(24))).unwrap();
     assert_eq!(due.len(), 1, "never drilled yet");
 }
 

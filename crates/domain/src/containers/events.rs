@@ -1,7 +1,7 @@
 //! Domain events of the Containers context (SDD §6.8, §6.9). They travel as
 //! [`crate::DomainEvent::Containers`].
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     ActionOutcome, ComposeProject, ContainerAction, ContainerGroupId, ContainerGroupName,
@@ -25,7 +25,7 @@ pub enum ContainerEvent {
         health: ContainerHealth,
         /// Part of the first observation of the server (the activity log skips those).
         initial: bool,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The container disappeared and another one with the same name appeared in the same
     /// observation (`docker compose up`, an update): its group follows the name.
@@ -35,7 +35,7 @@ pub enum ContainerEvent {
         container_id: ContainerId,
         name: ContainerName,
         image: ImageRef,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ContainerStateChanged {
         server_id: ServerId,
@@ -43,7 +43,7 @@ pub enum ContainerEvent {
         name: ContainerName,
         from: ContainerState,
         to: ContainerState,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ContainerHealthChanged {
         server_id: ServerId,
@@ -51,7 +51,7 @@ pub enum ContainerEvent {
         name: ContainerName,
         from: ContainerHealth,
         to: ContainerHealth,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// 3 or more restarts within 10 minutes. Emitted once until the loop calms down.
     ContainerRestartLoopDetected {
@@ -59,25 +59,25 @@ pub enum ContainerEvent {
         container_id: ContainerId,
         name: ContainerName,
         restarts: u32,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ContainerVanished {
         server_id: ServerId,
         container_id: ContainerId,
         name: ContainerName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     DockerUnreachable {
         server_id: ServerId,
         reason: UnreachableReason,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     DockerReachable {
         server_id: ServerId,
         engine_version: String,
         /// It was unreachable before (not the first observation).
         recovered: bool,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The inventory was saved (after a change, or every few minutes so its date stays
     /// fresh). Not written to the activity log.
@@ -85,7 +85,7 @@ pub enum ContainerEvent {
         server_id: ServerId,
         containers: u32,
         running: u32,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// A confirmed action of the user (restart, stop, start) or opened logs (audit, RF-32).
     ContainerActionPerformed {
@@ -94,7 +94,7 @@ pub enum ContainerEvent {
         name: ContainerName,
         action: ContainerAction,
         outcome: ActionOutcome,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     // --- Server: `server.set_container_monitoring(mode)` ---------------------------------
@@ -102,7 +102,7 @@ pub enum ContainerEvent {
         server_id: ServerId,
         from: MonitoringMode,
         to: MonitoringMode,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 
     // --- ContainerGroup: configuration audit ---------------------------------------------
@@ -110,42 +110,42 @@ pub enum ContainerEvent {
         group_id: ContainerGroupId,
         name: ContainerGroupName,
         color: IdentityColor,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ContainerGroupRenamed {
         group_id: ContainerGroupId,
         previous: ContainerGroupName,
         name: ContainerGroupName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Colour and icon (`appearance.color` is always `Some`: a group has a colour).
     ContainerGroupAppearanceChanged {
         group_id: ContainerGroupId,
         previous: Appearance,
         appearance: Appearance,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The whole list of groups, in its new order.
     ContainerGroupsReordered {
         order: Vec<ContainerGroupId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ContainerGroupSelectorsChanged {
         group_id: ContainerGroupId,
         name: ContainerGroupName,
         selectors: u32,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     ContainerGroupDeleted {
         group_id: ContainerGroupId,
         name: ContainerGroupName,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 }
 
 impl ContainerEvent {
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         match self {
             Self::ContainerDiscovered { occurred_at, .. }
             | Self::ContainerRecreated { occurred_at, .. }

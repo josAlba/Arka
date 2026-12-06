@@ -281,7 +281,7 @@ fn index_dto(index: IndexIntegrity) -> IndexIntegrityDto {
 #[cfg(test)]
 mod tests {
     use arka_domain::catalog::VersionStatus;
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
     use pretty_assertions::assert_eq;
 
@@ -297,7 +297,7 @@ mod tests {
         let server = env.seed_server("web-01", vec![mysql_access()]);
         let plan = env.seed_db_plan(&server, "shop");
         let v = env.seed_version(&plan, env.clock.now(), 100);
-        env.clock.advance(TimeDelta::days(7));
+        env.clock.advance(SignedDuration::from_hours(168));
         let verify = || {
             block_on(bus.dispatch(VerifyVersion {
                 version_id: v.id().to_string(),

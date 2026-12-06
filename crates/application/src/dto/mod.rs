@@ -17,7 +17,7 @@ mod runs;
 mod schematic;
 mod screens;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use arka_time::Timestamp;
 
 pub use appearance::{
     AppearanceDto, IconRefDto, IdentityColorDto, IdentityDto, IdentitySourceDto, PaletteColorDto,
@@ -74,8 +74,8 @@ pub use screens::{
 /// RFC 3339 in UTC with second precision (`2026-11-26T03:15:00Z`), the format of every date
 /// in the DTOs.
 #[must_use]
-pub fn timestamp(at: DateTime<Utc>) -> String {
-    at.to_rfc3339_opts(SecondsFormat::Secs, true)
+pub fn timestamp(at: Timestamp) -> String {
+    arka_time::format_secs(at)
 }
 
 #[cfg(all(test, feature = "ipc"))]

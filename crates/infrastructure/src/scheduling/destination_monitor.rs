@@ -28,9 +28,9 @@ use arka_application::storage::ports::{
 };
 use arka_domain::execution::RunState;
 use arka_domain::shared::{DestinationId, PlanId, RunId};
-use arka_domain::storage::VolumeUuid;
+use arka_domain::storage::{Destination, VolumeUuid};
 use arka_domain::tasks::{BackupPlan, Schedule};
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::Timestamp;
 use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
 
@@ -68,7 +68,7 @@ pub struct DestinationMonitor {
     remote_every: Duration,
     /// Last «Al conectarlo» fire of each plan (a second mount within `min_interval` while
     /// the first copy runs does not fire again).
-    fired: Mutex<HashMap<PlanId, DateTime<Utc>>>,
+    fired: Mutex<HashMap<PlanId, Timestamp>>,
 }
 
 impl DestinationMonitor {
@@ -134,7 +134,7 @@ impl DestinationMonitor {
             return;
         };
         let mounted = self.d.volumes.mounted();
-        for d in destinations {
+        for d in destinations.into_iter().filter(Destination::is_enabled) {
             if let Some(volume) = d.location().volume() {
                 let here = mounted.iter().any(|v| v.uuid == *volume);
                 self.observe(
@@ -144,13 +144,22 @@ impl DestinationMonitor {
                     } else {
                         DestinationObservation::Disconnected
                     },
+                    Deliver::IfChanged,
                 )
                 .await;
             }
         }
     }
 
-    async fn observe(&self, id: DestinationId, observation: DestinationObservation) -> bool {
+    /// Records what was observed. A destination that comes back asks for a delivery; a
+    /// periodic check that finds it as it was does not (the synchronizer keeps its own retries
+    /// and backoff, SDD §10.6).
+    async fn observe(
+        &self,
+        id: DestinationId,
+        observation: DestinationObservation,
+        deliver: Deliver,
+    ) -> bool {
         let connected = observation == DestinationObservation::Connected;
         match self
             .d
@@ -162,7 +171,7 @@ impl DestinationMonitor {
             .await
         {
             Ok(changed) => {
-                if connected {
+                if connected && (changed || deliver == Deliver::Always) {
                     self.d.sync.deliver_now(Some(id));
                 }
                 changed
@@ -190,7 +199,7 @@ impl DestinationMonitor {
             } else {
                 DestinationObservation::Disconnected
             };
-            self.observe(d.id(), observation).await;
+            self.observe(d.id(), observation, Deliver::Always).await;
         }
     }
 
@@ -212,7 +221,7 @@ impl DestinationMonitor {
             if plan.source().volume().map(|v| v.uuid()) != Some(uuid) {
                 continue;
             }
-            let interval = TimeDelta::from_std(min_interval.get()).unwrap_or(TimeDelta::hours(12));
+            let interval = arka_time::signed_from_std(min_interval.get());
             let last = self.last_copy(plan).await;
             if last.is_some_and(|at| now - at < interval) {
                 tracing::info!(plan_id = %plan.id(), "«Al conectarlo»: copied recently, not due");
@@ -241,7 +250,7 @@ impl DestinationMonitor {
     }
 
     /// The last good copy of `plan`, or the last time it was fired here.
-    async fn last_copy(&self, plan: &BackupPlan) -> Option<DateTime<Utc>> {
+    async fn last_copy(&self, plan: &BackupPlan) -> Option<Timestamp> {
         let version = self
             .d
             .versions
@@ -312,9 +321,18 @@ impl DestinationMonitor {
                     Err(e) => observation_of(&e),
                 },
             };
-            self.observe(d.id(), observation).await;
+            self.observe(d.id(), observation, Deliver::IfChanged).await;
         }
     }
+}
+
+/// When an observation of a connected destination asks the synchronizer for a pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Deliver {
+    /// A volume was just mounted: always.
+    Always,
+    /// A periodic check: only if the destination was not connected before.
+    IfChanged,
 }
 
 fn observation_of(e: &StoreError) -> DestinationObservation {

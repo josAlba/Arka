@@ -144,9 +144,7 @@ impl DedupEntries {
                 return Err(corrupt(format!("ruta no válida en el árbol: {}", row.path)));
             }
             let path = format!("files/{}", row.path);
-            let modified = row
-                .mtime
-                .and_then(|s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, 0));
+            let modified = row.mtime.and_then(arka_time::from_unix_seconds);
             let unix_mode = row.mode.and_then(|m| u32::try_from(m).ok());
             let size = u64::try_from(row.size).unwrap_or(0);
             match (row.kind.as_str(), row.chunks) {

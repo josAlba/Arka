@@ -79,7 +79,7 @@ fn assert_none_of(package: &str, forbidden: &[&str]) {
 
 #[test]
 fn domain_only_uses_pure_crates() {
-    let allowed: BTreeSet<&str> = ["thiserror", "chrono", "uuid", "croner", "globset"].into();
+    let allowed: BTreeSet<&str> = ["thiserror", "arka-time", "uuid", "croner", "globset"].into();
     let extra: Vec<_> = names(&direct_deps("arka-domain"))
         .into_iter()
         .filter(|d| !allowed.contains(d.as_str()))
@@ -273,7 +273,7 @@ fn domain_is_pure() {
             "UdpSocket",
             "ToSocketAddrs",
             "std::process",
-            "Utc::now()",
+            "Timestamp::now()",
             "Local::now()",
             "serde",
             "async fn",
@@ -287,7 +287,7 @@ fn application_goes_through_ports() {
     assert_sources_avoid(
         "crates/application/src",
         &[
-            "Utc::now()",
+            "Timestamp::now()",
             "Local::now()",
             "std::fs",
             "tokio::fs",

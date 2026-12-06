@@ -98,6 +98,20 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
   const held = useRef(new Set<string>());
   const epochRef = useRef(target?.epoch);
   const runRef = useRef<TweenRun | null>(null);
+  // The running frame subscription. It survives a new target with the same positions (a live
+  // read model update mid-glide must not leave the nodes half way) and is only dropped when the
+  // spring really restarts, settles or the component unmounts.
+  const frameRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      frameRef.current?.();
+      frameRef.current = null;
+      // A remount (StrictMode) must restart the spring, not keep the stale run.
+      runRef.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     targetRef.current = target;
@@ -108,6 +122,8 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
     // spring and do not resubscribe the frame loop.
     if (!shouldRestartTween(runRef.current, run)) return;
     runRef.current = run;
+    frameRef.current?.();
+    frameRef.current = null;
     if (!target) return;
     const map = bodies.current;
     // Forget nodes that left the graph.
@@ -155,6 +171,10 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
     }
 
     setPositions(snapshot());
+    const stop = () => {
+      unsubscribe();
+      if (frameRef.current === stop) frameRef.current = null;
+    };
     const unsubscribe = subscribeFrame((dtMs) => {
       const current = targetRef.current;
       if (!current) return;
@@ -175,9 +195,9 @@ export function useTweenedPositions(target: TweenTarget | null, reducedMotion: b
         if (!settled) allSettled = false;
       }
       setPositions(snapshot());
-      if (allSettled) unsubscribe();
+      if (allSettled) stop();
     });
-    return unsubscribe;
+    frameRef.current = stop;
   }, [target, reducedMotion, kick]);
 
   /** Dragging bypasses the spring (and holds the node until `release()`). */

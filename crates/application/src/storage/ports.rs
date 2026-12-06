@@ -1,6 +1,7 @@
 //! Ports of the Storage context (SDD §11.1): the destinations, their stores, the volumes of
 //! this computer and the hooks the copy synchronizer and the encryption (SDD §16.1) plug into.
 
+use arka_time::Timestamp;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -294,7 +295,7 @@ pub struct DestinationRow {
     pub used_bytes: u64,
     pub pending: u32,
     pub failed: u32,
-    pub last_delivery_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_delivery_at: Option<Timestamp>,
     /// Plans that use it, and those whose primary it is.
     pub plans: u32,
     pub primary_of: u32,
@@ -307,13 +308,13 @@ pub struct CopyRow {
     pub plan_id: arka_domain::shared::PlanId,
     pub plan_name: String,
     pub server_name: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: Timestamp,
     pub file: String,
     pub role: arka_domain::tasks::TargetRole,
     /// `pending` | `available` | `missing` | `corrupt` | `failed` | `deleted`.
     pub state: String,
     pub bytes: u64,
-    pub pending_since: Option<chrono::DateTime<chrono::Utc>>,
+    pub pending_since: Option<Timestamp>,
     pub message: Option<String>,
 }
 
@@ -325,7 +326,7 @@ pub struct DestinationStatsRow {
     /// Oldest first.
     pub samples: Vec<arka_domain::storage::SpeedSample>,
     /// `(when, connected)`, oldest first.
-    pub changes: Vec<(chrono::DateTime<chrono::Utc>, bool)>,
+    pub changes: Vec<(Timestamp, bool)>,
     pub delivered: u32,
     pub failed: u32,
 }
@@ -406,7 +407,7 @@ pub struct SnapshotEntry {
     pub plan_id: arka_domain::shared::PlanId,
     pub server_id: arka_domain::shared::ServerId,
     pub kind: arka_domain::tasks::SourceKind,
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: Timestamp,
     pub original_size: ByteSize,
     /// Size and SHA-256 of the clear zip.
     pub stored_size: ByteSize,

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use crate::dto::{
@@ -26,7 +26,7 @@ pub struct NewSession {
     pub options: ConvertOptions,
     /// The selected tables with the rows the index expects, in dump order.
     pub expected: Vec<(String, Option<u64>)>,
-    pub opened_at: DateTime<Utc>,
+    pub opened_at: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -107,7 +107,7 @@ pub struct SessionView {
     pub id: String,
     pub version: ExplorerVersionDto,
     pub options: ConvertOptions,
-    pub opened_at: DateTime<Utc>,
+    pub opened_at: Timestamp,
     pub state: ExplorerStateDto,
     pub error: Option<String>,
     pub progress: ExplorerProgressDto,
@@ -387,7 +387,7 @@ mod tests {
                 ..ConvertOptions::default()
             },
             expected: vec![("a".into(), Some(10)), ("b".into(), Some(500))],
-            opened_at: chrono::DateTime::UNIX_EPOCH,
+            opened_at: Timestamp::UNIX_EPOCH,
         });
         assert_eq!(sessions.changed().len(), 1);
         assert!(sessions.changed().is_empty());

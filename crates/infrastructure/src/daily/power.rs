@@ -13,8 +13,8 @@ use std::sync::Mutex;
 
 use arka_application::daily::ports::{PowerCapabilities, PowerConditions, WakeError, WakeSupport};
 use arka_domain::tasks::NetworkCost;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 /// What the last calls learnt (the capabilities are synchronous).
 #[derive(Debug, Default)]
@@ -86,7 +86,7 @@ impl PowerConditions for HostPowerConditions {
         ssid
     }
 
-    async fn schedule_wake(&self, at: DateTime<Utc>) -> Result<(), WakeError> {
+    async fn schedule_wake(&self, at: Timestamp) -> Result<(), WakeError> {
         let result = blocking(
             move || arka_platform::schedule_wake(at),
             Err(arka_platform::WakeError::Failed("interrupted".to_owned())),

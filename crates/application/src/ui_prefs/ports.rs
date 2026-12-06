@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::ports::RepoError;
 
@@ -14,12 +14,7 @@ pub trait UiPreferencesStore: Send + Sync {
     async fn get(&self, key: &str) -> Result<Option<String>, RepoError>;
     /// Replaces the JSON of `key` (`None`: forgets it). The store rejects a value that is not
     /// valid JSON.
-    async fn put(
-        &self,
-        key: &str,
-        value: Option<String>,
-        at: DateTime<Utc>,
-    ) -> Result<(), RepoError>;
+    async fn put(&self, key: &str, value: Option<String>, at: Timestamp) -> Result<(), RepoError>;
 }
 
 /// In-memory [`UiPreferencesStore`] (tests and headless runs). It does not parse the JSON.
@@ -48,12 +43,7 @@ impl UiPreferencesStore for MemoryUiPreferencesStore {
         Ok(self.lock().get(key).cloned())
     }
 
-    async fn put(
-        &self,
-        key: &str,
-        value: Option<String>,
-        _at: DateTime<Utc>,
-    ) -> Result<(), RepoError> {
+    async fn put(&self, key: &str, value: Option<String>, _at: Timestamp) -> Result<(), RepoError> {
         let mut values = self.lock();
         match value {
             Some(value) => values.insert(key.to_owned(), value),

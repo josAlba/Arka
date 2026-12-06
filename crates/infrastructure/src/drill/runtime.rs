@@ -12,7 +12,8 @@ use arka_application::drill::pipeline::DrillPipeline;
 use arka_application::drill::ports::{DrillJob, DrillRunner};
 use arka_application::drill::scheduler::DrillScheduler;
 use arka_domain::shared::DrillId;
-use chrono::{DateTime, NaiveDateTime, Utc};
+use arka_time::CivilDateTime;
+use arka_time::Timestamp;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +25,7 @@ pub const DRILL_SLOTS: usize = 1;
 pub const DRILL_TICK: Duration = Duration::from_secs(60);
 
 /// The local time of an instant (the quiet hours are in the time zone of this computer).
-pub type LocalTime = Arc<dyn Fn(DateTime<Utc>) -> NaiveDateTime + Send + Sync>;
+pub type LocalTime = Arc<dyn Fn(Timestamp) -> CivilDateTime + Send + Sync>;
 
 #[derive(Clone)]
 pub struct TokioDrillRuntime {

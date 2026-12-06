@@ -21,7 +21,7 @@
 
 ## Qué es
 
-Arka es un **software de copias de seguridad completo** para tus servidores, que corre en tu propio equipo (por ejemplo, un Mac mini siempre encendido). Copia **bases de datos** (MySQL/MariaDB y PostgreSQL, también dentro de contenedores Docker) y **ficheros** (por SFTP, FTP/FTPS o de carpetas locales y discos extraíbles), lo comprime, lo verifica y lo guarda como **versiones** en uno o varios **destinos**: este equipo, un disco externo, un pendrive, un NAS o un servidor SFTP/FTP, cifradas con contraseña si quieres. Tú decides cuándo se copia, cuántas versiones se guardan en cada destino y desde dónde restaurar: una base de datos, unos ficheros o un servidor entero a un momento concreto.
+Arka es un **software de copias de seguridad completo** para tus servidores, que corre en tu propio equipo (por ejemplo, un Mac mini siempre encendido). Copia **bases de datos** (MySQL/MariaDB, PostgreSQL, MongoDB, Redis y SQLite, también dentro de contenedores Docker) y **ficheros** (por SFTP —también a través de un bastión—, FTP/FTPS, de carpetas locales, discos extraíbles o volúmenes Docker), lo comprime, lo verifica y lo guarda como **versiones** en uno o varios **destinos**: este equipo, un disco externo, un pendrive, un NAS, un servidor SFTP/FTP, WebDAV o almacenamiento compatible con S3 (Amazon S3, Cloudflare R2, Backblaze B2, MinIO…), cifradas con contraseña si quieres. Las carpetas grandes se pueden copiar en modo **incremental deduplicado**: solo se lee y se guarda lo que ha cambiado. Tú decides cuándo se copia, cuántas versiones se guardan en cada destino y desde dónde restaurar: una base de datos, unos ficheros o un servidor entero a un momento concreto.
 
 Además es un **banco de trabajo para tus servidores**, sin instalar nada en ellos:
 
@@ -49,19 +49,22 @@ Hay muchas más en [`docs/ui/screenshots/`](docs/ui/screenshots/).
 
 - **Bases de datos MySQL/MariaDB** con un volcado nativo dentro de una transacción consistente (sin necesitar `mysqldump`), con vistas, rutinas, triggers y eventos, selección de tablas y exclusión de los datos de algunas.
 - **PostgreSQL** con `pg_dump`, y restauración con `psql`.
-- **Túnel SSH** para llegar a una base de datos que solo escucha en el propio servidor.
+- **MongoDB** con `mongodump`/`mongorestore`, **Redis** (el RDB tras `BGSAVE`, con restauración guiada) y ficheros **SQLite** (copia coherente aunque se esté escribiendo).
+- **Túnel SSH** para llegar a una base de datos que solo escucha en el propio servidor, y **bastión SSH** (`ProxyJump`) para llegar a un servidor SFTP, cada uno con su huella confirmada.
 - **Ficheros** por SFTP, FTP/FTPS o desde una carpeta local, con filtros *glob* y ficheros **`.arkaignore`** (sintaxis de `.gitignore`) en el propio origen. Se comprimen en *streaming*, sin copia temporal del árbol.
 - **Orígenes en volúmenes extraíbles** (pendrive, disco externo) reconocidos por su UUID, con la programación «Al conectarlo».
-- **Bases de datos dentro de contenedores Docker** (MySQL/MariaDB y PostgreSQL), volcadas con `docker exec`.
+- **Bases de datos dentro de contenedores Docker** (MySQL/MariaDB y PostgreSQL), volcadas con `docker exec`, y **volúmenes Docker**, opcionalmente con el contenedor en pausa durante la copia.
+- **Copias incrementales deduplicadas** de ficheros: cada versión se restaura completa, pero solo se lee del servidor y se guarda lo que cambió, en fragmentos compartidos por todas las tareas del destino, con compactación del espacio liberado. Se recuperan sin Arka con `arka-restore`.
 - **Versiones `.zip` verificadas** (CRC y SHA-256) con `manifest.json` y un **índice** con los metadatos de cada fichero y cada tabla: informe de la versión, búsqueda de un fichero en todas las versiones y comparación entre dos versiones.
 - **Escritura atómica** en todos los destinos: nunca queda una versión a medias con su nombre definitivo.
 
 ### Destinos y retención
 
-- **Varios destinos por tarea**: este equipo, discos externos, pendrives, NAS (SMB/NFS montado), SFTP y FTP/FTPS. Un destino principal y cero o más copias; las copias para un destino desconectado quedan **pendientes** y se entregan al volver (por ejemplo, al enchufar el pendrive).
+- **Varios destinos por tarea**: este equipo, discos externos, pendrives, NAS (SMB/NFS montado), SFTP, FTP/FTPS, WebDAV y S3-compatibles (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO). Un destino principal y cero o más copias; las copias para un destino desconectado quedan **pendientes** y se entregan al volver (por ejemplo, al enchufar el pendrive).
 - **Cifrado con contraseña por destino** con [`age`](https://age-encryption.org) y **clave de recuperación** de 24 palabras. Las copias programadas no necesitan la contraseña y se pueden descifrar sin Arka con la CLI `age`.
 - **Retención** por tarea y por destino: últimas *N*, últimos *D* días, GFS (diarias, semanales, mensuales y anuales), espacio máximo y mínimo garantizado, con versiones protegidas. **Una copia fallida nunca borra versiones.**
 - **Espacio máximo por destino**, **transferencia** de las copias de un destino a otro (moviéndolas o copiándolas, con verificación antes de borrar nada) y **velocidad medida** de cada destino, con la recomendación de cuál usar como principal.
+- **Límite de ancho de banda** general, por destino y por servidor, con franjas horarias («de 9 a 18 h»).
 - **Recuperar Arka desde las copias**: cada destino guarda una instantánea de la configuración, así que basta el disco y la contraseña para reinstalar Arka o llevarla a otro equipo.
 
 ### Restauración
@@ -70,13 +73,14 @@ Hay muchas más en [`docs/ui/screenshots/`](docs/ui/screenshots/).
 - **Restaurar ficheros** en una carpeta de este equipo o de vuelta al servidor, con política de conflictos.
 - **Restaurar un servidor a un momento**: su base de datos y sus ficheros a la vez, con las versiones más cercanas.
 - **Copia previa** automática del estado actual antes de reemplazar nada, con un botón para deshacer.
+- **Pruebas de restauración** periódicas: Arka restaura de verdad una versión de cada tarea en un entorno temporal y comprueba que coincide con su índice.
 - **Explorar los datos de un volcado** convirtiéndolo en una base SQLite temporal de solo lectura: hoja de datos, filtros y consultas SQL, sin tocar ningún servidor.
 
 ### Programación y vigilancia
 
 - **Tareas programadas** (cron, intervalo, selector visual o «Al conectarlo») que corren aisladas y en paralelo, con límites de concurrencia global y por servidor, reintentos, recuperación de las copias perdidas y un **calendario** semanal.
 - **Scripts antes y después** de cada copia, **condiciones de ejecución** (solo con corriente, sin redes de uso medido) y despertar el equipo antes de una copia programada.
-- **Registro** de copias y de actividad, con mapa de calor, cronograma de fases y log de cada ejecución.
+- **Registro** de copias y de actividad, con mapa de calor, cronograma de fases y log de cada ejecución, y **gráficas** de tamaño, duración y crecimiento del espacio con la previsión de cuándo se llena.
 - **Centro de notificaciones**, notificaciones del sistema, **webhook** y **email** (SMTP), además de un **informe periódico**.
 - **Verificación periódica** de las versiones guardadas y **reconstrucción del registro** escaneando los destinos.
 - **Vigilancia del espacio libre** en los servidores y en los destinos, con aviso de que la próxima copia no cabe.
@@ -147,7 +151,7 @@ arka-restore check /Volumes/Backup --read-data                       # comprobar
 
 Si el destino está cifrado, pide la contraseña (o las 24 palabras de la clave de recuperación); para scripts acepta `--password-file`, `--recovery-key-file`, `--identity` y las variables `ARKA_RESTORE_PASSWORD` y `ARKA_RESTORE_RECOVERY_KEY`. Comprueba cada fragmento y el SHA-256 de cada fichero restaurado. `arka-restore --help` lo explica todo, y el formato está documentado en [`docs/format/arka-dedup-1.md`](docs/format/arka-dedup-1.md).
 
-Para copiar bases de datos PostgreSQL hace falta `pg_dump` (y `psql` para restaurar) en este equipo: por ejemplo, `brew install libpq` en macOS o `sudo apt install postgresql-client` en Linux.
+Para copiar bases de datos PostgreSQL hace falta `pg_dump` (y `psql` para restaurar) en este equipo: por ejemplo, `brew install libpq` en macOS o `sudo apt install postgresql-client` en Linux. Para MongoDB, las *MongoDB Database Tools* (`mongodump` y `mongorestore`; `brew install mongodb-database-tools` en macOS).
 
 ## Compilar desde el código
 
@@ -193,6 +197,8 @@ flowchart LR
     INFRA --> APPL
     INFRA --> ENG["crates/engines<br/>protocolos y formatos"]
     INFRA --> PLAT["crates/platform<br/>FFI del sistema"]
+    INFRA --> DEDUP["crates/dedup<br/>formato incremental"]
+    CLI["crates/restore-cli<br/>arka-restore"] --> DEDUP
     APPL --> DOM["crates/domain<br/>agregados · reglas"]
 ```
 
@@ -203,6 +209,9 @@ flowchart LR
 | `crates/engines` | Motores de bajo nivel: volcados, zip, SFTP, FTP, túneles SSH, Docker, Git y conversión de volcados a SQLite. |
 | `crates/infrastructure` | Adaptadores: SQLite con outbox y read models, conectores, destinos, cifrado, scheduler, executor y llavero. |
 | `crates/platform` | FFI con el sistema (energía, red, despertar y VSS): el único crate con `unsafe`. |
+| `crates/dedup` | Formato de los repositorios incrementales deduplicados: troceado, paquetes, índice y árboles. Síncrono y sin red. |
+| `crates/restore-cli` | `arka-restore`, la herramienta para recuperar las copias sin Arka. |
+| `crates/time` | `arka-time`: fechas y horas sobre `jiff` y los formatos que se guardan. |
 | `app` | Binario Tauri: composition root, comandos IPC, eventos y bandeja. |
 | `ui` | Interfaz en React 19 + TypeScript. `ui/src/bindings.ts` se genera desde Rust. |
 
@@ -210,26 +219,20 @@ El diseño completo está en el **[SDD](docs/SDD.md)** y las decisiones de arqui
 
 ## Seguridad
 
-- Las contraseñas y frases de paso se guardan en el **almacén seguro del sistema** (llavero de macOS, Administrador de credenciales de Windows o Secret Service en Linux); en la base de datos de Arka solo hay referencias.
+- Las contraseñas y frases de paso se guardan en el **almacén seguro del sistema** (llavero de macOS, Administrador de credenciales de Windows o Secret Service en Linux); en la base de datos de Arka solo hay referencias. En macOS van todas en un único elemento del llavero, así que el sistema pide permiso una sola vez.
 - **Cifrado opcional por destino** con `age` y una contraseña: las copias se cifran con la clave pública, la identidad privada vive cifrada en el propio destino y una clave de recuperación permite fijar una contraseña nueva.
-- **Huellas SSH y certificados FTPS confirmados la primera vez** (TOFU): si cambian, las copias de ese servidor se bloquean y se avisa.
+- **Huellas SSH (también la del bastión) y certificados FTPS y de las bases de datos confirmados la primera vez** (TOFU), sin enviar credenciales antes de confirmarlos: si cambian, las copias de ese servidor se bloquean y se avisa.
+- Las copias incrementales también se cifran en los destinos que cifran, y la herramienta `arka-restore` las recupera sin Arka.
 - Logs sin credenciales, versiones verificadas con SHA-256 y *capabilities* mínimas de Tauri.
 
 Para informar de una vulnerabilidad, consulta [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
-La versión 0.2 traerá, entre otras cosas:
+Lo siguiente previsto (ver las [issues abiertas](https://github.com/josAlba/Arka/issues)):
 
-- Destinos **S3-compatibles** (Amazon S3, Cloudflare R2, Backblaze B2, MinIO…) y **WebDAV**.
-- Orígenes **MongoDB**, **Redis**, **volúmenes Docker** y **SQLite**.
-- **Pruebas de restauración** periódicas.
-- **Gráficas** de tamaño, duración y espacio.
-
-Más adelante:
-
-- Copias de ficheros **incrementales por hash**, con límite de ancho de banda.
 - Destinos **Google Drive**, **Dropbox** y **OneDrive**.
+- Copias de bases de datos **SQL Server**.
 - **Actualizaciones automáticas**.
 
 ## Contribuir

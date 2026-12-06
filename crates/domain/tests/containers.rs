@@ -17,11 +17,11 @@ use arka_domain::inventory::{
     Server, ServerName, SocketPath, SshAuth, TransitChannel, Username,
 };
 use arka_domain::shared::{IdentityColor, PaletteColor, ServerId};
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 27, 10, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    arka_time::utc_at(2026, 11, 27, 10, 0, 0).unwrap()
 }
 
 fn id(n: u8) -> ContainerId {
@@ -37,7 +37,7 @@ fn obs(n: u8, name: &str, state: ContainerState) -> ContainerObservation {
         service: None,
         state,
         health: ContainerHealth::None,
-        started_at: Some(t0() - TimeDelta::days(4)),
+        started_at: Some(t0() - SignedDuration::from_hours(96)),
         restart_count: None,
         ports: vec![],
     }
@@ -113,7 +113,7 @@ fn an_identical_observation_records_nothing() {
     for s in 1..=10 {
         inv.observe(
             snap(vec![obs(1, "shop-db", RUNNING)]),
-            t0() + TimeDelta::seconds(2 * s),
+            t0() + SignedDuration::from_secs(2 * s),
         )
         .unwrap();
         assert!(!inv.has_pending_events(), "observation {s}");
@@ -136,7 +136,7 @@ fn transitions_are_reported_once() {
     let oom = ContainerState::exited(137, true).unwrap();
     inv.observe(
         snap(vec![obs(1, "shop-db", oom)]),
-        t0() + TimeDelta::seconds(2),
+        t0() + SignedDuration::from_secs(2),
     )
     .unwrap();
     let events = container_events(inv.pull_events());
@@ -147,14 +147,14 @@ fn transitions_are_reported_once() {
     assert_eq!(inv.containers()[0].status(), ContainerStatus::Failed);
     inv.observe(
         snap(vec![obs(1, "shop-db", oom)]),
-        t0() + TimeDelta::seconds(4),
+        t0() + SignedDuration::from_secs(4),
     )
     .unwrap();
     assert!(!inv.has_pending_events());
 
     let mut unhealthy = obs(1, "shop-db", RUNNING);
     unhealthy.health = ContainerHealth::Unhealthy;
-    inv.observe(snap(vec![unhealthy]), t0() + TimeDelta::seconds(6))
+    inv.observe(snap(vec![unhealthy]), t0() + SignedDuration::from_secs(6))
         .unwrap();
     assert_eq!(
         names(&inv.pull_events()),
@@ -179,7 +179,7 @@ fn vanished_and_recreated_containers() {
     // `docker compose up` recreated shop-db (new id, same name) and cron is gone.
     inv.observe(
         snap(vec![obs(3, "shop-db", RUNNING)]),
-        t0() + TimeDelta::seconds(2),
+        t0() + SignedDuration::from_secs(2),
     )
     .unwrap();
     let events = container_events(inv.pull_events());
@@ -209,9 +209,12 @@ fn a_restart_loop_is_detected_once() {
     let mut loops = 0;
     for i in 1..=5 {
         // Every restart moves `started_at`.
-        c.started_at = Some(t0() + TimeDelta::seconds(30 * i));
-        inv.observe(snap(vec![c.clone()]), t0() + TimeDelta::seconds(30 * i + 1))
-            .unwrap();
+        c.started_at = Some(t0() + SignedDuration::from_secs(30 * i));
+        inv.observe(
+            snap(vec![c.clone()]),
+            t0() + SignedDuration::from_secs(30 * i + 1),
+        )
+        .unwrap();
         loops += inv
             .pull_events()
             .iter()
@@ -222,7 +225,7 @@ fn a_restart_loop_is_detected_once() {
     assert!(inv.containers()[0].restarts.in_loop());
     assert_eq!(inv.containers()[0].status(), ContainerStatus::Degraded);
     // Quiet for 10 minutes: the loop calms down (and could be reported again).
-    inv.observe(snap(vec![c.clone()]), t0() + TimeDelta::minutes(20))
+    inv.observe(snap(vec![c.clone()]), t0() + SignedDuration::from_mins(20))
         .unwrap();
     assert!(!inv.containers()[0].restarts.in_loop());
     assert_eq!(inv.containers()[0].status(), ContainerStatus::Running);
@@ -236,7 +239,7 @@ fn restart_counts_catch_restarts_between_observations() {
     inv.observe(snap(vec![c.clone()]), t0()).unwrap();
     inv.pull_events();
     c.restart_count = Some(5);
-    inv.observe(snap(vec![c]), t0() + TimeDelta::seconds(60))
+    inv.observe(snap(vec![c]), t0() + SignedDuration::from_secs(60))
         .unwrap();
     let events = container_events(inv.pull_events());
     assert!(events.iter().any(|e| matches!(
@@ -252,11 +255,11 @@ fn unreachable_and_back() {
         .unwrap();
     inv.pull_events();
     let denied = UnreachableReason::new(UnreachableKind::SocketPermission, "permission denied");
-    inv.mark_unreachable(denied.clone(), t0() + TimeDelta::seconds(2))
+    inv.mark_unreachable(denied.clone(), t0() + SignedDuration::from_secs(2))
         .unwrap();
     assert_eq!(names(&inv.pull_events()), vec!["DockerUnreachable"]);
     // Same reason: nothing new.
-    inv.mark_unreachable(denied, t0() + TimeDelta::seconds(4))
+    inv.mark_unreachable(denied, t0() + SignedDuration::from_secs(4))
         .unwrap();
     assert!(!inv.has_pending_events());
     // The containers keep their last state.
@@ -267,7 +270,7 @@ fn unreachable_and_back() {
     ));
     inv.observe(
         snap(vec![obs(1, "shop-db", RUNNING)]),
-        t0() + TimeDelta::seconds(6),
+        t0() + SignedDuration::from_secs(6),
     )
     .unwrap();
     let events = container_events(inv.pull_events());
@@ -295,7 +298,7 @@ fn invariants_of_an_observation() {
     ));
     inv.observe(snap(vec![]), t0()).unwrap();
     let err = inv
-        .observe(snap(vec![]), t0() - TimeDelta::seconds(1))
+        .observe(snap(vec![]), t0() - SignedDuration::from_secs(1))
         .unwrap_err();
     assert!(matches!(
         err,
@@ -562,7 +565,7 @@ proptest! {
         }).collect());
         inv.observe(make(&states), t0()).unwrap();
         inv.pull_events();
-        inv.observe(make(&states), t0() + TimeDelta::seconds(2)).unwrap();
+        inv.observe(make(&states), t0() + SignedDuration::from_secs(2)).unwrap();
         prop_assert!(!inv.has_pending_events());
     }
 }

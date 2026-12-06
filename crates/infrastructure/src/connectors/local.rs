@@ -11,8 +11,8 @@ use arka_application::ports::{
 use arka_domain::inventory::AccessKind;
 use arka_domain::tasks::RemotePath;
 use arka_engines::local_fs;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
 
@@ -242,7 +242,7 @@ impl FileSource for LocalConnector {
                 modified: meta
                     .as_ref()
                     .and_then(|m| m.modified().ok())
-                    .map(DateTime::<Utc>::from),
+                    .and_then(|m| Timestamp::try_from(m).ok()),
                 mode: meta.as_ref().and_then(unix_mode),
                 stat: arka_application::ports::FileStat::default(),
             });

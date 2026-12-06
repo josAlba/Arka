@@ -9,14 +9,14 @@ use arka_domain::inventory::{Server, ServerHealth};
 use arka_domain::services::NextFireCalculator;
 use arka_domain::shared::{PlanId, ServerId};
 use arka_domain::tasks::{BackupPlan, MisfirePolicy, Schedule, ScheduleInterval};
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
 
-fn at(d: u32, h: u32, m: u32, s: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, d, h, m, s).unwrap()
+fn at(d: u32, h: u32, m: u32, s: u32) -> Timestamp {
+    arka_time::utc_at(2026, 11, d, h, m, s).unwrap()
 }
 
 fn scheduler(env: &TestEnv, log: Arc<dyn FireLog>) -> Scheduler {
@@ -30,7 +30,7 @@ fn scheduler(env: &TestEnv, log: Arc<dyn FireLog>) -> Scheduler {
 }
 
 /// Fire times of the scheduled runs of `plan`.
-fn fires(env: &TestEnv, plan: PlanId) -> Vec<DateTime<Utc>> {
+fn fires(env: &TestEnv, plan: PlanId) -> Vec<Timestamp> {
     let mut out: Vec<_> = env
         .runs
         .all()
@@ -143,7 +143,7 @@ async fn misfire_run_once_coalesces_missed_fires() {
     assert_eq!(report.fired, vec![(plan.id(), at(26, 3, 15, 0))]);
     assert_eq!(fires(&env, plan.id()), vec![at(26, 3, 15, 0)]);
     assert_eq!(log.get(plan.id()), Some(at(26, 3, 15, 0)), "persisted");
-    env.clock.advance(TimeDelta::seconds(1));
+    env.clock.advance(SignedDuration::from_secs(1));
     assert!(
         sched.tick().await.unwrap().fired.is_empty(),
         "no double fire"
@@ -423,7 +423,7 @@ mod pause {
         )
     }
 
-    fn pause(from: DateTime<Utc>, until: Option<DateTime<Utc>>) -> Option<SchedulePause> {
+    fn pause(from: Timestamp, until: Option<Timestamp>) -> Option<SchedulePause> {
         Some(SchedulePause { since: from, until })
     }
 

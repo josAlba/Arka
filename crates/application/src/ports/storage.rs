@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use arka_domain::catalog::RepositoryPath;
 use arka_domain::shared::{ByteSize, RunId, Sha256};
 use arka_domain::tasks::{CompressionLevel, CompressionMethod, RepoSubdir};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncWrite};
 
 use super::{ArchiveError, StoreError, TransferContext};
@@ -246,7 +246,7 @@ pub struct ArchiveOptions {
 pub struct EntryMeta {
     /// Expected size, when known (progress).
     pub size: Option<u64>,
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
     pub unix_mode: Option<u32>,
 }
 

@@ -10,6 +10,7 @@
 //!   breaks; bodies are sent as base64 UTF-8 (text and, if any, HTML in
 //!   `multipart/alternative`).
 
+use arka_time::Timestamp;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -237,18 +238,16 @@ fn base64_lines(data: &str) -> String {
 
 /// The whole message (headers and body) with CRLF line ends, before dot-stuffing.
 #[must_use]
-pub fn render_message(
-    from: &str,
-    message: &EmailMessage,
-    helo: &str,
-    date: chrono::DateTime<chrono::Utc>,
-) -> String {
+pub fn render_message(from: &str, message: &EmailMessage, helo: &str, date: Timestamp) -> String {
     let id = uuid::Uuid::now_v7().simple().to_string();
     let mut out = String::new();
     out.push_str(&format!("From: Arka <{from}>\r\n"));
     out.push_str(&format!("To: {}\r\n", message.to.join(", ")));
     out.push_str(&format!("Subject: {}\r\n", encode_header(&message.subject)));
-    out.push_str(&format!("Date: {}\r\n", date.to_rfc2822()));
+    out.push_str(&format!(
+        "Date: {}\r\n",
+        date.strftime("%a, %d %b %Y %H:%M:%S %z")
+    ));
     out.push_str(&format!("Message-ID: <{id}@{helo}>\r\n"));
     out.push_str("MIME-Version: 1.0\r\n");
     out.push_str("X-Mailer: Arka\r\n");
@@ -395,7 +394,7 @@ impl SmtpEmailSender {
             &config.from,
             message,
             &config.helo,
-            chrono::Utc::now(),
+            Timestamp::now(),
         ));
         let data = format!("{}\r\n.\r\n", body.trim_end_matches("\r\n"));
         timed(async {
@@ -686,7 +685,7 @@ mod tests {
         assert_eq!(encode_header("Hola\r\nBcc: x"), "Hola  Bcc: x");
         assert!(encode_header("Informe · semana").starts_with("=?UTF-8?B?"));
         assert_eq!(dot_stuff("a\r\n.b\r\n..c"), "a\r\n..b\r\n...c");
-        let m = render_message("a@b.c", &message(), "h", chrono::Utc::now());
+        let m = render_message("a@b.c", &message(), "h", Timestamp::now());
         assert!(m.contains("From: Arka <a@b.c>\r\n"));
         assert!(m.lines().all(|l| l.len() <= 998));
     }

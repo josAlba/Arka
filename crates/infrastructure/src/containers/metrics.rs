@@ -8,10 +8,10 @@ use arka_application::containers::dto::{ContainerMetricsDto, MetricsSeriesDto};
 use arka_application::containers::ports::{CpuReading, RawContainerStats};
 use arka_application::dto::timestamp;
 use arka_domain::containers::ContainerId;
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 /// How long the samples are kept.
-pub const WINDOW: TimeDelta = TimeDelta::minutes(10);
+pub const WINDOW: SignedDuration = SignedDuration::from_mins(10);
 
 /// The rates between two samples (`None` for the first one of a container).
 #[must_use]
@@ -55,7 +55,7 @@ pub fn rates(
     };
     let (rx, tx, br, bw) = match previous {
         Some(p) => {
-            let seconds = (current.read_at - p.read_at).num_milliseconds() as f64 / 1000.0;
+            let seconds = (current.read_at - p.read_at).as_millis() as f64 / 1000.0;
             (
                 per_second(current.net_rx, p.net_rx, seconds),
                 per_second(current.net_tx, p.net_tx, seconds),
@@ -85,7 +85,7 @@ pub fn rates(
 #[derive(Debug, Default)]
 pub struct MetricsWindow {
     raw: HashMap<ContainerId, RawContainerStats>,
-    series: HashMap<ContainerId, VecDeque<(DateTime<Utc>, ContainerMetricsDto)>>,
+    series: HashMap<ContainerId, VecDeque<(Timestamp, ContainerMetricsDto)>>,
 }
 
 impl MetricsWindow {
@@ -94,7 +94,7 @@ impl MetricsWindow {
         &mut self,
         id: &ContainerId,
         stats: RawContainerStats,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<ContainerMetricsDto> {
         let metrics = rates(id, self.raw.get(id), &stats);
         self.raw.insert(id.clone(), stats);
@@ -137,7 +137,7 @@ mod tests {
 
     fn raw(at: i64, total: u64, system: u64, rx: u64) -> RawContainerStats {
         RawContainerStats {
-            read_at: DateTime::from_timestamp(at, 0).unwrap(),
+            read_at: arka_time::from_unix_seconds(at).unwrap(),
             cpu: CpuReading::Counters {
                 total,
                 system,
@@ -156,13 +156,13 @@ mod tests {
     fn cpu_and_rates_from_two_samples() {
         let id = ContainerId::new("b".repeat(64)).unwrap();
         let mut window = MetricsWindow::default();
-        let t0 = DateTime::from_timestamp(1_000, 0).unwrap();
+        let t0 = arka_time::from_unix_seconds(1_000).unwrap();
         assert!(window.record(&id, raw(1_000, 100, 1_000, 0), t0).is_none());
         let m = window
             .record(
                 &id,
                 raw(1_002, 150, 1_200, 4_000),
-                t0 + TimeDelta::seconds(2),
+                t0 + SignedDuration::from_secs(2),
             )
             .unwrap();
         // 50 / 200 × 4 CPUs × 100.
@@ -172,7 +172,7 @@ mod tests {
         window.record(
             &id,
             raw(1_700, 200, 1_400, 4_000),
-            t0 + TimeDelta::minutes(11),
+            t0 + SignedDuration::from_mins(11),
         );
         assert_eq!(window.series()[0].samples.len(), 1);
         window.retain(&[]);

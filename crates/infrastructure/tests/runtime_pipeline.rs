@@ -45,8 +45,8 @@ use arka_infrastructure::connectors::{MySqlConnector, SftpConnector, default_reg
 use arka_infrastructure::execution::{ExecutorDeps, ExecutorLimits, TokioRunExecutor};
 use arka_infrastructure::repository::{LocalStaging, LocalStorage, StoreConfig, VolumeDestination};
 use arka_infrastructure::system::{MacPowerGuard, TokioSleeper};
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 use futures::io::AsyncRead;
 use mysql_async::prelude::Queryable;
 use secrecy::SecretString;
@@ -611,7 +611,7 @@ async fn mysql_backup_end_to_end_with_retention() {
     // --- Retention: keep_last = 2 deletes the old files -----------------------------------
     let mut produced = vec![version.id()];
     for _ in 0..3 {
-        h.env.clock.advance(TimeDelta::days(1));
+        h.env.clock.advance(SignedDuration::from_hours(24));
         let run = h.run(&plan).await;
         assert_eq!(run.state(), RunState::Succeeded, "{:?}", run.error());
         produced.push(run.produced_version().unwrap());

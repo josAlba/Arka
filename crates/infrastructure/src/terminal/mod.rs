@@ -65,6 +65,7 @@ impl TerminalHost for PtyTerminalHost {
                         user: info.user,
                         auth: info.auth,
                         expected_host_key: info.expected_host_key,
+                        jump: info.jump.map(Box::new),
                     },
                     cwd: cwd.map(|c| c.as_str().to_owned()),
                     size,

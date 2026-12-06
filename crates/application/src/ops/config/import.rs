@@ -26,7 +26,7 @@ use arka_domain::tasks::{
     TableName, TableSelection, TargetRole, VolumeRef, check_source_on_server, check_targets,
     hook_access,
 };
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use secrecy::SecretString;
 
 use super::destinations::{
@@ -582,7 +582,7 @@ fn share_logins(nodes: &[AccessNode], accesses: &mut [Access]) -> Result<(), Dom
     Ok(())
 }
 
-fn server_draft(node: &ServerNode, now: DateTime<Utc>) -> Result<ServerDraft, DomainError> {
+fn server_draft(node: &ServerNode, now: Timestamp) -> Result<ServerDraft, DomainError> {
     let name = ServerName::new(&node.name)?;
     let host = Host::parse(&node.host)?;
     let tags = node
@@ -972,7 +972,7 @@ fn secret_count(node: &ServerNode) -> u32 {
 pub(crate) async fn analyse(
     doc: ConfigDocument,
     lookup: &Lookup<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Analysis, AppError> {
     let defaults = lookup.settings.get().await?;
     let mut groups = Vec::with_capacity(doc.groups.len());
@@ -1161,7 +1161,7 @@ pub(crate) async fn analyse(
 async fn analyse_destinations(
     doc: &ConfigDocument,
     lookup: &Lookup<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(Vec<Item<DestinationDraft, Match>>, Option<DestinationDraft>), AppError> {
     let here = lookup.destinations.list().await?;
     let mut out = Vec::with_capacity(doc.destinations.len());
@@ -1390,7 +1390,7 @@ enum Fate {
 struct Apply<'a> {
     w: &'a Writers<'a>,
     seal: Option<&'a dyn SecretSeal>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     images: HashMap<String, NormalizedImage>,
     image_ids: HashMap<String, ImageId>,
     groups: HashMap<String, ServerGroupId>,
@@ -2021,7 +2021,7 @@ pub(crate) async fn apply(
     seal: Option<&dyn SecretSeal>,
     images: HashMap<String, NormalizedImage>,
     w: &Writers<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<ImportResultDto, AppError> {
     let mut run = Apply {
         w,

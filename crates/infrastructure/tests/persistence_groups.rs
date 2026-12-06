@@ -20,12 +20,12 @@ use arka_domain::inventory::{
 use arka_domain::services::NextFireCalculator;
 use arka_domain::shared::{IdentityColor, PaletteColor, ServerGroupId, ServerId};
 use arka_infrastructure::persistence::{Database, Persistence};
-use chrono::{DateTime, TimeZone, Utc};
+use arka_time::Timestamp;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-fn now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+fn now() -> Timestamp {
+    arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap()
 }
 
 async fn persistence() -> (TempDir, Persistence) {

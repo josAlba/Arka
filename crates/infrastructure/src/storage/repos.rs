@@ -8,8 +8,8 @@ use arka_application::storage::ports::{
 use arka_domain::shared::DestinationId;
 use arka_domain::storage::{Destination, DestinationName, DestinationParts};
 use arka_domain::tasks::TargetRole;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 
 use super::model::{EncryptionJson, LocationJson, QuotaJson, StatusJson, kind};
 use crate::persistence::Database;
@@ -138,7 +138,7 @@ impl DestinationRepository for SqliteDestinationRepository {
             .transpose()?;
         let bandwidth = bandwidth_to_db(d.bandwidth())?;
         let (enabled, removed) = (d.is_enabled(), d.is_removed());
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         write(&self.db, move |c| {
             Box::pin(async move {
                 if current == 0 {
@@ -359,7 +359,7 @@ mod tests {
         Destination, DestinationKind, DestinationLocation, DestinationName, RelativePath,
         VolumeUuid,
     };
-    use chrono::Utc;
+    use arka_time::Timestamp;
 
     use super::SqliteDestinationRepository;
     use crate::persistence::Database;
@@ -378,14 +378,15 @@ mod tests {
                 root: RelativePath::new("Arka").unwrap(),
                 share: None,
             },
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
         repo.save(&mut d).await.unwrap();
         assert_eq!(repo.get(d.id()).await.unwrap().unwrap().bandwidth(), None);
         let limit =
             BandwidthPolicy::new(Some(RateLimit::new(1_000_000).unwrap()), None, vec![]).unwrap();
-        d.set_bandwidth(Some(limit.clone()), Utc::now()).unwrap();
+        d.set_bandwidth(Some(limit.clone()), Timestamp::now())
+            .unwrap();
         repo.save(&mut d).await.unwrap();
         let loaded = repo.get(d.id()).await.unwrap().unwrap();
         assert_eq!(loaded.bandwidth(), Some(&limit));

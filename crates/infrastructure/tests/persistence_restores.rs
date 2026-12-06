@@ -25,11 +25,11 @@ use arka_infrastructure::persistence::{
     Database, ProjectionRunner, SqliteActivityReader, SqliteOutbox, SqliteRestoreReader,
     SqliteRestoreRepository, SqliteServerRepository, SqliteVersionRepository,
 };
-use chrono::{DateTime, TimeZone, Utc};
+use arka_time::Timestamp;
 use pretty_assertions::assert_eq;
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 26, 10, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    arka_time::utc_at(2026, 11, 26, 10, 0, 0).unwrap()
 }
 
 struct World {

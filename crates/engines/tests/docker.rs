@@ -25,6 +25,7 @@ fn target(lab: &DockerLab, expected: Option<String>, password: &str) -> DockerTa
             user: SSH_USER.into(),
             auth: SftpAuth::Password(SecretString::from(password.to_owned())),
             expected_host_key: expected,
+            jump: None,
         },
         socket: SOCKET.into(),
     }

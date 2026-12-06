@@ -56,8 +56,8 @@ use arka_infrastructure::containers::{
     SqliteMonitoringSwitch,
 };
 use arka_infrastructure::persistence::{Database, Persistence};
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{TimeDelta, TimeZone, Utc};
 use secrecy::SecretString;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
@@ -88,7 +88,7 @@ async fn lab(inspector: Arc<dyn ContainerInspector>) -> Lab {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(dir.path().join("arka.db")).await.unwrap();
     let clock = Arc::new(FixedClock::at(
-        Utc.with_ymd_and_hms(2026, 11, 27, 10, 0, 0).unwrap(),
+        arka_time::utc_at(2026, 11, 27, 10, 0, 0).unwrap(),
     ));
     let p = Persistence::new(
         db.clone(),
@@ -143,7 +143,7 @@ fn container(
         service: compose.map(|(_, s)| arka_domain::containers::ComposeService::new(s).unwrap()),
         state,
         health: ContainerHealth::Healthy,
-        started_at: Some(Utc.with_ymd_and_hms(2026, 11, 20, 0, 0, 0).unwrap()),
+        started_at: Some(arka_time::utc_at(2026, 11, 20, 0, 0, 0).unwrap()),
         restart_count: Some(0),
         ports: vec![],
     }
@@ -166,7 +166,7 @@ async fn register(
         Host::parse("127.0.0.1").unwrap(),
         accesses,
         vec![],
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     p.servers.save(&mut server).await.unwrap();
@@ -234,7 +234,7 @@ async fn inventories_groups_and_read_models_over_sqlite() {
         .await
         .unwrap();
     // shop-db is OOM-killed, then recreated with another id.
-    lab.clock.advance(TimeDelta::seconds(2));
+    lab.clock.advance(SignedDuration::from_secs(2));
     lab.commands
         .dispatch(observe(vec![
             container(
@@ -247,7 +247,7 @@ async fn inventories_groups_and_read_models_over_sqlite() {
         ]))
         .await
         .unwrap();
-    lab.clock.advance(TimeDelta::seconds(2));
+    lab.clock.advance(SignedDuration::from_secs(2));
     lab.commands
         .dispatch(observe(vec![
             container(9, "shop-db", running, Some(("shop", "db"))),
@@ -298,7 +298,7 @@ async fn inventories_groups_and_read_models_over_sqlite() {
     );
 
     // Unreachable, then Off: the inventory stays, without live data.
-    lab.clock.advance(TimeDelta::seconds(2));
+    lab.clock.advance(SignedDuration::from_secs(2));
     lab.commands
         .dispatch(MarkDockerUnreachable {
             server_id: web,
@@ -342,7 +342,11 @@ async fn inventories_groups_and_read_models_over_sqlite() {
     // Removing the Docker access drops the server from the tab.
     let mut server = lab.p.servers.get(web).await.unwrap().unwrap();
     server
-        .remove_access(arka_domain::inventory::AccessKind::Docker, 0, Utc::now())
+        .remove_access(
+            arka_domain::inventory::AccessKind::Docker,
+            0,
+            Timestamp::now(),
+        )
         .unwrap();
     lab.p.servers.save(&mut server).await.unwrap();
     lab.p.projections.catch_up().await.unwrap();
@@ -568,11 +572,11 @@ async fn the_monitor_watches_a_real_engine_end_to_end() {
     let cancel = CancellationToken::new();
     let task = monitor.spawn(cancel.clone());
     // Real time: the observations must not go backwards.
-    lab.clock.set(Utc::now());
+    lab.clock.set(Timestamp::now());
 
     monitor.set_watch(&[web]);
     let ask = || async {
-        lab.clock.set(Utc::now());
+        lab.clock.set(Timestamp::now());
         lab.p.projections.catch_up().await.unwrap();
         lab.queries.ask(GetContainerMap).await.unwrap()
     };

@@ -3,6 +3,7 @@
 //! staging area, the read store of the destinations), the runtime (one drill at a time) and
 //! the scheduler in the quiet hours.
 
+use arka_time::{TimeZone, Timestamp};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -129,9 +130,7 @@ impl DrillParts {
     pub fn start(&self, cancel: &CancellationToken) -> JoinHandle<()> {
         self.runtime.spawn_scheduler(
             self.scheduler.clone(),
-            Arc::new(|t: chrono::DateTime<chrono::Utc>| {
-                t.with_timezone(&chrono::Local).naive_local()
-            }),
+            Arc::new(|t: Timestamp| t.to_zoned_datetime(TimeZone::system()).datetime()),
             self.clock.clone(),
             DRILL_TICK,
             cancel.clone(),

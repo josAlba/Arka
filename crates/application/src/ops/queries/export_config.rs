@@ -119,7 +119,7 @@ impl QueryHandler<ExportConfig> for ExportConfigHandler {
         let xml = self.codec.encode(&document)?;
         let file_name = format!(
             "arka-config-{}.xml",
-            self.clock.now().format("%Y-%m-%d_%H%M%S")
+            self.clock.now().strftime("%Y-%m-%d_%H%M%S")
         );
         Ok(ExportedConfigDto {
             xml,

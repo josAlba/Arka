@@ -1,7 +1,7 @@
 //! Domain events of the space watch (SDD §10.9). They travel as
 //! [`crate::DomainEvent::Space`].
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{LowSpacePolicy, Shortfall, SpaceLevel, SpacePath, SpaceSubject, WatchedPath};
 use crate::shared::ByteSize;
@@ -13,7 +13,7 @@ pub enum SpaceEvent {
     SpaceObserved {
         subject: SpaceSubject,
         paths: Vec<WatchedPath>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// A path entered, changed or left `Low`/`Critical` (`to = Unknown`: no longer watched).
     SpaceLevelChanged {
@@ -24,20 +24,20 @@ pub enum SpaceEvent {
         free: Option<ByteSize>,
         total: Option<ByteSize>,
         shortfall: Option<Shortfall>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The watch was turned on or off, or its thresholds changed (configuration audit).
     SpaceWatchChanged {
         subject: SpaceSubject,
         enabled: bool,
         policy: Option<LowSpacePolicy>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 }
 
 impl SpaceEvent {
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         match self {
             Self::SpaceObserved { occurred_at, .. }
             | Self::SpaceLevelChanged { occurred_at, .. }

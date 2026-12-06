@@ -11,7 +11,7 @@ use arka_domain::inventory::{
 };
 use arka_domain::shared::{ImageId, PlanId, RunId, ServerGroupId, ServerId, VersionId};
 use arka_domain::tasks::{BackupPlan, PlanName};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use secrecy::SecretString;
 
 use crate::error::{AppError, ConflictKind};
@@ -55,16 +55,14 @@ pub(crate) fn parse_id<T: FromStr<Err = DomainError>>(raw: &str) -> Result<T, Ap
 pub(crate) fn parse_time(
     field: &'static str,
     raw: Option<&str>,
-) -> Result<Option<DateTime<Utc>>, AppError> {
+) -> Result<Option<Timestamp>, AppError> {
     raw.map(|r| {
-        DateTime::parse_from_rfc3339(r)
-            .map(|d| d.with_timezone(&Utc))
-            .map_err(|e| {
-                AppError::from(DomainError::InvalidValue {
-                    field,
-                    reason: e.to_string(),
-                })
+        arka_time::parse(r).map_err(|e| {
+            AppError::from(DomainError::InvalidValue {
+                field,
+                reason: e.to_string(),
             })
+        })
     })
     .transpose()
 }

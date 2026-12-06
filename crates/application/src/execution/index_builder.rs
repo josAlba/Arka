@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use arka_domain::execution::{BackupRun, PlanSnapshot};
 use arka_domain::tasks::{RetentionPolicy, Source, TableFilter};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::dto::EntryKind;
 use crate::ports::{
@@ -27,7 +27,7 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
-    pub(crate) fn log(&mut self, at: DateTime<Utc>, level: &str, message: impl Into<String>) {
+    pub(crate) fn log(&mut self, at: Timestamp, level: &str, message: impl Into<String>) {
         if self.log.len() < LOG_LINES {
             self.log.push(IndexLogLine {
                 at,
@@ -39,7 +39,7 @@ impl Journal {
 
     pub(crate) fn warn(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         code: &str,
         path: Option<&str>,
         message: impl Into<String>,
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn the_journal_is_bounded() {
         let mut j = Journal::default();
-        let at = chrono::DateTime::<Utc>::UNIX_EPOCH;
+        let at = Timestamp::UNIX_EPOCH;
         for i in 0..(LOG_LINES + 10) {
             j.log(at, "info", format!("{i}"));
         }

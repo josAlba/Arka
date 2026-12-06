@@ -1,6 +1,6 @@
 //! States of a container and of the Docker engine (SDD §6.8, §14.8).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::shared::DomainError;
 
@@ -279,7 +279,7 @@ pub enum DockerReachability {
         engine_version: String,
     },
     Unreachable {
-        since: DateTime<Utc>,
+        since: Timestamp,
         reason: UnreachableReason,
     },
 }

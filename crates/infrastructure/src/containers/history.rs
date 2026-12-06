@@ -18,8 +18,8 @@ use arka_application::containers::dto::ContainerMetricsDto;
 use arka_application::containers::ports::{HistoryResolution, MetricsHistoryReader, MetricsPoint};
 use arka_application::ports::RepoError;
 use arka_domain::shared::ServerId;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::persistence::Database;
 use crate::persistence::codec::db_err;
@@ -33,17 +33,17 @@ pub trait MetricsRecorder: Send + Sync {
         &self,
         server: ServerId,
         samples: Vec<(String, ContainerMetricsDto)>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     );
     /// Closes the minutes of `server` that ended before `now` (the connection closes).
-    async fn flush(&self, server: ServerId, now: DateTime<Utc>);
+    async fn flush(&self, server: ServerId, now: Timestamp);
 }
 
 /// Start of the minute or hour of `at` (Unix seconds).
 #[must_use]
-pub fn bucket(at: DateTime<Utc>, resolution: HistoryResolution) -> i64 {
-    let step = resolution.step().num_seconds();
-    at.timestamp().div_euclid(step) * step
+pub fn bucket(at: Timestamp, resolution: HistoryResolution) -> i64 {
+    let step = resolution.step().as_secs();
+    at.as_second().div_euclid(step) * step
 }
 
 /// Sums of the samples of one open minute.
@@ -97,7 +97,7 @@ impl Acc {
     fn point(&self) -> MetricsPoint {
         let n = f64::from(self.n.max(1));
         MetricsPoint {
-            at: DateTime::from_timestamp(self.bucket, 0).unwrap_or_default(),
+            at: arka_time::from_unix_seconds(self.bucket).unwrap_or_default(),
             samples: self.n,
             cpu_avg: self.cpu_sum / n,
             cpu_max: self.cpu_max,
@@ -125,7 +125,7 @@ impl MinuteAccumulator {
         server: ServerId,
         name: &str,
         m: &ContainerMetricsDto,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Option<MetricsPoint> {
         let b = bucket(at, HistoryResolution::Minute);
         let acc = self
@@ -150,7 +150,7 @@ impl MinuteAccumulator {
     pub fn flush(
         &mut self,
         server: Option<ServerId>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<(ServerId, String, MetricsPoint)> {
         let current = bucket(now, HistoryResolution::Minute);
         let done: Vec<(ServerId, String)> = self
@@ -173,7 +173,7 @@ impl MinuteAccumulator {
 pub struct SqliteMetricsHistory {
     db: Database,
     acc: Mutex<MinuteAccumulator>,
-    last_purge: Mutex<Option<DateTime<Utc>>>,
+    last_purge: Mutex<Option<Timestamp>>,
 }
 
 const UPSERT: &str = "INSERT INTO container_metrics
@@ -265,7 +265,7 @@ impl SqliteMetricsHistory {
         &self,
         server: ServerId,
         samples: &[(String, ContainerMetricsDto)],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<(), RepoError> {
         let closed: Vec<_> = {
             let mut acc = self.lock_acc();
@@ -283,7 +283,7 @@ impl SqliteMetricsHistory {
                 .last_purge
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let due = last.is_none_or(|t| at - t >= TimeDelta::hours(1));
+            let due = last.is_none_or(|t| at - t >= SignedDuration::from_hours(1));
             if due {
                 *last = Some(at);
             }
@@ -299,14 +299,14 @@ impl SqliteMetricsHistory {
     pub async fn close_minutes(
         &self,
         server: Option<ServerId>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), RepoError> {
         let closed = self.lock_acc().flush(server, now);
         self.store(closed).await
     }
 
     /// Deletes minutes older than 24 h and hours older than 30 days.
-    pub async fn purge(&self, now: DateTime<Utc>) -> Result<u64, RepoError> {
+    pub async fn purge(&self, now: Timestamp) -> Result<u64, RepoError> {
         write(&self.db, move |c| {
             Box::pin(async move {
                 let mut deleted = 0;
@@ -334,14 +334,14 @@ impl MetricsRecorder for SqliteMetricsHistory {
         &self,
         server: ServerId,
         samples: Vec<(String, ContainerMetricsDto)>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) {
         if let Err(e) = self.add(server, &samples, at).await {
             tracing::warn!(server_id = %server, error = %e, "metrics history not stored");
         }
     }
 
-    async fn flush(&self, server: ServerId, now: DateTime<Utc>) {
+    async fn flush(&self, server: ServerId, now: Timestamp) {
         if let Err(e) = self.close_minutes(Some(server), now).await {
             tracing::warn!(server_id = %server, error = %e, "metrics history not flushed");
         }
@@ -355,7 +355,7 @@ impl MetricsHistoryReader for SqliteMetricsHistory {
         server: ServerId,
         container: &str,
         resolution: HistoryResolution,
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<Vec<MetricsPoint>, RepoError> {
         let name = container.to_owned();
         let rows: Vec<Row> = read(&self.db, move |c| {
@@ -381,7 +381,7 @@ impl MetricsHistoryReader for SqliteMetricsHistory {
             .into_iter()
             .map(
                 |(b, n, cpu_avg, cpu_max, mem_avg, mem_max, limit, rx, tx, br, bw)| MetricsPoint {
-                    at: DateTime::from_timestamp(b, 0).unwrap_or_default(),
+                    at: arka_time::from_unix_seconds(b).unwrap_or_default(),
                     samples: u32::try_from(n).unwrap_or(u32::MAX),
                     cpu_avg,
                     cpu_max,
@@ -418,15 +418,25 @@ mod tests {
     #[test]
     fn samples_close_into_minute_points() {
         let server = ServerId::new();
-        let t0 = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let t0 = arka_time::from_unix_seconds(1_800_000_000).unwrap();
         let mut acc = MinuteAccumulator::default();
         assert!(acc.add(server, "db", &m(10.0, 100), t0).is_none());
         assert!(
-            acc.add(server, "db", &m(30.0, 300), t0 + TimeDelta::seconds(30))
-                .is_none()
+            acc.add(
+                server,
+                "db",
+                &m(30.0, 300),
+                t0 + SignedDuration::from_secs(30)
+            )
+            .is_none()
         );
         let p = acc
-            .add(server, "db", &m(50.0, 500), t0 + TimeDelta::seconds(61))
+            .add(
+                server,
+                "db",
+                &m(50.0, 500),
+                t0 + SignedDuration::from_secs(61),
+            )
             .unwrap();
         assert_eq!(p.at, t0);
         assert_eq!(p.samples, 2);
@@ -436,13 +446,19 @@ mod tests {
         assert!((p.net_rx - 200.0).abs() < 1e-9);
         assert_eq!(p.memory_limit, Some(4096));
         // The open minute closes only once it ended.
-        assert!(acc.flush(None, t0 + TimeDelta::seconds(90)).is_empty());
-        let flushed = acc.flush(Some(server), t0 + TimeDelta::seconds(121));
+        assert!(
+            acc.flush(None, t0 + SignedDuration::from_secs(90))
+                .is_empty()
+        );
+        let flushed = acc.flush(Some(server), t0 + SignedDuration::from_secs(121));
         assert_eq!(flushed.len(), 1);
         assert_eq!(flushed[0].2.samples, 1);
         assert_eq!(
-            bucket(t0 + TimeDelta::seconds(59), HistoryResolution::Minute),
-            t0.timestamp()
+            bucket(
+                t0 + SignedDuration::from_secs(59),
+                HistoryResolution::Minute
+            ),
+            t0.as_second()
         );
     }
 }

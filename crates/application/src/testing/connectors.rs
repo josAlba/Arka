@@ -1,5 +1,6 @@
 //! Programmable connectors: a MySQL-like dumper, a file tree and an access tester.
 
+use arka_time::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::pin::Pin;
@@ -220,7 +221,7 @@ struct FilesState {
     /// Content served when opened, different from the listed one (changed while copied).
     changed: BTreeMap<String, Vec<u8>>,
     /// The date the listing gives (none by default).
-    modified: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
+    modified: BTreeMap<String, Timestamp>,
     /// What the listings reported to their observers.
     listed: Vec<crate::ports::ListingProgress>,
 }
@@ -261,7 +262,7 @@ impl FakeFileSource {
     }
 
     /// The modification date the listing gives for `path`.
-    pub fn set_modified(&self, path: &str, at: chrono::DateTime<chrono::Utc>) {
+    pub fn set_modified(&self, path: &str, at: Timestamp) {
         lock(&self.state).modified.insert(path.to_owned(), at);
     }
 

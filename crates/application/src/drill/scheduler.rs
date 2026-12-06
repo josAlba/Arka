@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use arka_domain::drill::{DrillTrigger, LastDrill, is_due};
 use arka_domain::shared::{DrillId, PlanId, VersionId};
-use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
+use arka_time::CivilDateTime;
+use arka_time::{SignedDuration, Timestamp};
 
 use super::ports::{DrillJob, DrillRepository, DrillRunner, DrillStore};
 use super::progress::DrillProgress;
@@ -71,11 +72,11 @@ impl DrillScheduler {
     ///
     /// # Errors
     /// A repository failed.
-    pub async fn due(&self, now: DateTime<Utc>) -> Result<Vec<(PlanId, VersionId)>, AppError> {
+    pub async fn due(&self, now: Timestamp) -> Result<Vec<(PlanId, VersionId)>, AppError> {
         let settings = self.d.store.settings().await?;
         let own = self.d.store.plans().await?;
         let last = self.d.repository.last_by_plan().await?;
-        let mut due: Vec<(Option<DateTime<Utc>>, PlanId, VersionId)> = Vec::new();
+        let mut due: Vec<(Option<Timestamp>, PlanId, VersionId)> = Vec::new();
         for plan in self.d.plans.list().await? {
             if plan.is_deleted() {
                 continue;
@@ -111,7 +112,7 @@ impl DrillScheduler {
     ///
     /// # Errors
     /// A repository failed.
-    pub async fn tick(&self, local: NaiveDateTime) -> Result<Option<DrillId>, AppError> {
+    pub async fn tick(&self, local: CivilDateTime) -> Result<Option<DrillId>, AppError> {
         let window = self.d.settings.get().await?.verification;
         if !window.in_window(&local) {
             return Ok(None);
@@ -152,15 +153,15 @@ impl DrillScheduler {
 pub fn next_due(
     cadence: arka_domain::drill::DrillCadence,
     last: Option<LastDrill>,
-    now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
+    now: Timestamp,
+) -> Option<Timestamp> {
     let days = cadence.days()?;
     Some(last.map_or(now, |l| {
         let wait = if l.skipped {
-            TimeDelta::hours(arka_domain::drill::schedule::SKIPPED_RETRY_HOURS)
-                .min(TimeDelta::days(i64::from(days)))
+            SignedDuration::from_hours(arka_domain::drill::schedule::SKIPPED_RETRY_HOURS)
+                .min(SignedDuration::from_hours(24 * (i64::from(days))))
         } else {
-            TimeDelta::days(i64::from(days))
+            SignedDuration::from_hours(24 * (i64::from(days)))
         };
         (l.at + wait).max(now)
     }))

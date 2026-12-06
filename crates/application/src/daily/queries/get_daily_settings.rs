@@ -58,7 +58,7 @@ impl QueryHandler<GetDailySettings> for GetDailySettingsHandler {
                 next_report(
                     &settings.report,
                     last.unwrap_or(now).max(now),
-                    &chrono::Local,
+                    &arka_time::TimeZone::system(),
                 )
             })
             .flatten();

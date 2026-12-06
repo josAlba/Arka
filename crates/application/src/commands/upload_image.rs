@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use arka_domain::inventory::ImageFormat;
 use arka_domain::shared::ImageId;
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 
 use crate::bus::{Command, CommandHandler};
 use crate::context::AppContext;
@@ -44,7 +44,7 @@ impl Command for UploadImage {
 }
 
 /// How long an unused upload is kept.
-const UNUSED_GRACE: TimeDelta = TimeDelta::hours(1);
+const UNUSED_GRACE: SignedDuration = SignedDuration::from_hours(1);
 
 pub struct UploadImageHandler {
     images: Arc<dyn ImageRepository>,
@@ -138,7 +138,7 @@ mod tests {
     fn purges_abandoned_uploads() {
         let env = TestEnv::new();
         let old = env.seed_image(b"old");
-        env.clock.advance(TimeDelta::hours(2));
+        env.clock.advance(SignedDuration::from_hours(2));
         block_on(env.commands().dispatch(UploadImage {
             bytes: PNG.to_vec(),
         }))

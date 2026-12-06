@@ -8,7 +8,7 @@ use arka_domain::catalog::{ContentsSummary, DeletionReason, RetentionRule, Versi
 use arka_domain::execution::{PhaseOutcome, RunErrorKind, RunPhase, RunState};
 use arka_domain::shared::{ByteSize, RunId};
 use arka_domain::tasks::{BackupOptions, BackupPlan, RetentionPolicy};
-use chrono::TimeDelta;
+use arka_time::{SignedDuration, Timestamp};
 use futures::executor::block_on;
 use pretty_assertions::assert_eq;
 use tokio_util::sync::CancellationToken;
@@ -361,7 +361,7 @@ fn a_failure_never_runs_retention_nor_deletes_anything() {
     let (env, plan) = db_env_with(RetentionPolicy::keep_last_n(NonZeroU32::new(2).unwrap()), 0);
     let now = env.clock.now();
     let seeded: Vec<_> = (1..=6)
-        .map(|d| env.seed_version(&plan, now - TimeDelta::days(d), 100))
+        .map(|d| env.seed_version(&plan, now - SignedDuration::from_hours(24 * (d)), 100))
         .collect();
     env.dumper.fail_next_dump(ConnectorError::new(
         ConnectorErrorKind::PermissionDenied,
@@ -620,7 +620,7 @@ fn retention_deletes_exactly_what_the_evaluator_says() {
     // 5, 4, 3, 2, 1 days ago; the oldest is pinned.
     let seeded: Vec<_> = (1..=5)
         .rev()
-        .map(|d| env.seed_version(&plan, now - TimeDelta::days(d), 100))
+        .map(|d| env.seed_version(&plan, now - SignedDuration::from_hours(24 * (d)), 100))
         .collect();
     let mut pinned = env.version(seeded[0].id());
     pinned.pin(now).unwrap();
@@ -681,7 +681,7 @@ fn retention_never_deletes_the_new_version_and_reports_the_quota() {
     let (env, plan) = db_env_with(policy, 0);
     let now = env.clock.now();
     for d in 1..=3 {
-        env.seed_version(&plan, now - TimeDelta::days(d), 100);
+        env.seed_version(&plan, now - SignedDuration::from_hours(24 * (d)), 100);
     }
     let (_, outcome) = run_ok(&env, &plan);
     let RunOutcome::Succeeded {
@@ -707,7 +707,7 @@ fn retention_never_deletes_the_new_version_and_reports_the_quota() {
 fn deleted_versions_are_not_touched_again_by_retention() {
     let (env, plan) = db_env_with(RetentionPolicy::keep_last_n(NonZeroU32::MIN), 0);
     let now = env.clock.now();
-    let old = env.seed_version(&plan, now - TimeDelta::days(9), 100);
+    let old = env.seed_version(&plan, now - SignedDuration::from_hours(216), 100);
     env.seed_deleted(&old);
     let (_, outcome) = run_ok(&env, &plan);
     assert!(matches!(outcome, RunOutcome::Succeeded { deleted: 0, .. }));
@@ -731,7 +731,7 @@ fn a_version_pinned_while_retention_runs_is_not_deleted() {
     struct PinAfterListing {
         inner: Arc<dyn VersionRepository>,
         target: VersionId,
-        now: chrono::DateTime<chrono::Utc>,
+        now: Timestamp,
         calls: AtomicUsize,
     }
 
@@ -769,7 +769,7 @@ fn a_version_pinned_while_retention_runs_is_not_deleted() {
 
     let (env, plan) = db_env_with(RetentionPolicy::keep_last_n(NonZeroU32::MIN), 0);
     let now = env.clock.now();
-    let old = env.seed_version(&plan, now - TimeDelta::days(3), 100);
+    let old = env.seed_version(&plan, now - SignedDuration::from_hours(72), 100);
     let pipeline = BackupPipeline::new(PipelineDeps {
         runs: env.runs.clone(),
         versions: Arc::new(PinAfterListing {

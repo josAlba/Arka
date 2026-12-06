@@ -3,6 +3,7 @@
 //! their events in the outbox in the same transaction) and the journal of the drills in
 //! progress (`drill_journal`).
 
+use arka_time::Timestamp;
 use std::collections::BTreeMap;
 
 use arka_application::drill::ports::{
@@ -17,7 +18,6 @@ use arka_domain::inventory::AccessKind;
 use arka_domain::shared::{DrillId, PlanId, ServerId};
 use arka_domain::tasks::DbName;
 use async_trait::async_trait;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::persistence::Database;
@@ -169,7 +169,7 @@ impl DrillStore for SqliteDrillStore {
             TestServerChoice::None => ("none", None),
             TestServerChoice::Server(id) => ("server", Some(id.to_string())),
         };
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         write(&self.db, move |c| {
             Box::pin(async move {
                 sqlx::query(

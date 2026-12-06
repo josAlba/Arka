@@ -167,7 +167,7 @@ impl ReadOnlyGitReader {
                 remote.push(RemoteFile {
                     rel: entry.relative.replace('\\', "/"),
                     size: entry.size,
-                    mtime: entry.modified.map(|m| m.timestamp()),
+                    mtime: entry.modified.map(|m| m.as_second()),
                 });
             }
         }
@@ -226,7 +226,7 @@ impl ReadOnlyGitReader {
                 files.push((
                     entry.relative.replace('\\', "/"),
                     entry.size,
-                    entry.modified.map(|m| m.timestamp()),
+                    entry.modified.map(|m| m.as_second()),
                 ));
             }
         }

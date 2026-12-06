@@ -1,6 +1,6 @@
 //! Domain events of a restore (SDD §6.12). They travel as [`crate::DomainEvent::Restore`].
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::RestorePhase;
 use crate::execution::RunError;
@@ -14,12 +14,12 @@ pub enum RestoreEvent {
         /// Servers written to (empty when every item goes to this computer).
         servers: Vec<ServerId>,
         items: u32,
-        point_in_time: Option<DateTime<Utc>>,
-        occurred_at: DateTime<Utc>,
+        point_in_time: Option<Timestamp>,
+        occurred_at: Timestamp,
     },
     RestoreStarted {
         restore_id: RestoreId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreItemStarted {
         restore_id: RestoreId,
@@ -28,13 +28,13 @@ pub enum RestoreEvent {
         server_id: Option<ServerId>,
         /// The plan that backs up the target resource (its line shows "Restaurando").
         plan_id: Option<PlanId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreItemPhaseStarted {
         restore_id: RestoreId,
         item_id: RestoreItemId,
         phase: RestorePhase,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreItemPhaseCompleted {
         restore_id: RestoreId,
@@ -42,14 +42,14 @@ pub enum RestoreEvent {
         phase: RestorePhase,
         bytes: ByteSize,
         items: u64,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// The safety backups finished and their versions are protected ("antes de restaurar").
     RestoreSafetyBackupTaken {
         restore_id: RestoreId,
         runs: Vec<RunId>,
         versions: Vec<VersionId>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreItemSucceeded {
         restore_id: RestoreId,
@@ -60,7 +60,7 @@ pub enum RestoreEvent {
         items: u64,
         bytes: ByteSize,
         warnings: u32,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreItemFailed {
         restore_id: RestoreId,
@@ -68,27 +68,27 @@ pub enum RestoreEvent {
         server_id: Option<ServerId>,
         plan_id: Option<PlanId>,
         error: RunError,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreSucceeded {
         restore_id: RestoreId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestorePartiallySucceeded {
         restore_id: RestoreId,
         succeeded: u32,
         failed: u32,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreFailed {
         restore_id: RestoreId,
         /// The error of the first failed item.
         error: Option<RunError>,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     RestoreCancelled {
         restore_id: RestoreId,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 }
 
@@ -112,7 +112,7 @@ impl RestoreEvent {
     }
 
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         match self {
             Self::RestoreQueued { occurred_at, .. }
             | Self::RestoreStarted { occurred_at, .. }

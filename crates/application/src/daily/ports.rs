@@ -10,8 +10,8 @@ use arka_domain::inventory::SecretRef;
 use arka_domain::ops::{AlertKind, Severity};
 use arka_domain::shared::{PlanId, RunId, ServerId};
 use arka_domain::tasks::{NetworkCost, PowerState, RunConditions, UnmetCondition};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 use thiserror::Error;
 
@@ -154,18 +154,18 @@ pub trait DailyStore: Send + Sync {
     async fn settings(&self) -> Result<DailySettings, RepoError>;
     async fn save_settings(&self, settings: &DailySettings) -> Result<(), RepoError>;
     /// When the last periodic report went out.
-    async fn report_sent_at(&self) -> Result<Option<DateTime<Utc>>, RepoError>;
-    async fn set_report_sent_at(&self, at: DateTime<Utc>) -> Result<(), RepoError>;
+    async fn report_sent_at(&self) -> Result<Option<Timestamp>, RepoError>;
+    async fn set_report_sent_at(&self, at: Timestamp) -> Result<(), RepoError>;
 }
 
 /// In-memory [`DailyStore`] (tests).
 #[derive(Debug, Default)]
 pub struct MemoryDailyStore {
-    state: Mutex<(DailySettings, Option<DateTime<Utc>>)>,
+    state: Mutex<(DailySettings, Option<Timestamp>)>,
 }
 
 impl MemoryDailyStore {
-    fn lock(&self) -> std::sync::MutexGuard<'_, (DailySettings, Option<DateTime<Utc>>)> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (DailySettings, Option<Timestamp>)> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -183,11 +183,11 @@ impl DailyStore for MemoryDailyStore {
         Ok(())
     }
 
-    async fn report_sent_at(&self) -> Result<Option<DateTime<Utc>>, RepoError> {
+    async fn report_sent_at(&self) -> Result<Option<Timestamp>, RepoError> {
         Ok(self.lock().1)
     }
 
-    async fn set_report_sent_at(&self, at: DateTime<Utc>) -> Result<(), RepoError> {
+    async fn set_report_sent_at(&self, at: Timestamp) -> Result<(), RepoError> {
         self.lock().1 = Some(at);
         Ok(())
     }
@@ -255,7 +255,7 @@ pub trait PowerConditions: Send + Sync {
     /// The current Wi-Fi network, if any and readable.
     async fn ssid(&self) -> Option<String>;
     /// Wakes the computer at `at` (replaces the previous wake-up of Arka).
-    async fn schedule_wake(&self, at: DateTime<Utc>) -> Result<(), WakeError>;
+    async fn schedule_wake(&self, at: Timestamp) -> Result<(), WakeError>;
     /// Cancels the wake-up of Arka, if any.
     async fn cancel_wake(&self) -> Result<(), WakeError>;
     fn capabilities(&self) -> PowerCapabilities;
@@ -281,12 +281,12 @@ pub trait RunGate: Send + Sync {
 pub struct DeferredRun {
     pub plan_id: PlanId,
     /// The fire it stands for.
-    pub fire_time: DateTime<Utc>,
+    pub fire_time: Timestamp,
     pub reason: UnmetCondition,
-    pub since: DateTime<Utc>,
-    pub next_check: DateTime<Utc>,
+    pub since: Timestamp,
+    pub next_check: Timestamp,
     /// The next fire of the plan: the deferral is dropped then (`None`: no next fire).
-    pub until: Option<DateTime<Utc>>,
+    pub until: Option<Timestamp>,
 }
 
 /// The deferred runs, in memory (they are not domain state: a restart forgets them and the
@@ -406,8 +406,8 @@ pub struct RunSpan {
     pub run_id: RunId,
     pub plan_id: PlanId,
     pub server_id: ServerId,
-    pub started_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
     pub outcome: SpanOutcome,
     /// Stored size of the version it produced.
     pub stored_bytes: Option<u64>,
@@ -421,7 +421,7 @@ pub struct OpenAlert {
     /// Names as the alert keeps them (`planName`, `serverName`…).
     pub subject: String,
     pub count: u32,
-    pub first_at: DateTime<Utc>,
+    pub first_at: Timestamp,
 }
 
 /// The last measure of a watched path (`rm_space`).
@@ -454,9 +454,9 @@ pub struct DrillFailureLine {
     pub plan_id: PlanId,
     pub plan_name: String,
     pub server_name: String,
-    pub version_created_at: DateTime<Utc>,
+    pub version_created_at: Timestamp,
     pub reason: String,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// The restore drills of a period.
@@ -474,27 +474,24 @@ pub struct DrillReportSummary {
 #[async_trait]
 pub trait DailyReader: Send + Sync {
     /// Runs that started or ended in `[from, to)`, oldest first.
-    async fn runs_between(
-        &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
-    ) -> Result<Vec<RunSpan>, RepoError>;
+    async fn runs_between(&self, from: Timestamp, to: Timestamp)
+    -> Result<Vec<RunSpan>, RepoError>;
     /// Average duration of the last `last` successful runs of every plan.
     async fn average_durations(&self, last: u32) -> Result<HashMap<PlanId, Duration>, RepoError>;
     /// Bytes stored by the versions that existed at `at` (deleted ones count until deleted).
-    async fn stored_bytes_at(&self, at: DateTime<Utc>) -> Result<u64, RepoError>;
+    async fn stored_bytes_at(&self, at: Timestamp) -> Result<u64, RepoError>;
     async fn open_alerts(&self) -> Result<Vec<OpenAlert>, RepoError>;
     async fn space(&self) -> Result<Vec<SpaceSample>, RepoError>;
     async fn verification_between(
         &self,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
+        from: Timestamp,
+        to: Timestamp,
     ) -> Result<VerificationSummary, RepoError>;
     /// The restore drills that ended in `[from, to)` (none where they are not recorded).
     async fn drills_between(
         &self,
-        _from: DateTime<Utc>,
-        _to: DateTime<Utc>,
+        _from: Timestamp,
+        _to: Timestamp,
     ) -> Result<DrillReportSummary, RepoError> {
         Ok(DrillReportSummary::default())
     }

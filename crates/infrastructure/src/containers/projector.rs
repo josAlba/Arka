@@ -11,8 +11,8 @@ use arka_domain::DomainEvent;
 use arka_domain::containers::DockerReachability;
 use arka_domain::inventory::{Access, AccessKind, DockerTransport};
 use arka_domain::shared::ServerId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 
 use super::activity::describe;
 use super::model::{ContainerJson, ReachabilityJson};
@@ -111,7 +111,7 @@ impl ContainerMapProjector {
             }
             None => None,
         };
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         write(&self.db, move |c| {
             Box::pin(async move {
                 sqlx::query("DELETE FROM rm_container_map WHERE server_id = ?")

@@ -4,7 +4,7 @@
 use arka_domain::inventory::{Access, FtpSecurity, Port, SecretRef, ServerHealth, Username};
 use arka_domain::ops::{SpaceLevel, SpaceSubject};
 use arka_domain::shared::ByteSize;
-use chrono::TimeDelta;
+use arka_time::SignedDuration;
 use futures::executor::block_on;
 use pretty_assertions::assert_eq;
 
@@ -172,7 +172,7 @@ fn this_mac_knows_whether_the_next_copies_fit() {
     env.base.store.set_free(200 * GB);
     let server = server_row("web-01", ServerHealth::Online);
     let mut shop = resource_row(&server, "/var/www");
-    shop.next_run_at = Some(env.base.clock.now() + TimeDelta::hours(3));
+    shop.next_run_at = Some(env.base.clock.now() + SignedDuration::from_hours(3));
     shop.versions_kept = 2;
     shop.stored_bytes = ByteSize::new(400 * GB);
     env.base.reader.set(vec![server], vec![shop]);

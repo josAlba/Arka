@@ -1,6 +1,6 @@
 //! Lifecycle state of a version.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::DeletionReason;
 
@@ -12,7 +12,7 @@ pub enum VersionStatus {
     Corrupt,
     Deleted {
         reason: DeletionReason,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
 }
 

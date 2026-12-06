@@ -4,6 +4,7 @@
 //! through SQLite and its outbox.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use arka_time::{SignedDuration, Timestamp};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -33,7 +34,6 @@ use arka_domain::tasks::{PlanTarget, PlanTargets, RepoSubdir};
 use arka_infrastructure::destinations::{MountedVolumeStore, StaticVolumeWatcher};
 use arka_infrastructure::persistence::{Database, Persistence};
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
 
@@ -127,10 +127,10 @@ fn volume_destination(name: &str, uuid: &str) -> Destination {
             root: RelativePath::new("Arka").unwrap(),
             share: None,
         },
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
-    d.mark_connected(Utc::now()).unwrap();
+    d.mark_connected(Timestamp::now()).unwrap();
     d.pull_events();
     d
 }
@@ -179,7 +179,7 @@ async fn a_volume_to_volume_move_survives_a_disconnection_and_resumes() {
     stored
         .change_targets(
             PlanTargets::new(vec![PlanTarget::primary(old.id())]).unwrap(),
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
     env.plans.save(&mut stored).await.unwrap();
@@ -209,7 +209,7 @@ async fn a_volume_to_volume_move_survives_a_disconnection_and_resumes() {
                 server: server.id(),
                 run: RunId::new(),
                 kind: plan.source().kind(),
-                created_at: Utc::now() - chrono::TimeDelta::days(3 - i64::from(i)),
+                created_at: Timestamp::now() - SignedDuration::from_hours(24 * (3 - i64::from(i))),
                 file: file.clone(),
                 original_size: size,
                 stored_size: size,
@@ -224,7 +224,7 @@ async fn a_volume_to_volume_move_survives_a_disconnection_and_resumes() {
             },
             old.id(),
             (size, sha),
-            Utc::now(),
+            Timestamp::now(),
         );
         v.pull_events();
         env.versions.save(&mut v).await.unwrap();
@@ -409,10 +409,10 @@ async fn transfers_and_quotas_round_trip_through_sqlite() {
             DestinationQuota::new(ByteSize::new(500_000_000_000), QuotaPolicy::StopAndWarn, 80)
                 .unwrap(),
         ),
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
-    d.observe_quota_usage(ByteSize::new(600_000_000_000), false, Utc::now())
+    d.observe_quota_usage(ByteSize::new(600_000_000_000), false, Timestamp::now())
         .unwrap();
     let mut saved = d.clone();
     p.destinations.save(&mut saved).await.unwrap();
@@ -433,7 +433,7 @@ async fn transfers_and_quotas_round_trip_through_sqlite() {
         TransferScope::plans([plan]).unwrap(),
         true,
         true,
-        Utc::now(),
+        Timestamp::now(),
     )
     .unwrap();
     p.transfers.save(&mut t).await.unwrap();
@@ -441,7 +441,7 @@ async fn transfers_and_quotas_round_trip_through_sqlite() {
     t.begin().unwrap();
     t.plan_pass(2, ByteSize::new(20)).unwrap();
     t.record_copied(ByteSize::new(10)).unwrap();
-    t.fail(d.id(), true, "Disco desconectado", Utc::now())
+    t.fail(d.id(), true, "Disco desconectado", Timestamp::now())
         .unwrap();
     p.transfers.save(&mut t).await.unwrap();
     let back = p.transfers.get(t.id()).await.unwrap().unwrap();
@@ -451,9 +451,9 @@ async fn transfers_and_quotas_round_trip_through_sqlite() {
     // A stale copy is refused (optimistic concurrency).
     let mut stale = back.clone();
     let mut fresh = back;
-    fresh.resume(Utc::now()).unwrap();
+    fresh.resume(Timestamp::now()).unwrap();
     p.transfers.save(&mut fresh).await.unwrap();
-    stale.cancel(Utc::now()).unwrap();
+    stale.cancel(Timestamp::now()).unwrap();
     assert!(p.transfers.save(&mut stale).await.is_err());
 
     // Every event reads back from the outbox.

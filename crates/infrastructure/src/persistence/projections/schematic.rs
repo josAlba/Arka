@@ -13,8 +13,8 @@ use arka_domain::catalog::{ContentsItem, ContentsSummary};
 use arka_domain::execution::RunPhase;
 use arka_domain::inventory::ServerHealth;
 use arka_domain::shared::ServerId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::SqliteConnection;
 
 use super::RebuildableProjector;
@@ -67,6 +67,8 @@ enum Work {
     /// Restores: the "Restaurando" line is computed live by `GetSchematic`.
     Nothing,
     Server(String),
+    /// The server and every resource of it.
+    ServerAndResources(String),
     Group(String),
     AllGroups,
     Health {
@@ -93,19 +95,28 @@ fn work(event: &DomainEvent) -> Work {
         | E::SourceControl(_)
         | E::Space(_)
         | E::Alert(_)
-        | E::TargetsChanged { .. }
         | E::ServerBandwidthChanged { .. }
-        | E::PlanFormatChanged { .. }
         | E::VersionDrilled { .. } => Work::Nothing,
+        // The destinations of a resource (and their roles) live in its row.
+        E::TargetsChanged {
+            plan_id, server_id, ..
+        }
+        | E::PlanFormatChanged {
+            plan_id, server_id, ..
+        } => Work::Plan {
+            plan: plan_id.to_string(),
+            server: server_id.to_string(),
+        },
         // A copy deleted by the retention of a destination changes what the plan keeps.
         E::Storage(arka_domain::storage::StorageEvent::VersionCopyDeleted { plan_id, .. }) => {
             Work::Resource(plan_id.to_string())
         }
         E::Storage(_) => Work::Nothing,
-        E::ServerRegistered { server_id, .. }
-        | E::ServerUpdated { server_id, .. }
+        // The accesses (TLS, tunnel, trusted keys…) decide the transit lock of every resource.
+        E::ServerUpdated { server_id, .. }
         | E::AccessAdded { server_id, .. }
-        | E::AccessRemoved { server_id, .. }
+        | E::AccessRemoved { server_id, .. } => Work::ServerAndResources(server_id.to_string()),
+        E::ServerRegistered { server_id, .. }
         | E::ServerRemoved { server_id, .. }
         | E::ServerMovedToGroup { server_id, .. }
         | E::ServerAppearanceChanged { server_id, .. } => Work::Server(server_id.to_string()),
@@ -195,6 +206,20 @@ impl Projector for SchematicProjector {
                 match work {
                     Work::Nothing => Ok(()),
                     Work::Server(id) => refresh_server(c, &id).await,
+                    Work::ServerAndResources(id) => {
+                        refresh_server(c, &id).await?;
+                        let plans: Vec<String> = sqlx::query_scalar(
+                            "SELECT id FROM plans WHERE server_id = ? AND deleted = 0",
+                        )
+                        .bind(&id)
+                        .fetch_all(&mut *c)
+                        .await
+                        .map_err(db_err)?;
+                        for plan in plans {
+                            refresh_resource(c, &plan).await?;
+                        }
+                        Ok(())
+                    }
                     Work::Group(id) => {
                         refresh_group(c, &id).await?;
                         refresh_all_groups(c).await
@@ -317,7 +342,7 @@ async fn refresh_group(c: &mut SqliteConnection, id: &str) -> Result<(), RepoErr
     .bind(color)
     .bind(icon)
     .bind(position)
-    .bind(ts(Utc::now()))
+    .bind(ts(Timestamp::now()))
     .execute(&mut *c)
     .await
     .map_err(db_err)?;
@@ -395,7 +420,7 @@ async fn refresh_server(c: &mut SqliteConnection, id: &str) -> Result<(), RepoEr
     .bind(s.icon)
     .bind(s.group_color)
     .bind(s.created_at)
-    .bind(ts(Utc::now()))
+    .bind(ts(Timestamp::now()))
     .execute(&mut *c)
     .await
     .map_err(db_err)?;
@@ -427,7 +452,9 @@ struct FinishedRun {
 fn duration_ms(started: Option<&str>, finished: &str) -> Result<i64, RepoError> {
     let Some(started) = started else { return Ok(0) };
     Ok((parse_ts(finished)? - parse_ts(started)?)
-        .num_milliseconds()
+        .as_millis()
+        .try_into()
+        .unwrap_or(i64::MAX)
         .max(0))
 }
 
@@ -643,7 +670,7 @@ async fn refresh_resource(c: &mut SqliteConnection, plan_id: &str) -> Result<(),
     .bind(&plan.targets_json)
     .bind(source_volume_json)
     .bind(&plan.created_at)
-    .bind(ts(Utc::now()))
+    .bind(ts(Timestamp::now()))
     .execute(&mut *c)
     .await
     .map_err(db_err)?;

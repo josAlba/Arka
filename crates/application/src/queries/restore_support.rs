@@ -113,7 +113,7 @@ pub fn restore_summary(job: &RestoreJob, names: &HashMap<ServerId, String>) -> R
         started_at: job.started_at().map(timestamp),
         finished_at: job.finished_at().map(timestamp),
         duration_ms: match (job.started_at(), job.finished_at()) {
-            (Some(s), Some(f)) => u64::try_from((f - s).num_milliseconds()).ok(),
+            (Some(s), Some(f)) => u64::try_from((f - s).as_millis()).ok(),
             _ => None,
         },
         state: job.state().into(),
@@ -182,7 +182,7 @@ pub fn item_dto(
         skipped: outcome.skipped,
         duration_ms: item
             .duration()
-            .and_then(|d| u64::try_from(d.num_milliseconds()).ok()),
+            .and_then(|d| u64::try_from(d.as_millis()).ok()),
     }
 }
 

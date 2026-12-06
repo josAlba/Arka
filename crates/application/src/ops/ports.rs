@@ -5,8 +5,8 @@
 use arka_domain::catalog::{ContentsSummary, RepositoryPath};
 use arka_domain::shared::{ByteSize, PlanId, RestoreId, RunId, ServerId, Sha256, VersionId};
 use arka_domain::tasks::SourceKind;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Timelike, Utc};
 use secrecy::SecretString;
 use thiserror::Error;
 
@@ -119,7 +119,7 @@ pub struct Notification {
     pub target: Option<NotificationTarget>,
     /// How many events it stands for (> 1 when the throttle grouped several).
     pub count: u32,
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
 }
 
 /// Why a notification or a webhook call could not be delivered.
@@ -233,7 +233,7 @@ impl VerificationSchedule {
 
     /// Whether `local` (a time of this computer) is inside the quiet hours.
     #[must_use]
-    pub fn in_window<T: Timelike>(&self, local: &T) -> bool {
+    pub fn in_window(&self, local: &arka_time::CivilDateTime) -> bool {
         let hour = u8::try_from(local.hour()).unwrap_or(0);
         let (start, end) = (self.window_start_hour, self.window_end_hour);
         if start == end {
@@ -247,10 +247,10 @@ impl VerificationSchedule {
 
     /// Whether a pass is due: enabled and the last one is older than `every_days`.
     #[must_use]
-    pub fn is_due(&self, last_pass: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    pub fn is_due(&self, last_pass: Option<Timestamp>, now: Timestamp) -> bool {
         self.enabled
             && last_pass.is_none_or(|last| {
-                now - last >= chrono::TimeDelta::days(i64::from(self.every_days.max(1)))
+                now - last >= SignedDuration::from_hours(24 * (i64::from(self.every_days.max(1))))
             })
     }
 }
@@ -322,8 +322,8 @@ pub struct VerificationProgress {
     pub checked: u32,
     /// Versions the pass in flight will check.
     pub total: u32,
-    pub last_pass_at: Option<DateTime<Utc>>,
-    pub next_pass_at: Option<DateTime<Utc>>,
+    pub last_pass_at: Option<Timestamp>,
+    pub next_pass_at: Option<Timestamp>,
 }
 
 /// The background verifier ("Verificar todo ahora").
@@ -361,7 +361,7 @@ pub struct ScannedVersion {
     pub server_id: Option<ServerId>,
     pub server_name: Option<String>,
     pub kind: SourceKind,
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
     pub original_size: ByteSize,
     pub contents: ContentsSummary,
     pub warnings: u32,
@@ -482,7 +482,7 @@ pub trait ConfigCipher: Send + Sync {
 pub trait ActivityRecorder: Send + Sync {
     async fn record(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         category: ActivityCategory,
         level: ActivityLevel,
         key: &'static str,

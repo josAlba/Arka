@@ -5,8 +5,8 @@
 
 use arka_application::background::ports::{SchedulePause, SchedulePauseStore};
 use arka_application::ports::RepoError;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use tokio::sync::Mutex;
 
 use crate::persistence::Database;
@@ -125,7 +125,7 @@ impl SchedulePauseStore for SqliteBackgroundStore {
         Ok(())
     }
 
-    async fn expire(&self, now: DateTime<Utc>) -> Result<Option<SchedulePause>, RepoError> {
+    async fn expire(&self, now: Timestamp) -> Result<Option<SchedulePause>, RepoError> {
         let mut cache = self.cache.lock().await;
         let current = match *cache {
             Some(pause) => pause,

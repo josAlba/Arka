@@ -22,11 +22,11 @@ use arka_infrastructure::persistence::{
     Database, ProjectionRunner, SqliteActivityLog, SqliteActivityReader, SqliteCatalogReader,
     SqlitePlanRepository, SqliteServerRepository, SqliteVersionRepository,
 };
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 1, 3, 15, 0).unwrap()
+fn t0() -> Timestamp {
+    arka_time::utc_at(2026, 11, 1, 3, 15, 0).unwrap()
 }
 
 struct Fixture {
@@ -68,7 +68,7 @@ fn db_source(name: &str) -> Source {
 }
 
 fn version(plan: &BackupPlan, day: i64) -> BackupVersion {
-    let at = t0() + TimeDelta::days(day);
+    let at = t0() + SignedDuration::from_hours(24 * (day));
     let files = matches!(plan.source(), Source::Files { .. });
     BackupVersion::record(
         NewVersion {
@@ -80,7 +80,7 @@ fn version(plan: &BackupPlan, day: i64) -> BackupVersion {
             created_at: at,
             file: RepositoryPath::in_subdir(
                 plan.repo_subdir(),
-                &format!("{}.zip", at.format("%Y-%m-%d_%H%M%S")),
+                &format!("{}.zip", at.strftime("%Y-%m-%d_%H%M%S")),
             )
             .unwrap(),
             original_size: ByteSize::new(1000),
@@ -257,8 +257,8 @@ async fn registry_filters() {
     );
     let window = f
         .versions(VersionFilter {
-            from: Some(t0() + TimeDelta::days(2)),
-            to: Some(t0() + TimeDelta::days(3)),
+            from: Some(t0() + SignedDuration::from_hours(48)),
+            to: Some(t0() + SignedDuration::from_hours(72)),
             ..VersionFilter::default()
         })
         .await;
@@ -364,7 +364,7 @@ async fn activity_filters_and_pagination() {
     let log = SqliteActivityLog::new(f.db.clone());
     for i in 0..3 {
         log.record(
-            t0() + TimeDelta::days(30 + i),
+            t0() + SignedDuration::from_hours(24 * (30 + i)),
             ActivityCategory::System,
             if i == 2 {
                 ActivityLevel::Error
@@ -438,8 +438,8 @@ async fn activity_filters_and_pagination() {
     .await;
     assert_eq!(manual.len(), 2);
     let window = list(&ActivityFilter {
-        from: Some(t0() + TimeDelta::days(30)),
-        to: Some(t0() + TimeDelta::days(31)),
+        from: Some(t0() + SignedDuration::from_hours(720)),
+        to: Some(t0() + SignedDuration::from_hours(744)),
         ..ActivityFilter::default()
     })
     .await;
@@ -466,7 +466,7 @@ async fn activity_filters_and_pagination() {
 async fn activity_cursor_handles_duplicate_timestamps() {
     let f = fixture().await;
     let log = SqliteActivityLog::new(f.db.clone());
-    let at = t0() + TimeDelta::days(60);
+    let at = t0() + SignedDuration::from_hours(1440);
     for i in 0..7 {
         log.record(
             at,

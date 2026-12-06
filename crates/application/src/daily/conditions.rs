@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use arka_domain::shared::PlanId;
 use arka_domain::tasks::{BackupPlan, PowerState, RunConditions, UnmetCondition};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
 
 use super::ports::{DailyStore, PowerConditions, RunGate};
 use crate::context::FireCalendar;
@@ -86,9 +86,9 @@ impl RunGate for ConditionGate {
 pub fn next_wake(
     plans: &[BackupPlan],
     calendar: &dyn FireCalendar,
-    now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
-    let ahead = TimeDelta::from_std(WAKE_AHEAD).unwrap_or_default();
+    now: Timestamp,
+) -> Option<Timestamp> {
+    let ahead = arka_time::signed_from_std(WAKE_AHEAD);
     plans
         .iter()
         .filter(|p| p.is_enabled() && !p.is_deleted() && p.is_scheduled())
@@ -106,7 +106,6 @@ pub fn next_wake(
 mod tests {
     use arka_domain::services::NextFireCalculator;
     use arka_domain::tasks::{BackupOptions, CronExpr, NetworkCost, Schedule};
-    use chrono::TimeZone;
     use futures::executor::block_on;
 
     use super::*;
@@ -162,7 +161,7 @@ mod tests {
         let env = TestEnv::new();
         let server = env.seed_server("web-01", vec![mysql_access()]);
         let mut plan = env.seed_db_plan(&server, "shop");
-        let now = Utc.with_ymd_and_hms(2026, 11, 26, 1, 0, 0).unwrap();
+        let now = arka_time::utc_at(2026, 11, 26, 1, 0, 0).unwrap();
         plan.reschedule(
             Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
             plan.misfire_policy(),
@@ -172,12 +171,12 @@ mod tests {
         let calendar = NextFireCalculator::utc();
         assert_eq!(
             next_wake(&[plan.clone()], &calendar, now),
-            Some(Utc.with_ymd_and_hms(2026, 11, 26, 3, 13, 0).unwrap())
+            Some(arka_time::utc_at(2026, 11, 26, 3, 13, 0).unwrap())
         );
-        let late = Utc.with_ymd_and_hms(2026, 11, 26, 3, 14, 0).unwrap();
+        let late = arka_time::utc_at(2026, 11, 26, 3, 14, 0).unwrap();
         assert_eq!(
             next_wake(&[plan.clone()], &calendar, late),
-            Some(Utc.with_ymd_and_hms(2026, 11, 27, 3, 13, 0).unwrap()),
+            Some(arka_time::utc_at(2026, 11, 27, 3, 13, 0).unwrap()),
             "too close: the next day's"
         );
         plan.disable(now).unwrap();

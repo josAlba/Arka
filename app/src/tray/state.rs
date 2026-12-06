@@ -5,7 +5,7 @@
 
 use arka_application::background::dto::{SchedulePauseDto, TrayStatusDto};
 use arka_application::dto::RunProgressDto;
-use chrono::{DateTime, Datelike, FixedOffset, Offset, TimeZone, Timelike};
+use arka_time::ZonedDateTime;
 
 /// The state of the icon. When several hold, the first one wins: copying (or restoring) >
 /// critical > warning > paused > idle. Each is a still image (`controller::glyph_of`): a
@@ -62,21 +62,23 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 /// `hasta las 18:00`, `hasta mañana a las 08:00`, `hasta el 30/11 a las 08:00` or
 /// `hasta que las reanudes`, in the local time of `now`.
 #[must_use]
-pub fn until_label<Tz: TimeZone>(pause: &SchedulePauseDto, now: &DateTime<Tz>) -> String {
+pub fn until_label(pause: &SchedulePauseDto, now: &ZonedDateTime) -> String {
     let Some(until) = pause
         .until
         .as_deref()
-        .and_then(|u| DateTime::parse_from_rfc3339(u).ok())
+        .and_then(|u| arka_time::parse(u).ok())
     else {
         return "hasta que las reanudes".to_owned();
     };
-    let offset: FixedOffset = now.offset().fix();
-    let until = until.with_timezone(&offset);
-    let today = now.date_naive();
+    let until = until.to_zoned_datetime(now.time_zone().clone());
+    let today = now.date();
     let hour = format!("{:02}:{:02}", until.hour(), until.minute());
-    if until.date_naive() == today {
+    if until.date() == today {
         format!("hasta las {hour}")
-    } else if today.succ_opt() == Some(until.date_naive()) {
+    } else if today
+        .tomorrow()
+        .is_ok_and(|tomorrow| until.date() == tomorrow)
+    {
         format!("hasta mañana a las {hour}")
     } else {
         format!("hasta el {}/{} a las {hour}", until.day(), until.month())
@@ -95,11 +97,7 @@ fn percent(sample: &RunProgressDto) -> Option<u64> {
 /// The view of a status. `progress` is the last `run://progress` sample (the percentage of
 /// the tooltip); `now` gives the local time of the pause.
 #[must_use]
-pub fn view<Tz: TimeZone>(
-    status: &TrayStatusDto,
-    progress: &[RunProgressDto],
-    now: &DateTime<Tz>,
-) -> TrayView {
+pub fn view(status: &TrayStatusDto, progress: &[RunProgressDto], now: &ZonedDateTime) -> TrayView {
     let copying = !status.runs.is_empty() || !status.restores.is_empty() || !progress.is_empty();
     let critical = status.alerts.open_critical > 0;
     let warning = status.alerts.open_warning > 0;
@@ -207,13 +205,13 @@ fn capitalise(s: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
+    use arka_time::TimeZone;
 
     use arka_application::background::dto::{
         TrayDiskDto, TrayPlansDto, TrayRestoreDto, TrayRunDto,
     };
     use arka_application::dto::{IdentityDto, RunPhaseDto, SourceKindDto};
     use arka_application::ops::alerts::dto::AlertSummaryDto;
-    use chrono::Utc;
 
     use super::*;
 
@@ -282,8 +280,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn now() -> DateTime<FixedOffset> {
-        DateTime::parse_from_rfc3339("2026-11-27T12:00:00+01:00").unwrap()
+    fn now() -> ZonedDateTime {
+        let madrid = TimeZone::fixed(arka_time::Offset::from_seconds(3600).unwrap());
+        arka_time::parse("2026-11-27T12:00:00+01:00")
+            .unwrap()
+            .to_zoned_datetime(madrid)
     }
 
     /// Every combination of the four facts, and the one that wins.
@@ -411,7 +412,9 @@ pub(crate) mod tests {
             "hasta el 30/11 a las 08:00"
         );
         assert_eq!(until_label(&pause(None), &now), "hasta que las reanudes");
-        let utc = Utc.with_ymd_and_hms(2026, 11, 27, 12, 0, 0).unwrap();
+        let utc = arka_time::utc_at(2026, 11, 27, 12, 0, 0)
+            .unwrap()
+            .to_zoned_datetime(TimeZone::UTC);
         assert_eq!(
             until_label(&pause(Some("2026-11-27T13:00:00Z")), &utc),
             "hasta las 13:00"

@@ -6,13 +6,12 @@ mod common;
 use arka_domain::inventory::AccessKind;
 use arka_domain::services::VersionNamer;
 use arka_domain::tasks::{DbName, RemotePath, RepoSubdir, Source, TableSelection};
-use chrono::{TimeZone, Utc};
 use common::at;
 use pretty_assertions::assert_eq;
 
 #[test]
 fn names_are_utc_and_sortable() {
-    let created = Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap();
+    let created = arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap();
     assert_eq!(
         VersionNamer::name::<&str>(created, &[]),
         "2026-11-26_031500.zip"

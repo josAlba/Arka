@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use arka_domain::DomainEvent;
 use arka_domain::ops::{Alert, AlertKind, AlertParts, AlertState, AlertSubject};
 use arka_domain::shared::AlertId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::super::alerts::ports::{
     AlertCounts, AlertFilter, AlertReader, AlertRepository, AlertRow,
@@ -97,7 +97,7 @@ impl AlertRepository for MemoryAlertRepository {
             .collect())
     }
 
-    async fn resolved(&self, before: Option<DateTime<Utc>>) -> Result<Vec<AlertId>, RepoError> {
+    async fn resolved(&self, before: Option<Timestamp>) -> Result<Vec<AlertId>, RepoError> {
         Ok(self
             .all()
             .into_iter()
@@ -202,7 +202,7 @@ impl AlertReader for MemoryAlertRepository {
         Ok((rows.into_iter().skip(skip).take(take).collect(), total))
     }
 
-    async fn counts(&self, resolved_after: DateTime<Utc>) -> Result<AlertCounts, RepoError> {
+    async fn counts(&self, resolved_after: Timestamp) -> Result<AlertCounts, RepoError> {
         let mut c = AlertCounts::default();
         for r in self.all().iter().map(row) {
             if r.resolved.is_some_and(|(at, _)| at < resolved_after) {

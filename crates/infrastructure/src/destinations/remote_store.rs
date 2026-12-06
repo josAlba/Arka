@@ -16,6 +16,7 @@
 //!   `<server>/<plan>/<version>.zip` like the volumes do, bringing the files it needs (the
 //!   `.sha256`, the sidecar index or, without one, the zip) to a private temporary folder.
 
+use arka_time::Timestamp;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -450,7 +451,7 @@ impl RemoteDestinationStore {
             "format": "arka-repository",
             "format_version": 1,
             "repository_id": self.id.to_string(),
-            "created_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "created_at": arka_time::format_secs(Timestamp::now()),
             "app_version": env!("CARGO_PKG_VERSION"),
         });
         let text = serde_json::to_string_pretty(&content)

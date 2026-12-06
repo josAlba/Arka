@@ -4,7 +4,7 @@
  * no `runOutcomes`, no `run`, no `settings`. The screens must not depend on the
  * mock's extra keys to stay fresh.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -75,6 +75,25 @@ describe('read-model invalidations', () => {
       { queryKey: ['plan', 'p'], refetchType: 'active' },
       { cancelRefetch: false },
     );
+  });
+
+  it('does not lose an invalidation that arrives while the query is fetching', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let version = 0;
+    const resolvers: (() => void)[] = [];
+    const queryFn = vi.fn(() => {
+      const seen = version;
+      return new Promise<number>((resolve) => resolvers.push(() => resolve(seen)));
+    });
+    const { result } = renderHook(() => useQuery({ queryKey: ['schematic'], queryFn }), { wrapper: wrapper(client) });
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
+    // The read model changes while the first request is in flight.
+    version = 1;
+    act(() => invalidateReadModels(client, [['schematic']]));
+    act(() => resolvers.shift()?.());
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
+    act(() => resolvers.shift()?.());
+    await waitFor(() => expect(result.current.data).toBe(1));
   });
 });
 

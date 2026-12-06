@@ -2,6 +2,7 @@
 //! outbox and the settings.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use arka_time::civil::Time;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -40,14 +41,14 @@ use arka_infrastructure::persistence::{
     Database, SqliteOutbox, SqlitePlanRepository, SqliteRunRepository, SqliteServerRepository,
     SqliteSettingsRepository, SqliteTransactionScope, SqliteVersionRepository,
 };
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-fn now() -> DateTime<Utc> {
+fn now() -> Timestamp {
     // Sub-second precision on purpose: dates must round-trip exactly.
-    Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap() + TimeDelta::nanoseconds(123_456_789)
+    arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap() + SignedDuration::from_nanos(123_456_789)
 }
 
 struct Repos {
@@ -882,8 +883,8 @@ fn dedup_stats(parent: VersionId) -> DedupStats {
 fn office_hours() -> BandwidthPolicy {
     let window = BandwidthWindow::new(
         DaySet::WEEKDAYS,
-        chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
-        chrono::NaiveTime::from_hms_opt(18, 0, 0).unwrap(),
+        Time::new(9, 0, 0, 0).unwrap(),
+        Time::new(18, 0, 0, 0).unwrap(),
         Some(RateLimit::new(2_000_000).unwrap()),
         None,
     )
@@ -1250,9 +1251,7 @@ async fn settings_default_and_round_trip() {
     assert_eq!(repo.get().await.unwrap(), back);
     // The last verification pass is kept apart from the settings of the user.
     assert_eq!(repo.verification_last_pass().await.unwrap(), None);
-    let at = chrono::DateTime::parse_from_rfc3339("2026-11-27T03:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let at = arka_time::parse("2026-11-27T03:00:00Z").unwrap();
     repo.record_verification_pass(at).await.unwrap();
     assert_eq!(repo.verification_last_pass().await.unwrap(), Some(at));
     assert_eq!(repo.get().await.unwrap(), back);
@@ -1266,7 +1265,7 @@ async fn schedule_pause_survives_reopening_and_expires_once() {
     use arka_infrastructure::persistence::SqliteBackgroundStore;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arka.db");
-    let at = |h| Utc.with_ymd_and_hms(2026, 11, 27, h, 0, 0).unwrap();
+    let at = |h| arka_time::utc_at(2026, 11, 27, h, 0, 0).unwrap();
     let pause = SchedulePause {
         since: at(12),
         until: Some(at(18)),

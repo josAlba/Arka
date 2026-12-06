@@ -1,5 +1,6 @@
 //! Helpers shared by the Git handlers.
 
+use arka_time::Timestamp;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -71,7 +72,7 @@ pub(crate) fn detached() -> TransferContext {
 pub(crate) async fn probe_capability(
     commands: &RemoteCommands,
     conn: &ResolvedAccess,
-    now: chrono::DateTime<chrono::Utc>,
+    now: Timestamp,
 ) -> Result<ExecCapability, AppError> {
     let access = conn.kind();
     let unable = |checked_at| ExecCapability {

@@ -1,7 +1,9 @@
 //! Bandwidth limits (ADR-013 §10, SDD §10.17): a pure policy of upload and download rates,
 //! with optional time windows in local time.
 
-use chrono::{Datelike, NaiveDateTime, NaiveTime, Weekday};
+use arka_time::CivilDateTime;
+use arka_time::Weekday;
+use arka_time::civil::Time;
 
 use super::DomainError;
 
@@ -59,9 +61,7 @@ impl DaySet {
     }
 
     pub fn from_days(days: impl IntoIterator<Item = Weekday>) -> Result<Self, DomainError> {
-        let mask = days
-            .into_iter()
-            .fold(0u8, |m, d| m | 1 << d.num_days_from_monday());
+        let mask = days.into_iter().fold(0u8, |m, d| m | 1 << (d as i8 - 1));
         Self::from_mask(mask)
     }
 
@@ -72,19 +72,19 @@ impl DaySet {
 
     #[must_use]
     pub const fn contains(self, day: Weekday) -> bool {
-        self.0 & (1 << day.num_days_from_monday()) != 0
+        self.0 & (1 << (day as i8 - 1)) != 0
     }
 
     /// The days, Monday first.
     pub fn iter(self) -> impl Iterator<Item = Weekday> {
         [
-            Weekday::Mon,
-            Weekday::Tue,
-            Weekday::Wed,
-            Weekday::Thu,
-            Weekday::Fri,
-            Weekday::Sat,
-            Weekday::Sun,
+            Weekday::Monday,
+            Weekday::Tuesday,
+            Weekday::Wednesday,
+            Weekday::Thursday,
+            Weekday::Friday,
+            Weekday::Saturday,
+            Weekday::Sunday,
         ]
         .into_iter()
         .filter(move |d| self.contains(*d))
@@ -97,8 +97,8 @@ impl DaySet {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BandwidthWindow {
     days: DaySet,
-    from: NaiveTime,
-    to: NaiveTime,
+    from: Time,
+    to: Time,
     upload: Option<RateLimit>,
     download: Option<RateLimit>,
 }
@@ -107,8 +107,8 @@ impl BandwidthWindow {
     /// `from != to` (an empty or a 24 h window is not a window).
     pub fn new(
         days: DaySet,
-        from: NaiveTime,
-        to: NaiveTime,
+        from: Time,
+        to: Time,
         upload: Option<RateLimit>,
         download: Option<RateLimit>,
     ) -> Result<Self, DomainError> {
@@ -133,12 +133,12 @@ impl BandwidthWindow {
     }
 
     #[must_use]
-    pub const fn from(&self) -> NaiveTime {
+    pub const fn from(&self) -> Time {
         self.from
     }
 
     #[must_use]
-    pub const fn to(&self) -> NaiveTime {
+    pub const fn to(&self) -> Time {
         self.to
     }
 
@@ -154,13 +154,13 @@ impl BandwidthWindow {
 
     /// Whether the window covers this local time.
     #[must_use]
-    pub fn contains(&self, at: NaiveDateTime) -> bool {
+    pub fn contains(&self, at: CivilDateTime) -> bool {
         let (day, time) = (at.weekday(), at.time());
         if self.from < self.to {
             self.days.contains(day) && self.from <= time && time < self.to
         } else {
             (self.days.contains(day) && time >= self.from)
-                || (self.days.contains(day.pred()) && time < self.to)
+                || (self.days.contains(day.previous()) && time < self.to)
         }
     }
 }
@@ -255,7 +255,7 @@ impl BandwidthPolicy {
 
     /// The limits in force at this local time.
     #[must_use]
-    pub fn limits_at(&self, at: NaiveDateTime) -> BandwidthLimits {
+    pub fn limits_at(&self, at: CivilDateTime) -> BandwidthLimits {
         self.windows.iter().find(|w| w.contains(at)).map_or(
             BandwidthLimits {
                 upload: self.upload,
@@ -271,22 +271,21 @@ impl BandwidthPolicy {
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
+    use arka_time::civil::Date;
 
     use super::*;
 
     /// Day 1 = Monday 2026-11-30 … day 7 = Sunday.
-    fn at(day: u64, h: u32, m: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(2026, 11, 30)
+    fn at(day: u64, h: u32, m: u32) -> CivilDateTime {
+        Date::new(2026, 11, 30)
             .unwrap()
-            .checked_add_days(chrono::Days::new(day - 1))
+            .checked_add(arka_time::Span::new().days(i64::try_from(day - 1).unwrap()))
             .unwrap()
-            .and_hms_opt(h, m, 0)
-            .unwrap()
+            .at(i8::try_from(h).unwrap(), i8::try_from(m).unwrap(), 0, 0)
     }
 
-    fn t(h: u32, m: u32) -> NaiveTime {
-        NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    fn t(h: u32, m: u32) -> Time {
+        Time::new(i8::try_from(h).unwrap(), i8::try_from(m).unwrap(), 0, 0).unwrap()
     }
 
     fn mb(n: u64) -> RateLimit {
@@ -303,10 +302,10 @@ mod tests {
     fn days_and_windows_validate() {
         assert!(DaySet::from_mask(0).is_err());
         assert!(DaySet::from_mask(0x80).is_err());
-        let d = DaySet::from_days([Weekday::Sat, Weekday::Sun]).unwrap();
+        let d = DaySet::from_days([Weekday::Saturday, Weekday::Sunday]).unwrap();
         assert_eq!(
             d.iter().collect::<Vec<_>>(),
-            vec![Weekday::Sat, Weekday::Sun]
+            vec![Weekday::Saturday, Weekday::Sunday]
         );
         assert!(BandwidthWindow::new(DaySet::EVERY_DAY, t(9, 0), t(9, 0), None, None).is_err());
         let many = vec![
@@ -334,7 +333,7 @@ mod tests {
     #[test]
     fn a_window_across_midnight_belongs_to_the_day_it_starts() {
         let friday_night = BandwidthWindow::new(
-            DaySet::from_days([Weekday::Fri]).unwrap(),
+            DaySet::from_days([Weekday::Friday]).unwrap(),
             t(22, 0),
             t(6, 0),
             None,

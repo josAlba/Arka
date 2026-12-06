@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use arka_domain::restore::RestorePhase;
 use arka_domain::shared::{PlanId, RestoreId, RestoreItemId, ServerId};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::dto::RestoreProgressDto;
 use crate::ports::Clock;
@@ -42,7 +42,7 @@ struct Entry {
     server: Option<ServerId>,
     plan: Option<PlanId>,
     last: Option<RestoreSample>,
-    sampled_at: Option<DateTime<Utc>>,
+    sampled_at: Option<Timestamp>,
     throughput_bps: u64,
 }
 
@@ -166,7 +166,7 @@ impl RestoreSink {
         if let (Some(last), Some(at)) = (&entry.last, entry.sampled_at)
             && last.phase == sample.phase
         {
-            let ms = u64::try_from((now - at).num_milliseconds()).unwrap_or(0);
+            let ms = u64::try_from((now - at).as_millis()).unwrap_or(0);
             if ms > 0 && sample.bytes_done >= last.bytes_done {
                 let instant = (sample.bytes_done - last.bytes_done).saturating_mul(1000) / ms;
                 entry.throughput_bps = if entry.throughput_bps == 0 {
@@ -191,7 +191,7 @@ impl Drop for RestoreSink {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
 
     use super::*;
     use crate::dto::RestorePhaseDto;
@@ -208,7 +208,7 @@ mod tests {
             bytes_total: Some(10_000),
             ..RestoreSample::phase_start(RestorePhase::Restoring)
         });
-        clock.advance(TimeDelta::seconds(1));
+        clock.advance(SignedDuration::from_secs(1));
         sink.publish(RestoreSample {
             bytes_done: 1_000,
             bytes_total: Some(10_000),

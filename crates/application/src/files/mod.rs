@@ -23,7 +23,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 pub use context::FilesContext;
 
@@ -78,7 +78,7 @@ pub fn register_queries(builder: QueryBusBuilder, ctx: &FilesContext) -> QueryBu
 /// change on the server already happened.
 pub async fn audit(
     activity: &dyn ActivityRecorder,
-    at: DateTime<Utc>,
+    at: Timestamp,
     level: ActivityLevel,
     key: &'static str,
     message: String,

@@ -60,6 +60,7 @@ impl CommandHandler<ObserveContainers> for ObserveContainersHandler {
 
 #[cfg(test)]
 mod tests {
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
 
     use super::*;
@@ -83,7 +84,7 @@ mod tests {
         observe();
         let saves = env.inventory_saves();
         assert_eq!(saves, 1);
-        env.advance(chrono::TimeDelta::seconds(2));
+        env.advance(SignedDuration::from_secs(2));
         observe();
         assert_eq!(env.inventory_saves(), saves, "identical: not saved");
         assert_eq!(env.events_named("ContainerDiscovered"), 1);

@@ -2,12 +2,12 @@
 
 use arka_domain::execution::RunState;
 use arka_domain::inventory::ServerHealth;
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::dto::LineState;
 
 /// "Pending" when the next run is closer than this.
-pub const PENDING_WINDOW: TimeDelta = TimeDelta::minutes(5);
+pub const PENDING_WINDOW: SignedDuration = SignedDuration::from_mins(5);
 
 /// Everything the line state depends on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,11 +25,11 @@ pub struct LineFacts {
     /// Stored versions found corrupt or missing by the verification (RF-22).
     pub damaged_versions: u32,
     /// When the last successful copy finished (`None`: never).
-    pub last_success_at: Option<DateTime<Utc>>,
+    pub last_success_at: Option<Timestamp>,
     /// Expected time between runs (interval, or gap between cron fires).
-    pub expected_interval: Option<TimeDelta>,
-    pub next_run_at: Option<DateTime<Utc>>,
-    pub now: DateTime<Utc>,
+    pub expected_interval: Option<SignedDuration>,
+    pub next_run_at: Option<Timestamp>,
+    pub now: Timestamp,
 }
 
 /// Derives the line state. Rules, first match wins:
@@ -107,13 +107,12 @@ pub fn aggregate_line_state(states: impl IntoIterator<Item = LineState>) -> Line
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use pretty_assertions::assert_eq;
 
     use super::*;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 26, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 26, 12, 0, 0).unwrap()
     }
 
     /// Enabled, online, last daily copy 2 h ago, next run in 13 h: healthy.
@@ -126,9 +125,9 @@ mod tests {
             last_run_warnings: false,
             quota_exceeded: false,
             damaged_versions: 0,
-            last_success_at: Some(now() - TimeDelta::hours(2)),
-            expected_interval: Some(TimeDelta::days(1)),
-            next_run_at: Some(now() + TimeDelta::hours(13)),
+            last_success_at: Some(now() - SignedDuration::from_hours(2)),
+            expected_interval: Some(SignedDuration::from_hours(24)),
+            next_run_at: Some(now() + SignedDuration::from_hours(13)),
             now: now(),
         }
     }
@@ -221,7 +220,7 @@ mod tests {
                 f.last_run_failed = Some(true);
                 f.server_health = ServerHealth::Offline;
                 f.last_run_warnings = true;
-                f.next_run_at = Some(now() + TimeDelta::minutes(1));
+                f.next_run_at = Some(now() + SignedDuration::from_mins(1));
             }),
             LineState::Error,
             "error before offline, warning and pending"
@@ -260,17 +259,17 @@ mod tests {
         assert_eq!(with(|f| f.damaged_versions = 1), LineState::Warning);
         // Stale: more than 2× the interval since the last good copy.
         assert_eq!(
-            with(|f| f.last_success_at = Some(now() - TimeDelta::hours(49))),
+            with(|f| f.last_success_at = Some(now() - SignedDuration::from_hours(49))),
             LineState::Warning
         );
         assert_eq!(
-            with(|f| f.last_success_at = Some(now() - TimeDelta::hours(48))),
+            with(|f| f.last_success_at = Some(now() - SignedDuration::from_hours(48))),
             LineState::Healthy,
             "exactly 2× is not stale yet"
         );
         assert_eq!(
             with(|f| {
-                f.last_success_at = Some(now() - TimeDelta::days(30));
+                f.last_success_at = Some(now() - SignedDuration::from_hours(720));
                 f.expected_interval = None;
             }),
             LineState::Healthy,
@@ -279,7 +278,7 @@ mod tests {
         assert_eq!(
             with(|f| {
                 f.quota_exceeded = true;
-                f.next_run_at = Some(now() + TimeDelta::minutes(1));
+                f.next_run_at = Some(now() + SignedDuration::from_mins(1));
             }),
             LineState::Warning,
             "warning before pending"
@@ -301,16 +300,16 @@ mod tests {
             LineState::Pending
         );
         assert_eq!(
-            with(|f| f.next_run_at = Some(now() + TimeDelta::minutes(4))),
+            with(|f| f.next_run_at = Some(now() + SignedDuration::from_mins(4))),
             LineState::Pending
         );
         assert_eq!(
-            with(|f| f.next_run_at = Some(now() + TimeDelta::minutes(5))),
+            with(|f| f.next_run_at = Some(now() + SignedDuration::from_mins(5))),
             LineState::Healthy,
             "the window is strictly < 5 min"
         );
         assert_eq!(
-            with(|f| f.next_run_at = Some(now() - TimeDelta::minutes(1))),
+            with(|f| f.next_run_at = Some(now() - SignedDuration::from_mins(1))),
             LineState::Pending,
             "an overdue fire is imminent"
         );

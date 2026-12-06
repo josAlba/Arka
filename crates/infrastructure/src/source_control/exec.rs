@@ -61,6 +61,8 @@ struct SessionKey {
     port: u16,
     user: String,
     host_key: Option<String>,
+    /// The bastion (host, port and its key), so a change of bastion opens a new session.
+    jump: Option<(String, u16, Option<String>)>,
 }
 
 struct Session {
@@ -113,6 +115,10 @@ impl SshRemoteCommand {
             port: info.port,
             user: info.user.clone(),
             host_key: info.expected_host_key.clone(),
+            jump: info
+                .jump
+                .as_ref()
+                .map(|j| (j.host.clone(), j.port, j.expected_host_key.clone())),
         };
         {
             let mut sessions = self.lock();
@@ -131,6 +137,7 @@ impl SshRemoteCommand {
             user: info.user,
             auth: info.auth,
             expected_host_key: info.expected_host_key,
+            jump: info.jump.map(Box::new),
         };
         let exec = ssh_exec::connect(&tunnel).await.map_err(map_engine_error)?;
         self.lock().insert(

@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use arka_domain::shared::{PlanId, ServerId};
 use arka_domain::storage::THIS_MAC_DESTINATION;
 use arka_domain::tasks::{CronExpr, PlanTargets, Schedule};
-use chrono::{DateTime, Datelike, NaiveDateTime, TimeDelta, Timelike, Utc};
+use arka_time::CivilDateTime;
+use arka_time::{SignedDuration, Timestamp};
 
 /// What kind of overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -37,8 +38,8 @@ impl OverlapKind {
 pub struct Block {
     pub plan_id: PlanId,
     pub server_id: ServerId,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: Timestamp,
+    pub end: Timestamp,
     /// The destinations it writes to ([`written_destinations`]).
     pub destinations: Vec<String>,
 }
@@ -47,8 +48,8 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Overlap {
     pub kind: OverlapKind,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: Timestamp,
+    pub end: Timestamp,
     pub plans: Vec<PlanId>,
     /// The server (for [`OverlapKind::Server`]) or the destination.
     pub server_id: Option<ServerId>,
@@ -58,16 +59,16 @@ pub struct Overlap {
 }
 
 /// An interval of a plan.
-pub type Item = (DateTime<Utc>, DateTime<Utc>, PlanId);
+pub type Item = (Timestamp, Timestamp, PlanId);
 /// A stretch over the limit and the plans in it.
-pub type Stretch = (DateTime<Utc>, DateTime<Utc>, Vec<PlanId>);
+pub type Stretch = (Timestamp, Timestamp, Vec<PlanId>);
 
 /// The stretches where more than `limit` of `items` (start, end, plan) are active. Touching
 /// intervals (one ends when the other starts) do not overlap. Adjacent stretches merge.
 #[must_use]
 pub fn over_limit(items: &[Item], limit: usize) -> Vec<Stretch> {
     // (instant, +1 start / -1 end, index). Ends sort before starts at the same instant.
-    let mut events: Vec<(DateTime<Utc>, i8, usize)> = Vec::with_capacity(items.len() * 2);
+    let mut events: Vec<(Timestamp, i8, usize)> = Vec::with_capacity(items.len() * 2);
     for (i, (start, end, _)) in items.iter().enumerate() {
         if end > start {
             events.push((*start, 1, i));
@@ -77,7 +78,7 @@ pub fn over_limit(items: &[Item], limit: usize) -> Vec<Stretch> {
     events.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut active: BTreeSet<usize> = BTreeSet::new();
     let mut out: Vec<Stretch> = Vec::new();
-    let mut open: Option<(DateTime<Utc>, BTreeSet<PlanId>)> = None;
+    let mut open: Option<(Timestamp, BTreeSet<PlanId>)> = None;
     for (at, delta, index) in events {
         if delta > 0 {
             active.insert(index);
@@ -190,13 +191,13 @@ pub fn overlaps(
 /// (at most `max`).
 #[must_use]
 pub fn occurrences(
-    upcoming: impl Fn(DateTime<Utc>, usize) -> Vec<DateTime<Utc>>,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    upcoming: impl Fn(Timestamp, usize) -> Vec<Timestamp>,
+    from: Timestamp,
+    to: Timestamp,
     max: usize,
-) -> Vec<DateTime<Utc>> {
+) -> Vec<Timestamp> {
     let mut out = Vec::new();
-    let mut after = from - TimeDelta::seconds(1);
+    let mut after = from - SignedDuration::from_secs(1);
     while out.len() < max {
         let batch = upcoming(after, 64);
         if batch.is_empty() {
@@ -233,7 +234,7 @@ fn plain_number(field: &str, max: u32) -> Option<u32> {
 /// with the block) or one day of the month (`M H 15 * *`, idem). The rest (intervals, steps,
 /// lists of hours…) opens the editor.
 #[must_use]
-pub fn retime(schedule: &Schedule, from: NaiveDateTime, to: NaiveDateTime) -> Retime {
+pub fn retime(schedule: &Schedule, from: CivilDateTime, to: CivilDateTime) -> Retime {
     let Schedule::Cron(expr) = schedule else {
         return Retime::Complex(match schedule {
             Schedule::Interval(_) => "interval",
@@ -251,10 +252,9 @@ pub fn retime(schedule: &Schedule, from: NaiveDateTime, to: NaiveDateTime) -> Re
     let (dom, dow) = match (*dom, *dow) {
         ("*", "*") => ("*".to_owned(), "*".to_owned()),
         ("*", d) if same_day => ("*".to_owned(), d.to_owned()),
-        ("*", d) if plain_number(d, 7).is_some() => (
-            "*".to_owned(),
-            to.weekday().num_days_from_sunday().to_string(),
-        ),
+        ("*", d) if plain_number(d, 7).is_some() => {
+            ("*".to_owned(), (to.weekday() as i8 % 7).to_string())
+        }
         (m, "*") if same_day => (m.to_owned(), "*".to_owned()),
         (m, "*") if plain_number(m, 31).is_some() && to.day() <= 28 => {
             (to.day().to_string(), "*".to_owned())
@@ -270,15 +270,15 @@ pub fn retime(schedule: &Schedule, from: NaiveDateTime, to: NaiveDateTime) -> Re
 
 #[cfg(test)]
 mod tests {
-    use chrono::{NaiveDate, TimeZone};
+    use arka_time::civil::Date;
 
     use super::*;
 
-    fn t(h: u32, m: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 30, h, m, 0).unwrap()
+    fn t(h: u32, m: u32) -> Timestamp {
+        arka_time::utc_at(2026, 11, 30, h, m, 0).unwrap()
     }
 
-    fn block(plan: PlanId, server: ServerId, from: DateTime<Utc>, to: DateTime<Utc>) -> Block {
+    fn block(plan: PlanId, server: ServerId, from: Timestamp, to: Timestamp) -> Block {
         Block {
             plan_id: plan,
             server_id: server,
@@ -346,11 +346,12 @@ mod tests {
 
     #[test]
     fn occurrences_in_a_range() {
-        let every_hour = |after: DateTime<Utc>, n: usize| {
+        let every_hour = |after: Timestamp, n: usize| {
             (1..=n)
                 .map(|i| {
-                    after.with_minute(0).unwrap().with_second(0).unwrap()
-                        + TimeDelta::hours(i64::try_from(i).unwrap())
+                    let secs = after.as_second();
+                    arka_time::from_unix_seconds(secs - secs.rem_euclid(3600)).unwrap()
+                        + SignedDuration::from_hours(i64::try_from(i).unwrap())
                 })
                 .collect()
         };
@@ -359,11 +360,13 @@ mod tests {
         assert_eq!(occurrences(every_hour, t(0, 0), t(23, 0), 3).len(), 3);
     }
 
-    fn local(d: u32, h: u32, m: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(2026, 11, d)
-            .unwrap()
-            .and_hms_opt(h, m, 0)
-            .unwrap()
+    fn local(d: u32, h: u32, m: u32) -> CivilDateTime {
+        Date::new(2026, 11, i8::try_from(d).unwrap()).unwrap().at(
+            i8::try_from(h).unwrap(),
+            i8::try_from(m).unwrap(),
+            0,
+            0,
+        )
     }
 
     fn cron(expr: &str) -> Schedule {

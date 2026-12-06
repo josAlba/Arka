@@ -9,8 +9,8 @@ use arka_domain::containers::{
     ContainerInventoryParts,
 };
 use arka_domain::shared::ServerId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::SqliteConnection;
 use tokio::sync::watch;
 
@@ -275,7 +275,7 @@ impl ContainerGroupRepository for SqliteContainerGroupRepository {
                 .map(SelectorJson::from)
                 .collect::<Vec<_>>(),
         )?;
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         write(&self.db, move |c| {
             Box::pin(async move {
                 let done = if current == 0 {

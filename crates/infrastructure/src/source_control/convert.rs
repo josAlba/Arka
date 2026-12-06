@@ -9,10 +9,9 @@ use arka_engines::git_cli::{
     ChangeKind, ChangedFile, CommitDetails, GitRef, GraphCommit, GraphPage, RefKind, StatusEntry,
     StatusSnapshot,
 };
-use chrono::DateTime;
 
 pub(crate) fn at(seconds: i64) -> String {
-    DateTime::from_timestamp(seconds, 0).map_or_else(String::new, timestamp)
+    arka_time::from_unix_seconds(seconds).map_or_else(String::new, timestamp)
 }
 
 pub(crate) const fn kind(k: ChangeKind) -> GitChangeKindDto {

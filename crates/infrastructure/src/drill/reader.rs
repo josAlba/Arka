@@ -10,8 +10,8 @@ use arka_application::dto::{Page, timestamp};
 use arka_application::ports::{PageRequest, RepoError};
 use arka_application::projections::Projector;
 use arka_domain::DomainEvent;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
 use crate::persistence::codec::{db_err, from_json, int, parse, parse_ts, to_json, ts, uint};
@@ -58,8 +58,8 @@ impl Projector for DrillProjector {
         else {
             return Ok(());
         };
-        let started = *occurred_at
-            - chrono::TimeDelta::milliseconds(i64::try_from(*duration_ms).unwrap_or(0));
+        let started =
+            *occurred_at - SignedDuration::from_millis(i64::try_from(*duration_ms).unwrap_or(0));
         let findings = match outcome {
             arka_domain::drill::DrillOutcome::Failed { reason } => vec![reason.clone()],
             _ => Vec::new(),
@@ -340,8 +340,8 @@ type ReportRow = (
 /// The drills that ended in `[from, to)` (the periodic report, SDD §10.14).
 pub(crate) async fn drills_between(
     db: &Database,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    from: Timestamp,
+    to: Timestamp,
 ) -> Result<DrillReportSummary, RepoError> {
     let (from, to) = (ts(from), ts(to));
     let rows: Vec<ReportRow> = read(db, move |c| {

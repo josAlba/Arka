@@ -11,8 +11,8 @@
 use std::path::Path;
 
 use arka_domain::catalog::RepositoryPath;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use thiserror::Error;
 
 use super::PageRequest;
@@ -66,9 +66,9 @@ pub enum IndexError {
 pub struct IndexBackup {
     pub version_id: String,
     pub run_id: String,
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
     /// When the index was closed (end of the compression).
-    pub finished_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<Timestamp>,
     /// `database` or `files`.
     pub kind: String,
     /// `scheduled`, `manual`, `catch_up`…
@@ -131,8 +131,8 @@ pub struct IndexPlan {
 pub struct IndexPhase {
     pub phase: String,
     pub attempt: u8,
-    pub started_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
     pub bytes: u64,
     pub items: u64,
     /// `completed`, `failed`, `cancelled` or `None` (still running when the index closed).
@@ -227,10 +227,10 @@ pub struct IndexFile {
     pub gid: Option<u32>,
     pub owner: Option<String>,
     pub group_name: Option<String>,
-    pub mtime: Option<DateTime<Utc>>,
-    pub ctime: Option<DateTime<Utc>>,
-    pub btime: Option<DateTime<Utc>>,
-    pub atime: Option<DateTime<Utc>>,
+    pub mtime: Option<Timestamp>,
+    pub ctime: Option<Timestamp>,
+    pub btime: Option<Timestamp>,
+    pub atime: Option<Timestamp>,
     pub symlink_target: Option<String>,
     /// Lowercase hex, computed while the file was compressed.
     pub sha256: Option<String>,
@@ -302,7 +302,7 @@ pub struct IndexObject {
 /// Table `warnings`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexWarning {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// `FileVanished`, `FileUnreadable`, `FileChanged`, `NameNotStorable`, `ListingSkipped`…
     pub code: String,
     pub path: Option<String>,
@@ -322,7 +322,7 @@ pub struct IndexIgnoreFile {
 /// Table `log`: the log of the run, summarised.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexLogLine {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// `info`, `warn` or `error`.
     pub level: String,
     pub message: String,
@@ -468,8 +468,8 @@ pub struct FileDiff {
     pub size_b: Option<u64>,
     pub sha256_a: Option<String>,
     pub sha256_b: Option<String>,
-    pub mtime_a: Option<DateTime<Utc>>,
-    pub mtime_b: Option<DateTime<Utc>>,
+    pub mtime_a: Option<Timestamp>,
+    pub mtime_b: Option<Timestamp>,
 }
 
 /// One table of either version and how it differs.

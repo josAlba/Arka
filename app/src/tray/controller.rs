@@ -6,6 +6,7 @@
 //! or when the macOS menu bar turns light or dark (checked every [`APPEARANCE_EVERY`] while such
 //! a glyph is shown).
 
+use arka_time::{TimeZone, Timestamp};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -185,7 +186,11 @@ pub async fn drive<S: StatusSource, V: TraySurface>(
         let Some(current) = &status else {
             continue;
         };
-        let next = view(current, &events.progress(), &chrono::Local::now());
+        let next = view(
+            current,
+            &events.progress(),
+            &Timestamp::now().to_zoned_datetime(TimeZone::system()),
+        );
         if last_view.as_ref() != Some(&next) {
             surface.update(&next);
         }
@@ -426,7 +431,11 @@ mod tests {
                 server_names: vec!["web-01".into()],
                 items: 1,
             });
-        let v = view(&s, &[], &chrono::Local::now());
+        let v = view(
+            &s,
+            &[],
+            &Timestamp::now().to_zoned_datetime(TimeZone::system()),
+        );
         assert_eq!(glyph_of(v.icon).dot(), Some(DOT_OK));
     }
 

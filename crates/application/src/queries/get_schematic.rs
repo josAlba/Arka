@@ -189,7 +189,7 @@ impl QueryHandler<GetSchematic> for GetSchematicHandler {
 mod tests {
     use arka_domain::execution::RunState;
     use arka_domain::shared::{ByteSize, RunId};
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
 
     use super::*;
@@ -290,14 +290,14 @@ mod tests {
         let mut healthy = resource_row(&web, "/var/www");
         healthy.last_run = Some(LastRunRow {
             run_id: RunId::new(),
-            finished_at: now - TimeDelta::hours(2),
+            finished_at: now - SignedDuration::from_hours(2),
             succeeded: true,
             duration_ms: 1500,
             error: None,
             warnings: 0,
         });
-        healthy.last_success_at = Some(now - TimeDelta::hours(2));
-        healthy.next_run_at = Some(now + TimeDelta::hours(3));
+        healthy.last_success_at = Some(now - SignedDuration::from_hours(2));
+        healthy.next_run_at = Some(now + SignedDuration::from_hours(3));
         let offline = resource_row(&crm, "crm");
         env.reader
             .set(vec![web.clone(), crm], vec![copying, healthy, offline]);

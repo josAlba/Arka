@@ -1,5 +1,6 @@
 //! Helpers shared by the Storage handlers, the `Storing` phase and the synchronizer.
 
+use arka_time::Timestamp;
 use std::path::Path;
 
 use arka_domain::catalog::{BackupVersion, RepositoryPath};
@@ -158,7 +159,7 @@ pub(crate) async fn record_speed(
     elapsed_ms: u64,
     open_ms: Option<u64>,
     throttled: bool,
-    now: chrono::DateTime<chrono::Utc>,
+    now: Timestamp,
 ) {
     if throttled {
         tracing::debug!(%destination, "speed sample discarded: a bandwidth limit slowed it down");

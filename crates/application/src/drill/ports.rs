@@ -9,8 +9,8 @@ use arka_domain::drill::{
 use arka_domain::inventory::AccessKind;
 use arka_domain::shared::{DrillId, PlanId, ServerId, VersionId};
 use arka_domain::tasks::DbName;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::dto::DrillDto;
 use crate::AppError;
@@ -101,7 +101,7 @@ pub struct JournalEntry {
     pub drill: DrillId,
     pub version: VersionId,
     pub test_database: Option<TestDatabase>,
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
 }
 
 #[async_trait]

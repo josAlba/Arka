@@ -32,12 +32,12 @@ use arka_infrastructure::persistence::{
     SqlitePlanRepository, SqliteRunRepository, SqliteSchematicReader, SqliteServerRepository,
     SqliteVersionRepository,
 };
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+fn t0() -> Timestamp {
+    arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap()
 }
 
 struct World {
@@ -56,7 +56,7 @@ struct World {
 async fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(dir.path().join("arka.db")).await.unwrap();
-    let clock = Arc::new(FixedClock::at(t0() + TimeDelta::hours(1)));
+    let clock = Arc::new(FixedClock::at(t0() + SignedDuration::from_hours(1)));
     World {
         servers: SqliteServerRepository::new(db.clone()),
         plans: SqlitePlanRepository::new(db.clone()),
@@ -148,7 +148,7 @@ async fn seed(w: &World) -> (Server, BackupPlan) {
     (server, plan)
 }
 
-fn new_version(plan: &BackupPlan, run: RunId, at: DateTime<Utc>, file: &str) -> BackupVersion {
+fn new_version(plan: &BackupPlan, run: RunId, at: Timestamp, file: &str) -> BackupVersion {
     BackupVersion::record(
         NewVersion {
             id: VersionId::new(),
@@ -197,7 +197,7 @@ async fn successful_run(
     run.start(at).unwrap();
     let mut clock = at;
     let mut step = |secs| {
-        clock += TimeDelta::seconds(secs);
+        clock += SignedDuration::from_secs(secs);
         clock
     };
     for (phase, bytes, items, secs) in [
@@ -247,7 +247,7 @@ async fn a_realistic_sequence_projects_the_expected_read_models() {
     let mut old = new_version(
         &plan,
         RunId::new(),
-        t0() - TimeDelta::days(7),
+        t0() - SignedDuration::from_hours(168),
         "2026-11-19_031500.zip",
     );
     w.versions.save(&mut old).await.unwrap();
@@ -307,7 +307,7 @@ async fn a_realistic_sequence_projects_the_expected_read_models() {
     assert!(!r.quota_exceeded);
     assert_eq!(
         r.next_run_at,
-        Some(t0() + TimeDelta::days(1)),
+        Some(t0() + SignedDuration::from_hours(24)),
         "computed from the calendar"
     );
     let usage = w.schematic.repository_usage().await.unwrap();
@@ -337,7 +337,7 @@ async fn a_realistic_sequence_projects_the_expected_read_models() {
     let finished = w
         .catalog
         .finished_runs(&FinishedRunFilter {
-            from: t0() - TimeDelta::days(1),
+            from: t0() - SignedDuration::from_hours(24),
             server_ids: vec![],
             plan_ids: vec![plan.id()],
         })
@@ -357,7 +357,7 @@ async fn a_realistic_sequence_projects_the_expected_read_models() {
     );
     assert_eq!(finished[0].error, None);
     let later = FinishedRunFilter {
-        from: t0() + TimeDelta::days(1),
+        from: t0() + SignedDuration::from_hours(24),
         server_ids: vec![server.id()],
         plan_ids: vec![],
     };
@@ -421,9 +421,9 @@ async fn a_realistic_sequence_projects_the_expected_read_models() {
 async fn event_only_facts_health_quota_and_running_state() {
     let w = world().await;
     let (mut server, plan) = seed(&w).await;
-    server.change_health(ServerHealth::Offline, t0() + TimeDelta::minutes(5));
+    server.change_health(ServerHealth::Offline, t0() + SignedDuration::from_mins(5));
     w.servers.save(&mut server).await.unwrap();
-    server.change_health(ServerHealth::Offline, t0() + TimeDelta::minutes(9));
+    server.change_health(ServerHealth::Offline, t0() + SignedDuration::from_mins(9));
     w.servers.save(&mut server).await.unwrap();
     let outbox = SqliteOutbox::new(w.db.clone());
     outbox
@@ -448,7 +448,7 @@ async fn event_only_facts_health_quota_and_running_state() {
 
     let s = w.schematic.server(server.id()).await.unwrap().unwrap();
     assert_eq!(s.health, ServerHealth::Offline);
-    assert_eq!(s.offline_since, Some(t0() + TimeDelta::minutes(5)));
+    assert_eq!(s.offline_since, Some(t0() + SignedDuration::from_mins(5)));
     let r = w.schematic.resource(plan.id()).await.unwrap().unwrap();
     assert!(r.quota_exceeded);
     assert_eq!(r.active_run.map(|a| a.state), Some(RunState::Running));
@@ -472,7 +472,7 @@ async fn event_only_facts_health_quota_and_running_state() {
     assert_eq!(warnings.items.len(), 2);
 
     // Back online clears offline_since; a new retention clears the quota flag.
-    server.change_health(ServerHealth::Online, t0() + TimeDelta::minutes(20));
+    server.change_health(ServerHealth::Online, t0() + SignedDuration::from_mins(20));
     w.servers.save(&mut server).await.unwrap();
     run.begin_phase(RunPhase::Preparing, t0()).unwrap();
     w.runs.save(&mut run).await.unwrap();
@@ -520,7 +520,7 @@ async fn rebuild_is_idempotent_and_keeps_names_of_removed_servers() {
     let mut old = new_version(
         &plan,
         RunId::new(),
-        t0() - TimeDelta::days(7),
+        t0() - SignedDuration::from_hours(168),
         "2026-11-19_031500.zip",
     );
     w.versions.save(&mut old).await.unwrap();

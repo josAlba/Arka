@@ -9,7 +9,8 @@ use std::fmt::Write as _;
 
 use arka_domain::ops::Severity;
 use arka_domain::shared::{ByteSize, PlanId};
-use chrono::{DateTime, Datelike, Months, NaiveDate, TimeDelta, TimeZone, Utc};
+use arka_time::civil::Date;
+use arka_time::{SignedDuration, Span, TimeZone, Timestamp};
 
 use super::ports::{
     DrillReportSummary, OpenAlert, ReportFrequency, ReportSchedule, RunSpan, SpaceSample,
@@ -22,29 +23,27 @@ use crate::ports::{ResourceRow, ServerRow};
 
 /// The first report time of `schedule` strictly after `after`, in the time zone `tz`.
 #[must_use]
-pub fn next_report<Tz: TimeZone>(
+pub fn next_report(
     schedule: &ReportSchedule,
-    after: DateTime<Utc>,
-    tz: &Tz,
-) -> Option<DateTime<Utc>> {
-    let local = after.with_timezone(tz).date_naive();
+    after: Timestamp,
+    tz: &TimeZone,
+) -> Option<Timestamp> {
+    let local = after.to_zoned_datetime(tz.clone()).date();
     // At most a month and a bit ahead; DST gaps skip a day.
     for offset in 0..40 {
-        let day = local + TimeDelta::days(offset);
+        let day = local + SignedDuration::from_hours(24 * (offset));
         if !matches_day(schedule, day) {
             continue;
         }
-        let Some(naive) = day.and_hms_opt(
-            u32::from(schedule.hour.min(23)),
-            u32::from(schedule.minute.min(59)),
-            0,
-        ) else {
+        let hour = i8::try_from(schedule.hour.min(23)).ok()?;
+        let minute = i8::try_from(schedule.minute.min(59)).ok()?;
+        let Some(time) = jiff_time(hour, minute) else {
             continue;
         };
-        let Some(at) = tz.from_local_datetime(&naive).earliest() else {
+        let Some(at) = day.to_datetime(time).to_zoned_datetime(tz.clone()).ok() else {
             continue;
         };
-        let at = at.with_timezone(&Utc);
+        let at = at.timestamp();
         if at > after {
             return Some(at);
         }
@@ -52,12 +51,14 @@ pub fn next_report<Tz: TimeZone>(
     None
 }
 
-fn matches_day(schedule: &ReportSchedule, day: NaiveDate) -> bool {
+fn jiff_time(hour: i8, minute: i8) -> Option<arka_time::civil::Time> {
+    arka_time::civil::Time::new(hour, minute, 0, 0).ok()
+}
+
+fn matches_day(schedule: &ReportSchedule, day: Date) -> bool {
     match schedule.frequency {
         ReportFrequency::Daily => true,
-        ReportFrequency::Weekly => {
-            u8::try_from(day.weekday().number_from_monday()).ok() == Some(schedule.weekday)
-        }
+        ReportFrequency::Weekly => u8::try_from(day.weekday() as i8).ok() == Some(schedule.weekday),
         ReportFrequency::Monthly => {
             u8::try_from(day.day()).ok() == Some(schedule.day_of_month.clamp(1, 28))
         }
@@ -66,27 +67,26 @@ fn matches_day(schedule: &ReportSchedule, day: NaiveDate) -> bool {
 
 /// The period a report sent at `to` covers: the last day, week or month.
 #[must_use]
-pub fn report_period(
-    frequency: ReportFrequency,
-    to: DateTime<Utc>,
-) -> (DateTime<Utc>, DateTime<Utc>) {
+pub fn report_period(frequency: ReportFrequency, to: Timestamp) -> (Timestamp, Timestamp) {
     let from = match frequency {
-        ReportFrequency::Daily => to - TimeDelta::days(1),
-        ReportFrequency::Weekly => to - TimeDelta::days(7),
+        ReportFrequency::Daily => to - SignedDuration::from_hours(24),
+        ReportFrequency::Weekly => to - SignedDuration::from_hours(168),
         ReportFrequency::Monthly => to
-            .checked_sub_months(Months::new(1))
-            .unwrap_or(to - TimeDelta::days(30)),
+            .to_zoned_datetime(TimeZone::UTC)
+            .checked_sub(Span::new().months(1))
+            .map(|z| z.timestamp())
+            .unwrap_or(to - SignedDuration::from_hours(720)),
     };
     (from, to)
 }
 
 /// Whether a report is due at `now` (`last` is when the previous one went out).
 #[must_use]
-pub fn report_due<Tz: TimeZone>(
+pub fn report_due(
     schedule: &ReportSchedule,
-    last: DateTime<Utc>,
-    now: DateTime<Utc>,
-    tz: &Tz,
+    last: Timestamp,
+    now: Timestamp,
+    tz: &TimeZone,
 ) -> bool {
     schedule.enabled && next_report(schedule, last, tz).is_some_and(|due| due <= now)
 }
@@ -112,7 +112,7 @@ pub struct ReportFailure {
     pub plan_name: String,
     pub server_name: String,
     pub failures: u32,
-    pub last_at: DateTime<Utc>,
+    pub last_at: Timestamp,
 }
 
 /// A task without a correct copy for longer than its period.
@@ -121,9 +121,9 @@ pub struct StalePlan {
     pub plan_id: PlanId,
     pub plan_name: String,
     pub server_name: String,
-    pub last_success: Option<DateTime<Utc>>,
+    pub last_success: Option<Timestamp>,
     /// Its period (the gap between two fires).
-    pub every: TimeDelta,
+    pub every: SignedDuration,
 }
 
 /// Where the copies are stored, with the growth of the period.
@@ -149,8 +149,8 @@ pub struct ReportAlert {
 /// The report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeeklyReport {
-    pub from: DateTime<Utc>,
-    pub to: DateTime<Utc>,
+    pub from: Timestamp,
+    pub to: Timestamp,
     /// The computer that makes the copies.
     pub host: String,
     pub runs: RunTotals,
@@ -182,14 +182,14 @@ impl WeeklyReport {
 
 /// What the report is built from.
 pub struct ReportInputs<'a> {
-    pub from: DateTime<Utc>,
-    pub to: DateTime<Utc>,
+    pub from: Timestamp,
+    pub to: Timestamp,
     pub host: String,
     pub resources: &'a [ResourceRow],
     pub servers: &'a [ServerRow],
     pub runs: &'a [RunSpan],
     /// The period of each scheduled plan.
-    pub periods: &'a BTreeMap<PlanId, TimeDelta>,
+    pub periods: &'a BTreeMap<PlanId, SignedDuration>,
     pub stored_now: u64,
     pub stored_before: u64,
     pub space: &'a [SpaceSample],
@@ -199,8 +199,8 @@ pub struct ReportInputs<'a> {
 }
 
 /// A task is late after 1.5 periods plus an hour of margin without a correct copy.
-fn is_stale(last: Option<DateTime<Utc>>, every: TimeDelta, ran: bool, now: DateTime<Utc>) -> bool {
-    let limit = every + every / 2 + TimeDelta::hours(1);
+fn is_stale(last: Option<Timestamp>, every: SignedDuration, ran: bool, now: Timestamp) -> bool {
+    let limit = every + every / 2 + SignedDuration::from_hours(1);
     match last {
         Some(at) => now - at > limit,
         // Never correct: only a task that already tried (a new one is not late).
@@ -345,15 +345,15 @@ fn alert_title(alert: &OpenAlert) -> String {
 
 // --- Rendering -------------------------------------------------------------------------------
 
-fn date(at: DateTime<Utc>) -> String {
-    at.with_timezone(&chrono::Local)
-        .format("%d/%m/%Y")
+fn date(at: Timestamp) -> String {
+    at.to_zoned_datetime(arka_time::TimeZone::system())
+        .strftime("%d/%m/%Y")
         .to_string()
 }
 
-fn datetime(at: DateTime<Utc>) -> String {
-    at.with_timezone(&chrono::Local)
-        .format("%d/%m/%Y %H:%M")
+fn datetime(at: Timestamp) -> String {
+    at.to_zoned_datetime(arka_time::TimeZone::system())
+        .strftime("%d/%m/%Y %H:%M")
         .to_string()
 }
 
@@ -366,14 +366,14 @@ fn signed_bytes(n: i64) -> String {
     }
 }
 
-fn every_label(every: TimeDelta) -> String {
-    let hours = every.num_hours();
+fn every_label(every: SignedDuration) -> String {
+    let hours = every.as_hours();
     if hours >= 48 {
         format!("cada {} días", (hours + 12) / 24)
     } else if hours >= 1 {
         format!("cada {hours} h")
     } else {
-        format!("cada {} min", every.num_minutes().max(1))
+        format!("cada {} min", every.as_mins().max(1))
     }
 }
 
@@ -705,24 +705,24 @@ mod tests {
     use arka_domain::ops::AlertKind;
     use arka_domain::shared::{Appearance, RunId, ServerId};
     use arka_domain::tasks::{RetentionPolicy, Schedule, SourceKind};
-    use chrono::FixedOffset;
+    use arka_time::{Offset, TimeZone};
 
     use super::*;
     use crate::ports::LastRunRow;
 
-    fn at(d: u32, h: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, d, h, 0, 0).unwrap()
+    fn at(d: u32, h: u32) -> Timestamp {
+        arka_time::utc_at(2026, 11, d, h, 0, 0).unwrap()
     }
 
     #[test]
     fn next_report_follows_the_schedule_in_local_time() {
-        let madrid = FixedOffset::east_opt(3600).unwrap();
+        let madrid = TimeZone::fixed(Offset::from_seconds(3600).unwrap());
         let weekly = ReportSchedule::default();
         // Thursday 26/11/2026 → Monday 30/11 09:00 local = 08:00 UTC.
         assert_eq!(next_report(&weekly, at(26, 12), &madrid), Some(at(30, 8)));
         assert_eq!(
             next_report(&weekly, at(30, 8), &madrid),
-            Some(at(30, 8) + TimeDelta::days(7))
+            Some(at(30, 8) + SignedDuration::from_hours(168))
         );
         let daily = ReportSchedule {
             frequency: ReportFrequency::Daily,
@@ -732,7 +732,7 @@ mod tests {
         };
         assert_eq!(
             next_report(&daily, at(26, 12), &madrid),
-            Some(Utc.with_ymd_and_hms(2026, 11, 27, 6, 30, 0).unwrap())
+            Some(arka_time::utc_at(2026, 11, 27, 6, 30, 0).unwrap())
         );
         let monthly = ReportSchedule {
             frequency: ReportFrequency::Monthly,
@@ -741,7 +741,7 @@ mod tests {
         };
         assert_eq!(
             next_report(&monthly, at(26, 12), &madrid),
-            Some(Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap())
+            Some(arka_time::utc_at(2026, 12, 1, 8, 0, 0).unwrap())
         );
         assert!(report_due(&weekly, at(26, 12), at(30, 9), &madrid));
         assert!(!report_due(&weekly, at(26, 12), at(30, 7), &madrid));
@@ -756,7 +756,7 @@ mod tests {
         );
         assert_eq!(
             report_period(ReportFrequency::Monthly, at(30, 8)).0,
-            Utc.with_ymd_and_hms(2026, 10, 30, 8, 0, 0).unwrap()
+            arka_time::utc_at(2026, 10, 30, 8, 0, 0).unwrap()
         );
     }
 
@@ -777,11 +777,7 @@ mod tests {
         }
     }
 
-    fn resource(
-        server: &ServerRow,
-        name: &str,
-        last_success: Option<DateTime<Utc>>,
-    ) -> ResourceRow {
+    fn resource(server: &ServerRow, name: &str, last_success: Option<Timestamp>) -> ResourceRow {
         ResourceRow {
             plan_id: PlanId::new(),
             plan_name: name.into(),
@@ -818,12 +814,12 @@ mod tests {
         }
     }
 
-    fn span(r: &ResourceRow, outcome: SpanOutcome, end: DateTime<Utc>, bytes: u64) -> RunSpan {
+    fn span(r: &ResourceRow, outcome: SpanOutcome, end: Timestamp, bytes: u64) -> RunSpan {
         RunSpan {
             run_id: RunId::new(),
             plan_id: r.plan_id,
             server_id: r.server_id,
-            started_at: end - TimeDelta::minutes(3),
+            started_at: end - SignedDuration::from_mins(3),
             finished_at: Some(end),
             outcome,
             stored_bytes: Some(bytes),
@@ -847,8 +843,8 @@ mod tests {
             span(&shop, SpanOutcome::Failed, at(10, 3), 0),
         ];
         let periods = BTreeMap::from([
-            (shop.plan_id, TimeDelta::days(1)),
-            (crm.plan_id, TimeDelta::days(1)),
+            (shop.plan_id, SignedDuration::from_hours(24)),
+            (crm.plan_id, SignedDuration::from_hours(24)),
         ]);
         let space = vec![
             SpaceSample {
@@ -954,11 +950,21 @@ mod tests {
             esc("<a href=\"x\">&'"),
             "&lt;a href=&quot;x&quot;&gt;&amp;&#39;"
         );
-        assert!(!is_stale(None, TimeDelta::days(1), false, at(30, 0)));
-        assert!(is_stale(None, TimeDelta::days(1), true, at(30, 0)));
+        assert!(!is_stale(
+            None,
+            SignedDuration::from_hours(24),
+            false,
+            at(30, 0)
+        ));
+        assert!(is_stale(
+            None,
+            SignedDuration::from_hours(24),
+            true,
+            at(30, 0)
+        ));
         assert!(!is_stale(
             Some(at(29, 0)),
-            TimeDelta::days(1),
+            SignedDuration::from_hours(24),
             true,
             at(30, 0)
         ));

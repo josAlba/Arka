@@ -4,8 +4,8 @@
 
 use arka_application::ports::{ImageRepository, NormalizedImage, RepoError, StoredImage};
 use arka_domain::shared::{ImageId, Sha256};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::persistence::Database;
 use crate::persistence::codec::{db_err, parse, parse_ts, ts, u32_of, valid};
@@ -44,7 +44,7 @@ impl ImageRepository for SqliteImageRepository {
         &self,
         id: ImageId,
         image: &NormalizedImage,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<ImageId, RepoError> {
         let sha = image.sha256.as_str().to_owned();
         let bytes = image.png.clone();
@@ -136,7 +136,7 @@ impl ImageRepository for SqliteImageRepository {
         .await
     }
 
-    async fn purge_unreferenced(&self, before: DateTime<Utc>) -> Result<u64, RepoError> {
+    async fn purge_unreferenced(&self, before: Timestamp) -> Result<u64, RepoError> {
         let before = ts(before);
         write(&self.db, move |c| {
             Box::pin(async move {

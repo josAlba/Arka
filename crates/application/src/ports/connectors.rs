@@ -16,8 +16,8 @@ use arka_domain::inventory::{
 };
 use arka_domain::shared::{ByteSize, ServerId};
 use arka_domain::tasks::{DbName, FileSelectionOptions, Glob, RemotePath, TableSelection};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncWrite};
 use futures::stream::BoxStream;
 use secrecy::SecretString;
@@ -203,7 +203,16 @@ pub fn secret_refs(access: &Access) -> Vec<SecretRef> {
                 ssh(auth, &mut out);
             }
         }
-        Access::Sftp { auth, .. } => ssh(auth, &mut out),
+        Access::Sftp { auth, jump, .. } => {
+            ssh(auth, &mut out);
+            // The bastion has its own login (`jump-password` / `jump-passphrase`).
+            if let Some(endpoint) = jump
+                .as_ref()
+                .and_then(arka_domain::inventory::SftpJump::endpoint)
+            {
+                ssh(endpoint.auth, &mut out);
+            }
+        }
         Access::Ftp { secret, .. } => out.push(secret.clone()),
         Access::Docker {
             transport: arka_domain::inventory::DockerTransport::Ssh { auth, .. },
@@ -574,7 +583,7 @@ pub struct RemoteEntry {
     pub relative: String,
     pub kind: EntryKind,
     pub size: u64,
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
     /// Unix permissions, when `preserve_metadata`.
     pub mode: Option<u32>,
     /// The rest of the metadata the source gives (index of the version, SDD §12.3).
@@ -585,11 +594,11 @@ pub struct RemoteEntry {
 /// give it: SFTP v3 has `atime`, owner and group but no `ctime` nor creation time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileStat {
-    pub accessed: Option<DateTime<Utc>>,
+    pub accessed: Option<Timestamp>,
     /// Change of the inode (`ctime`).
-    pub changed: Option<DateTime<Utc>>,
+    pub changed: Option<Timestamp>,
     /// Creation (`btime`: macOS, Windows and some Linux file systems).
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<Timestamp>,
     pub uid: Option<u32>,
     pub gid: Option<u32>,
     pub owner: Option<String>,
@@ -929,5 +938,36 @@ impl std::fmt::Debug for ConnectorRegistry {
             .field("file_sources", &self.file_sources.len())
             .field("testers", &self.testers.len())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use arka_domain::inventory::{Host, Port, SecretRef, SftpJump, SshAuth, Username};
+
+    use super::*;
+
+    #[test]
+    fn the_secrets_of_an_sftp_bastion_are_resolved_too() {
+        let access = Access::Sftp {
+            port: Port::SSH,
+            user: Username::new("deploy").unwrap(),
+            auth: SshAuth::Password(SecretRef::new("arka/s/sftp/password").unwrap()),
+            host_key: None,
+            jump: Some(SftpJump::new(
+                Host::parse("bastion").unwrap(),
+                Port::SSH,
+                Username::new("jump").unwrap(),
+                SshAuth::Password(SecretRef::new("arka/s/sftp/jump-password").unwrap()),
+                None,
+            )),
+        };
+        let refs: Vec<String> = secret_refs(&access)
+            .iter()
+            .map(|r| r.as_str().to_owned())
+            .collect();
+        assert_eq!(refs, ["arka/s/sftp/password", "arka/s/sftp/jump-password"]);
     }
 }

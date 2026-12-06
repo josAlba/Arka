@@ -10,8 +10,8 @@ use arka_domain::catalog::{BackupVersion, DeletionReason, RetentionRule};
 use arka_domain::services::{RetentionDecision, RetentionEvaluator};
 use arka_domain::shared::{ByteSize, VersionId};
 use arka_domain::tasks::{Gfs, RetentionPolicy};
-use chrono::{DateTime, Duration, Utc};
-use common::{Cet2026, at, version};
+use arka_time::{Offset, SignedDuration, TimeZone, Timestamp};
+use common::{at, cet, version};
 use pretty_assertions::assert_eq;
 use proptest::prelude::*;
 
@@ -36,14 +36,20 @@ fn policy(
     .unwrap()
 }
 
-fn now() -> DateTime<Utc> {
+fn now() -> Timestamp {
     at(2026, 11, 26, 12, 0)
 }
 
 /// One version per day, `days` days back from `now` (index 0 = today).
 fn daily(days: u32, size: u64) -> Vec<BackupVersion> {
     (0..days)
-        .map(|d| version(now() - Duration::days(i64::from(d)), size, false))
+        .map(|d| {
+            version(
+                now() - SignedDuration::from_hours(i64::from(d) * 24),
+                size,
+                false,
+            )
+        })
         .collect()
 }
 
@@ -157,7 +163,13 @@ fn gfs_daily_keeps_newest_of_each_day() {
 fn gfs_weekly_uses_iso_weeks() {
     // 2026-11-02 is a Monday. One version per day for three ISO weeks (W45..W47).
     let versions: Vec<_> = (0..21)
-        .map(|d| version(at(2026, 11, 2, 1, 0) + Duration::days(d), 10, false))
+        .map(|d| {
+            version(
+                at(2026, 11, 2, 1, 0) + SignedDuration::from_hours(i64::from(d) * 24),
+                10,
+                false,
+            )
+        })
         .collect();
     let gfs = Gfs::new(0, 2, 0, 0).unwrap();
     let decision = RetentionEvaluator::evaluate(
@@ -296,7 +308,13 @@ fn pinned_versions_survive_rules_and_quota() {
 #[test]
 fn min_keep_rescues_newest() {
     let versions: Vec<_> = (10..15)
-        .map(|d| version(now() - Duration::days(d), 100, false))
+        .map(|d| {
+            version(
+                now() - SignedDuration::from_hours(i64::from(d) * 24),
+                100,
+                false,
+            )
+        })
         .collect();
     let decision = RetentionEvaluator::evaluate(
         &policy(None, Some(1), None, None, 3),
@@ -401,7 +419,7 @@ fn build(case: &Case) -> (RetentionPolicy, Vec<BackupVersion>, Option<VersionId>
         .versions
         .iter()
         .map(|&(ago, size, pinned, available)| {
-            let mut v = version(now() - Duration::minutes(ago), size, pinned);
+            let mut v = version(now() - SignedDuration::from_mins(ago), size, pinned);
             if !available {
                 v.mark_missing(now()).unwrap();
             }
@@ -479,7 +497,7 @@ fn gfs_days_follow_the_local_time_zone() {
     let b = version(at(2026, 11, 25, 23, 30), 10, false); // 26th 00:30 local
     let c = version(at(2026, 11, 26, 10, 0), 10, false);
     let versions = vec![a.clone(), b.clone(), c.clone()];
-    let local = RetentionEvaluator::evaluate_in(&Cet2026, &gfs_daily(2), &versions, now(), None);
+    let local = RetentionEvaluator::evaluate_in(&cet(), &gfs_daily(2), &versions, now(), None);
     assert_eq!(
         deleted_ids(&local),
         vec![b.id()],
@@ -487,7 +505,7 @@ fn gfs_days_follow_the_local_time_zone() {
     );
     let utc = RetentionEvaluator::evaluate(&gfs_daily(2), &versions, now(), None);
     assert_eq!(deleted_ids(&utc), vec![a.id()]);
-    let offset = chrono::FixedOffset::east_opt(3600).unwrap();
+    let offset = TimeZone::fixed(Offset::from_seconds(3600).unwrap());
     let fixed = RetentionEvaluator::evaluate_in(&offset, &gfs_daily(2), &versions, now(), None);
     assert_eq!(deleted_ids(&fixed), vec![b.id()]);
 }
@@ -500,7 +518,7 @@ fn gfs_days_across_a_dst_change() {
     let v3 = version(at(2026, 10, 25, 23, 30), 10, false); // 26th 00:30 CET
     let versions = vec![v1.clone(), v2.clone(), v3.clone()];
     let now = at(2026, 10, 26, 12, 0);
-    let local = RetentionEvaluator::evaluate_in(&Cet2026, &gfs_daily(2), &versions, now, None);
+    let local = RetentionEvaluator::evaluate_in(&cet(), &gfs_daily(2), &versions, now, None);
     assert_eq!(deleted_ids(&local), vec![v1.id()]);
     let utc = RetentionEvaluator::evaluate(&gfs_daily(2), &versions, now, None);
     assert_eq!(deleted_ids(&utc), vec![v2.id()]);
@@ -514,7 +532,7 @@ fn gfs_weeks_and_months_follow_the_local_time_zone() {
     let late_sun = version(at(2026, 11, 22, 23, 30), 10, false); // Monday 00:30 local, week 48
     let mon = version(at(2026, 11, 23, 12, 0), 10, false); // Monday, week 48
     let versions = vec![sun.clone(), late_sun.clone(), mon.clone()];
-    let local = RetentionEvaluator::evaluate_in(&Cet2026, &weekly, &versions, now(), None);
+    let local = RetentionEvaluator::evaluate_in(&cet(), &weekly, &versions, now(), None);
     assert_eq!(deleted_ids(&local), vec![late_sun.id()]);
 
     let monthly = policy(None, None, Some(Gfs::new(0, 0, 2, 0).unwrap()), None, 1);
@@ -522,6 +540,6 @@ fn gfs_weeks_and_months_follow_the_local_time_zone() {
     let late_oct = version(at(2026, 10, 31, 23, 30), 10, false); // 1 November local
     let nov = version(at(2026, 11, 2, 12, 0), 10, false);
     let versions = vec![oct.clone(), late_oct.clone(), nov.clone()];
-    let local = RetentionEvaluator::evaluate_in(&Cet2026, &monthly, &versions, now(), None);
+    let local = RetentionEvaluator::evaluate_in(&cet(), &monthly, &versions, now(), None);
     assert_eq!(deleted_ids(&local), vec![late_oct.id()]);
 }

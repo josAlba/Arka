@@ -26,7 +26,7 @@ pub(crate) use tree::{
 pub use writer::SqliteIndexWriter;
 
 use arka_application::ports::IndexError;
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 pub(crate) fn db_error(e: &sqlx::Error) -> IndexError {
     match e {
@@ -41,12 +41,12 @@ pub(crate) fn io_error(e: &std::io::Error, context: &std::path::Path) -> IndexEr
     IndexError::Io(format!("{}: {e}", context.display()))
 }
 
-pub(crate) fn secs(at: Option<DateTime<Utc>>) -> Option<i64> {
-    at.map(|a| a.timestamp())
+pub(crate) fn secs(at: Option<Timestamp>) -> Option<i64> {
+    at.map(|a| a.as_second())
 }
 
-pub(crate) fn time(secs: Option<i64>) -> Option<DateTime<Utc>> {
-    secs.and_then(|s| DateTime::<Utc>::from_timestamp(s, 0))
+pub(crate) fn time(secs: Option<i64>) -> Option<Timestamp> {
+    secs.and_then(arka_time::from_unix_seconds)
 }
 
 pub(crate) fn to_i64(n: u64) -> i64 {

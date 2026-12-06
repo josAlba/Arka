@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use arka_time::SignedDuration;
 use async_trait::async_trait;
-use chrono::TimeDelta;
 
 use crate::background::BackgroundContext;
 use crate::background::dto::{
@@ -159,7 +159,8 @@ impl QueryHandler<GetTrayStatus> for GetTrayStatusHandler {
             })
             .collect();
 
-        let resolved_after = now - TimeDelta::days(i64::from(RESOLVED_RETENTION_DAYS));
+        let resolved_after =
+            now - SignedDuration::from_hours(24 * (i64::from(RESOLVED_RETENTION_DAYS)));
         let summary = self.alerts.counts(resolved_after).await?.into();
         let open = AlertFilter {
             open_only: true,

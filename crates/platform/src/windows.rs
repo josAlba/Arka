@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
 use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_SUPPORTED, GetLastError, HANDLE};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -86,11 +86,11 @@ impl Drop for Timer {
 static TIMER: Mutex<Option<Timer>> = Mutex::new(None);
 
 /// A `FILETIME` (absolute, positive) for `at`.
-fn filetime(at: DateTime<Utc>) -> i64 {
-    at.timestamp() * 10_000_000 + FILETIME_UNIX_OFFSET
+fn filetime(at: Timestamp) -> i64 {
+    at.as_second() * 10_000_000 + FILETIME_UNIX_OFFSET
 }
 
-pub(crate) fn schedule_wake(at: DateTime<Utc>) -> Result<(), WakeError> {
+pub(crate) fn schedule_wake(at: Timestamp) -> Result<(), WakeError> {
     let mut slot = TIMER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn filetimes() {
-        let epoch = DateTime::<Utc>::from_timestamp(0, 0).unwrap_or_default();
+        let epoch = Timestamp::UNIX_EPOCH;
         assert_eq!(filetime(epoch), FILETIME_UNIX_OFFSET);
     }
 }

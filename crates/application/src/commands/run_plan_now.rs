@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use arka_domain::execution::{BackupRun, PlanSnapshot, RunTrigger, SkipReason};
 use arka_domain::shared::{PlanId, RunId};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::bus::{Command, CommandHandler};
 use crate::context::AppContext;
@@ -42,7 +42,7 @@ impl RunPlanNow {
         }
     }
 
-    pub fn scheduled(plan: PlanId, fire_time: DateTime<Utc>) -> Self {
+    pub fn scheduled(plan: PlanId, fire_time: Timestamp) -> Self {
         Self {
             plan_id: plan.to_string(),
             trigger: Some(RunTrigger::Scheduled { fire_time }),

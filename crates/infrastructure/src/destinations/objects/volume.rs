@@ -6,6 +6,7 @@
 //! folder: a crash leaves either the old object, the new one, or a temporary that
 //! `remove_orphans` deletes. All the file-system work runs in `spawn_blocking`.
 
+use arka_time::Timestamp;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -41,10 +42,10 @@ impl std::fmt::Debug for VolumeObjects {
     }
 }
 
-fn modified_of(meta: &fs::Metadata) -> Option<chrono::DateTime<chrono::Utc>> {
+fn modified_of(meta: &fs::Metadata) -> Option<Timestamp> {
     meta.modified()
         .ok()
-        .map(chrono::DateTime::<chrono::Utc>::from)
+        .and_then(|m| Timestamp::try_from(m).ok())
 }
 
 fn object(key: ObjectKey, meta: &fs::Metadata) -> StoredObject {

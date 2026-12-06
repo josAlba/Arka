@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use arka_domain::inventory::AccessKind;
 use arka_domain::tasks::RemotePath;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::ports::{ConnectorError, ConnectorErrorKind, ResolvedAccess};
 
@@ -99,7 +99,7 @@ impl TerminalHosts {
 
 /// `14:02` in the time zone of this computer (the activity entry of a session).
 pub trait LocalTime: Send + Sync {
-    fn hh_mm(&self, at: DateTime<Utc>) -> String;
+    fn hh_mm(&self, at: Timestamp) -> String;
 }
 
 /// UTC (tests).
@@ -107,7 +107,7 @@ pub trait LocalTime: Send + Sync {
 pub struct UtcTime;
 
 impl LocalTime for UtcTime {
-    fn hh_mm(&self, at: DateTime<Utc>) -> String {
-        at.format("%H:%M").to_string()
+    fn hh_mm(&self, at: Timestamp) -> String {
+        at.strftime("%H:%M").to_string()
     }
 }

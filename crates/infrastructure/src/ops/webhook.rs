@@ -87,7 +87,7 @@ pub fn body(message: &WebhookMessage) -> String {
         "body": n.body,
         "text": format!("{} — {}", n.title, n.body),
         "count": n.count,
-        "occurredAt": n.occurred_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "occurredAt": arka_time::format_secs(n.occurred_at),
         "target": target,
     })
     .to_string()
@@ -207,12 +207,12 @@ impl WebhookClient for HttpWebhookClient {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use arka_time::Timestamp;
 
     use arka_application::ops::ports::{
         Notification, NotificationKind, NotificationLevel, NotificationTarget,
     };
     use arka_domain::shared::RunId;
-    use chrono::Utc;
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::net::TcpListener;
 
@@ -228,7 +228,7 @@ mod tests {
                 body: "web-01 · timeout".into(),
                 target: Some(NotificationTarget::Run(RunId::new())),
                 count: 1,
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
             test: false,
         }

@@ -1,6 +1,6 @@
 //! `Destination` aggregate (SDD §6.11, ADR-011).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 use uuid::Uuid;
 
 use super::{
@@ -69,7 +69,7 @@ impl Destination {
         name: DestinationName,
         kind: DestinationKind,
         location: DestinationLocation,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         location.check_kind(kind)?;
         if kind == DestinationKind::ThisMac && id != THIS_MAC_DESTINATION {
@@ -102,7 +102,7 @@ impl Destination {
     }
 
     /// The default destination: the repository of this Mac. Emits `DestinationAdded`.
-    pub fn this_mac(name: DestinationName, now: DateTime<Utc>) -> Self {
+    pub fn this_mac(name: DestinationName, now: Timestamp) -> Self {
         let mut destination = Self {
             id: THIS_MAC_DESTINATION,
             name,
@@ -169,7 +169,7 @@ impl Destination {
         name: DestinationName,
         kind: DestinationKind,
         location: DestinationLocation,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         location.check_kind(kind)?;
@@ -199,7 +199,7 @@ impl Destination {
     pub fn set_quota(
         &mut self,
         quota: Option<DestinationQuota>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, DomainError> {
         self.ensure_alive()?;
         if self.quota == quota {
@@ -225,7 +225,7 @@ impl Destination {
     pub fn set_bandwidth(
         &mut self,
         bandwidth: Option<BandwidthPolicy>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, DomainError> {
         self.ensure_alive()?;
         let bandwidth = bandwidth.filter(|b| !b.is_unlimited());
@@ -249,7 +249,7 @@ impl Destination {
         &mut self,
         repo_id: DedupRepoId,
         key: DedupKeyId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         self.push(StorageEvent::DedupRepositoryInitialized {
@@ -270,7 +270,7 @@ impl Destination {
         packs_repacked: u32,
         bytes_freed: ByteSize,
         bytes_rewritten: ByteSize,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if packs_deleted == 0 && packs_repacked == 0 && bytes_freed.is_zero() {
@@ -294,7 +294,7 @@ impl Destination {
     pub fn dedup_repository_damaged(
         &mut self,
         mut packs: Vec<PackId>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         packs.sort_unstable();
@@ -319,7 +319,7 @@ impl Destination {
         &mut self,
         used: ByteSize,
         refused: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, DomainError> {
         self.ensure_alive()?;
         let Some(quota) = self.quota else {
@@ -358,7 +358,7 @@ impl Destination {
         recipient: AgeRecipient,
         key: KeyId,
         previous: Vec<(KeyId, AgeRecipient)>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.encryption.is_some() {
@@ -382,7 +382,7 @@ impl Destination {
 
     /// The next copies go in clear; the encrypted copies and the keys in the destination
     /// stay (they are needed to open them). Emits `DestinationEncryptionDisabled`.
-    pub fn disable_encryption(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn disable_encryption(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.encryption.take().is_none() {
             return Err(DomainError::EncryptionState("not encrypted"));
@@ -400,7 +400,7 @@ impl Destination {
     pub fn password_changed(
         &mut self,
         with_recovery_key: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.encryption.is_none() {
@@ -421,7 +421,7 @@ impl Destination {
         &mut self,
         recipient: AgeRecipient,
         key: KeyId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_alive()?;
         let Some(current) = self.encryption.as_mut() else {
@@ -447,7 +447,7 @@ impl Destination {
 
     /// The volume was mounted, or the remote destination answered. Emits
     /// `DestinationConnected` when it was not connected.
-    pub fn mark_connected(&mut self, now: DateTime<Utc>) -> Result<bool, DomainError> {
+    pub fn mark_connected(&mut self, now: Timestamp) -> Result<bool, DomainError> {
         self.ensure_alive()?;
         if self.status.is_connected() {
             return Ok(false);
@@ -464,7 +464,7 @@ impl Destination {
 
     /// The volume was unmounted, or the remote destination does not answer. Emits
     /// `DestinationDisconnected` when it was connected or unknown.
-    pub fn mark_disconnected(&mut self, now: DateTime<Utc>) -> Result<bool, DomainError> {
+    pub fn mark_disconnected(&mut self, now: Timestamp) -> Result<bool, DomainError> {
         self.ensure_alive()?;
         if matches!(self.status, DestinationStatus::Disconnected { .. }) {
             return Ok(false);
@@ -485,7 +485,7 @@ impl Destination {
         &mut self,
         code: impl Into<String>,
         message: impl Into<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, DomainError> {
         self.ensure_alive()?;
         let message = message.into();
@@ -510,7 +510,7 @@ impl Destination {
 
     /// Turns the destination on or off (an imported configuration keeps what it said). The
     /// default destination is always on. Emits `DestinationUpdated` when it changes.
-    pub fn set_enabled(&mut self, enabled: bool, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn set_enabled(&mut self, enabled: bool, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if !enabled && self.is_default() {
             return Err(DomainError::DefaultDestination);
@@ -529,7 +529,7 @@ impl Destination {
 
     /// Removes the destination. `used_by_plans` = plans that have it as primary or copy.
     /// Emits `DestinationRemoved`.
-    pub fn remove(&mut self, used_by_plans: usize, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn remove(&mut self, used_by_plans: usize, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_alive()?;
         if self.is_default() {
             return Err(DomainError::DefaultDestination);
@@ -641,13 +641,12 @@ impl Destination {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
     use crate::storage::{RelativePath, VolumeUuid};
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 27, 10, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 27, 10, 0, 0).unwrap()
     }
 
     fn usb() -> Destination {

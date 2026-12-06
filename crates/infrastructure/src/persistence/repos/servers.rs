@@ -3,8 +3,8 @@
 use arka_application::ports::{RepoError, ServerRepository, Versioned};
 use arka_domain::inventory::{Host, Server, ServerName, ServerParts, Tag};
 use arka_domain::shared::ServerId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 
 use super::outbox::{encode_all, insert_events};
 use crate::persistence::Database;
@@ -145,7 +145,7 @@ impl ServerRepository for SqliteServerRepository {
         let next = int(expected + 1)?;
         let current = int(expected)?;
         let rec = ServerRecord::of(server)?;
-        let now = ts(Utc::now());
+        let now = ts(Timestamp::now());
         write(&self.db, move |c| {
             Box::pin(async move {
                 if current == 0 {

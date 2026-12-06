@@ -8,7 +8,7 @@ use arka_application::containers::ports::{HistoryResolution, MetricsHistoryReade
 use arka_domain::shared::ServerId;
 use arka_infrastructure::containers::SqliteMetricsHistory;
 use arka_infrastructure::persistence::Database;
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 fn sample(cpu: f64, mem: u64) -> ContainerMetricsDto {
     ContainerMetricsDto {
@@ -24,8 +24,8 @@ fn sample(cpu: f64, mem: u64) -> ContainerMetricsDto {
 }
 
 /// 2026-11-27 10:00:00 UTC.
-fn t0() -> DateTime<Utc> {
-    DateTime::from_timestamp(1_795_773_600, 0).unwrap()
+fn t0() -> Timestamp {
+    arka_time::from_unix(1_795_773_600, 0).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -37,7 +37,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
     let other = ServerId::new();
     let name = "shop-db".to_owned();
     // Minute 0: 10 % and 30 %; minute 1: 50 % (two samples of 2 s, one of the next minute).
-    let at = |s: i64| t0() + TimeDelta::seconds(s);
+    let at = |s: i64| t0() + SignedDuration::from_secs(s);
     history
         .add(server, &[(name.clone(), sample(10.0, 100))], at(0))
         .await
@@ -67,7 +67,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
             server,
             &name,
             HistoryResolution::Minute,
-            t0() - TimeDelta::hours(1),
+            t0() - SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -83,7 +83,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
             server,
             &name,
             HistoryResolution::Hour,
-            t0() - TimeDelta::hours(1),
+            t0() - SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -99,7 +99,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
             other,
             &name,
             HistoryResolution::Minute,
-            t0() - TimeDelta::hours(1),
+            t0() - SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -107,7 +107,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
 
     // 25 h later the minutes are gone; the hours stay.
     let deleted = history
-        .purge(t0() + TimeDelta::hours(25) + TimeDelta::minutes(2))
+        .purge(t0() + SignedDuration::from_hours(25) + SignedDuration::from_mins(2))
         .await
         .unwrap();
     assert!(deleted >= 3);
@@ -117,7 +117,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
                 server,
                 &name,
                 HistoryResolution::Minute,
-                t0() - TimeDelta::days(40)
+                t0() - SignedDuration::from_hours(960)
             )
             .await
             .unwrap()
@@ -129,7 +129,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
                 server,
                 &name,
                 HistoryResolution::Hour,
-                t0() - TimeDelta::days(40)
+                t0() - SignedDuration::from_hours(960)
             )
             .await
             .unwrap()
@@ -138,7 +138,7 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
     );
     // After 30 days, only what is newer than 30 days stays.
     history
-        .purge(t0() + TimeDelta::days(30) + TimeDelta::minutes(90))
+        .purge(t0() + SignedDuration::from_hours(720) + SignedDuration::from_mins(90))
         .await
         .unwrap();
     let left = history
@@ -146,19 +146,22 @@ async fn minutes_merge_into_hours_and_old_points_are_purged() {
             server,
             &name,
             HistoryResolution::Hour,
-            t0() - TimeDelta::days(40),
+            t0() - SignedDuration::from_hours(960),
         )
         .await
         .unwrap();
     assert_eq!(left.len(), 1, "10:00 is older than 30 days; 11:00 is not");
-    history.purge(t0() + TimeDelta::days(31)).await.unwrap();
+    history
+        .purge(t0() + SignedDuration::from_hours(744))
+        .await
+        .unwrap();
     assert!(
         history
             .points(
                 server,
                 &name,
                 HistoryResolution::Hour,
-                t0() - TimeDelta::days(40)
+                t0() - SignedDuration::from_hours(960)
             )
             .await
             .unwrap()
@@ -178,7 +181,7 @@ async fn a_minute_written_twice_merges_instead_of_duplicating() {
         .await
         .unwrap();
     history
-        .close_minutes(Some(server), t0() + TimeDelta::minutes(1))
+        .close_minutes(Some(server), t0() + SignedDuration::from_mins(1))
         .await
         .unwrap();
     // The monitor reconnected inside the same minute.
@@ -186,12 +189,12 @@ async fn a_minute_written_twice_merges_instead_of_duplicating() {
         .add(
             server,
             &[(name.clone(), sample(30.0, 100))],
-            t0() + TimeDelta::seconds(30),
+            t0() + SignedDuration::from_secs(30),
         )
         .await
         .unwrap();
     history
-        .close_minutes(Some(server), t0() + TimeDelta::minutes(2))
+        .close_minutes(Some(server), t0() + SignedDuration::from_mins(2))
         .await
         .unwrap();
     let minutes = history
@@ -199,7 +202,7 @@ async fn a_minute_written_twice_merges_instead_of_duplicating() {
             server,
             &name,
             HistoryResolution::Minute,
-            t0() - TimeDelta::hours(1),
+            t0() - SignedDuration::from_hours(1),
         )
         .await
         .unwrap();

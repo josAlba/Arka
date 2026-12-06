@@ -4,6 +4,7 @@
 //! without slowing anything else down.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use arka_time::Timestamp;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -102,7 +103,7 @@ impl ContainerSession for FakeSession {
     async fn stats(&self, _id: &ContainerId) -> Result<RawContainerStats, ConnectorError> {
         let n = self.0.stats.fetch_add(1, Ordering::SeqCst);
         Ok(RawContainerStats {
-            read_at: chrono::Utc::now(),
+            read_at: Timestamp::now(),
             cpu: CpuReading::Counters {
                 total: 1000 * n as u64,
                 system: 100_000 * n as u64,
@@ -244,7 +245,7 @@ impl MetricsRecorder for RecordingHistory {
             String,
             arka_application::containers::dto::ContainerMetricsDto,
         )>,
-        _at: chrono::DateTime<chrono::Utc>,
+        _at: Timestamp,
     ) {
         self.samples
             .lock()
@@ -252,7 +253,7 @@ impl MetricsRecorder for RecordingHistory {
             .push((server, samples.into_iter().map(|(n, _)| n).collect()));
     }
 
-    async fn flush(&self, _server: ServerId, _now: chrono::DateTime<chrono::Utc>) {
+    async fn flush(&self, _server: ServerId, _now: Timestamp) {
         self.flushes.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -314,7 +315,7 @@ impl Lab {
                 monitoring: mode,
             }],
             vec![],
-            chrono::Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
         self.servers.save(&mut server).await.unwrap();
@@ -324,7 +325,7 @@ impl Lab {
     async fn set_mode(&self, id: ServerId, mode: MonitoringMode) {
         let mut server = self.servers.get(id).await.unwrap().unwrap();
         server
-            .set_container_monitoring(mode, chrono::Utc::now())
+            .set_container_monitoring(mode, Timestamp::now())
             .unwrap();
         self.servers.save(&mut server).await.unwrap();
     }

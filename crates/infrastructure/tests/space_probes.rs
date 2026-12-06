@@ -16,6 +16,7 @@
     clippy::too_many_lines
 )]
 
+use arka_time::Timestamp;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,7 +46,6 @@ use arka_infrastructure::space::{
     DbDataDirProbe, DfSpaceProbe, FtpAvblProbe, SftpStatvfsProbe, SqliteSpaceRepository,
     default_probes,
 };
-use chrono::Utc;
 use testcontainers::core::{CmdWaitFor, ExecCommand, IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
@@ -180,7 +180,7 @@ impl Lab {
             Host::parse("127.0.0.1").unwrap(),
             vec![access],
             vec![],
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
         self.p.servers.save(&mut server).await.unwrap();
@@ -194,7 +194,7 @@ impl Lab {
                 access: AccessKind::Sftp,
                 can_exec: can,
                 git_version: None,
-                checked_at: Utc::now(),
+                checked_at: Timestamp::now(),
             })
             .await
             .unwrap();

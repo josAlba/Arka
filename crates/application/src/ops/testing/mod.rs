@@ -18,8 +18,8 @@ use arka_domain::catalog::{BackupVersion, ContentsSummary, RepositoryPath};
 use arka_domain::inventory::SecretRef;
 use arka_domain::shared::{ByteSize, PlanId, RunId, Sha256, VersionId};
 use arka_domain::tasks::SourceKind;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 
 use super::config::ConfigDocument;
@@ -243,11 +243,11 @@ pub fn scanned(file: &str, plan: Option<PlanId>, sha256: &Sha256) -> ScannedVers
         server_id: None,
         server_name: Some("web-01".to_owned()),
         kind: SourceKind::Database,
-        created_at: file
-            .rsplit('/')
-            .next()
-            .and_then(|n| chrono::NaiveDateTime::parse_from_str(n, "%Y-%m-%d_%H%M%S.zip").ok())
-            .map(|t| t.and_utc()),
+        created_at: file.rsplit('/').next().and_then(|n| {
+            arka_time::CivilDateTime::strptime("%Y-%m-%d_%H%M%S.zip", n)
+                .ok()
+                .and_then(arka_time::civil_to_timestamp)
+        }),
         original_size: ByteSize::new(5_000),
         contents: ContentsSummary::Database {
             tables: 3,
@@ -378,7 +378,7 @@ impl RecordingActivity {
 impl ActivityRecorder for RecordingActivity {
     async fn record(
         &self,
-        _at: DateTime<Utc>,
+        _at: Timestamp,
         _category: ActivityCategory,
         _level: ActivityLevel,
         key: &'static str,

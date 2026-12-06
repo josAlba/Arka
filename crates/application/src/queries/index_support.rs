@@ -3,7 +3,7 @@
 
 use arka_domain::catalog::BackupVersion;
 use arka_domain::execution::BackupRun;
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::dto::{
     BreakdownItemDto, FileChangeDto, IndexEntryDto, IndexFileDto, IndexFileKindDto,
@@ -21,7 +21,7 @@ use crate::ports::{
 /// How many file types the report lists (the rest are grouped as "otros").
 const TYPES_SHOWN: usize = 12;
 
-pub(crate) fn time(at: Option<DateTime<Utc>>) -> Option<String> {
+pub(crate) fn time(at: Option<Timestamp>) -> Option<String> {
     at.map(timestamp)
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn summary(version: &BackupVersion, run: Option<&BackupRun>) -> Repor
                 r.plan().server_name().as_str().to_owned(),
                 trigger.to_owned(),
                 r.duration()
-                    .and_then(|d| u64::try_from(d.num_milliseconds()).ok())
+                    .and_then(|d| u64::try_from(d.as_millis()).ok())
                     .unwrap_or(0),
             )
         },
@@ -307,7 +307,7 @@ pub(crate) async fn build_report(
                 finished_at: time(p.finished_at),
                 duration_ms: p
                     .finished_at
-                    .and_then(|f| u64::try_from((f - p.started_at).num_milliseconds()).ok())
+                    .and_then(|f| u64::try_from((f - p.started_at).as_millis()).ok())
                     .unwrap_or(0),
                 bytes: p.bytes,
                 items: p.items,

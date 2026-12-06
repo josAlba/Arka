@@ -19,7 +19,6 @@ use arka_domain::tasks::RemotePath;
 use arka_engines::local_write::{self, FileStat, WriteMeta};
 use arka_engines::sftp_fs::RemoveTotals;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncReadExt};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt as _;
@@ -33,7 +32,7 @@ fn remote_stat(s: FileStat) -> RemoteStat {
     RemoteStat {
         is_dir: s.is_dir,
         size: s.size,
-        modified: s.mtime.and_then(|t| DateTime::<Utc>::from_timestamp(t, 0)),
+        modified: s.mtime.and_then(arka_time::from_unix_seconds),
     }
 }
 
@@ -93,7 +92,7 @@ fn check_stat(
             if s.size != *size {
                 return Err(conflict(path, "the size changed"));
             }
-            let now = s.mtime.and_then(|t| DateTime::<Utc>::from_timestamp(t, 0));
+            let now = s.mtime.and_then(arka_time::from_unix_seconds);
             if let (Some(expected), Some(now)) = (modified, now)
                 && *expected != now
             {
@@ -115,7 +114,7 @@ fn expected_hash(expect: &Precondition) -> Option<&str> {
 
 fn write_meta(meta: &EntryMeta, current: Option<&FileStat>) -> WriteMeta {
     WriteMeta {
-        mtime: meta.modified.map(|m| m.timestamp()),
+        mtime: meta.modified.map(|m| m.as_second()),
         mode: meta
             .unix_mode
             .or_else(|| current.filter(|c| !c.is_dir).and_then(|c| c.mode)),

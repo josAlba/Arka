@@ -1396,7 +1396,7 @@ pub(crate) fn decode(payload: &str) -> Result<DomainEvent, RepoError> {
 #[cfg(test)]
 mod appearance_tests {
     use arka_domain::shared::{IconKey, IconRef, IdentityColor, PaletteColor, ServerId};
-    use chrono::Utc;
+    use arka_time::Timestamp;
 
     use super::*;
 
@@ -1429,7 +1429,7 @@ mod appearance_tests {
                 IdentityColor::custom(212).ok(),
                 Some(IconRef::Library(IconKey::new("store").unwrap())),
             ),
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         };
         let back = decode(&encode(&event).unwrap()).unwrap();
         // Timestamps keep nanoseconds: the whole event roundtrips.
@@ -1468,14 +1468,14 @@ mod appearance_tests {
                 name: name.clone(),
                 from: None,
                 to: Some(policy),
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
             StorageEvent::DedupRepositoryInitialized {
                 destination_id,
                 name: name.clone(),
                 repo_id: DedupRepoId::new(),
                 key: DedupKeyId::from_bytes([1; 8]),
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
             StorageEvent::DedupRepositoryPruned {
                 destination_id,
@@ -1484,13 +1484,13 @@ mod appearance_tests {
                 packs_repacked: 1,
                 bytes_freed: ByteSize::new(1_000),
                 bytes_rewritten: ByteSize::new(10),
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
             StorageEvent::DedupRepositoryDamaged {
                 destination_id,
                 name,
                 packs: vec![PackId::from_bytes([7; 32])],
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
         ];
         for event in events {

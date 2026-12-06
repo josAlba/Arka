@@ -2,8 +2,8 @@
 
 use arka_domain::inventory::ImageFormat;
 use arka_domain::shared::{ImageId, Sha256};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use thiserror::Error;
 
 use super::RepoError;
@@ -26,7 +26,7 @@ pub struct StoredImage {
     pub mime: String,
     pub size: u32,
     pub bytes: Vec<u8>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Why an accepted upload could not be normalised.
@@ -62,7 +62,7 @@ pub trait ImageRepository: Send + Sync {
         &self,
         id: ImageId,
         image: &NormalizedImage,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<ImageId, RepoError>;
 
     async fn get(&self, id: ImageId) -> Result<Option<StoredImage>, RepoError>;
@@ -74,5 +74,5 @@ pub trait ImageRepository: Send + Sync {
 
     /// Deletes the images nobody uses that were uploaded before `before` (an upload whose
     /// editor was cancelled). Returns how many.
-    async fn purge_unreferenced(&self, before: DateTime<Utc>) -> Result<u64, RepoError>;
+    async fn purge_unreferenced(&self, before: Timestamp) -> Result<u64, RepoError>;
 }

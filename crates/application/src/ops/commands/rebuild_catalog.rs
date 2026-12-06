@@ -158,6 +158,7 @@ impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
 #[cfg(test)]
 mod tests {
     use arka_domain::catalog::VersionStatus;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
     use pretty_assertions::assert_eq;
 
@@ -180,7 +181,7 @@ mod tests {
             kept.sha256(),
         ));
         // In the registry, gone from disk.
-        let gone = env.seed_version(&plan, env.clock.now() - chrono::TimeDelta::days(1), 100);
+        let gone = env.seed_version(&plan, env.clock.now() - SignedDuration::from_hours(24), 100);
         // On disk, unknown: named by its index, and found by its folder.
         let by_id = scanned(
             &format!("{}/2026-11-01_031500.zip", plan.repo_subdir().as_str()),

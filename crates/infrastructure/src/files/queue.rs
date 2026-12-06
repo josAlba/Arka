@@ -14,6 +14,7 @@
 //! - Uploads and deletions are recorded in the activity log (category `files`): path and
 //!   size, never the content.
 
+use arka_time::Timestamp;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -672,10 +673,7 @@ impl Inner {
                 remote,
                 &EntryMeta {
                     size: Some(md.len()),
-                    modified: md
-                        .modified()
-                        .ok()
-                        .map(chrono::DateTime::<chrono::Utc>::from),
+                    modified: md.modified().ok().and_then(|m| Timestamp::try_from(m).ok()),
                     unix_mode: None,
                 },
                 Box::new(TokioRead(file)),

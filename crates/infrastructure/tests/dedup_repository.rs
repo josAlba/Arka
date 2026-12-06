@@ -8,6 +8,7 @@
 
 mod tofu;
 
+use arka_time::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,7 +35,6 @@ use arka_infrastructure::repository::{LocalStorage, StoreConfig, VolumeDestinati
 use arka_infrastructure::scheduling::DestinationLocks;
 use arka_infrastructure::system::SystemClock;
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::io::{AsyncRead, AsyncReadExt};
 use sha2::Digest;
 use tokio_util::sync::CancellationToken;
@@ -229,7 +229,8 @@ fn fixture_over(remote: Option<Arc<dyn RepositoryObjects>>) -> Fixture {
         Arc::new(StaticVolumeWatcher::new()),
         Arc::new(MemorySecretStore::default()),
     ));
-    let destination = Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Utc::now());
+    let destination =
+        Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
     let inner = match remote {
         Some(remote) => remote,
         None => futures::executor::block_on(registry.objects(&destination)).unwrap(),
@@ -292,7 +293,7 @@ fn sha(bytes: &[u8]) -> String {
 fn row(path: &str, size: u64) -> IndexFile {
     let mut row = IndexFile::new(path, IndexFileKind::File, IndexFileStatus::Stored);
     row.size = size;
-    row.mtime = Some(Utc::now() - chrono::TimeDelta::hours(1));
+    row.mtime = Some(Timestamp::now() - SignedDuration::from_hours(1));
     row
 }
 
@@ -301,7 +302,7 @@ fn meta(run: RunId) -> IndexMeta {
         backup: IndexBackup {
             version_id: VersionId::new().to_string(),
             run_id: run.to_string(),
-            created_at: Some(Utc::now()),
+            created_at: Some(Timestamp::now()),
             kind: "files".into(),
             format_version: 3,
             ..IndexBackup::default()
@@ -760,7 +761,7 @@ async fn remote_round_trip(f: &Fixture) {
     assert!(f.service.delete_tree(&f.destination, &tree1).await.unwrap());
     assert!(f.service.delete_tree(&f.destination, &tree2).await.unwrap());
     let settings = arka_domain::services::PruneSettings {
-        orphan_grace: chrono::TimeDelta::zero(),
+        orphan_grace: SignedDuration::ZERO,
         ..arka_domain::services::PruneSettings::defaults(true)
     };
     let first = f

@@ -331,7 +331,7 @@ pub(crate) fn describe(event: &ContainerEvent, server: Option<&str>) -> Option<C
 #[cfg(test)]
 mod tests {
     use arka_domain::containers::{ContainerId, ContainerName, UnreachableReason};
-    use chrono::Utc;
+    use arka_time::Timestamp;
 
     use super::*;
 
@@ -353,7 +353,7 @@ mod tests {
                     code: 137,
                     oom_killed: true,
                 },
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
             Some("web-01"),
         )
@@ -368,7 +368,7 @@ mod tests {
             &ContainerEvent::DockerUnreachable {
                 server_id,
                 reason: UnreachableReason::new(UnreachableKind::SocketPermission, "x"),
-                occurred_at: Utc::now(),
+                occurred_at: Timestamp::now(),
             },
             Some("web-01"),
         )
@@ -386,7 +386,7 @@ mod tests {
             state: ContainerState::Running,
             health: ContainerHealth::None,
             initial: true,
-            occurred_at: Utc::now(),
+            occurred_at: Timestamp::now(),
         };
         assert!(describe(&initial, Some("web-01")).is_none());
     }

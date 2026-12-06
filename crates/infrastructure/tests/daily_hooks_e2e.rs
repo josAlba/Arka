@@ -62,6 +62,7 @@ async fn sshd() -> (ContainerAsync<GenericImage>, u16, String) {
             user: USER.into(),
             auth: SftpAuth::Password(SecretString::from(PASSWORD)),
             expected_host_key: Some(key),
+            jump: None,
         };
         match arka_engines::ssh_exec::connect(&info).await {
             Ok(session) => {

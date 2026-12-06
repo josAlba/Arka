@@ -6,7 +6,7 @@ use arka_domain::execution::RunState;
 use arka_domain::inventory::ServerHealth;
 use arka_domain::ops::{Alert, AlertKind, AlertParams, AlertSubject, Severity};
 use arka_domain::shared::RunId;
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 use futures::executor::block_on;
 
 use super::commands::{PauseSchedule, ResumeSchedule, duration_label};
@@ -19,8 +19,8 @@ use crate::ops::testing::{MemoryAlertRepository, RecordingActivity};
 use crate::ports::{ActiveRunRow, LastRunRow};
 use crate::testing::{TestEnv, resource_row, server_row};
 
-fn at(h: u32, m: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 27, h, m, 0).unwrap()
+fn at(h: u32, m: u32) -> Timestamp {
+    arka_time::utc_at(2026, 11, 27, h, m, 0).unwrap()
 }
 
 struct Fixture {
@@ -123,15 +123,21 @@ fn a_pause_must_end_in_the_future_and_within_a_year() {
 
 #[test]
 fn durations_read_naturally() {
-    assert_eq!(duration_label(TimeDelta::minutes(30)), "durante 30 min");
-    assert_eq!(duration_label(TimeDelta::hours(1)), "durante 1 h");
     assert_eq!(
-        duration_label(TimeDelta::minutes(150)),
+        duration_label(SignedDuration::from_mins(30)),
+        "durante 30 min"
+    );
+    assert_eq!(duration_label(SignedDuration::from_hours(1)), "durante 1 h");
+    assert_eq!(
+        duration_label(SignedDuration::from_mins(150)),
         "durante 2 h 30 min"
     );
-    assert_eq!(duration_label(TimeDelta::hours(72)), "durante 3 días");
     assert_eq!(
-        duration_label(TimeDelta::minutes(60) - TimeDelta::seconds(2)),
+        duration_label(SignedDuration::from_hours(72)),
+        "durante 3 días"
+    );
+    assert_eq!(
+        duration_label(SignedDuration::from_mins(60) - SignedDuration::from_secs(2)),
         "durante 1 h"
     );
 }

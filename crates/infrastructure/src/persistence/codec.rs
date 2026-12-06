@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use arka_application::ports::RepoError;
-use chrono::{DateTime, SecondsFormat, Utc};
+use arka_time::Timestamp;
 
 /// `sqlx::Error` → `RepoError::Backend`.
 pub(crate) fn db_err(error: sqlx::Error) -> RepoError {
@@ -45,21 +45,19 @@ pub(crate) fn from_json<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, 
 }
 
 /// Fixed-width UTC timestamp (nanoseconds) that sorts lexically.
-pub(crate) fn ts(at: DateTime<Utc>) -> String {
-    at.to_rfc3339_opts(SecondsFormat::Nanos, true)
+pub(crate) fn ts(at: Timestamp) -> String {
+    arka_time::format_nanos(at)
 }
 
-pub(crate) fn opt_ts(at: Option<DateTime<Utc>>) -> Option<String> {
+pub(crate) fn opt_ts(at: Option<Timestamp>) -> Option<String> {
     at.map(ts)
 }
 
-pub(crate) fn parse_ts(raw: &str) -> Result<DateTime<Utc>, RepoError> {
-    DateTime::parse_from_rfc3339(raw)
-        .map(|t| t.with_timezone(&Utc))
-        .map_err(|e| corrupt(format!("date '{raw}': {e}")))
+pub(crate) fn parse_ts(raw: &str) -> Result<Timestamp, RepoError> {
+    arka_time::parse(raw).map_err(|e| corrupt(format!("date '{raw}': {e}")))
 }
 
-pub(crate) fn parse_opt_ts(raw: Option<&str>) -> Result<Option<DateTime<Utc>>, RepoError> {
+pub(crate) fn parse_opt_ts(raw: Option<&str>) -> Result<Option<Timestamp>, RepoError> {
     raw.map(parse_ts).transpose()
 }
 
@@ -102,14 +100,15 @@ pub(crate) fn name_key(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+
+    use arka_time::SignedDuration;
 
     use super::*;
 
     #[test]
     fn timestamps_roundtrip_and_sort() {
-        let a = Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap();
-        let b = a + chrono::TimeDelta::nanoseconds(1_500);
+        let a = arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap();
+        let b = a + SignedDuration::from_nanos(1_500);
         assert_eq!(parse_ts(&ts(a)).unwrap(), a);
         assert_eq!(parse_ts(&ts(b)).unwrap(), b);
         assert!(ts(a) < ts(b));

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::shared::DomainError;
 use crate::shared::text::text_newtype;
@@ -201,7 +201,7 @@ pub struct DestinationEncryption {
     pub recipient: AgeRecipient,
     pub key: KeyId,
     pub previous: Vec<(KeyId, AgeRecipient)>,
-    pub enabled_at: DateTime<Utc>,
+    pub enabled_at: Timestamp,
 }
 
 /// Whether a destination can be reached right now (updated by the `VolumeWatcher` and the
@@ -212,16 +212,16 @@ pub enum DestinationStatus {
     #[default]
     Unknown,
     Connected {
-        since: DateTime<Utc>,
+        since: Timestamp,
     },
     /// Volume unplugged, server unreachable.
     Disconnected {
-        since: DateTime<Utc>,
+        since: Timestamp,
     },
     /// Reachable but unusable (credentials rejected, read-only…).
     Unavailable {
         reason: String,
-        since: DateTime<Utc>,
+        since: Timestamp,
     },
 }
 
@@ -242,7 +242,7 @@ impl DestinationStatus {
     }
 
     #[must_use]
-    pub const fn since(&self) -> Option<DateTime<Utc>> {
+    pub const fn since(&self) -> Option<Timestamp> {
         match self {
             Self::Unknown => None,
             Self::Connected { since }

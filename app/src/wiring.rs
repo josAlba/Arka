@@ -21,6 +21,7 @@
 //! Shutdown ([`Backend::shutdown`]): cancel the shared token (scheduler, health, sampler,
 //! monitors) → `executor.shutdown(grace)` → last relay pass and stop it → `db.close()`.
 
+use arka_time::Timestamp;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -42,7 +43,6 @@ use arka_application::ports::{
 use arka_application::queries::{self, ListPlans};
 use arka_application::{AppContext, AppError, ConflictKind};
 use arka_domain::inventory::SecretRef;
-use arka_domain::services::NextFireCalculator;
 use arka_domain::shared::VersionId;
 use arka_infrastructure::compression::ZipArchiver;
 use arka_infrastructure::connectors::{
@@ -58,13 +58,14 @@ use arka_infrastructure::repository::{
     LocalStaging, LocalStorage, StoreConfig, VolumeDestination, default_repository_root,
     default_staging_root, home_dir,
 };
-use arka_infrastructure::scheduling::{FileFireLog, HealthMonitor, RunDispatcher, Scheduler};
+use arka_infrastructure::scheduling::{
+    FileFireLog, HealthMonitor, RunDispatcher, Scheduler, SystemCalendar,
+};
 use arka_infrastructure::secrets::{CachingSecretStore, MemorySecretStore, OsSecretStore};
 #[cfg(target_os = "macos")]
 use arka_infrastructure::secrets::{KEYCHAIN_SERVICE, KeyringVault, VaultSecretStore};
 use arka_infrastructure::system::{HostPowerGuard, HostSystemInfo, SystemClock, TokioSleeper};
 use arka_infrastructure::version_index::{SqliteIndexReader, SqliteIndexWriter, index_host};
-use chrono::Utc;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -333,7 +334,13 @@ impl ActivityLog {
     async fn record(&self, level: ActivityLevel, key: &'static str, message: String) {
         if let Err(e) = self
             .0
-            .record(Utc::now(), ActivityCategory::System, level, key, message)
+            .record(
+                Timestamp::now(),
+                ActivityCategory::System,
+                level,
+                key,
+                message,
+            )
             .await
         {
             tracing::warn!(key, error = %e, "activity entry not recorded");
@@ -427,7 +434,8 @@ impl Backend {
             .clock
             .clone()
             .unwrap_or_else(|| Arc::new(SystemClock));
-        let calendar = Arc::new(NextFireCalculator::new(chrono::Local));
+        // The current system zone on every call (a laptop that changes zone follows it).
+        let calendar = Arc::new(SystemCalendar);
         let p = Persistence::new(
             db.clone(),
             config.repository_root.clone(),
@@ -934,7 +942,6 @@ impl Backend {
                 clock.clone(),
                 Arc::new(FileFireLog::new(&config.fire_log)),
             )
-            .with_calculator(NextFireCalculator::new(chrono::Local))
             .with_pause(
                 background_store.clone(),
                 Some(p.activity_log.clone()),
@@ -1241,7 +1248,7 @@ impl Backend {
             .persistence
             .activity_log
             .record(
-                Utc::now(),
+                Timestamp::now(),
                 ActivityCategory::Config,
                 ActivityLevel::Info,
                 "config.exported",

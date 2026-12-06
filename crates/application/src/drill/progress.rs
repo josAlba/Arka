@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arka_domain::shared::{DrillId, PlanId, VersionId};
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::dto::{ActiveDrillDto, DrillStatusDto};
 use super::ports::DrillJob;
@@ -44,7 +44,7 @@ struct Entry {
     phase: DrillPhase,
     done: u64,
     total: Option<u64>,
-    started_at: Option<DateTime<Utc>>,
+    started_at: Option<Timestamp>,
 }
 
 /// See the module docs.
@@ -116,7 +116,7 @@ impl DrillProgress {
         self.changed();
     }
 
-    pub fn started(&self, drill: DrillId, at: DateTime<Utc>) {
+    pub fn started(&self, drill: DrillId, at: Timestamp) {
         self.update(drill, |e| e.started_at = Some(at));
     }
 

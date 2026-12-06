@@ -21,13 +21,13 @@ use arka_domain::inventory::SecretRef;
 use arka_domain::services::NextFireCalculator;
 use arka_domain::shared::PlanId;
 use arka_domain::tasks::{NetworkCost, PowerState, RunConditions, UnmetCondition};
-use chrono::{DateTime, TimeZone, Utc};
+use arka_time::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use crate::scheduling::{MemoryFireLog, Scheduler};
 
-fn at(d: u32, h: u32, m: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap()
+fn at(d: u32, h: u32, m: u32) -> Timestamp {
+    arka_time::utc_at(2026, 11, d, h, m, 0).unwrap()
 }
 
 struct Lab {
@@ -76,7 +76,7 @@ fn lab() -> Lab {
     }
 }
 
-fn scheduled_fires(env: &TestEnv) -> Vec<DateTime<Utc>> {
+fn scheduled_fires(env: &TestEnv) -> Vec<Timestamp> {
     env.runs
         .all()
         .iter()
@@ -312,8 +312,8 @@ async fn the_sqlite_reader_answers_from_the_tables() {
     let ts = crate::persistence::codec::ts;
     let insert_run = |id: String,
                       state: &str,
-                      start: DateTime<Utc>,
-                      end: DateTime<Utc>,
+                      start: Timestamp,
+                      end: Timestamp,
                       version: Option<String>| {
         format!(
             "INSERT INTO runs (id, plan_id, server_id, plan_snapshot_json, trigger, trigger_json, state, active, attempt, version_id, queued_at, started_at, finished_at)

@@ -10,7 +10,7 @@ use arka_domain::ops::{
     AlertKind, AlertParams, AlertSignal, AlertState, AlertSubject, ResolvedBy, Severity,
 };
 use arka_domain::shared::{RunId, ServerId};
-use chrono::TimeDelta;
+use arka_time::SignedDuration;
 use futures::executor::block_on;
 use pretty_assertions::assert_eq;
 
@@ -54,7 +54,7 @@ fn every_kind_opens_repeats_and_resolves() {
     for kind in AlertKind::ALL {
         let subject = AlertSubject::Server(ServerId::new());
         apply(&bus, vec![open(&env, kind, &subject, "web-01")]);
-        env.clock.advance(TimeDelta::minutes(1));
+        env.clock.advance(SignedDuration::from_mins(1));
         apply(&bus, vec![open(&env, kind, &subject, "web-01")]);
         let alert = fakes.alerts.open(kind).unwrap();
         assert_eq!(alert.count(), 2, "{kind:?} is grouped");
@@ -227,7 +227,7 @@ fn read_resolve_clear_and_the_bell() {
     }))
     .unwrap();
     assert_eq!(n, 0);
-    env.clock.advance(TimeDelta::days(91));
+    env.clock.advance(SignedDuration::from_hours(2184));
     let n = block_on(bus.dispatch(ClearResolvedAlerts {
         older_than_days: Some(90),
     }))
@@ -272,7 +272,7 @@ fn the_engine_names_the_alerts_and_waits_for_a_server_to_be_down() {
     }));
     block_on(e.tick());
     assert!(fakes.alerts.open(AlertKind::ServerDown).is_none());
-    env.clock.advance(TimeDelta::minutes(6));
+    env.clock.advance(SignedDuration::from_mins(6));
     block_on(e.tick());
     assert!(fakes.alerts.open(AlertKind::ServerDown).is_some());
     // Alert events themselves are ignored.
@@ -294,14 +294,14 @@ fn the_engine_seeds_offline_servers_at_start_up() {
     env.set_server_health(server.id(), ServerHealth::Offline);
     let e = engine(&env, &fakes);
     block_on(e.start());
-    env.clock.advance(TimeDelta::minutes(5));
+    env.clock.advance(SignedDuration::from_mins(5));
     block_on(e.tick());
     let alert = fakes.alerts.open(AlertKind::ServerDown).unwrap();
     assert_eq!(alert.params()["serverName"], "web-01");
     // A second start does not open it again.
     let again = engine(&env, &fakes);
     block_on(again.start());
-    env.clock.advance(TimeDelta::minutes(5));
+    env.clock.advance(SignedDuration::from_mins(5));
     block_on(again.tick());
     assert_eq!(fakes.alerts.open(AlertKind::ServerDown).unwrap().count(), 1);
 }

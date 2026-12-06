@@ -1,7 +1,7 @@
 //! `DestinationTransfer` aggregate (SDD §6.11.2): passes the copies of a destination to
 //! another one, moving or copying them, as a resumable job.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{DestinationName, StorageEvent};
 use crate::shared::{ByteSize, DestinationId, DomainError, DomainEvent, PlanId, TransferId};
@@ -144,8 +144,8 @@ pub struct TransferParts {
     pub remove_source: bool,
     pub state: TransferState,
     pub progress: TransferProgress,
-    pub created_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
     pub version: u64,
 }
 
@@ -165,8 +165,8 @@ pub struct DestinationTransfer {
     remove_source: bool,
     state: TransferState,
     progress: TransferProgress,
-    created_at: DateTime<Utc>,
-    finished_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    finished_at: Option<Timestamp>,
     version: u64,
     events: Vec<DomainEvent>,
 }
@@ -185,7 +185,7 @@ impl DestinationTransfer {
         scope: TransferScope,
         retarget_plans: bool,
         remove_source: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         if from.0 == to.0 {
             return Err(DomainError::InvalidTransfer(
@@ -256,7 +256,7 @@ impl DestinationTransfer {
         }
     }
 
-    fn push_started(&mut self, now: DateTime<Utc>) {
+    fn push_started(&mut self, now: Timestamp) {
         self.push(StorageEvent::DestinationTransferStarted {
             transfer_id: self.id,
             from: self.from,
@@ -365,7 +365,7 @@ impl DestinationTransfer {
     }
 
     /// Done. Emits `DestinationTransferCompleted`.
-    pub fn succeed(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn succeed(&mut self, now: Timestamp) -> Result<(), DomainError> {
         let expected = match self.mode {
             TransferMode::Move => TransferState::Cleaning,
             TransferMode::Copy => TransferState::Retargeting,
@@ -400,7 +400,7 @@ impl DestinationTransfer {
         culprit: DestinationId,
         resumable: bool,
         reason: impl Into<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         if !self.state.is_active() {
             return Err(self.invalid("fail a transfer"));
@@ -427,7 +427,7 @@ impl DestinationTransfer {
 
     /// "Reanudar" a resumable failure: back to `Queued`. Emits
     /// `DestinationTransferStarted`.
-    pub fn resume(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn resume(&mut self, now: Timestamp) -> Result<(), DomainError> {
         if !matches!(
             self.state,
             TransferState::Failed {
@@ -446,7 +446,7 @@ impl DestinationTransfer {
     /// Cancelled (queued, running or paused by a failure). What was copied stays recorded in
     /// the new destination and the source is untouched. Emits
     /// `DestinationTransferCancelled`.
-    pub fn cancel(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn cancel(&mut self, now: Timestamp) -> Result<(), DomainError> {
         let paused = matches!(
             self.state,
             TransferState::Failed {
@@ -536,12 +536,12 @@ impl DestinationTransfer {
     }
 
     #[must_use]
-    pub const fn created_at(&self) -> DateTime<Utc> {
+    pub const fn created_at(&self) -> Timestamp {
         self.created_at
     }
 
     #[must_use]
-    pub const fn finished_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn finished_at(&self) -> Option<Timestamp> {
         self.finished_at
     }
 
@@ -559,12 +559,11 @@ impl DestinationTransfer {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 28, 10, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 28, 10, 0, 0).unwrap()
     }
 
     fn side(name: &str) -> TransferSide {

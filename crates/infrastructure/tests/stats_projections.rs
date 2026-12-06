@@ -24,10 +24,10 @@ use arka_infrastructure::persistence::{
     SqliteVersionRepository,
 };
 use arka_infrastructure::stats::{SqliteStatsReader, StatsProjector};
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 20, 3, 15, 0).unwrap()
+fn t0() -> Timestamp {
+    arka_time::utc_at(2026, 11, 20, 3, 15, 0).unwrap()
 }
 
 async fn plan(db: &Database) -> (Server, BackupPlan) {
@@ -78,7 +78,7 @@ async fn run(
     db: &Database,
     server: &Server,
     plan: &BackupPlan,
-    at: DateTime<Utc>,
+    at: Timestamp,
     succeed: bool,
 ) -> (RunId, Option<BackupVersion>) {
     let runs = SqliteRunRepository::new(db.clone());
@@ -93,7 +93,7 @@ async fn run(
     let mut clock = at;
     for (phase, secs) in [(RunPhase::Extracting, 100), (RunPhase::Compressing, 20)] {
         run.begin_phase(phase, clock).unwrap();
-        clock += TimeDelta::seconds(secs);
+        clock += SignedDuration::from_secs(secs);
         run.complete_phase(phase, ByteSize::new(1_000), 1, clock)
             .unwrap();
     }
@@ -122,7 +122,7 @@ async fn run(
             created_at: clock,
             file: RepositoryPath::in_subdir(
                 plan.repo_subdir(),
-                &format!("{}.zip", clock.timestamp()),
+                &format!("{}.zip", clock.as_second()),
             )
             .unwrap(),
             original_size: ByteSize::new(4_000_000_000),
@@ -157,12 +157,29 @@ async fn runs_and_copies_are_projected_and_rebuilt_alike() {
     let reader = SqliteStatsReader::new(db.clone());
     let (server, plan) = plan(&db).await;
     let (ok_run, first) = run(&db, &server, &plan, t0(), true).await;
-    let (failed_run, _) = run(&db, &server, &plan, t0() + TimeDelta::days(1), false).await;
-    let (_, second) = run(&db, &server, &plan, t0() + TimeDelta::days(2), true).await;
+    let (failed_run, _) = run(
+        &db,
+        &server,
+        &plan,
+        t0() + SignedDuration::from_hours(24),
+        false,
+    )
+    .await;
+    let (_, second) = run(
+        &db,
+        &server,
+        &plan,
+        t0() + SignedDuration::from_hours(48),
+        true,
+    )
+    .await;
     // Retention deletes the first version on day 3.
     let mut first = first.unwrap();
     first
-        .delete(DeletionReason::Manual, t0() + TimeDelta::days(3))
+        .delete(
+            DeletionReason::Manual,
+            t0() + SignedDuration::from_hours(72),
+        )
         .unwrap();
     SqliteVersionRepository::new(db.clone())
         .save(&mut first)
@@ -170,7 +187,7 @@ async fn runs_and_copies_are_projected_and_rebuilt_alike() {
         .unwrap();
     runner.catch_up().await.unwrap();
 
-    let since = t0() - TimeDelta::days(30);
+    let since = t0() - SignedDuration::from_hours(720);
     let runs = reader.plan_runs(plan.id(), since).await.unwrap();
     assert_eq!(runs.len(), 3);
     assert_eq!(runs[0].run_id, ok_run);
@@ -207,7 +224,10 @@ async fn runs_and_copies_are_projected_and_rebuilt_alike() {
         .unwrap();
     assert_eq!(copies.len(), 2);
     let deleted = copies.iter().find(|c| c.version_id == first.id()).unwrap();
-    assert_eq!(deleted.deleted_at, Some(t0() + TimeDelta::days(3)));
+    assert_eq!(
+        deleted.deleted_at,
+        Some(t0() + SignedDuration::from_hours(72))
+    );
     let kept = copies
         .iter()
         .find(|c| c.version_id == second.as_ref().unwrap().id())
@@ -216,7 +236,7 @@ async fn runs_and_copies_are_projected_and_rebuilt_alike() {
     // A window that starts after the deletion no longer sees the deleted copy.
     assert_eq!(
         reader
-            .stored_copies(THIS_MAC_DESTINATION, t0() + TimeDelta::days(4))
+            .stored_copies(THIS_MAC_DESTINATION, t0() + SignedDuration::from_hours(96))
             .await
             .unwrap()
             .len(),

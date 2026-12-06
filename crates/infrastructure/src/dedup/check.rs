@@ -435,10 +435,7 @@ impl DedupService {
                     .map_err(dedup_error)?;
             }
             cache
-                .set_meta(
-                    LAST_CHECK,
-                    &now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                )
+                .set_meta(LAST_CHECK, &arka_time::format_secs(now))
                 .map_err(dedup_error)?;
             Ok((
                 cache.lost_chunks(strict).map_err(dedup_error)?.len() as u64,

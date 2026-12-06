@@ -9,8 +9,8 @@ use arka_application::storage::ports::{DestinationStatsReader, DestinationStatsR
 use arka_domain::DomainEvent;
 use arka_domain::shared::{ByteSize, DestinationId};
 use arka_domain::storage::{SpeedDirection, SpeedOrigin, SpeedSample, StorageEvent};
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::persistence::codec::{db_err, from_json, parse, parse_ts, to_json, ts};
@@ -61,7 +61,7 @@ enum Change {
     Remove,
 }
 
-fn change_of(event: &StorageEvent) -> Option<(DestinationId, Change, DateTime<Utc>)> {
+fn change_of(event: &StorageEvent) -> Option<(DestinationId, Change, Timestamp)> {
     use StorageEvent as S;
     let at = event.occurred_at();
     let id = event.destination_id();
@@ -98,8 +98,8 @@ fn change_of(event: &StorageEvent) -> Option<(DestinationId, Change, DateTime<Ut
 
 /// Keeps the last samples, the deliveries of the window and the changes of the window plus
 /// the one before it (the state at its start).
-fn trim(stats: &mut Stats, now: DateTime<Utc>) {
-    let start = now - Duration::days(KEEP_DAYS);
+fn trim(stats: &mut Stats, now: Timestamp) {
+    let start = now - SignedDuration::from_hours(KEEP_DAYS * 24);
     let excess = stats.samples.len().saturating_sub(KEEP_SAMPLES);
     stats.samples.drain(..excess);
     stats
@@ -293,14 +293,13 @@ impl DestinationStatsReader for SqliteDestinationStats {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
 
     #[test]
     fn trims_to_the_window() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 28, 0, 0, 0).unwrap();
-        let at = |days: i64| ts(now - Duration::days(days));
+        let now = arka_time::utc_at(2026, 11, 28, 0, 0, 0).unwrap();
+        let at = |days: i64| ts(now - SignedDuration::from_hours(days * 24));
         let mut stats = Stats {
             samples: (0..50)
                 .map(|_| SampleJson {

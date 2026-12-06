@@ -1,7 +1,7 @@
 //! When a task is drilled (every 30 days by default, configurable globally and per task, or
 //! off) and where a database version is really restored (the optional test server).
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use crate::shared::{DomainError, DrillId, ServerId};
 use crate::tasks::DbName;
@@ -91,22 +91,23 @@ impl PlanCadence {
 /// The last drill of a task, as far as the cadence is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LastDrill {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// It tested nothing (locked, no space): tried again after a day.
     pub skipped: bool,
 }
 
 /// Whether a scheduled drill of a task is due at `now`.
 #[must_use]
-pub fn is_due(cadence: DrillCadence, last: Option<LastDrill>, now: DateTime<Utc>) -> bool {
+pub fn is_due(cadence: DrillCadence, last: Option<LastDrill>, now: Timestamp) -> bool {
     let Some(days) = cadence.days() else {
         return false;
     };
     last.is_none_or(|last| {
         let wait = if last.skipped {
-            TimeDelta::hours(SKIPPED_RETRY_HOURS).min(TimeDelta::days(i64::from(days)))
+            SignedDuration::from_hours(SKIPPED_RETRY_HOURS)
+                .min(SignedDuration::from_hours(24 * (i64::from(days))))
         } else {
-            TimeDelta::days(i64::from(days))
+            SignedDuration::from_hours(24 * (i64::from(days)))
         };
         now - last.at >= wait
     })
@@ -172,8 +173,8 @@ pub fn is_drill_database(name: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn at(day: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000 + day * 86_400, 0).unwrap()
+    fn at(day: i64) -> Timestamp {
+        arka_time::from_unix_seconds(1_800_000_000 + day * 86_400).unwrap()
     }
 
     #[test]
@@ -196,7 +197,11 @@ mod tests {
             skipped: true,
         });
         let cadence = DrillCadence::default();
-        assert!(!is_due(cadence, last, at(0) + TimeDelta::hours(23)));
+        assert!(!is_due(
+            cadence,
+            last,
+            at(0) + SignedDuration::from_hours(23)
+        ));
         assert!(is_due(cadence, last, at(1)));
     }
 

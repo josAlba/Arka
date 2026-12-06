@@ -10,8 +10,8 @@ use arka_domain::inventory::AccessKind;
 use arka_domain::restore::{DbRestoreMode, RestoreJob};
 use arka_domain::shared::{PlanId, RestoreId, RunId, ServerId};
 use arka_domain::tasks::{DbName, RemotePath, TableFilter};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::AsyncRead;
 
 use super::{
@@ -41,7 +41,7 @@ pub struct ArchiveEntryInfo {
     pub path: String,
     pub kind: ArchiveEntryKind,
     pub size: u64,
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
     pub unix_mode: Option<u32>,
 }
 
@@ -196,7 +196,7 @@ pub trait DatabaseRestorer: Send + Sync {
 pub struct RemoteStat {
     pub is_dir: bool,
     pub size: u64,
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
 }
 
 /// Writes restored files (SFTP and this computer). Every write is atomic: nothing is visible

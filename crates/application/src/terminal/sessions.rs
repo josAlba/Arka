@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arka_domain::shared::ServerId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::ports::{LocalTime, TermSize, TerminalEnd, TerminalSession, TerminalSink};
 use crate::dto::{ActivityCategory, ActivityLevel};
@@ -107,7 +107,7 @@ impl TerminalSessions {
 pub(crate) struct SessionMeta {
     pub id: String,
     pub server_name: String,
-    pub opened_at: DateTime<Utc>,
+    pub opened_at: Timestamp,
 }
 
 /// Wraps the sink of the UI: when the session ends it leaves the registry and leaves its
@@ -132,7 +132,7 @@ impl SessionSink {
         }
     }
 
-    fn message(&self, end: &TerminalEnd, closed_at: DateTime<Utc>) -> (ActivityLevel, String) {
+    fn message(&self, end: &TerminalEnd, closed_at: Timestamp) -> (ActivityLevel, String) {
         let span = format!(
             "{}–{}",
             self.time.hh_mm(self.meta.opened_at),

@@ -6,8 +6,8 @@ use std::time::Duration;
 use arka_domain::execution::RunPhase;
 use arka_domain::inventory::SecretRef;
 use arka_domain::shared::{PlanId, RunId, ServerId};
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 
 use super::{SecretError, StoreError};
@@ -16,7 +16,7 @@ use crate::error::AppError;
 
 /// The only source of "now" outside the infrastructure.
 pub trait Clock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 /// Waits (retry back-off). Abstracted so tests do not sleep.
@@ -163,7 +163,7 @@ pub enum RunLogLevel {
 /// One line of the detailed log of a run (SDD §8.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunLogLine {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub level: RunLogLevel,
     pub message: String,
 }

@@ -18,6 +18,7 @@
 //! phase 3), so `OnDemand` servers only have history while someone looks. A failure marks Docker unreachable (with its reason) and
 //! retries with backoff (2 s → 60 s; once a minute while the server is offline).
 
+use arka_time::Timestamp;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,7 +41,6 @@ use arka_domain::containers::{ContainerId, InventorySnapshot, UnreachableKind, U
 use arka_domain::inventory::{AccessKind, MonitoringMode, Server, ServerHealth};
 use arka_domain::shared::ServerId;
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::StreamExt;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -478,7 +478,7 @@ impl ContainerMonitor {
             .buffer_unordered(arka_engines::docker::MAX_CHANNELS)
             .collect()
             .await;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut metrics = Vec::new();
         {
             let mut state = lock(&self.state);

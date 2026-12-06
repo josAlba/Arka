@@ -3,7 +3,6 @@
 
 use arka_application::ui_prefs::ports::UiPreferencesStore;
 use arka_infrastructure::persistence::{Database, SqliteUiPreferencesStore};
-use chrono::{TimeZone, Utc};
 use tempfile::TempDir;
 
 const KEY: &str = "schematic.layout.convergent";
@@ -12,7 +11,7 @@ const KEY: &str = "schematic.layout.convergent";
 async fn ui_preferences_round_trip_and_survive_a_reopen() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("arka.db");
-    let at = Utc.with_ymd_and_hms(2026, 11, 28, 10, 0, 0).unwrap();
+    let at = arka_time::utc_at(2026, 11, 28, 10, 0, 0).unwrap();
     {
         let store = SqliteUiPreferencesStore::new(Database::open(&path).await.unwrap());
         assert_eq!(store.get(KEY).await.unwrap(), None);
@@ -57,7 +56,7 @@ async fn ui_preferences_reject_what_is_not_json() {
     let dir = TempDir::new().unwrap();
     let store =
         SqliteUiPreferencesStore::new(Database::open(dir.path().join("arka.db")).await.unwrap());
-    let at = Utc.with_ymd_and_hms(2026, 11, 28, 10, 0, 0).unwrap();
+    let at = arka_time::utc_at(2026, 11, 28, 10, 0, 0).unwrap();
     assert!(store.put(KEY, Some("{not json".into()), at).await.is_err());
     assert_eq!(store.get(KEY).await.unwrap(), None);
 }

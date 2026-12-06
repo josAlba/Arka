@@ -3,7 +3,8 @@
  * SFTP access of a server already configured, so host, port, user, authentication and the
  * confirmed fingerprint are not typed (nor trusted) again. The password and the key
  * passphrase are never read back from the keychain: for a password login they are typed once
- * here.
+ * here. A server reached only through a bastion (`ProxyJump`) is listed but disabled, with
+ * the reason: destinations do not support a jump, so copying its host would not connect.
  */
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -45,13 +46,15 @@ export function ServerAccessPicker({
           const id = e.target.value;
           setPicked(id || null);
           const candidate = candidates.find((c) => c.server.id === id);
-          if (candidate) onPick(candidate.server, candidate.access);
+          if (candidate && !candidate.access.jump) onPick(candidate.server, candidate.access);
         }}
       >
         <option value="">{t('wizard.location.useServerAccessNone')}</option>
         {candidates.map((c) => (
-          <option key={c.server.id} value={c.server.id}>
-            {c.server.name} · {c.access.user}@{c.server.host}
+          <option key={c.server.id} value={c.server.id} disabled={c.access.jump != null}>
+            {c.access.jump
+              ? t('wizard.location.serverAccessViaBastion', { name: `${c.server.name} · ${c.access.user}@${c.server.host}` })
+              : `${c.server.name} · ${c.access.user}@${c.server.host}`}
           </option>
         ))}
       </select>

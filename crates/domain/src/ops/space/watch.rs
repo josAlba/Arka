@@ -7,7 +7,7 @@
 //! measure with its date). Every observation emits `SpaceObserved` (the read model `rm_space`;
 //! not written to the activity log).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     LowSpacePolicy, Shortfall, SpaceAssessor, SpaceEvent, SpaceLevel, SpacePath, SpaceReading,
@@ -27,7 +27,7 @@ pub struct WatchedPath {
     pub unavailable: Option<SpaceUnavailable>,
     pub shortfall: Option<Shortfall>,
     /// When `reading` was taken.
-    pub measured_at: Option<DateTime<Utc>>,
+    pub measured_at: Option<Timestamp>,
 }
 
 /// One path of an observation: its measure (or why there is none) and the copies due on it.
@@ -72,7 +72,7 @@ pub struct SpaceWatch {
     /// `None`: the global thresholds of the settings.
     policy: Option<LowSpacePolicy>,
     paths: Vec<WatchedPath>,
-    observed_at: Option<DateTime<Utc>>,
+    observed_at: Option<Timestamp>,
     version: u64,
     events: Vec<DomainEvent>,
 }
@@ -84,7 +84,7 @@ pub struct SpaceWatchParts {
     pub enabled: bool,
     pub policy: Option<LowSpacePolicy>,
     pub paths: Vec<WatchedPath>,
-    pub observed_at: Option<DateTime<Utc>>,
+    pub observed_at: Option<Timestamp>,
     pub version: u64,
 }
 
@@ -144,7 +144,7 @@ impl SpaceWatch {
     }
 
     #[must_use]
-    pub const fn observed_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn observed_at(&self) -> Option<Timestamp> {
         self.observed_at
     }
 
@@ -176,7 +176,7 @@ impl SpaceWatch {
     }
 
     /// Paths that were `Low` or `Critical` stop being watched: their alerts resolve.
-    fn forget(&mut self, path: &WatchedPath, now: DateTime<Utc>) {
+    fn forget(&mut self, path: &WatchedPath, now: Timestamp) {
         if path.level.is_alarm() {
             self.emit(SpaceEvent::SpaceLevelChanged {
                 subject: self.subject,
@@ -198,7 +198,7 @@ impl SpaceWatch {
         &mut self,
         enabled: bool,
         policy: Option<LowSpacePolicy>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> bool {
         if self.enabled == enabled && self.policy == policy {
             return false;
@@ -226,7 +226,7 @@ impl SpaceWatch {
         &mut self,
         observations: Vec<PathObservation>,
         global: &LowSpacePolicy,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         if !self.enabled {
             return Err(DomainError::InvalidTransition {
@@ -303,7 +303,7 @@ impl SpaceWatch {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
 
     use super::*;
     use crate::shared::{ByteSize, ServerId};
@@ -338,7 +338,7 @@ mod tests {
     fn only_alarm_transitions_are_events() {
         let mut w = SpaceWatch::new(SpaceSubject::Server(ServerId::new()));
         let global = LowSpacePolicy::default();
-        let t = Utc::now();
+        let t = Timestamp::now();
         w.observe(vec![free(50)], &global, t).unwrap();
         assert!(changes(&mut w).is_empty(), "Unknown → Ok is not an event");
         w.observe(vec![free(49)], &global, t).unwrap();
@@ -364,7 +364,7 @@ mod tests {
     fn an_unavailable_path_keeps_its_last_measure() {
         let mut w = SpaceWatch::new(SpaceSubject::ThisMac);
         let global = LowSpacePolicy::default();
-        let t = Utc::now();
+        let t = Timestamp::now();
         w.observe(vec![free(8)], &global, t).unwrap();
         w.pull_events();
         w.observe(
@@ -373,7 +373,7 @@ mod tests {
                 SpaceUnavailable::Disconnected,
             )],
             &global,
-            t + TimeDelta::minutes(1),
+            t + SignedDuration::from_mins(1),
         )
         .unwrap();
         assert!(changes(&mut w).is_empty());
@@ -388,7 +388,7 @@ mod tests {
     fn forgotten_paths_and_disabling_resolve_the_alarms() {
         let mut w = SpaceWatch::new(SpaceSubject::Server(ServerId::new()));
         let global = LowSpacePolicy::default();
-        let t = Utc::now();
+        let t = Timestamp::now();
         w.observe(vec![free(8)], &global, t).unwrap();
         w.pull_events();
         // The path is not in the next observation (its task was deleted).
@@ -418,7 +418,7 @@ mod tests {
             super::super::SpaceThreshold::new(5, ByteSize::ZERO).unwrap(),
         )
         .unwrap();
-        let t = Utc::now();
+        let t = Timestamp::now();
         assert!(w.configure(true, Some(strict), t));
         w.pull_events();
         w.observe(vec![free(50)], &global, t).unwrap();
@@ -427,7 +427,7 @@ mod tests {
             vec![(SpaceLevel::Unknown, SpaceLevel::Low)]
         );
         assert!(
-            w.observe(vec![free(50)], &global, t - TimeDelta::seconds(1))
+            w.observe(vec![free(50)], &global, t - SignedDuration::from_secs(1))
                 .is_err()
         );
     }

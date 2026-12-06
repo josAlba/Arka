@@ -1,6 +1,6 @@
 //! `BackupVersion` aggregate (SDD §6.5).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     ContentsSummary, CopyState, DedupStats, DeletionReason, RepositoryPath, VersionCopy,
@@ -33,7 +33,7 @@ pub struct BackupVersion {
     server: ServerId,
     run: RunId,
     kind: SourceKind,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     file: RepositoryPath,
     original_size: ByteSize,
     stored_size: ByteSize,
@@ -42,7 +42,7 @@ pub struct BackupVersion {
     warnings: u32,
     pinned: bool,
     status: VersionStatus,
-    last_verified_at: Option<DateTime<Utc>>,
+    last_verified_at: Option<Timestamp>,
     copies: Vec<VersionCopy>,
     /// `Some` for a deduplicated version (its format is `Dedup`).
     dedup: Option<DedupStats>,
@@ -60,7 +60,7 @@ pub struct NewVersion {
     pub server: ServerId,
     pub run: RunId,
     pub kind: SourceKind,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub file: RepositoryPath,
     pub original_size: ByteSize,
     pub stored_size: ByteSize,
@@ -81,7 +81,7 @@ pub struct VersionParts {
     pub server: ServerId,
     pub run: RunId,
     pub kind: SourceKind,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub file: RepositoryPath,
     pub original_size: ByteSize,
     pub stored_size: ByteSize,
@@ -90,7 +90,7 @@ pub struct VersionParts {
     pub warnings: u32,
     pub pinned: bool,
     pub status: VersionStatus,
-    pub last_verified_at: Option<DateTime<Utc>>,
+    pub last_verified_at: Option<Timestamp>,
     pub copies: Vec<VersionCopy>,
     pub dedup: Option<DedupStats>,
     pub version: u64,
@@ -100,7 +100,7 @@ impl BackupVersion {
     /// Records a verified version as `Available` (verified at `created_at`), with its only
     /// copy in *Este Mac*. Emits `VersionRecorded`.
     #[must_use]
-    pub fn record(new: NewVersion, now: DateTime<Utc>) -> Self {
+    pub fn record(new: NewVersion, now: Timestamp) -> Self {
         let mut version = Self::record_bare(new, now);
         version.copies = vec![VersionCopy::stored(
             THIS_MAC_DESTINATION,
@@ -121,7 +121,7 @@ impl BackupVersion {
         new: NewVersion,
         primary: DestinationId,
         stored: (ByteSize, Sha256),
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Self {
         let mut version = Self::record_bare(new, now);
         let (size, sha256) = stored;
@@ -142,7 +142,7 @@ impl BackupVersion {
         version
     }
 
-    fn record_bare(new: NewVersion, now: DateTime<Utc>) -> Self {
+    fn record_bare(new: NewVersion, now: Timestamp) -> Self {
         let NewVersion {
             id,
             plan,
@@ -245,7 +245,7 @@ impl BackupVersion {
     }
 
     /// Protects the version from retention and manual deletion. Emits `VersionPinned`.
-    pub fn pin(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn pin(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         if !self.pinned {
             self.pinned = true;
@@ -259,7 +259,7 @@ impl BackupVersion {
     }
 
     /// Emits `VersionUnpinned`.
-    pub fn unpin(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn unpin(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         if self.pinned {
             self.pinned = false;
@@ -274,11 +274,7 @@ impl BackupVersion {
 
     /// Marks the version `Deleted` (the caller removes the file). Fails if pinned or already
     /// deleted. Emits `VersionDeleted`.
-    pub fn delete(
-        &mut self,
-        reason: DeletionReason,
-        now: DateTime<Utc>,
-    ) -> Result<(), DomainError> {
+    pub fn delete(&mut self, reason: DeletionReason, now: Timestamp) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         if self.pinned {
             return Err(DomainError::VersionPinned);
@@ -304,7 +300,7 @@ impl BackupVersion {
         &mut self,
         destination: DestinationId,
         reason: DeletionReason,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         if self.pinned {
@@ -330,7 +326,7 @@ impl BackupVersion {
         &mut self,
         destination: DestinationId,
         reason: DeletionReason,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) {
         if let Some(copy) = self.copy_mut(destination) {
             copy.set_state(CopyState::Deleted { reason, at: now });
@@ -344,7 +340,7 @@ impl BackupVersion {
         }
     }
 
-    fn finish_deletion(&mut self, reason: DeletionReason, now: DateTime<Utc>) {
+    fn finish_deletion(&mut self, reason: DeletionReason, now: Timestamp) {
         self.status = VersionStatus::Deleted { reason, at: now };
         self.events.push(DomainEvent::VersionDeleted {
             version_id: self.id,
@@ -360,7 +356,7 @@ impl BackupVersion {
         destination: DestinationId,
         role: TargetRole,
         stored: (ByteSize, Sha256),
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         let (size, sha256) = stored;
@@ -387,7 +383,7 @@ impl BackupVersion {
         from: DestinationId,
         to: DestinationId,
         stored: (ByteSize, Sha256),
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         let expected = self
@@ -458,7 +454,7 @@ impl BackupVersion {
         to: DestinationId,
         stored: (ByteSize, Sha256),
         key: Option<KeyId>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         let source_key = self
@@ -504,7 +500,7 @@ impl BackupVersion {
         &mut self,
         from: DestinationId,
         to: DestinationId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         if !self.is_transferred(from, to) {
@@ -529,7 +525,7 @@ impl BackupVersion {
         &mut self,
         destination: DestinationId,
         role: TargetRole,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         let copy = self.copy_entry(destination, role);
@@ -559,7 +555,7 @@ impl BackupVersion {
         role: TargetRole,
         code: impl Into<String>,
         message: impl Into<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         let (code, message) = (code.into(), message.into());
@@ -589,7 +585,7 @@ impl BackupVersion {
     pub fn mark_copy_verified(
         &mut self,
         destination: DestinationId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.set_copy_check(destination, CopyState::Available, now)
     }
@@ -598,7 +594,7 @@ impl BackupVersion {
     pub fn mark_copy_corrupt(
         &mut self,
         destination: DestinationId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.set_copy_check(destination, CopyState::Corrupt, now)
     }
@@ -607,7 +603,7 @@ impl BackupVersion {
     pub fn mark_copy_missing(
         &mut self,
         destination: DestinationId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.set_copy_check(destination, CopyState::Missing, now)
     }
@@ -616,7 +612,7 @@ impl BackupVersion {
         &mut self,
         destination: DestinationId,
         state: CopyState,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         let copy = self
@@ -642,7 +638,7 @@ impl BackupVersion {
     }
 
     /// The event of a copy whose state changed while the version's did not.
-    fn copy_check_changed(&mut self, state: &CopyState, now: DateTime<Utc>) {
+    fn copy_check_changed(&mut self, state: &CopyState, now: Timestamp) {
         let (version_id, plan_id) = (self.id, self.plan);
         let event = match state {
             CopyState::Corrupt => DomainEvent::VersionCorruptDetected {
@@ -675,7 +671,7 @@ impl BackupVersion {
 
     /// Recomputes `status` from the copies; emits `VersionVerified`, `VersionCorruptDetected`
     /// or `VersionMissingDetected` when it changes (like the verification of one copy).
-    fn summarize(&mut self, now: DateTime<Utc>) {
+    fn summarize(&mut self, now: Timestamp) {
         let live: Vec<&VersionCopy> = self
             .copies
             .iter()
@@ -776,7 +772,7 @@ impl BackupVersion {
     /// A verification (CRC + SHA-256) passed: back to `Available`. Emits `VersionVerified`
     /// only when the status changes (a corrupt or missing version is fine again): the weekly
     /// re-hash of hundreds of intact versions must not flood the activity log.
-    pub fn mark_verified(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn mark_verified(&mut self, now: Timestamp) -> Result<(), DomainError> {
         if let Some(primary) = self.home_copy() {
             return self.mark_copy_verified(primary, now);
         }
@@ -794,7 +790,7 @@ impl BackupVersion {
     }
 
     /// A verification failed. Emits `VersionCorruptDetected` when the status changes.
-    pub fn mark_corrupt(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn mark_corrupt(&mut self, now: Timestamp) -> Result<(), DomainError> {
         if let Some(primary) = self.home_copy() {
             return self.mark_copy_corrupt(primary, now);
         }
@@ -813,7 +809,7 @@ impl BackupVersion {
 
     /// The file is not in the repository. Emits `VersionMissingDetected` when the status
     /// changes.
-    pub fn mark_missing(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn mark_missing(&mut self, now: Timestamp) -> Result<(), DomainError> {
         if let Some(primary) = self.home_copy() {
             return self.mark_copy_missing(primary, now);
         }
@@ -880,7 +876,7 @@ impl BackupVersion {
     }
 
     #[must_use]
-    pub const fn created_at(&self) -> DateTime<Utc> {
+    pub const fn created_at(&self) -> Timestamp {
         self.created_at
     }
 
@@ -946,7 +942,7 @@ impl BackupVersion {
     }
 
     #[must_use]
-    pub const fn last_verified_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn last_verified_at(&self) -> Option<Timestamp> {
         self.last_verified_at
     }
 
@@ -988,13 +984,13 @@ impl BackupVersion {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use arka_time::SignedDuration;
     use pretty_assertions::assert_eq;
 
     use super::*;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap()
     }
 
     fn version() -> BackupVersion {
@@ -1173,7 +1169,7 @@ mod tests {
     #[test]
     fn verifying_an_intact_version_is_quiet() {
         let mut v = version();
-        let later = now() + chrono::TimeDelta::days(7);
+        let later = now() + SignedDuration::from_hours(168);
         v.mark_verified(later).unwrap();
         assert_eq!(v.last_verified_at(), Some(later));
         assert!(v.pull_events().is_empty(), "already available: no event");

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/engines", "crates/dedup", "crates/restore-cli", "crates/platform", "app"]
+members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/engines", "crates/dedup", "crates/restore-cli", "crates/platform", "crates/time", "app"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false

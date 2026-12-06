@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use arka_domain::services::GrowthForecast;
 use arka_domain::shared::ByteSize;
-use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
+use arka_time::Timestamp;
+use arka_time::civil::{Date, Time};
 
 use super::dto::{
     GrowthPointDto, PhaseDurationDto, PlanRunPointDto, PlanStatsSummaryDto, StorageSliceDto,
@@ -120,23 +121,17 @@ pub fn summary(rows: &[PlanRunRow]) -> PlanStatsSummaryDto {
 }
 
 /// The end of the UTC day `day` (the size a day shows is the one at its end).
-fn end_of(day: NaiveDate) -> DateTime<Utc> {
-    day.checked_add_days(Days::new(1))
-        .unwrap_or(day)
-        .and_time(NaiveTime::MIN)
-        .and_utc()
+fn end_of(day: Date) -> Timestamp {
+    arka_time::civil_to_timestamp(day.tomorrow().unwrap_or(day).to_datetime(Time::MIN))
+        .unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 /// What `copies` kept at the end of every UTC day from `from` to `now` (both included).
 #[must_use]
-pub fn daily(
-    copies: &[StoredCopyRow],
-    from: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> Vec<GrowthPointDto> {
+pub fn daily(copies: &[StoredCopyRow], from: Timestamp, now: Timestamp) -> Vec<GrowthPointDto> {
     let mut out = Vec::new();
-    let mut day = from.date_naive();
-    let last = now.date_naive();
+    let mut day = arka_time::timestamp_to_date(from);
+    let last = arka_time::timestamp_to_date(now);
     while day <= last {
         // Today ends now: what is kept at this moment.
         let at = if day == last { now } else { end_of(day) };
@@ -147,11 +142,11 @@ pub fn daily(
             (b.saturating_add(c.bytes), n.saturating_add(1))
         });
         out.push(GrowthPointDto {
-            day: day.format("%Y-%m-%d").to_string(),
+            day: day.strftime("%Y-%m-%d").to_string(),
             bytes,
             versions,
         });
-        let Some(next) = day.checked_add_days(Days::new(1)) else {
+        let Ok(next) = day.tomorrow() else {
             break;
         };
         day = next;
@@ -161,7 +156,7 @@ pub fn daily(
 
 /// What each task keeps now, biggest first.
 #[must_use]
-pub fn breakdown(copies: &[StoredCopyRow], now: DateTime<Utc>) -> Vec<StorageSliceDto> {
+pub fn breakdown(copies: &[StoredCopyRow], now: Timestamp) -> Vec<StorageSliceDto> {
     let mut by_plan: BTreeMap<(String, String), (u64, u32)> = BTreeMap::new();
     for c in copies
         .iter()
@@ -195,12 +190,13 @@ pub fn breakdown(copies: &[StoredCopyRow], now: DateTime<Utc>) -> Vec<StorageSli
 /// The pace and the days until full of a daily series.
 #[must_use]
 pub fn forecast(points: &[GrowthPointDto], free: Option<u64>) -> Option<(i64, Option<u32>)> {
-    let series: Vec<(DateTime<Utc>, ByteSize)> = points
+    let series: Vec<(Timestamp, ByteSize)> = points
         .iter()
         .filter_map(|p| {
-            NaiveDate::parse_from_str(&p.day, "%Y-%m-%d")
+            Date::strptime("%Y-%m-%d", &p.day)
                 .ok()
-                .map(|d| (d.and_time(NaiveTime::MIN).and_utc(), ByteSize::new(p.bytes)))
+                .and_then(|d| arka_time::civil_to_timestamp(d.to_datetime(Time::MIN)))
+                .map(|at| (at, ByteSize::new(p.bytes)))
         })
         .collect();
     let f = GrowthForecast::estimate(&series, free.map(ByteSize::new))?;

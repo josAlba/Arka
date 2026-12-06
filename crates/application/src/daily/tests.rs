@@ -12,7 +12,7 @@ use arka_domain::tasks::{
     BackupOptions, BackupPlan, CronExpr, HookCommand, HookFailurePolicy, HookStage, PlanHooks,
     RetentionPolicy, Schedule,
 };
-use chrono::TimeDelta;
+use arka_time::SignedDuration;
 use futures::executor::block_on;
 use pretty_assertions::assert_eq;
 use tokio_util::sync::CancellationToken;
@@ -475,7 +475,7 @@ fn alert_emails_follow_the_throttle() {
         fakes.ops.notifier.shown().is_empty(),
         "system notifications are off"
     );
-    env.clock.advance(TimeDelta::minutes(3));
+    env.clock.advance(SignedDuration::from_mins(3));
     block_on(center.tick());
     let sent = fakes.email.sent();
     assert_eq!(sent.len(), 2, "the rest grouped");
@@ -505,8 +505,8 @@ fn the_report_query_and_send_now() {
             run_id: RunId::new(),
             plan_id: plan.id(),
             server_id: server.id(),
-            started_at: now - TimeDelta::hours(2),
-            finished_at: Some(now - TimeDelta::hours(1)),
+            started_at: now - SignedDuration::from_hours(2),
+            finished_at: Some(now - SignedDuration::from_hours(1)),
             outcome: super::ports::SpanOutcome::Failed,
             stored_bytes: None,
         });
@@ -514,7 +514,10 @@ fn the_report_query_and_send_now() {
     assert_eq!(report.runs.failed, 1);
     assert!(!report.all_good);
     assert_eq!(report.to, timestamp(now));
-    assert_eq!(report.from, timestamp(now - TimeDelta::days(7)));
+    assert_eq!(
+        report.from,
+        timestamp(now - SignedDuration::from_hours(168))
+    );
     // Notification on (default), webhook and e-mail not configured: they fail and say so.
     let mut settings = block_on(fakes.store.settings()).unwrap();
     settings.report.email = true;
@@ -566,8 +569,8 @@ fn the_calendar_of_a_day_with_overlaps_and_a_retime() {
         .lock()
         .unwrap()
         .insert(shop.id(), Duration::from_secs(30 * 60));
-    let from = now - TimeDelta::hours(3);
-    let to = now + TimeDelta::hours(21);
+    let from = now - SignedDuration::from_hours(3);
+    let to = now + SignedDuration::from_hours(21);
     let calendar = block_on(fakes.queries(&env).ask(GetCalendar {
         from: timestamp(from),
         to: timestamp(to),
@@ -600,13 +603,11 @@ fn the_calendar_of_a_day_with_overlaps_and_a_retime() {
         .unwrap()
         .start
         .clone();
-    let start_at = chrono::DateTime::parse_from_rfc3339(&start)
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let start_at = arka_time::parse(&start).unwrap();
     let preview = block_on(fakes.queries(&env).ask(PreviewRetime {
         plan_id: shop.id().to_string(),
         from: timestamp(start_at),
-        to: timestamp(start_at + TimeDelta::minutes(90)),
+        to: timestamp(start_at + SignedDuration::from_mins(90)),
     }))
     .unwrap();
     assert!(preview.supported);
@@ -710,7 +711,7 @@ fn deferred_runs_are_listed() {
         fire_time: now,
         reason: arka_domain::tasks::UnmetCondition::OtherNetwork,
         since: now,
-        next_check: now + TimeDelta::minutes(5),
+        next_check: now + SignedDuration::from_mins(5),
         until: None,
     });
     let list = block_on(fakes.queries(&env).ask(super::queries::ListDeferredRuns {})).unwrap();

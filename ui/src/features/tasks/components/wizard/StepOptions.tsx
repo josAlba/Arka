@@ -9,7 +9,7 @@ import { formatBytes, formatDuration } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import type { DraftAction } from '../../hooks/useWizardDraft';
 import type { WizardDraft } from '../../model/draft';
-import { estimateDurationS, estimateStoredBytes, suggestedTimeoutMinutes } from '../../model/estimate';
+import { estimateDurationS, estimateStoredBytes, timeoutSuggestion } from '../../model/estimate';
 import type { WizardIssue } from '../../model/validation';
 import { StepHeader } from './StepHeader';
 import { ModePicker } from '@/features/incremental/components/ModePicker';
@@ -42,7 +42,7 @@ export function StepOptions({
   const modes = supportsIncremental(draft.kind);
   const incremental = modes && o.format === 'dedup';
   const estimatedSeconds = sourceBytes === undefined ? undefined : estimateDurationS(sourceBytes, o);
-  const suggestedTimeout = suggestedTimeoutMinutes(estimatedSeconds);
+  const suggestedTimeout = timeoutSuggestion(estimatedSeconds, o.timeoutMinutes);
   const timeoutHint =
     estimatedSeconds === undefined
       ? t('tasks.wizard.options.timeoutHint')
@@ -123,7 +123,7 @@ export function StepOptions({
                 onChange={(v) => dispatch({ type: 'options', options: { timeoutMinutes: v } })}
                 label={t('tasks.wizard.options.timeout')}
               />
-              {suggestedTimeout !== o.timeoutMinutes && (
+              {suggestedTimeout !== null && (
                 <Button size="sm" variant="ghost" onClick={() => dispatch({ type: 'options', options: { timeoutMinutes: suggestedTimeout } })}>
                   {t('tasks.wizard.options.useSuggestedTimeout', { minutes: suggestedTimeout })}
                 </Button>

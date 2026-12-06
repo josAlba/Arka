@@ -2,7 +2,7 @@
 //! repository (branch, changes, commits) is a live read and never enters the domain: the
 //! aggregate only remembers where it is, how it is reached and who added it.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{CommitId, GitMode, GitOperation, OperationOutcome, SafetyCopy, SourceControlEvent};
 use crate::DomainEvent;
@@ -18,7 +18,7 @@ pub struct GitRepository {
     access: AccessKind,
     path: RemotePath,
     mode: GitMode,
-    detected_at: DateTime<Utc>,
+    detected_at: Timestamp,
     /// Added by hand or fixed by the user: a detection never forgets it.
     pinned: bool,
     version: u64,
@@ -33,7 +33,7 @@ pub struct GitRepositoryParts {
     pub access: AccessKind,
     pub path: RemotePath,
     pub mode: GitMode,
-    pub detected_at: DateTime<Utc>,
+    pub detected_at: Timestamp,
     pub pinned: bool,
     pub version: u64,
 }
@@ -57,7 +57,7 @@ impl GitRepository {
         access: AccessKind,
         path: RemotePath,
         mode: GitMode,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         let mut repo = Self::new(server, access, path, mode, false, now)?;
         repo.events.push(DomainEvent::SourceControl(
@@ -79,7 +79,7 @@ impl GitRepository {
         access: AccessKind,
         path: RemotePath,
         mode: GitMode,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         let mut repo = Self::new(server, access, path, mode, true, now)?;
         repo.events.push(DomainEvent::SourceControl(
@@ -101,7 +101,7 @@ impl GitRepository {
         path: RemotePath,
         mode: GitMode,
         pinned: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         check(access, mode)?;
         Ok(Self {
@@ -159,7 +159,7 @@ impl GitRepository {
     }
 
     #[must_use]
-    pub const fn detected_at(&self) -> DateTime<Utc> {
+    pub const fn detected_at(&self) -> Timestamp {
         self.detected_at
     }
 
@@ -196,7 +196,7 @@ impl GitRepository {
     }
 
     /// Forgets the repository (`GitRepositoryRemoved`). The files on the server stay.
-    pub fn remove(&mut self, now: DateTime<Utc>) {
+    pub fn remove(&mut self, now: Timestamp) {
         self.events.push(DomainEvent::SourceControl(
             SourceControlEvent::GitRepositoryRemoved {
                 repo_id: self.id,
@@ -216,7 +216,7 @@ impl GitRepository {
         to_commit: Option<CommitId>,
         outcome: OperationOutcome,
         safety: SafetyCopy,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_operable()?;
         self.events.push(DomainEvent::SourceControl(
@@ -268,13 +268,12 @@ pub fn is_within(path: &RemotePath, root: &RemotePath) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
     use crate::source_control::{BranchName, PullStrategy};
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 27, 10, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 27, 10, 0, 0).unwrap()
     }
 
     fn path(p: &str) -> RemotePath {

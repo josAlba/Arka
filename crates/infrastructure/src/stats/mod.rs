@@ -14,8 +14,8 @@ use arka_domain::DomainEvent;
 use arka_domain::execution::RunPhase;
 use arka_domain::shared::{DestinationId, PlanId, RunId, VersionId};
 use arka_domain::storage::StorageEvent;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use sqlx::SqliteConnection;
 
 use crate::persistence::codec::{db_err, from_json, parse, parse_opt_ts, parse_ts, to_json, ts};
@@ -79,8 +79,8 @@ struct PhaseRow {
     finished_at: Option<String>,
 }
 
-fn millis(from: DateTime<Utc>, to: DateTime<Utc>) -> u64 {
-    u64::try_from((to - from).num_milliseconds()).unwrap_or(0)
+fn millis(from: Timestamp, to: Timestamp) -> u64 {
+    u64::try_from((to - from).as_millis()).unwrap_or(0)
 }
 
 /// Time per phase (every attempt), in pipeline order.
@@ -335,7 +335,7 @@ impl StatsReader for SqliteStatsReader {
     async fn plan_runs(
         &self,
         plan: PlanId,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<PlanRunRow>, RepoError> {
         let (plan, since) = (plan.to_string(), ts(since));
         let rows: Vec<StatsRow> = read(&self.db, move |c| {
@@ -380,7 +380,7 @@ impl StatsReader for SqliteStatsReader {
     async fn stored_copies(
         &self,
         destination: DestinationId,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<StoredCopyRow>, RepoError> {
         let (destination, since) = (destination.to_string(), ts(since));
         let rows: Vec<HistoryRow> = read(&self.db, move |c| {

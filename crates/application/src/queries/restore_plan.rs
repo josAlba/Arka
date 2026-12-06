@@ -126,9 +126,7 @@ impl QueryHandler<GetRestorePlan> for GetRestorePlanHandler {
             server_name: server.name().to_string(),
             at: timestamp(at),
             lanes: dtos,
-            gap_seconds: resolution
-                .gap
-                .and_then(|g| u64::try_from(g.num_seconds()).ok()),
+            gap_seconds: resolution.gap.and_then(|g| u64::try_from(g.as_secs()).ok()),
             gap_warning: resolution.warns(),
         })
     }
@@ -136,7 +134,7 @@ impl QueryHandler<GetRestorePlan> for GetRestorePlanHandler {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use arka_time::SignedDuration;
     use futures::executor::block_on;
 
     use super::*;
@@ -149,10 +147,10 @@ mod tests {
         let db = env.seed_db_plan(&server, "shop");
         let files = env.seed_files_plan(&server, "/var/www");
         let now = env.clock.now();
-        let db_old = env.seed_version(&db, now - TimeDelta::hours(30), 10);
-        let db_new = env.seed_version(&db, now - TimeDelta::hours(6), 10);
-        let files_v = env.seed_version(&files, now - TimeDelta::hours(4), 10);
-        let deleted = env.seed_version(&files, now - TimeDelta::hours(1), 10);
+        let db_old = env.seed_version(&db, now - SignedDuration::from_hours(30), 10);
+        let db_new = env.seed_version(&db, now - SignedDuration::from_hours(6), 10);
+        let files_v = env.seed_version(&files, now - SignedDuration::from_hours(4), 10);
+        let deleted = env.seed_version(&files, now - SignedDuration::from_hours(1), 10);
         env.seed_deleted(&deleted);
         let plan = block_on(env.restore_queries().ask(GetRestorePlan {
             server_id: server.id().to_string(),
@@ -179,7 +177,7 @@ mod tests {
         // At an earlier instant only the old dump exists.
         let earlier = block_on(env.restore_queries().ask(GetRestorePlan {
             server_id: server.id().to_string(),
-            at: Some(timestamp(now - TimeDelta::hours(20))),
+            at: Some(timestamp(now - SignedDuration::from_hours(20))),
         }))
         .unwrap();
         assert_eq!(

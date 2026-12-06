@@ -240,6 +240,7 @@ impl Lab {
                 user: SSH_USER.into(),
                 auth: SftpAuth::Password(SecretString::from(SSH_PASSWORD)),
                 expected_host_key: Some(self.fingerprint.clone()),
+                jump: None,
             },
             cwd: cwd.map(str::to_owned),
             size: PtySize { cols: 80, rows: 24 },

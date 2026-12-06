@@ -1,6 +1,6 @@
 //! `RestoreJob` aggregate (SDD §6.12).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     ItemOutcome, ItemState, RestoreEvent, RestoreItem, RestorePhase, RestoreState, RestoreTarget,
@@ -75,13 +75,13 @@ pub struct NewRestoreItem<'a> {
 pub struct RestoreJob {
     id: RestoreId,
     items: Vec<RestoreItem>,
-    point_in_time: Option<DateTime<Utc>>,
+    point_in_time: Option<Timestamp>,
     safety_backup: SafetyBackup,
     state: RestoreState,
     cancel_requested: bool,
-    created_at: DateTime<Utc>,
-    started_at: Option<DateTime<Utc>>,
-    finished_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    started_at: Option<Timestamp>,
+    finished_at: Option<Timestamp>,
     events: Vec<DomainEvent>,
 }
 
@@ -90,13 +90,13 @@ pub struct RestoreJob {
 pub struct RestoreJobParts {
     pub id: RestoreId,
     pub items: Vec<RestoreItem>,
-    pub point_in_time: Option<DateTime<Utc>>,
+    pub point_in_time: Option<Timestamp>,
     pub safety_backup: SafetyBackup,
     pub state: RestoreState,
     pub cancel_requested: bool,
-    pub created_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
 }
 
 impl RestoreJob {
@@ -106,9 +106,9 @@ impl RestoreJob {
     pub fn queue(
         id: RestoreId,
         items: Vec<NewRestoreItem<'_>>,
-        point_in_time: Option<DateTime<Utc>>,
+        point_in_time: Option<Timestamp>,
         safety_backup: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         if items.is_empty() {
             return Err(DomainError::InvalidValue {
@@ -217,7 +217,7 @@ impl RestoreJob {
     // --- Transitions -----------------------------------------------------------------------
 
     /// `Queued → Running`. Emits `RestoreStarted`.
-    pub fn start(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn start(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.expect(RestoreState::Queued, "start")?;
         self.state = RestoreState::Running;
         self.started_at = Some(now);
@@ -231,7 +231,7 @@ impl RestoreJob {
     /// `Queued → Cancelled` at once (every item `Skipped`; emits `RestoreCancelled`), or, while
     /// `Running`, records the request: the pipeline cleans up and calls [`Self::finish`],
     /// which ends `Cancelled`.
-    pub fn cancel(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn cancel(&mut self, now: Timestamp) -> Result<(), DomainError> {
         match self.state {
             RestoreState::Queued => {
                 for item in &mut self.items {
@@ -260,7 +260,7 @@ impl RestoreJob {
         &mut self,
         item: RestoreItemId,
         phase: RestorePhase,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.expect(RestoreState::Running, "begin_item_phase")?;
         let restore_id = self.id;
@@ -294,7 +294,7 @@ impl RestoreJob {
         phase: RestorePhase,
         bytes: ByteSize,
         items: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.expect(RestoreState::Running, "complete_item_phase")?;
         let restore_id = self.id;
@@ -317,7 +317,7 @@ impl RestoreJob {
         &mut self,
         item: RestoreItemId,
         cancelled: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.expect(RestoreState::Running, "interrupt_item_phase")?;
         self.item_mut(item)?.interrupt(cancelled, now)
@@ -338,7 +338,7 @@ impl RestoreJob {
         &mut self,
         item: RestoreItemId,
         outcome: ItemOutcome,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.expect(RestoreState::Running, "succeed_item")?;
         let restore_id = self.id;
@@ -363,7 +363,7 @@ impl RestoreJob {
         &mut self,
         item: RestoreItemId,
         error: RunError,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.expect(RestoreState::Running, "fail_item")?;
         let restore_id = self.id;
@@ -383,11 +383,7 @@ impl RestoreJob {
 
     /// A running item is interrupted (`Cancelled`) or a pending one is not executed
     /// (`Skipped`).
-    pub fn cancel_item(
-        &mut self,
-        item: RestoreItemId,
-        now: DateTime<Utc>,
-    ) -> Result<(), DomainError> {
+    pub fn cancel_item(&mut self, item: RestoreItemId, now: Timestamp) -> Result<(), DomainError> {
         self.expect(RestoreState::Running, "cancel_item")?;
         self.item_mut(item)?.cancel(now)
     }
@@ -398,7 +394,7 @@ impl RestoreJob {
         &mut self,
         runs: Vec<RunId>,
         versions: Vec<VersionId>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.expect(RestoreState::Running, "record_safety_backup")?;
         if !self.safety_backup.is_on() {
@@ -420,7 +416,7 @@ impl RestoreJob {
     /// `Running → terminal` once every item is terminal: `Cancelled` if a cancellation was
     /// requested, `Succeeded` if no item failed, `Failed` if none succeeded, otherwise
     /// `PartiallySucceeded`. Emits the matching event.
-    pub fn finish(&mut self, now: DateTime<Utc>) -> Result<RestoreState, DomainError> {
+    pub fn finish(&mut self, now: Timestamp) -> Result<RestoreState, DomainError> {
         self.expect(RestoreState::Running, "finish")?;
         if let Some(open) = self.items.iter().find(|i| i.is_alive()) {
             return Err(DomainError::InvalidPhase {
@@ -526,7 +522,7 @@ impl RestoreJob {
     }
 
     #[must_use]
-    pub const fn point_in_time(&self) -> Option<DateTime<Utc>> {
+    pub const fn point_in_time(&self) -> Option<Timestamp> {
         self.point_in_time
     }
 
@@ -578,17 +574,17 @@ impl RestoreJob {
     }
 
     #[must_use]
-    pub const fn created_at(&self) -> DateTime<Utc> {
+    pub const fn created_at(&self) -> Timestamp {
         self.created_at
     }
 
     #[must_use]
-    pub const fn started_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn started_at(&self) -> Option<Timestamp> {
         self.started_at
     }
 
     #[must_use]
-    pub const fn finished_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn finished_at(&self) -> Option<Timestamp> {
         self.finished_at
     }
 }

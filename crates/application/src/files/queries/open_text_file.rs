@@ -2,6 +2,7 @@
 //! are not edited (only the quick look); the encoding, line endings and BOM are detected so the
 //! save keeps them. The content never reaches a log.
 
+use arka_time::Timestamp;
 use async_trait::async_trait;
 use futures::io::AsyncReadExt;
 
@@ -44,7 +45,7 @@ pub fn text_file_dto(
     name: &str,
     bytes: &[u8],
     size: u64,
-    modified: Option<chrono::DateTime<chrono::Utc>>,
+    modified: Option<Timestamp>,
 ) -> FsTextFileDto {
     let secret_like = is_secret_like(name);
     if size > MAX_TEXT_BYTES {

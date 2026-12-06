@@ -7,8 +7,8 @@ use arka_application::ports::RepoError;
 use arka_application::projections::Projector;
 use arka_domain::DomainEvent;
 use arka_domain::shared::VersionId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::SqliteConnection;
 
 use crate::persistence::codec::{db_err, from_json, ts};
@@ -133,7 +133,7 @@ async fn refresh_destinations(c: &mut SqliteConnection) -> Result<(), RepoError>
         .execute(&mut *c)
         .await
         .map_err(db_err)?;
-    let now = ts(Utc::now());
+    let now = ts(Timestamp::now());
     for (position, (id,)) in destinations.into_iter().enumerate() {
         let (plans, primary_of) = usage.get(&id).copied().unwrap_or_default();
         sqlx::query(

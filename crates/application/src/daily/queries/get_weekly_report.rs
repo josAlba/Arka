@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use crate::bus::{Query, QueryHandler};
 use crate::context::AppContext;
@@ -93,7 +93,7 @@ pub fn report_dto(r: &WeeklyReport) -> WeeklyReportDto {
                 plan_name: s.plan_name.clone(),
                 server_name: s.server_name.clone(),
                 last_success_at: s.last_success.map(timestamp),
-                every_secs: u64::try_from(s.every.num_seconds()).unwrap_or(0),
+                every_secs: u64::try_from(s.every.as_secs()).unwrap_or(0),
             })
             .collect(),
         storage: r
@@ -161,7 +161,7 @@ async fn period(
     clock: &dyn Clock,
     from: Option<&str>,
     to: Option<&str>,
-) -> Result<(DateTime<Utc>, DateTime<Utc>), AppError> {
+) -> Result<(Timestamp, Timestamp), AppError> {
     let to = parse_time("to", to)?.unwrap_or_else(|| clock.now());
     let from = match parse_time("from", from)? {
         Some(from) => from,
@@ -232,7 +232,8 @@ impl QueryHandler<ExportReportHtml> for ExportReportHtmlHandler {
             html: render_html(&report),
             file_name: format!(
                 "arka-informe-{}.html",
-                to.with_timezone(&chrono::Local).format("%Y-%m-%d")
+                to.to_zoned_datetime(arka_time::TimeZone::system())
+                    .strftime("%Y-%m-%d")
             ),
         })
     }

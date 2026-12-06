@@ -17,7 +17,8 @@ export function isAppVisible(): boolean {
 export function setAppVisible(next: boolean): void {
   if (visible === next) return;
   visible = next;
-  // `refetchOnWindowFocus` uses this; intervals read `isAppVisible()` themselves.
+  // `refetchOnWindowFocus` and the `refetchInterval` ticks use this: a hidden app skips them
+  // (no `refetchIntervalInBackground`) and they resume when it is shown again.
   focusManager.setFocused(next);
   if (typeof document !== 'undefined') document.documentElement.dataset.hidden = String(!next);
   for (const listener of listeners) listener(next);

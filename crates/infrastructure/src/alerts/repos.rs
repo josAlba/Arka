@@ -8,8 +8,8 @@ use arka_application::ops::alerts::ports::{
 use arka_application::ports::{PageRequest, RepoError};
 use arka_domain::ops::{Alert, AlertKind, AlertParts, AlertState, AlertSubject};
 use arka_domain::shared::AlertId;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 use super::model::SubjectJson;
 use crate::persistence::Database;
@@ -170,7 +170,7 @@ impl AlertRepository for SqliteAlertRepository {
         self.query("read_at IS NULL", Vec::new()).await
     }
 
-    async fn resolved(&self, before: Option<DateTime<Utc>>) -> Result<Vec<AlertId>, RepoError> {
+    async fn resolved(&self, before: Option<Timestamp>) -> Result<Vec<AlertId>, RepoError> {
         let alerts = match before {
             Some(before) => {
                 self.query("state = 'resolved' AND resolved_at < ?", vec![ts(before)])
@@ -466,7 +466,7 @@ impl AlertReader for SqliteAlertReader {
         .await
     }
 
-    async fn counts(&self, resolved_after: DateTime<Utc>) -> Result<AlertCounts, RepoError> {
+    async fn counts(&self, resolved_after: Timestamp) -> Result<AlertCounts, RepoError> {
         let after = ts(resolved_after);
         read(&self.db, move |c| {
             Box::pin(async move {

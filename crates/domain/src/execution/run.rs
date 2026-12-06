@@ -1,6 +1,6 @@
 //! `BackupRun` aggregate and its state machine (SDD §6.4).
 
-use chrono::{DateTime, TimeDelta, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::{
     ErrorCode, PhaseOutcome, PhaseRecord, PlanSnapshot, RunError, RunErrorKind, RunPhase, RunState,
@@ -52,9 +52,9 @@ pub struct BackupRun {
     produced: Option<VersionId>,
     error: Option<RunError>,
     skip_reason: Option<SkipReason>,
-    queued_at: DateTime<Utc>,
-    started_at: Option<DateTime<Utc>>,
-    finished_at: Option<DateTime<Utc>>,
+    queued_at: Timestamp,
+    started_at: Option<Timestamp>,
+    finished_at: Option<Timestamp>,
     events: Vec<DomainEvent>,
 }
 
@@ -70,15 +70,15 @@ pub struct RunParts {
     pub produced: Option<VersionId>,
     pub error: Option<RunError>,
     pub skip_reason: Option<SkipReason>,
-    pub queued_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub queued_at: Timestamp,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
 }
 
 impl BackupRun {
     /// Creates a run in `Queued`. Emits `RunQueued`.
     #[must_use]
-    pub fn queue(id: RunId, plan: PlanSnapshot, trigger: RunTrigger, now: DateTime<Utc>) -> Self {
+    pub fn queue(id: RunId, plan: PlanSnapshot, trigger: RunTrigger, now: Timestamp) -> Self {
         let mut run = Self {
             id,
             plan,
@@ -142,7 +142,7 @@ impl BackupRun {
     // --- Transitions ---------------------------------------------------------------------
 
     /// `Queued → Running` (attempt 1). Emits `RunStarted`.
-    pub fn start(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn start(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Queued], "start")?;
         self.state = RunState::Running;
         self.attempt = 1;
@@ -152,7 +152,7 @@ impl BackupRun {
     }
 
     /// `Queued → Skipped` (e.g. another run of the plan is in progress). Emits `RunSkipped`.
-    pub fn skip(&mut self, reason: SkipReason, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn skip(&mut self, reason: SkipReason, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Queued], "skip")?;
         self.state = RunState::Skipped;
         self.skip_reason = Some(reason);
@@ -170,7 +170,7 @@ impl BackupRun {
     /// `Queued → Cancelled` (emits `RunCancelled`) or `Running | Retrying → Cancelling` (emits
     /// `RunCancellationRequested`; finish with [`Self::cleanup_done`]). Cancelling during the
     /// retry back-off must end as `Cancelled`, not `Failed`.
-    pub fn cancel(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn cancel(&mut self, now: Timestamp) -> Result<(), DomainError> {
         match self.state {
             RunState::Queued => {
                 self.finish_cancelled(now);
@@ -192,7 +192,7 @@ impl BackupRun {
 
     /// `Cancelling → Cancelled` once staging and partial files are gone. Open phases are
     /// closed as cancelled. Emits `RunCancelled`.
-    pub fn cleanup_done(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn cleanup_done(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Cancelling], "cleanup_done")?;
         self.finish_cancelled(now);
         Ok(())
@@ -202,7 +202,7 @@ impl BackupRun {
     /// pipeline order (phases may be skipped, e.g. straight to `Cleanup` after an error, and
     /// may overlap, e.g. `Extracting` and `Compressing` for files). While `Cancelling` only
     /// `Cleanup` may start. Emits `RunPhaseStarted`.
-    pub fn begin_phase(&mut self, phase: RunPhase, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn begin_phase(&mut self, phase: RunPhase, now: Timestamp) -> Result<(), DomainError> {
         match self.state {
             RunState::Running => {}
             RunState::Cancelling if phase == RunPhase::Cleanup => {}
@@ -236,7 +236,7 @@ impl BackupRun {
         phase: RunPhase,
         bytes: ByteSize,
         items: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Running, RunState::Cancelling], "complete_phase")?;
         let attempt = self.attempt;
@@ -265,7 +265,7 @@ impl BackupRun {
     /// `Running → Succeeded`. Requires `Verifying`, `Storing` (the version is in its
     /// destination) and `Cataloging` completed in the current attempt and no phase in
     /// progress. Emits `RunSucceeded`.
-    pub fn succeed(&mut self, version: VersionId, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn succeed(&mut self, version: VersionId, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Running], "succeed")?;
         for required in [RunPhase::Verifying, RunPhase::Storing, RunPhase::Cataloging] {
             if !self.phase_completed(required) {
@@ -294,7 +294,7 @@ impl BackupRun {
 
     /// `Running → Failed`, for any error kind (a transient error with no retries left also
     /// ends here). Open phases are closed as failed. Emits `RunFailed`.
-    pub fn fail(&mut self, error: RunError, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn fail(&mut self, error: RunError, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Running], "fail")?;
         self.close_open_phases(PhaseOutcome::Failed, now);
         self.finish_failed(error, now);
@@ -303,11 +303,7 @@ impl BackupRun {
 
     /// `Running → Retrying` after a transient error, if retries are left
     /// (`attempt <= max_retries`). Open phases are closed as failed. Emits `RunRetrying`.
-    pub fn fail_transient(
-        &mut self,
-        error: RunError,
-        now: DateTime<Utc>,
-    ) -> Result<(), DomainError> {
+    pub fn fail_transient(&mut self, error: RunError, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Running], "fail_transient")?;
         if !error.is_transient() {
             return Err(DomainError::invalid(
@@ -337,7 +333,7 @@ impl BackupRun {
 
     /// `Retrying → Running` with the next attempt (phases start again from `Preparing`).
     /// Emits `RunStarted`.
-    pub fn retry(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn retry(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Retrying], "retry")?;
         self.state = RunState::Running;
         self.attempt = self.attempt.saturating_add(1);
@@ -348,7 +344,7 @@ impl BackupRun {
 
     /// `Retrying → Failed` (retries exhausted or abandoned). Emits `RunFailed` with the last
     /// error.
-    pub fn exhaust_retries(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn exhaust_retries(&mut self, now: Timestamp) -> Result<(), DomainError> {
         self.expect_state(&[RunState::Retrying], "exhaust_retries")?;
         let error = self.error.clone().unwrap_or_else(|| {
             RunError::new(
@@ -381,14 +377,14 @@ impl BackupRun {
         self.phases.iter().filter(move |p| p.attempt() == attempt)
     }
 
-    fn close_open_phases(&mut self, outcome: PhaseOutcome, now: DateTime<Utc>) {
+    fn close_open_phases(&mut self, outcome: PhaseOutcome, now: Timestamp) {
         for record in self.phases.iter_mut().filter(|p| p.is_open()) {
             let (bytes, items) = (record.bytes(), record.items());
             record.finish(outcome, bytes, items, now);
         }
     }
 
-    fn finish_failed(&mut self, error: RunError, now: DateTime<Utc>) {
+    fn finish_failed(&mut self, error: RunError, now: Timestamp) {
         self.state = RunState::Failed;
         self.finished_at = Some(now);
         self.events.push(DomainEvent::RunFailed {
@@ -401,7 +397,7 @@ impl BackupRun {
         self.error = Some(error);
     }
 
-    fn finish_cancelled(&mut self, now: DateTime<Utc>) {
+    fn finish_cancelled(&mut self, now: Timestamp) {
         self.close_open_phases(PhaseOutcome::Cancelled, now);
         self.state = RunState::Cancelled;
         self.error = Some(RunError::cancelled());
@@ -414,7 +410,7 @@ impl BackupRun {
         });
     }
 
-    fn push_started(&mut self, now: DateTime<Utc>) {
+    fn push_started(&mut self, now: Timestamp) {
         self.events.push(DomainEvent::RunStarted {
             run_id: self.id,
             plan_id: self.plan.plan_id(),
@@ -497,23 +493,23 @@ impl BackupRun {
     }
 
     #[must_use]
-    pub const fn queued_at(&self) -> DateTime<Utc> {
+    pub const fn queued_at(&self) -> Timestamp {
         self.queued_at
     }
 
     #[must_use]
-    pub const fn started_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn started_at(&self) -> Option<Timestamp> {
         self.started_at
     }
 
     #[must_use]
-    pub const fn finished_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn finished_at(&self) -> Option<Timestamp> {
         self.finished_at
     }
 
     /// From start to finish, once both are known.
     #[must_use]
-    pub fn duration(&self) -> Option<TimeDelta> {
+    pub fn duration(&self) -> Option<SignedDuration> {
         Some(self.finished_at? - self.started_at?)
     }
 }

@@ -1,6 +1,6 @@
 //! The queries over the index of the versions with the in-memory index.
 
-use chrono::TimeDelta;
+use arka_time::SignedDuration;
 use futures::executor::block_on;
 
 use super::{
@@ -17,7 +17,7 @@ fn file(path: &str, sha: &str, size: u64) -> IndexFile {
         sha256: Some(sha.repeat(64 / sha.len())),
         mode: Some(0o644),
         owner: Some("www-data".into()),
-        mtime: Some(chrono::DateTime::from_timestamp(1_764_000_000, 0).unwrap()),
+        mtime: Some(arka_time::from_unix(1_764_000_000, 0).unwrap()),
         ..IndexFile::new(path, IndexFileKind::File, IndexFileStatus::Stored)
     }
 }
@@ -50,9 +50,9 @@ fn world() -> World {
     let server = env.seed_server("web-01", vec![sftp_access(None)]);
     let plan = env.seed_files_plan(&server, "/var/www");
     let now = env.clock.now();
-    let old = env.seed_version(&plan, now - TimeDelta::days(3), 10);
-    let a = env.seed_version(&plan, now - TimeDelta::days(2), 10);
-    let b = env.seed_version(&plan, now - TimeDelta::days(1), 10);
+    let old = env.seed_version(&plan, now - SignedDuration::from_hours(72), 10);
+    let a = env.seed_version(&plan, now - SignedDuration::from_hours(48), 10);
+    let b = env.seed_version(&plan, now - SignedDuration::from_hours(24), 10);
     let index = &env.restore.index;
     index.insert(
         a.file(),

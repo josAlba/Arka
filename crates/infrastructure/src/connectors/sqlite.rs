@@ -119,6 +119,7 @@ fn tunnel_of(info: &arka_engines::sftp::SftpConnInfo) -> SshTunnelInfo {
         user: info.user.clone(),
         auth: info.auth.clone(),
         expected_host_key: info.expected_host_key.clone(),
+        jump: info.jump.clone().map(Box::new),
     }
 }
 

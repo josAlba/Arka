@@ -450,7 +450,6 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
             data-drop-dir={path ?? undefined}
             data-testid="files-drop-zone"
             {...drop.handlers}
-            style={{ scrollPaddingBottom: 'var(--dock-h, 0px)' }}
           >
             {listing.isError ? (
               <div role="alert" className="flex flex-col items-center gap-3 p-10 text-center text-sm text-fg-2">

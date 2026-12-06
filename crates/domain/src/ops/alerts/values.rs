@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use crate::ops::space::{SpacePath, SpaceSubject};
 use crate::shared::{DestinationId, DomainError, PlanId, RestoreId, ServerId, VersionId};
@@ -268,5 +268,5 @@ impl FromStr for ResolvedBy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AlertState {
     Open,
-    Resolved { at: DateTime<Utc>, by: ResolvedBy },
+    Resolved { at: Timestamp, by: ResolvedBy },
 }

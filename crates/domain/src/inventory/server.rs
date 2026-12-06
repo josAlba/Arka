@@ -1,6 +1,6 @@
 //! `Server` aggregate (SDD §6.2).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{
     Access, AccessKind, DockerTransport, Host, MonitoringMode, RedisCopy, ServerBandwidth,
@@ -55,7 +55,7 @@ impl Server {
         host: Host,
         accesses: Vec<Access>,
         tags: Vec<Tag>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         check_accesses(&accesses)?;
         let mut server = Self {
@@ -113,13 +113,7 @@ impl Server {
     }
 
     /// Changes name, host and tags. Emits `ServerUpdated` only if something changed.
-    pub fn update_details(
-        &mut self,
-        name: ServerName,
-        host: Host,
-        tags: Vec<Tag>,
-        now: DateTime<Utc>,
-    ) {
+    pub fn update_details(&mut self, name: ServerName, host: Host, tags: Vec<Tag>, now: Timestamp) {
         let tags = dedup_tags(tags);
         if self.name == name && self.host == host && self.tags == tags {
             return;
@@ -169,7 +163,7 @@ impl Server {
     }
 
     /// Adds an access for a protocol the server does not have yet. Emits `AccessAdded`.
-    pub fn add_access(&mut self, access: Access, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn add_access(&mut self, access: Access, now: Timestamp) -> Result<(), DomainError> {
         let kind = access.kind();
         if self.has_access(kind) {
             return Err(DomainError::DuplicateAccess(kind.as_str()));
@@ -188,7 +182,7 @@ impl Server {
 
     /// Replaces the configuration of an existing access of the same protocol (port, user,
     /// credentials…). Emits `ServerUpdated` if it changed.
-    pub fn update_access(&mut self, access: Access, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn update_access(&mut self, access: Access, now: Timestamp) -> Result<(), DomainError> {
         let kind = access.kind();
         let current = self
             .access(kind)
@@ -243,7 +237,7 @@ impl Server {
         &mut self,
         kind: AccessKind,
         lender: AccessKind,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         let source = self
             .access(lender)
@@ -289,7 +283,7 @@ impl Server {
         &mut self,
         kind: AccessKind,
         plans_using_it: usize,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         if !self.has_access(kind) {
             return Err(DomainError::AccessNotFound(kind.as_str()));
@@ -331,7 +325,7 @@ impl Server {
     pub fn set_container_monitoring(
         &mut self,
         mode: MonitoringMode,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         let Some(Access::Docker { monitoring, .. }) = self
             .accesses
@@ -379,7 +373,8 @@ impl Server {
                     user,
                     auth,
                     host_key,
-                    ..
+                    // Through a bastion only the SFTP engine connects (it is not lent).
+                    jump: None,
                 } => Some(DockerTransport::Ssh {
                     port: *port,
                     user: user.clone(),
@@ -465,7 +460,8 @@ impl Server {
                     user: ssh_user,
                     auth,
                     host_key,
-                    ..
+                    // Through a bastion only the SFTP engine connects (it is not lent).
+                    jump: None,
                 } => Some(Access::Redis {
                     port: *port,
                     user: user.clone(),
@@ -509,7 +505,7 @@ impl Server {
 
     /// Moves the server to a group (`None` = "Sin grupo"). The group must exist (checked by
     /// the application). Emits `ServerMovedToGroup { from, to }` only if it changed.
-    pub fn move_to_group(&mut self, group: Option<ServerGroupId>, now: DateTime<Utc>) {
+    pub fn move_to_group(&mut self, group: Option<ServerGroupId>, now: Timestamp) {
         if self.group == group {
             return;
         }
@@ -525,7 +521,7 @@ impl Server {
     /// Changes colour and icon (`None` = inherit / default). Emits `ServerAppearanceChanged`
     /// only if it changed. The image an icon points to must exist (checked by the
     /// application).
-    pub fn set_appearance(&mut self, appearance: Appearance, now: DateTime<Utc>) {
+    pub fn set_appearance(&mut self, appearance: Appearance, now: Timestamp) {
         if self.appearance == appearance {
             return;
         }
@@ -539,7 +535,7 @@ impl Server {
     }
 
     /// Records the result of a health probe. Emits `ServerHealthChanged` only on change.
-    pub fn change_health(&mut self, health: ServerHealth, now: DateTime<Utc>) {
+    pub fn change_health(&mut self, health: ServerHealth, now: Timestamp) {
         if self.health == health {
             return;
         }
@@ -556,11 +552,7 @@ impl Server {
     /// Sets (or removes, with `None`) the bandwidth limit of the server (SDD §10.17). A
     /// limit without any rate is the same as none. Emits `ServerBandwidthChanged` when it
     /// changes; returns whether it changed.
-    pub fn set_bandwidth(
-        &mut self,
-        bandwidth: Option<ServerBandwidth>,
-        now: DateTime<Utc>,
-    ) -> bool {
+    pub fn set_bandwidth(&mut self, bandwidth: Option<ServerBandwidth>, now: Timestamp) -> bool {
         let bandwidth = bandwidth.filter(|b| !b.policy().is_unlimited());
         if self.bandwidth == bandwidth {
             return false;
@@ -583,7 +575,7 @@ impl Server {
 
     /// Marks the server as removed. `plan_count` is the number of plans that still reference
     /// it: a server with plans cannot be removed. Emits `ServerRemoved`.
-    pub fn remove(&mut self, plan_count: usize, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub fn remove(&mut self, plan_count: usize, now: Timestamp) -> Result<(), DomainError> {
         if plan_count > 0 {
             return Err(DomainError::ServerHasPlans(plan_count));
         }
@@ -599,7 +591,7 @@ impl Server {
         std::mem::take(&mut self.events)
     }
 
-    fn push_updated(&mut self, now: DateTime<Utc>) {
+    fn push_updated(&mut self, now: Timestamp) {
         self.events.push(DomainEvent::ServerUpdated {
             server_id: self.id,
             name: self.name.clone(),
@@ -714,6 +706,9 @@ fn check_docker_dependency(accesses: &[Access]) -> Result<(), DomainError> {
         }
         | Access::Postgres {
             tunnel: Some(t), ..
+        }
+        | Access::Mongo {
+            tunnel: Some(t), ..
         } => t.uses_sftp_credentials(),
         _ => false,
     });
@@ -726,8 +721,21 @@ fn check_docker_dependency(accesses: &[Access]) -> Result<(), DomainError> {
             }
         )
     });
-    if (needs_sftp || redis_needs_sftp) && !accesses.iter().any(|a| a.kind() == AccessKind::Sftp) {
-        return Err(DomainError::AccessNotFound(AccessKind::Sftp.as_str()));
+    if needs_sftp || redis_needs_sftp {
+        match accesses.iter().find(|a| a.kind() == AccessKind::Sftp) {
+            None => return Err(DomainError::AccessNotFound(AccessKind::Sftp.as_str())),
+            // Docker, Redis and database tunnels connect straight to the server: they cannot
+            // borrow a login that only works through a bastion (they would reach another
+            // machine, or none).
+            Some(Access::Sftp { jump: Some(_), .. }) => {
+                return Err(DomainError::invalid(
+                    "jump",
+                    "the SFTP credentials go through a bastion and cannot be lent to Docker, \
+                     Redis or a database tunnel",
+                ));
+            }
+            Some(_) => {}
+        }
     }
     Ok(())
 }
@@ -744,14 +752,13 @@ fn dedup_tags(tags: Vec<Tag>) -> Vec<Tag> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::inventory::{Port, SecretRef, SshAuth, TlsMode, Username};
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 26, 3, 15, 0).unwrap()
+    fn now() -> Timestamp {
+        arka_time::utc_at(2026, 11, 26, 3, 15, 0).unwrap()
     }
 
     fn mysql() -> Access {
@@ -983,6 +990,75 @@ mod tests {
             secret: Some(SecretRef::new("arka/web-01/redis").unwrap()),
             copy,
         }
+    }
+
+    fn sftp_through_bastion() -> Access {
+        let Access::Sftp {
+            port,
+            user,
+            auth,
+            host_key,
+            ..
+        } = sftp()
+        else {
+            unreachable!()
+        };
+        Access::Sftp {
+            port,
+            user,
+            auth,
+            host_key,
+            jump: Some(crate::inventory::SftpJump::new(
+                Host::parse("bastion").unwrap(),
+                Port::SSH,
+                Username::new("jump").unwrap(),
+                SshAuth::Password(SecretRef::new("arka/web-01/sftp/jump-password").unwrap()),
+                None,
+            )),
+        }
+    }
+
+    #[test]
+    fn a_login_through_a_bastion_is_not_lent() {
+        let docker = Access::Docker {
+            transport: DockerTransport::SftpCredentials {
+                socket: crate::inventory::SocketPath::standard(),
+            },
+            monitoring: MonitoringMode::OnDemand,
+        };
+        for borrower in [
+            docker,
+            redis(RedisCopy::SftpCredentials),
+            mysql_through(sftp_tunnel()),
+        ] {
+            assert!(matches!(
+                server(vec![borrower.clone(), sftp_through_bastion()]),
+                Err(DomainError::InvalidValue { .. })
+            ));
+            // An existing one (stored before) never resolves to a direct connection.
+            let mut s = server(vec![borrower.clone(), sftp()]).unwrap();
+            s.update_access(sftp_through_bastion(), now()).unwrap_err();
+            s.accesses = vec![borrower.clone(), sftp_through_bastion()];
+            assert_eq!(s.effective_access(borrower.kind()), None, "{borrower:?}");
+        }
+    }
+
+    #[test]
+    fn a_mongo_tunnel_with_the_sftp_credentials_needs_the_sftp_access() {
+        let mongo = Access::Mongo {
+            port: Port::new(27017).unwrap(),
+            user: Username::new("backup").unwrap(),
+            secret: SecretRef::new("arka/web-01/mongo").unwrap(),
+            tls: TlsMode::Disabled,
+            tunnel: Some(sftp_tunnel()),
+            auth_source: crate::tasks::DbName::new("admin").unwrap(),
+            certificate: None,
+        };
+        assert_eq!(
+            server(vec![mongo.clone()]).unwrap_err(),
+            DomainError::AccessNotFound("sftp")
+        );
+        assert!(server(vec![mongo, sftp()]).is_ok());
     }
 
     #[test]

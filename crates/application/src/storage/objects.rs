@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use arka_domain::shared::ByteSize;
+use arka_time::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::AsyncRead;
 
 use crate::ports::{StoreError, TransferContext};
@@ -149,7 +149,7 @@ pub struct StoredObject {
     pub size: ByteSize,
     /// When it was last written, when the destination reports it in listings and `stat`
     /// (volumes, SFTP, FTP and S3; WebDAV does not).
-    pub modified: Option<DateTime<Utc>>,
+    pub modified: Option<Timestamp>,
 }
 
 /// The objects of `.arka/dedup/` and the version trees of one destination (ADR-013 §3).
@@ -225,8 +225,8 @@ pub struct LockHolder {
     /// Name of its computer ("Otro equipo está usando este destino": *Mac mini*).
     pub host: String,
     pub kind: RepositoryLockKind,
-    pub acquired_at: Option<DateTime<Utc>>,
-    pub refreshed_at: Option<DateTime<Utc>>,
+    pub acquired_at: Option<Timestamp>,
+    pub refreshed_at: Option<Timestamp>,
 }
 
 /// The answer of [`RepositoryLocks::acquire`] and [`RepositoryLocks::refresh`].
@@ -259,7 +259,7 @@ pub trait RepositoryLocks: Send + Sync {
         objects: &dyn RepositoryObjects,
         owner: &LockOwner,
         kind: RepositoryLockKind,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<LockOutcome, StoreError>;
     /// Renews the lock (keeping when it was acquired); `Held` if another installation took
     /// it in the meantime (this one let it expire).
@@ -268,7 +268,7 @@ pub trait RepositoryLocks: Send + Sync {
         objects: &dyn RepositoryObjects,
         owner: &LockOwner,
         kind: RepositoryLockKind,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<LockOutcome, StoreError>;
     /// Gives the lock up (absent is fine).
     async fn release(

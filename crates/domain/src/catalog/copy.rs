@@ -1,6 +1,6 @@
 //! The copies of a version in its destinations (SDD §6.5, ADR-011 §3).
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::DeletionReason;
 use crate::shared::{ByteSize, DestinationId, Sha256};
@@ -26,7 +26,7 @@ pub enum CopyState {
     /// Final: the file was deleted (the entry stays as history).
     Deleted {
         reason: DeletionReason,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
 }
 
@@ -74,9 +74,9 @@ pub struct VersionCopy {
     key: Option<KeyId>,
     stored_size: Option<ByteSize>,
     sha256: Option<Sha256>,
-    stored_at: Option<DateTime<Utc>>,
-    pending_since: Option<DateTime<Utc>>,
-    last_verified_at: Option<DateTime<Utc>>,
+    stored_at: Option<Timestamp>,
+    pending_since: Option<Timestamp>,
+    last_verified_at: Option<Timestamp>,
 }
 
 /// Raw state of a [`VersionCopy`], used only by repositories.
@@ -88,9 +88,9 @@ pub struct CopyParts {
     pub key: Option<KeyId>,
     pub stored_size: Option<ByteSize>,
     pub sha256: Option<Sha256>,
-    pub stored_at: Option<DateTime<Utc>>,
-    pub pending_since: Option<DateTime<Utc>>,
-    pub last_verified_at: Option<DateTime<Utc>>,
+    pub stored_at: Option<Timestamp>,
+    pub pending_since: Option<Timestamp>,
+    pub last_verified_at: Option<Timestamp>,
 }
 
 impl VersionCopy {
@@ -101,7 +101,7 @@ impl VersionCopy {
         role: TargetRole,
         size: ByteSize,
         sha256: Sha256,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Self {
         Self {
             destination,
@@ -156,7 +156,7 @@ impl VersionCopy {
         }
     }
 
-    pub(crate) fn set_stored(&mut self, size: ByteSize, sha256: Sha256, now: DateTime<Utc>) {
+    pub(crate) fn set_stored(&mut self, size: ByteSize, sha256: Sha256, now: Timestamp) {
         self.state = CopyState::Available;
         self.stored_size = Some(size);
         self.sha256 = Some(sha256);
@@ -165,7 +165,7 @@ impl VersionCopy {
         self.last_verified_at = Some(now);
     }
 
-    pub(crate) fn set_pending(&mut self, now: DateTime<Utc>) {
+    pub(crate) fn set_pending(&mut self, now: Timestamp) {
         self.state = CopyState::Pending;
         self.pending_since.get_or_insert(now);
     }
@@ -185,7 +185,7 @@ impl VersionCopy {
         self.role = role;
     }
 
-    pub(crate) fn set_verified_at(&mut self, now: DateTime<Utc>) {
+    pub(crate) fn set_verified_at(&mut self, now: Timestamp) {
         self.last_verified_at = Some(now);
     }
 
@@ -231,18 +231,18 @@ impl VersionCopy {
     }
 
     #[must_use]
-    pub const fn stored_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn stored_at(&self) -> Option<Timestamp> {
         self.stored_at
     }
 
     /// Since when it waits for its destination (the 3-day alert, SDD §10.10).
     #[must_use]
-    pub const fn pending_since(&self) -> Option<DateTime<Utc>> {
+    pub const fn pending_since(&self) -> Option<Timestamp> {
         self.pending_since
     }
 
     #[must_use]
-    pub const fn last_verified_at(&self) -> Option<DateTime<Utc>> {
+    pub const fn last_verified_at(&self) -> Option<Timestamp> {
         self.last_verified_at
     }
 }

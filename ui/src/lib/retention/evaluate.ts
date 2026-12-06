@@ -36,7 +36,7 @@ export function hasRules(policy: RetentionPolicyDto): boolean {
 }
 
 // GFS periods use the LOCAL time zone, like `crates/domain` (`RetentionEvaluator` is
-// called with `chrono::Local`, the same zone the scheduler fires in): a 00:30 copy
+// called with the system time zone, the same zone the scheduler fires in): a 00:30 copy
 // belongs to the day it was taken on the user's clock.
 const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 const monthKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}`;

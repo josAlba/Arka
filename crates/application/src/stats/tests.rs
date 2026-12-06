@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use arka_domain::ops::space::{SpaceLevel, SpacePath, SpaceReading, SpaceSubject};
 use arka_domain::shared::{ByteSize, DestinationId, PlanId, RunId, ServerId, VersionId};
 use arka_domain::storage::THIS_MAC_DESTINATION;
+use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use futures::executor::block_on;
 
 use super::dto::StatsRangeDto;
@@ -20,15 +20,15 @@ use crate::testing::FixedClock;
 
 const GB: u64 = 1_000_000_000;
 
-fn now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 26, 12, 0, 0).unwrap()
+fn now() -> Timestamp {
+    arka_time::utc_at(2026, 11, 26, 12, 0, 0).unwrap()
 }
 
 #[derive(Default)]
 struct FakeStats {
     runs: Vec<PlanRunRow>,
     copies: Vec<StoredCopyRow>,
-    asked: Mutex<Vec<DateTime<Utc>>>,
+    asked: Mutex<Vec<Timestamp>>,
 }
 
 #[async_trait]
@@ -36,7 +36,7 @@ impl StatsReader for FakeStats {
     async fn plan_runs(
         &self,
         plan: PlanId,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<PlanRunRow>, RepoError> {
         self.asked.lock().unwrap().push(since);
         Ok(self
@@ -50,7 +50,7 @@ impl StatsReader for FakeStats {
     async fn stored_copies(
         &self,
         destination: DestinationId,
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<Vec<StoredCopyRow>, RepoError> {
         Ok(self
             .copies
@@ -85,7 +85,7 @@ fn run(plan: PlanId, days_ago: i64, outcome: RunEnd, original: u64, stored: u64)
         run_id: RunId::new(),
         plan_id: plan,
         server_id: ServerId::new(),
-        finished_at: now() - Duration::days(days_ago),
+        finished_at: now() - SignedDuration::from_hours(24 * (days_ago)),
         outcome,
         trigger: "scheduled".into(),
         duration_ms: 60_000,
@@ -185,8 +185,8 @@ fn copy(
         plan_id: plan,
         server_id: server,
         bytes,
-        stored_at: now() - Duration::days(days_ago),
-        deleted_at: deleted_days_ago.map(|d| now() - Duration::days(d)),
+        stored_at: now() - SignedDuration::from_hours(24 * (days_ago)),
+        deleted_at: deleted_days_ago.map(|d| now() - SignedDuration::from_hours(24 * (d))),
     }
 }
 
@@ -198,7 +198,7 @@ fn the_daily_series_counts_what_was_kept_at_the_end_of_each_day() {
         copy(3, None, 2 * GB, plan, server),
         copy(0, None, 4 * GB, plan, server),
     ];
-    let from = now() - Duration::days(6);
+    let from = now() - SignedDuration::from_hours(144);
     let points = series::daily(&copies, from, now());
     assert_eq!(points.len(), 7);
     assert_eq!(points[0].day, "2026-11-20");

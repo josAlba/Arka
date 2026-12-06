@@ -2,7 +2,7 @@
 //! [`crate::DomainEvent::SourceControl`] and every one reaches the activity log (category
 //! `git`), so the operations are audited.
 
-use chrono::{DateTime, Utc};
+use arka_time::Timestamp;
 
 use super::{CommitId, GitMode, GitOperation, OperationOutcome, SafetyCopy};
 use crate::inventory::AccessKind;
@@ -18,7 +18,7 @@ pub enum SourceControlEvent {
         access: AccessKind,
         path: RemotePath,
         mode: GitMode,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// Added by hand (a path typed by the user).
     GitRepositoryAdded {
@@ -27,13 +27,13 @@ pub enum SourceControlEvent {
         access: AccessKind,
         path: RemotePath,
         mode: GitMode,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     GitRepositoryRemoved {
         repo_id: GitRepoId,
         server_id: ServerId,
         path: RemotePath,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
     /// An operation ran (or failed) on the repository.
     GitOperationPerformed {
@@ -45,13 +45,13 @@ pub enum SourceControlEvent {
         to_commit: Option<CommitId>,
         outcome: OperationOutcome,
         safety: SafetyCopy,
-        occurred_at: DateTime<Utc>,
+        occurred_at: Timestamp,
     },
 }
 
 impl SourceControlEvent {
     #[must_use]
-    pub const fn occurred_at(&self) -> DateTime<Utc> {
+    pub const fn occurred_at(&self) -> Timestamp {
         match self {
             Self::GitRepositoryDetected { occurred_at, .. }
             | Self::GitRepositoryAdded { occurred_at, .. }

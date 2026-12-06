@@ -10,7 +10,6 @@ use arka_application::ports::{
 use arka_engines::EngineError;
 use arka_engines::archive::{ZipEntryKind, ZipReader};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::io::{AsyncRead, AsyncReadExt};
 use serde_json::Value;
 
@@ -126,7 +125,7 @@ impl ArchiveReader for ZipArchiveReader {
                     },
                 },
                 size: e.size,
-                modified: e.mtime.and_then(|t| DateTime::<Utc>::from_timestamp(t, 0)),
+                modified: e.mtime.and_then(arka_time::from_unix_seconds),
                 unix_mode: e.unix_mode,
             })
             .collect();
@@ -184,7 +183,7 @@ mod tests {
         let file = &opened.entries()[1];
         assert_eq!(file.path, "files/a.txt");
         assert_eq!(file.unix_mode, Some(0o640));
-        assert_eq!(file.modified.unwrap().timestamp(), 1_700_000_000);
+        assert_eq!(file.modified.unwrap().as_second(), 1_700_000_000);
         let mut data = String::new();
         opened
             .read(1)

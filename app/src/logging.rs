@@ -9,6 +9,7 @@
 //! into a message or a field (`password=…`, `PGPASSWORD=…`, `user:pass@host`,
 //! `Bearer …`) is written as `***`.
 
+use arka_time::Timestamp;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io;
@@ -18,7 +19,6 @@ use arka_application::execution::RUN_LOG_SPAN;
 use arka_application::ports::RunLogLevel;
 use arka_domain::shared::RunId;
 use arka_infrastructure::execution::FileRunLog;
-use chrono::Utc;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id};
 use tracing::{Event, Level, Subscriber};
@@ -315,7 +315,10 @@ where
             Level::DEBUG | Level::TRACE => RunLogLevel::Debug,
         };
         let line = format!("{}{}", visitor.message, visitor.fields);
-        if let Err(e) = self.log.append(run, Utc::now(), level, &redact(&line)) {
+        if let Err(e) = self
+            .log
+            .append(run, Timestamp::now(), level, &redact(&line))
+        {
             eprintln!("run log not written: {e}");
         }
     }

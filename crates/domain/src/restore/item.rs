@@ -1,6 +1,6 @@
 //! An item of a restore job: one version written to one target.
 
-use chrono::{DateTime, Utc};
+use arka_time::{SignedDuration, Timestamp};
 
 use super::{ItemState, RestorePhase, RestorePhaseRecord, RestoreTarget};
 use crate::execution::{PhaseOutcome, RunError};
@@ -113,7 +113,7 @@ impl RestoreItem {
     pub(crate) fn begin_phase(
         &mut self,
         phase: RestorePhase,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, DomainError> {
         if self.state.is_terminal() {
             return Err(invalid(&self.state, "begin_phase"));
@@ -143,7 +143,7 @@ impl RestoreItem {
         phase: RestorePhase,
         bytes: ByteSize,
         items: u64,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DomainError> {
         if !matches!(self.state, ItemState::Running(_)) {
             return Err(invalid(&self.state, "complete_phase"));
@@ -161,11 +161,7 @@ impl RestoreItem {
     }
 
     /// Closes the phase in progress as failed (or cancelled) so `Cleanup` can start.
-    pub(crate) fn interrupt(
-        &mut self,
-        cancelled: bool,
-        now: DateTime<Utc>,
-    ) -> Result<(), DomainError> {
+    pub(crate) fn interrupt(&mut self, cancelled: bool, now: Timestamp) -> Result<(), DomainError> {
         if !matches!(self.state, ItemState::Running(_)) {
             return Err(invalid(&self.state, "interrupt"));
         }
@@ -209,7 +205,7 @@ impl RestoreItem {
     }
 
     /// `Pending | Running → Failed`. Open phases are closed as failed.
-    pub(crate) fn fail(&mut self, error: RunError, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub(crate) fn fail(&mut self, error: RunError, now: Timestamp) -> Result<(), DomainError> {
         if self.state.is_terminal() {
             return Err(invalid(&self.state, "fail"));
         }
@@ -219,7 +215,7 @@ impl RestoreItem {
     }
 
     /// `Running → Cancelled` (open phases closed as cancelled) or `Pending → Skipped`.
-    pub(crate) fn cancel(&mut self, now: DateTime<Utc>) -> Result<(), DomainError> {
+    pub(crate) fn cancel(&mut self, now: Timestamp) -> Result<(), DomainError> {
         match self.state {
             ItemState::Pending => self.state = ItemState::Skipped,
             ItemState::Running(_) => {
@@ -231,7 +227,7 @@ impl RestoreItem {
         Ok(())
     }
 
-    fn close_open_phases(&mut self, outcome: PhaseOutcome, now: DateTime<Utc>) {
+    fn close_open_phases(&mut self, outcome: PhaseOutcome, now: Timestamp) {
         for record in self.phases.iter_mut().filter(|p| p.is_open()) {
             let (bytes, items) = (record.bytes(), record.items());
             record.finish(outcome, bytes, items, now);
@@ -332,7 +328,7 @@ impl RestoreItem {
 
     /// Duration from the first phase to the end of the last one.
     #[must_use]
-    pub fn duration(&self) -> Option<chrono::TimeDelta> {
+    pub fn duration(&self) -> Option<SignedDuration> {
         let start = self.phases.first()?.started_at();
         let end = self
             .phases
