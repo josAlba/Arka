@@ -5,6 +5,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-07
+
+### Corregido
+
+- El instalador `.dmg` de macOS ya no muestra `.VolumeIcon.icns` (el arreglo de la 0.4.2 no llegó a aplicarse). A cambio, el `.dmg` ya no pide aceptar la licencia al abrirlo; la licencia GPL-3.0 sigue en el repositorio, en la app y en el instalador de Windows.
+- **Arka ya no llena el disco con el log** cuando un volumen está montado dos veces (por ejemplo, la misma imagen de disco abierta dos veces: `/Volumes/X` y `/Volumes/X 1`, con el mismo UUID): cada lectura de los volúmenes lo tomaba por un volumen que se desmonta y se vuelve a montar, y el monitor de destinos volvía a leerlos al momento, en un bucle sin pausa que escribía miles de líneas por segundo. Ahora cada volumen cuenta una vez y el monitor no vuelve a leer los volúmenes al recibir un cambio.
+- **Los logs ya no pueden llenar el disco**: `arka.log` escribe como mucho 50 MB al día y se conservan los 14 últimos días (antes se guardaban todos, sin límite de tamaño); el log de cada ejecución, como mucho 20 MB.
+
+### Seguridad
+
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649 y RUSTSEC-2026-0650).
+
 ## [0.4.2] - 2026-12-06
 
 ### Corregido
@@ -243,7 +255,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/josAlba/Arka/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/josAlba/Arka/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/josAlba/Arka/compare/v0.4.0...v0.4.1
 [0.2.1]: https://github.com/josAlba/Arka/compare/v0.2.0...v0.2.1

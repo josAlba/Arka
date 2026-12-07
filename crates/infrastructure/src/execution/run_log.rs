@@ -30,6 +30,9 @@ pub const RUN_LOG_MAX_AGE: SignedDuration = SignedDuration::from_hours(2160);
 pub const RUN_LOG_ROTATION_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 /// Run logs in a folder.
+/// The most a run log grows (SDD §17).
+pub const MAX_RUN_LOG_BYTES: u64 = 20_000_000;
+
 #[derive(Debug, Clone)]
 pub struct FileRunLog {
     dir: PathBuf,
@@ -96,13 +99,28 @@ impl FileRunLog {
             .create(true)
             .append(true)
             .open(self.path(run))?;
+        // A run that logs in a loop must not fill the disk: past the cap, one last line says
+        // so and the rest is dropped.
+        let len = file.metadata()?.len();
+        if len >= MAX_RUN_LOG_BYTES {
+            return Ok(());
+        }
         let message = message.replace(['\n', '\r'], " ").replace('\t', " ");
-        writeln!(
-            file,
-            "{}\t{}\t{message}",
+        let line = format!(
+            "{}\t{}\t{message}\n",
             arka_time::format_millis(at),
             level_str(level)
-        )
+        );
+        if len + line.len() as u64 > MAX_RUN_LOG_BYTES {
+            return writeln!(
+                file,
+                "{}\t{}\tlog truncated: it reached {} MB, later lines were dropped",
+                arka_time::format_millis(at),
+                level_str(RunLogLevel::Warn),
+                MAX_RUN_LOG_BYTES / 1_000_000
+            );
+        }
+        file.write_all(line.as_bytes())
     }
 }
 
@@ -261,6 +279,22 @@ mod tests {
                 .ends_with(std::path::Path::new("runs").join(format!("{run}.log")))
         );
         assert!(parse_line("garbage").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_run_log_stops_growing_at_its_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = FileRunLog::new(dir.path());
+        let run = RunId::new();
+        let at = Timestamp::now();
+        let chunk = "x".repeat(100_000);
+        for _ in 0..(MAX_RUN_LOG_BYTES / 100_000 + 50) {
+            log.append(run, at, RunLogLevel::Debug, &chunk).unwrap();
+        }
+        let size = std::fs::metadata(log.path(run)).unwrap().len();
+        assert!(size <= MAX_RUN_LOG_BYTES + 200, "{size}");
+        let lines = log.read(run).await.unwrap();
+        assert!(lines.last().unwrap().message.starts_with("log truncated"));
     }
 
     #[tokio::test]

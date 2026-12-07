@@ -184,8 +184,11 @@ impl DestinationMonitor {
     }
 
     /// A volume was mounted or unmounted: its destinations follow.
+    ///
+    /// It never asks the watcher to read the volumes again: the event already comes from a
+    /// fresh read, and a re-read that broadcast again (a volume mounted twice) made a loop
+    /// with no pause that filled the disk with logs.
     pub async fn volume_changed(&self, uuid: &VolumeUuid, mounted: bool) {
-        self.d.volumes.refresh().await;
         let Ok(destinations) = self.d.destinations.list().await else {
             return;
         };
