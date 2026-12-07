@@ -40,6 +40,31 @@ struct Core {
     events: broadcast::Sender<VolumeEvent>,
 }
 
+/// One entry per UUID. The same volume can be mounted twice (a disk image opened twice:
+/// `/Volumes/X` and `/Volumes/X 1`, same UUID); listing both made every poll look like a
+/// remount and broadcast `Unmounted` + `Mounted` forever. The mount already known wins while
+/// it is still there (no spurious event); otherwise the first in path order (stable).
+fn one_per_uuid(current: &[VolumeInfo], mut next: Vec<VolumeInfo>) -> Vec<VolumeInfo> {
+    next.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+    let mut out: Vec<VolumeInfo> = Vec::with_capacity(next.len());
+    for v in next {
+        let known = |m: &VolumeInfo| {
+            current
+                .iter()
+                .any(|c| c.uuid == m.uuid && c.mount_point == m.mount_point)
+        };
+        match out.iter_mut().find(|o| o.uuid == v.uuid) {
+            Some(kept) => {
+                if !known(kept) && known(&v) {
+                    *kept = v;
+                }
+            }
+            None => out.push(v),
+        }
+    }
+    out
+}
+
 impl Core {
     fn new() -> Self {
         let (events, _) = broadcast::channel(64);
@@ -59,6 +84,7 @@ impl Core {
     /// Replaces the list and broadcasts what changed (by UUID).
     fn replace(&self, next: Vec<VolumeInfo>) {
         let mut current = self.volumes.write().unwrap_or_else(PoisonError::into_inner);
+        let next = one_per_uuid(&current, next);
         let mut events = Vec::new();
         for old in current.iter() {
             if !next.iter().any(|v| v.uuid == old.uuid) {
@@ -1118,6 +1144,42 @@ mod tests {
             .await
             .unwrap();
         assert!(watcher.mounted().is_empty());
+    }
+
+    #[test]
+    fn a_volume_mounted_twice_is_listed_once_and_never_flaps() {
+        let core = Core::new();
+        let mut rx = core.events.subscribe();
+        let both = || {
+            vec![
+                volume("IMG", "/Volumes/Arka Git 1"),
+                volume("IMG", "/Volumes/Arka Git"),
+            ]
+        };
+        core.replace(both());
+        assert_eq!(core.snapshot().len(), 1);
+        assert_eq!(
+            core.snapshot()[0].mount_point,
+            Path::new("/Volumes/Arka Git")
+        );
+        assert!(matches!(rx.try_recv().unwrap(), VolumeEvent::Mounted(_)));
+        // Every later poll with the same two mounts: nothing changes, nothing is broadcast.
+        for _ in 0..10 {
+            core.replace(both());
+        }
+        assert!(rx.try_recv().is_err(), "no event while nothing changes");
+        // The kept mount goes away: the other one takes over (one remount).
+        core.replace(vec![volume("IMG", "/Volumes/Arka Git 1")]);
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            VolumeEvent::Unmounted { .. }
+        ));
+        assert!(matches!(rx.try_recv().unwrap(), VolumeEvent::Mounted(_)));
+        core.replace(both());
+        assert!(
+            rx.try_recv().is_err(),
+            "the known mount stays while it is there"
+        );
     }
 
     #[cfg(target_os = "macos")]
