@@ -10,6 +10,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Corregido
 
 - El instalador `.dmg` de macOS ya no muestra `.VolumeIcon.icns` (el arreglo de la 0.4.2 no llegó a aplicarse). A cambio, el `.dmg` ya no pide aceptar la licencia al abrirlo; la licencia GPL-3.0 sigue en el repositorio, en la app y en el instalador de Windows.
+- **Los logs ya no pueden llenar el disco**: `arka.log` escribe como mucho 50 MB al día y se conservan los 14 últimos días (antes se guardaban todos, sin límite de tamaño); el log de cada ejecución, como mucho 20 MB.
 
 ### Seguridad
 
