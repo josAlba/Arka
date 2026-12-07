@@ -5,6 +5,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-07
+
+### Corregido
+
+- El instalador `.dmg` de macOS ya no muestra `.VolumeIcon.icns` (el arreglo de la 0.4.2 no llegó a aplicarse). A cambio, el `.dmg` ya no pide aceptar la licencia al abrirlo; la licencia GPL-3.0 sigue en el repositorio, en la app y en el instalador de Windows.
+
+### Seguridad
+
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649 y RUSTSEC-2026-0650).
+
 ## [0.4.2] - 2026-12-06
 
 ### Corregido
@@ -243,7 +253,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/josAlba/Arka/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/josAlba/Arka/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/josAlba/Arka/compare/v0.4.0...v0.4.1
 [0.2.1]: https://github.com/josAlba/Arka/compare/v0.2.0...v0.2.1
