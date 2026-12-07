@@ -226,8 +226,9 @@ jobs:
       # siquiera maqueta la ventana con Finder, `--skip-jenkins`). Con "mostrar ficheros
       # ocultos" activado en Finder aparecía junto a Arka y Applications: se quita aquí,
       # convirtiendo el DMG a lectura y escritura y de vuelta. El volumen montado usa entonces
-      # el icono de disco genérico. La licencia (recurso SLA), si la hay, se vuelve a poner y
-      # el DMG se vuelve a firmar con la misma identidad que la app.
+      # el icono de disco genérico, y el DMG se vuelve a firmar con la misma identidad que la
+      # app. El DMG de macOS no lleva licencia (`licenseFile: null` en tauri.macos.conf.json):
+      # volver a ponerla con `hdiutil udifrez`, que está obsoleto, dejaba la imagen corrupta.
       #
       # Es un retoque estético: si algo falla, se publica el DMG original con un aviso en vez
       # de bloquear la release.
@@ -257,11 +258,7 @@ jobs:
           }
 
           strip_volume_icon() {
-            local dmg="$1" sla=""
-            if hdiutil udifderez -xml "$dmg" > "$work/rsrc.xml" 2>/dev/null \
-              && grep -q "LPic" "$work/rsrc.xml"; then
-              sla="$work/rsrc.xml"
-            fi
+            local dmg="$1"
             hdiutil convert "$dmg" -format UDRW -o "$work/rw.dmg"
             hdiutil attach "$work/rw.dmg" -nobrowse -noverify -noautoopen -mountpoint "$mnt"
             rm -f "$mnt/.VolumeIcon.icns"
@@ -271,10 +268,6 @@ jobs:
             ls -la "$mnt"
             detach
             hdiutil convert "$work/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$work/out.dmg"
-            if [ -n "$sla" ]; then
-              hdiutil udifrez -xml "$sla" '' "$work/out.dmg" \
-                || echo "::warning::No se pudo volver a poner la licencia en $(basename "$dmg")"
-            fi
             if [ -n "${IDENTITY:-}" ]; then
               codesign --force --timestamp=none -s "$IDENTITY" "$work/out.dmg"
             fi

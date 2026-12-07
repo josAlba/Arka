@@ -24,6 +24,7 @@
     "targets": [
       "app",
       "dmg"
-    ]
+    ],
+    "licenseFile": null
   }
 }

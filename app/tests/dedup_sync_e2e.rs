@@ -386,9 +386,20 @@ async fn dedup_copies_go_with_the_run_catch_up_move_and_export_as_zip() {
     assert_eq!(done.released, 2, "{done:?}");
     assert_eq!(trees(&disk_root), 2);
     assert_eq!(trees(&usb_root), 0, "the trees left the pen drive");
-    for v in versions(&backend, &plan).await {
-        assert_eq!(copy_state(&v, &disk).as_deref(), Some("available"));
-    }
+    // The transfer is done in the write side; the version list is a read model that the
+    // projector updates a moment later.
+    eventually(
+        "the copies on the new disk in the version list",
+        30,
+        || async {
+            versions(&backend, &plan)
+                .await
+                .iter()
+                .all(|v| copy_state(v, &disk).as_deref() == Some("available"))
+                .then_some(())
+        },
+    )
+    .await;
 
     // 5. Exported as a zip that any tool opens with the same files.
     let out = dir.path().join("Exportado");
