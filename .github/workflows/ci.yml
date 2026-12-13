@@ -76,8 +76,13 @@ jobs:
         with:
           persist-credentials: false
       # keyring usa el Secret Service por D-Bus en Linux (libdbus en tiempo de compilación).
+      # The runner image ships a third-party Microsoft repo that can 403 the whole
+      # `apt-get update`; it is not needed here.
       - name: Dependencias del sistema
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list             /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -156,7 +161,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Dependencias del sistema
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list             /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
