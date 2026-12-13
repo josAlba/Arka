@@ -146,6 +146,8 @@ fn tree_to_index(tree_db: &Path) -> Result<(), String> {
          ALTER TABLE files DROP COLUMN inode;
          ALTER TABLE files DROP COLUMN dev;
          ALTER TABLE files DROP COLUMN reused;
+         ALTER TABLE files DROP COLUMN mtime_nsec;
+         ALTER TABLE files DROP COLUMN ctime_nsec;
          ALTER TABLE backup DROP COLUMN format;
          PRAGMA user_version = 2;
          VACUUM;",
@@ -202,9 +204,14 @@ impl DedupService {
         let scratch = self.scratch_dir(destination.id()).join("export");
         let stored = Self::stored_tree(&repo, tree);
         // The tree, for the manifest and the index.
-        let loaded = Self::load_tree(&repo, &key(stored.as_str()).map_err(store)?, &scratch)
-            .await
-            .map_err(store)?;
+        let loaded = Self::load_tree(
+            &repo,
+            &key(stored.as_str()).map_err(store)?,
+            &scratch,
+            &ctx.cancel,
+        )
+        .await
+        .map_err(store)?;
         if loaded.plain_sha256 != sha256.as_str() {
             return Err(ArchiveError::Corrupt(
                 "su SHA-256 no coincide con el registro: el árbol está dañado".into(),
@@ -227,7 +234,16 @@ impl DedupService {
         .map_err(io)?;
         drop(loaded);
         let keys = self.epoch_keys(&repo).await;
-        let entries = DedupEntries::open(repo, &stored, sha256, keys, &scratch, reading).await?;
+        let entries = DedupEntries::open(
+            repo,
+            &stored,
+            sha256,
+            keys,
+            &scratch,
+            reading,
+            ctx.cancel.clone(),
+        )
+        .await?;
 
         let target = free_name(folder, name).await;
         let file_name = target

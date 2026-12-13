@@ -26,6 +26,9 @@ pub(crate) struct TreeColumns {
     pub dev: Option<i64>,
     /// Taken from the previous tree without reading the file.
     pub reused: bool,
+    /// Nanoseconds of `mtime` and `ctime` (local sources, ADR-013 §9).
+    pub mtime_nsec: Option<i64>,
+    pub ctime_nsec: Option<i64>,
 }
 
 /// Creates an empty tree at `path` (a file of the staging area; replaced if it exists).
@@ -74,7 +77,7 @@ pub(crate) async fn insert_tree_files(
         let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(
             "INSERT OR REPLACE INTO files (path, kind, size, mode, uid, gid, owner, group_name, \
              mtime, ctime, btime, atime, symlink_target, sha256, crc32, zip_entry, stored_size, \
-             status, note, chunks, inode, dev, reused) ",
+             status, note, chunks, inode, dev, reused, mtime_nsec, ctime_nsec) ",
         );
         q.push_values(chunk, |mut b, (f, t)| {
             b.push_bind(f.path.as_str())
@@ -99,7 +102,9 @@ pub(crate) async fn insert_tree_files(
                 .push_bind(t.chunks.as_deref())
                 .push_bind(t.inode)
                 .push_bind(t.dev)
-                .push_bind(i64::from(t.reused));
+                .push_bind(i64::from(t.reused))
+                .push_bind(t.mtime_nsec)
+                .push_bind(t.ctime_nsec);
         });
         q.build()
             .execute(&mut *tx)
