@@ -22,6 +22,10 @@ env:
 jobs:
   rust:
     name: Rust (${{ matrix.os }})
+    env:
+      # The e2e tests seal identities with a passphrase; scrypt under a slow runner would be
+      # rejected by age as too much work. Debug builds honour it; release builds do not.
+      ARKA_AGE_WORK_FACTOR: "12"
     strategy:
       fail-fast: false
       matrix:
