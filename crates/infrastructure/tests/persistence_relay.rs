@@ -41,6 +41,32 @@ fn drain(
 }
 
 #[tokio::test]
+async fn two_passes_at_once_publish_each_event_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("arka.db")).await.unwrap();
+    let outbox = SqliteOutbox::new(db.clone());
+    outbox
+        .append((0..5).map(plan_event).collect())
+        .await
+        .unwrap();
+    let bus = EventBus::default();
+    let mut rx = bus.subscribe();
+    let relay = OutboxRelay::new(db.clone(), bus.clone());
+    let other = relay.clone();
+    // The shut-down pass and the background loop racing for the same pending events.
+    let (a, b) = tokio::join!(relay.run_once(), other.run_once());
+    assert_eq!(
+        a.unwrap() + b.unwrap(),
+        5,
+        "each event is published by one pass"
+    );
+    let got = drain(&mut rx);
+    let ids: std::collections::HashSet<u64> = got.iter().map(|(id, _)| *id).collect();
+    assert_eq!(got.len(), 5);
+    assert_eq!(ids.len(), 5, "no event published twice");
+}
+
+#[tokio::test]
 async fn publishes_in_order_exactly_once_also_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arka.db");

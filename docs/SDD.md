@@ -1825,7 +1825,7 @@ Guarda **lo que necesita atención**, a diferencia del registro de actividad (§
 
 - **Agrupación**: mientras una alerta del mismo tipo y del mismo sujeto esté abierta, una repetición solo suma `count` y actualiza `last_at` ("Copia fallida · shop · 4 veces desde ayer 03:15"), y vuelve a marcarla como no leída.
 - **Persistencia**: tabla `alerts` y read model `rm_alerts`; las resueltas se conservan **90 días** y nunca se borran las abiertas. El estado se reconstruye desde el outbox, así que una reinstalación con el registro recuperado (§16.2) no pierde lo pendiente.
-- **Relación con las notificaciones del sistema** (§10.8): el centro registra **siempre**, aunque la notificación del sistema o el webhook de ese tipo estén desactivados; esas preferencias solo deciden qué se avisa además fuera de la app. Una alerta que se abre o se repite es la que dispara la notificación (con el mismo *throttling*).
+- **Relación con las notificaciones del sistema** (§10.8): el centro registra **siempre**, aunque la notificación del sistema o el webhook de ese tipo estén desactivados; esas preferencias solo deciden qué se avisa además fuera de la app. Una alerta que se abre o se repite es la que dispara la notificación (con el mismo *throttling*). El **webhook** se valida al guardarlo y al probarlo: solo `http(s)` y nunca una dirección local, privada, `link-local` (169.254), CGNAT (100.64/10), ULA (`fc00::/7`), `localhost` ni multicast; un renderer comprometido no puede usar `TestWebhook` como sonda de la red local (SSRF).
 - **Eventos**: `AlertRaised`, `AlertRepeated`, `AlertResolved`, `AlertsRead` y `AlertsCleared` ("Limpiar resueltas" y la purga de 90 días). No van a la actividad (ya están allí los hechos que las causan).
 
 **Detalle de lo implementado**
@@ -3323,7 +3323,7 @@ Los estados se combinan con prioridad copiando > crítica > aviso > pausa > repo
 - Mismo sistema de diseño y presets de movimiento que la app; con movimiento reducido, sin animaciones. Se puede recorrer con el teclado y cada elemento tiene `aria-label`.
 - Si el panel no se puede crear (por ejemplo, sin aceleración gráfica), el clic abre el menú nativo.
 
-**Menú nativo** (clic derecho, o ⌃clic en macOS): Abrir Arka · el estado en texto (no seleccionable) · Copiar todo ahora · Pausar copias ▸ · Notificaciones (n) · Iniciar con la sesión ✓ · Salir de Arka (⌘Q). Al salir con copias en curso, Arka pregunta "Hay 2 copias en curso: ¿esperar a que terminen, cancelarlas o volver?".
+**Menú nativo** (clic derecho, o ⌃clic en macOS): Abrir Arka · el estado en texto (no seleccionable) · Copiar todo ahora · Pausar copias ▸ · Notificaciones (n) · Iniciar con la sesión ✓ · Salir de Arka (⌘Q). Al salir con copias en curso, Arka pregunta "Hay 2 copias en curso: ¿esperar a que terminen, cancelarlas o volver?". El cierre ordenado espera a las tareas con un plazo **total** (5 s, no 5 s por tarea) y aborta lo que quede; si el cierre lo pide el sistema (`RunEvent::Exit`, un cierre de sesión), no se bloquea el hilo principal: se cancelan los tokens y lo que no haya terminado lo cierra el sistema.
 
 **Pausar copias** (`PauseSchedule(until?)` / `ResumeSchedule`): el planificador no lanza copias programadas mientras dure la pausa (las que tocaban se tratan como *misfires* al reanudar, según la política de cada tarea, §10.1); "Copiar ahora" sigue funcionando; las copias en curso no se tocan. La pausa se guarda (sobrevive a un reinicio), aparece en el esquema como una banda "Copias en pausa hasta las 18:00 · Reanudar", queda en la actividad y la avisa el icono.
 
@@ -3565,7 +3565,7 @@ Detalle en ADR-011 §7. Formato [`age`](https://age-encryption.org), en *streami
 - `tracing` con *spans* por ejecución (`run_id`, `plan_id`, `server_id`), por fase y por conector.
 - Logs: fichero rotativo de la app en `~/Library/Logs/Arka/arka.log` (macOS) o `%LOCALAPPDATA%\Arka\logs\arka.log` (Windows), un log por ejecución (§8.2) y la tabla `activity` para la UI. Los datos (`arka.db`, el estado del scheduler) van en `~/Library/Application Support/Arka` o `%APPDATA%\Arka`.
 - Métricas para las gráficas: duración por fase, throughput, tamaño original y comprimido, ratio, tasa de éxito y crecimiento del repositorio.
-- *Ajustes → Diagnóstico*: rutas, versión, estado de los proyectores y del scheduler, y "Exportar paquete de soporte" (sin secretos).
+- *Ajustes → Diagnóstico*: rutas, versión, estado de los proyectores y del scheduler, y "Exportar paquete de soporte" (sin secretos). La disponibilidad del llavero se comprueba con atributos (`SecretStore::exists`), nunca leyendo un secreto: abrir Diagnóstico no muestra el aviso de permisos de macOS.
 - **Windows**: la app se compila como programa de ventana (`windows_subsystem = "windows"` en las versiones de distribución), así que no abre una consola detrás de la ventana; el log sigue en `%LOCALAPPDATA%\Arka\logs`. Todo proceso hijo (`pg_dump`, `mongodump`, `docker`, `git`, los scripts antes y después…) se lanza con `CREATE_NO_WINDOW` a través de `arka_engines::process`, para que tampoco abra la suya. `arka-restore` sigue siendo de consola (es una herramienta de línea de órdenes).
 
 ---

@@ -535,7 +535,10 @@ mod tests {
         assert_eq!(relative_href("/dav", "/other/x"), None);
         // A hostile href cannot climb out of the collection (delete/move would use it).
         assert_eq!(relative_href("/dav/arka", "/dav/arka/../otra-app/x"), None);
-        assert_eq!(relative_href("/dav/arka", "/dav/arka/%2e%2e/otra-app/x"), None);
+        assert_eq!(
+            relative_href("/dav/arka", "/dav/arka/%2e%2e/otra-app/x"),
+            None
+        );
         assert_eq!(relative_href("/dav/arka", "/dav/arka/./x"), None);
     }
 
