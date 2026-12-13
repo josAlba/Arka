@@ -141,6 +141,14 @@ impl DedupService {
         Ok(())
     }
 
+    /// Whether a pack of the epoch `key` is in the destination (a segment names it). Every
+    /// write ensures `key.age` holds its key before naming such a pack, so this is a proof
+    /// that survives losing the local cache (and its `key_age` marker), unlike a row of it.
+    async fn cache_has_epoch(repo: &Repo, key: KeyId) -> Result<bool, StoreError> {
+        let cache = repo.cache.clone();
+        blocking(move || lock(&cache).has_key(&key).map_err(dedup_error)).await
+    }
+
     /// The key a write uses (ADR-013 §4): the one of the keychain (created the first time)
     /// and, when the repository encrypts, held by its `key.age`.
     pub(super) async fn write_key(
@@ -197,7 +205,8 @@ impl DedupService {
             .map(|e| e.key.as_str().to_owned())
             .unwrap_or_default();
         let recorded = Self::recorded(repo).await?;
-        let holds_ours = recorded.as_ref().is_some_and(|r| r.epochs.contains(&id));
+        let holds_ours = recorded.as_ref().is_some_and(|r| r.epochs.contains(&id))
+            || Self::cache_has_epoch(repo, ours.key_id()).await?;
         if holds_ours
             && recorded
                 .as_ref()

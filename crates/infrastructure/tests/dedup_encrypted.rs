@@ -890,6 +890,22 @@ async fn an_encrypted_repository_is_compacted_and_only_deletes_whole_packs_while
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_scheduled_copy_does_not_ask_for_the_password_after_losing_the_cache() {
+    let f = Fixture::new(false).await;
+    let arka = f.arka("a");
+    let files = source();
+    let plan = PlanId::new();
+    let first = write(&arka, &f, plan, &files, None, "v1").await;
+    // The local index of this computer is lost (a new one, a rebuild, "Recuperar Arka").
+    // The destination stays locked and there is no password at hand, as in a scheduled copy:
+    // the segments of the destination prove that `key.age` already holds our key.
+    std::fs::remove_dir_all(f.dir.path().join("cache-a")).unwrap();
+    let second = write(&arka, &f, plan, &files, None, "v2").await;
+    assert_ne!(first.run, second.run);
+    assert!(f.root.join(second.stored.as_str()).is_file());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn encrypted_trees_are_scanned_and_adopted_once_unlocked() {
     use arka_application::storage::dedup::TreeAdoption;
     let f = Fixture::new(true).await;
