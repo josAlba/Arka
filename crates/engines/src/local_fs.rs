@@ -669,6 +669,46 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_absolute_symlink_is_left_out_and_the_version_restores() {
+        let dir = tree();
+        std::os::unix::fs::symlink("/etc/nginx/sites-enabled/x", dir.path().join("abs-link"))
+            .unwrap();
+        let entries = list(dir.path(), &[], &s(&["node_modules", "*.log"]))
+            .await
+            .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = out.path().join("files.zip.partial");
+        let (mut tx, handle) = spawn_streaming_zip(&zip_path, ArchiveOptions::default());
+        let stats = copy_files_to_zip(
+            &LocalFs::new(),
+            &entries,
+            &mut tx,
+            "files/",
+            &NoProgress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        tx.add_bytes("manifest.json", bytes::Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        tx.finish().await.unwrap();
+        let _ = handle.await.unwrap().unwrap();
+        assert!(
+            stats.warnings.iter().any(|w| w.rel_path == "abs-link"),
+            "{:?}",
+            stats.warnings
+        );
+        // The archive is readable (the rejected link is not in it).
+        let v = tokio::task::spawn_blocking(move || verify(&zip_path, &NoProgress))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!v.entries.iter().any(|e| e.name.contains("abs-link")));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_name_the_zip_cannot_represent_fails_the_copy() {
         let dir = tree();

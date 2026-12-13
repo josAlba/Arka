@@ -13,7 +13,7 @@
 //! - A `DEFINER` whose account does not exist on the target is removed (with a warning).
 //! - Cancellation is checked between statements; a statement in flight is killed.
 
-mod definer;
+pub(crate) mod definer;
 pub mod sections;
 pub mod split;
 
