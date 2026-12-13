@@ -53,6 +53,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Tests
         run: cargo test --workspace --all-features --no-fail-fast
+      # `ui/src/bindings.ts` is generated from the Rust commands/DTOs: a command changed
+      # without regenerating it would break the interface at runtime, not at compile time.
+      - name: Bindings al día
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          cargo run -p arka-app --example export-bindings
+          git diff --exit-code -- ui/src/bindings.ts
 
   integration:
     name: Integración (Docker)
