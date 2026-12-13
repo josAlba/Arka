@@ -5,6 +5,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Corregido
+
+- **Repositorio deduplicado**: la adopción de un árbol de una ejecución interrumpida ya no borra un árbol válido cuando falta su `.sha256` o la caché local no conoce todos sus fragmentos: lo deja en el destino, lo anota como no confirmado y no lo adopta (borrarlo convertía sus paquetes en basura y perdía la copia).
+- **Repositorio deduplicado**: una escritura que falla antes de su segmento borra solo los paquetes que ella creó; un paquete que ya estaba en el destino (caché perdida o parcial, otra escritura a la vez) se queda.
+- **Repositorio deduplicado**: la presencia de todos los paquetes se comprueba **antes** de escribir el segmento, también al copiar entre destinos; un fallo ya no deja un segmento ni una caché que confirman paquetes inexistentes.
+- **Repositorio deduplicado**: reemplazar el árbol de una copia es atómico (nada de borrar el anterior antes de escribir el nuevo), y un fallo de la copia no borra paquetes que ya existían.
+- **Repositorio deduplicado**: un listado parcial del destino (un servidor que trunca, consistencia eventual) ya no olvida segmentos, paquetes ni fragmentos reales: un segmento solo se olvida cuando dos listados seguidos no lo muestran.
+- **Repositorio deduplicado**: el hilo que trocea y empaqueta ya no retiene el mutex del empaquetador mientras espera hueco en la cola de subida; con un destino lento u offline los demás workers no se bloquean.
+- Al re-almacenar una copia en un destino que ya no cifra se olvida la clave anterior: su fichero vuelve a ser el `.zip` (antes se informaba un `.zip.age` inexistente).
+- `TransferDestination` serializa la comprobación de otra transferencia activa y el guardado: dos peticiones simultáneas ya no encolan dos transferencias sobre los mismos destinos.
+- Borrar una tarea cierra como fallidas (`PLAN_DELETED`) sus copias pendientes, que hasta ahora esperaban para siempre y mantenían la alerta de copias pendientes.
+
 ## [0.4.2] - 2026-12-06
 
 ### Corregido
