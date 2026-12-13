@@ -267,13 +267,13 @@ async fn async_wrappers_run_and_cancel() {
 #[test]
 fn schema_sql_reaches_outside_only_through_forbidden_statements() {
     assert!(safe_schema_sql("CREATE TABLE t (x INTEGER)"));
-    assert!(safe_schema_sql(
-        "CREATE VIRTUAL TABLE f USING fts5(body)"
-    ));
+    assert!(safe_schema_sql("CREATE VIRTUAL TABLE f USING fts5(body)"));
     assert!(safe_schema_sql(
         "CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET x = 1; END;"
     ));
-    assert!(!safe_schema_sql("CREATE TABLE t (x); ATTACH DATABASE 'x' AS y"));
+    assert!(!safe_schema_sql(
+        "CREATE TABLE t (x); ATTACH DATABASE 'x' AS y"
+    ));
     assert!(!safe_schema_sql("CREATE TABLE t (x); DROP TABLE s"));
     assert!(!safe_schema_sql("PRAGMA writable_schema = 1"));
     assert!(!safe_schema_sql(
