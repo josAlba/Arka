@@ -2016,11 +2016,12 @@ impl BackupPipeline {
                 )
                 .await;
             }
-            let ctx = self.transfer(
+            let ctx = self.transfer_at(
                 exec,
                 RunPhase::Storing,
                 delivered_bytes,
-                Some(total.saturating_sub(u64::try_from(i + 1).unwrap_or(0))),
+                Some(total),
+                u64::try_from(i).unwrap_or(0),
             );
             match deliver(
                 &*storage.ctx.encryptor,
@@ -2254,11 +2255,24 @@ impl BackupPipeline {
         exec: &mut Exec,
         version: &BackupVersion,
     ) -> Result<RunOutcome, AppError> {
+        // The version is delivered and cataloged: nothing that fails from here (the
+        // retention, the cleanup, closing the run) may turn it into a failed run.
         let retention = self.retention_phase(exec, version).await;
-        self.cleanup_phase(exec).await?;
-        let deleted = retention?;
-        exec.run.succeed(version.id(), self.now())?;
-        self.save(exec).await?;
+        if let Err(e) = self.cleanup_phase(exec).await {
+            tracing::warn!(version_id = %version.id(), error = %e, "Cleanup after a cataloged version failed");
+        }
+        let deleted = match retention {
+            Ok(deleted) => deleted,
+            Err(e) => {
+                tracing::warn!(version_id = %version.id(), error = %e, "retention after a cataloged version failed");
+                0
+            }
+        };
+        if let Err(e) = exec.run.succeed(version.id(), self.now()) {
+            tracing::warn!(version_id = %version.id(), error = %e, "the run could not be closed as succeeded; its version is registered");
+        } else if let Err(e) = self.save(exec).await {
+            tracing::warn!(version_id = %version.id(), error = %e, "the run could not be saved as succeeded; its version is registered");
+        }
         Ok(RunOutcome::Succeeded {
             version: version.id(),
             warnings: version.warnings(),
@@ -2406,7 +2420,16 @@ impl BackupPipeline {
     async fn cleanup_phase(&self, exec: &mut Exec) -> Result<(), AppError> {
         // The snapshot of the volume goes first.
         exec.snapshot = None;
-        let opened = exec.run.begin_phase(RunPhase::Cleanup, self.now()).is_ok();
+        let opened = match exec.run.begin_phase(RunPhase::Cleanup, self.now()) {
+            Ok(()) => true,
+            Err(e) => {
+                // The files are removed anyway (a cleanup that does not run would leak the
+                // staging and the uncataloged versions); the failure only costs the phase
+                // row.
+                tracing::warn!(run_id = %exec.run.id(), error = %e, "Cleanup phase not opened; files are removed anyway");
+                false
+            }
+        };
         if opened {
             self.save(exec).await?;
             exec.sink.publish(self.update(exec, RunPhase::Cleanup));
@@ -2565,6 +2588,19 @@ impl BackupPipeline {
         bytes_offset: u64,
         items_total: Option<u64>,
     ) -> TransferContext {
+        self.transfer_at(exec, phase, bytes_offset, items_total, 0)
+    }
+
+    /// [`Self::transfer`] whose `items_done` starts at `items_done_base`: a loop over N
+    /// destinations keeps `items_total = N` and advances `items_done` 0..N.
+    fn transfer_at(
+        &self,
+        exec: &Exec,
+        phase: RunPhase,
+        bytes_offset: u64,
+        items_total: Option<u64>,
+        items_done_base: u64,
+    ) -> TransferContext {
         let sink = exec.sink.clone();
         let base = exec.meter.base.saturating_add(bytes_offset);
         let total = exec.meter.total;
@@ -2575,7 +2611,7 @@ impl BackupPipeline {
                 phase,
                 bytes_done: clamp(base.saturating_add(t.bytes), total),
                 bytes_total: total,
-                items_done: t.items,
+                items_done: items_done_base.saturating_add(t.items),
                 items_total,
                 current_item: t.current_item,
                 ..ProgressUpdate::phase_start(phase)

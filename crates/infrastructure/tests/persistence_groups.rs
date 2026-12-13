@@ -302,6 +302,7 @@ fn context(p: &Persistence) -> AppContext {
         servers: p.servers.clone(),
         server_groups: p.server_groups.clone(),
         plans: p.plans.clone(),
+        destinations: p.destinations.clone(),
         runs: p.runs.clone(),
         versions: p.versions.clone(),
         settings: p.settings.clone(),
