@@ -669,7 +669,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_absolute_symlink_is_left_out_and_the_version_restores() {
         let dir = tree();
@@ -709,6 +708,7 @@ mod tests {
         assert!(!v.entries.iter().any(|e| e.name.contains("abs-link")));
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_name_the_zip_cannot_represent_fails_the_copy() {
         let dir = tree();
