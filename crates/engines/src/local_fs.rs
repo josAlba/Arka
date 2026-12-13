@@ -668,6 +668,33 @@ mod tests {
         assert!(!names.iter().any(|n| n.contains("debug.log")));
     }
 
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_name_the_zip_cannot_represent_fails_the_copy() {
+        let dir = tree();
+        // `\` is a valid POSIX name and the zip format cannot carry it as a path.
+        std::fs::write(dir.path().join("a\\b.txt"), b"x").unwrap();
+        let entries = list(dir.path(), &[], &s(&["node_modules", "*.log"]))
+            .await
+            .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = out.path().join("files.zip.partial");
+        let (mut tx, handle) = spawn_streaming_zip(&zip_path, ArchiveOptions::default());
+        let err = copy_files_to_zip(
+            &LocalFs::new(),
+            &entries,
+            &mut tx,
+            "files/",
+            &NoProgress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, EngineError::InvalidInput(_)), "{err:?}");
+        drop(tx);
+        let _ = handle.await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn copy_is_cancellable() {
         let dir = tree();

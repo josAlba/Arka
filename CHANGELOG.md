@@ -7,6 +7,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **WebDAV**: un `href` que, tras decodificar (`%2e%2e` incluido), lleva `.`/`..` o sale de la colección se ignora; un servidor hostil ya no puede hacer que la retención o el movimiento borren ficheros fuera de la carpeta del destino.
+- **FTP**: tras un `RETR` con `REST` que falla, la conexión vuelve al pool con `REST 0` (o no vuelve), así que la siguiente lectura no empieza en el offset viejo ni trunca el fichero en silencio.
+- **SFTP**: si el servidor no acepta las fechas o los permisos, se avisa y el fichero restaurado se conserva; un metadato no puede borrar una escritura completa.
+- **SQLite**: el `CREATE` de tablas, vistas, índices y triggers de una versión se valida antes de ejecutarse (solo `CREATE`, sin `ATTACH`/`PRAGMA`/`VACUUM`/`load_extension`, módulos virtuales normales y una sola sentencia salvo triggers); un `sqlite_schema.sql` manipulado se rechaza.
+- **Copias de ficheros**: un nombre que el zip no puede representar (una barra invertida en POSIX, NUL, `..`) hace fallar la copia con su nombre en vez de omitirse como un aviso y marcar la versión correcta.
 - **Estadísticas incrementales**: se rechazan unas estadísticas en las que lo leído y lo reutilizado suman más que el tamaño lógico (producían ratios sin sentido).
 - **Destinos**: el agregado no deja que un destino no predeterminado pase a ser *Este Mac*; la edición de una tarea vuelve a comprobar que el volumen de origen no es el de un destino (antes, cambiar solo el volumen podía copiar el destino sobre sí mismo).
 - **Cuota con repositorio incremental**: la observación parte de lo que el planificador deja tras la compactación, así que la basura del repositorio no emite un `DestinationQuotaExceeded` falso.
