@@ -48,6 +48,40 @@ fn id(b: u8) -> ChunkId {
 }
 
 #[test]
+fn a_partial_listing_does_not_forget_a_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    let mut c = IndexCache::open(&path, VECTOR_REPO_ID).unwrap();
+    c.apply_segment("s1.idx", &seg(&[(1, &[10])])).unwrap();
+    c.apply_segment("s2.idx", &seg(&[(2, &[11])])).unwrap();
+
+    // A first listing that omits `s2.idx` (a truncating server): marked, not forgotten.
+    let (once, twice) = c
+        .reconcile_listing(&["s1.idx".to_owned()], &["s2.idx".to_owned()])
+        .unwrap();
+    assert_eq!(once, vec!["s2.idx".to_owned()]);
+    assert!(twice.is_empty());
+    assert!(c.contains(&id(11)).unwrap(), "still confirmed");
+    assert_eq!(c.segments().unwrap().len(), 2);
+
+    // A full listing shows it again: the mark goes away.
+    let (once, twice) = c
+        .reconcile_listing(&["s1.idx".to_owned(), "s2.idx".to_owned()], &[])
+        .unwrap();
+    assert!(once.is_empty() && twice.is_empty());
+    assert!(c.contains(&id(11)).unwrap());
+
+    // Two partial listings in a row: the second one forgets it.
+    c.reconcile_listing(&["s1.idx".to_owned()], &["s2.idx".to_owned()])
+        .unwrap();
+    let (once, twice) = c
+        .reconcile_listing(&["s1.idx".to_owned()], &["s2.idx".to_owned()])
+        .unwrap();
+    assert!(once.is_empty());
+    assert_eq!(twice, vec!["s2.idx".to_owned()]);
+}
+
+#[test]
 fn unconfirmed_packs_are_invisible_and_dropped_on_open() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");

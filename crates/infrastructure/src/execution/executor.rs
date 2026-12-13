@@ -397,7 +397,7 @@ impl TokioRunExecutor {
             return Some(run);
         };
         let (version, size) = match adopter.adopt(&run).await {
-            Ok(AdoptOutcome::Nothing) => return Some(run),
+            Ok(AdoptOutcome::Nothing | AdoptOutcome::Unconfirmed { .. }) => return Some(run),
             Ok(AdoptOutcome::Discarded { file, reason }) => {
                 recovery.discarded.push(DiscardedFile {
                     run: run.id(),

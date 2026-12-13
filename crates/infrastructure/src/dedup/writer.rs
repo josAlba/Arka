@@ -8,8 +8,8 @@
 //!   decompressed and checked against its HMAC) and queued (4 at most) for an upload task
 //!   that writes it atomically to the destination and records it in the cache as
 //!   unconfirmed.
-//! - **Commit**: the last pack, the segment of this write, the presence check of every pack
-//!   uploaded and only then the `.sha256` and the tree. The tree is the commit point.
+//! - **Commit**: the last pack, the presence check of every pack uploaded, the segment of
+//!   this write and only then the `.sha256` and the tree. The tree is the commit point.
 //! - **Cleanup** (abandoned, failed or cancelled write): stops the uploads and waits for the one
 //!   in flight, deletes the packs uploaded without a segment, and releases the locks.
 
@@ -34,7 +34,7 @@ use arka_application::storage::objects::{
 use arka_dedup::cache::IndexCache;
 use arka_dedup::chunker::{ChunkRef, Chunker, chunk_file};
 use arka_dedup::pack::{BlobCompressor, PackEntry, PackHeader, PackReader, PackWriter};
-use arka_dedup::repo::{PACKS_DIR, pack_path, uuid_text};
+use arka_dedup::repo::{PACKS_DIR, pack_id_from_name, pack_path, uuid_text};
 use arka_dedup::segment::{Segment, SegmentKind, SegmentPack};
 use arka_dedup::tree::{TreeDedup, chunker_text, parse_chunks};
 use arka_dedup::{ChunkId, DedupError, Keys, PackId};
@@ -297,7 +297,11 @@ async fn upload_loop(
                 pack.size = size;
             }
             let object = repo.pack_key(&pack.id)?;
-            lock(&uploads).keys.push(object.clone());
+            // Only a pack this write creates can be its leftover: one already in the
+            // destination (a lost or partial local cache) belongs to older trees.
+            if objects.stat(&object).await?.is_none() {
+                lock(&uploads).keys.push(object.clone());
+            }
             let ctx = TransferContext::detached(cancel.clone());
             let stored = objects.put(&object, &pack.path, &ctx).await?;
             if stored.size.bytes() != pack.size {
@@ -537,6 +541,7 @@ pub(crate) fn spawn_refresher(
 
 pub(crate) struct CleanupState {
     objects: Arc<dyn RepositoryObjects>,
+    cache: Arc<Mutex<IndexCache>>,
     uploads: Arc<Mutex<Uploads>>,
     uploader: Mutex<Option<JoinHandle<()>>>,
     /// Stops the upload task.
@@ -582,7 +587,35 @@ impl DedupCleanup for CleanupState {
         let mut removed = 0;
         if !self.segmented.load(Ordering::SeqCst) {
             let keys = std::mem::take(&mut lock(&self.uploads).keys);
+            let cache = self.cache.clone();
+            // A pack another write confirmed in the meantime (the same content, the same
+            // id) is not a leftover of this one.
+            let candidates = keys.clone();
+            let confirmed = match blocking(move || {
+                let cache = lock(&cache);
+                let mut confirmed = HashSet::new();
+                for k in &candidates {
+                    if let Some(id) = pack_id_from_name(k.as_str())
+                        && cache.confirms_pack(&id).map_err(dedup_error)?
+                    {
+                        confirmed.insert(k.clone());
+                    }
+                }
+                Ok::<_, StoreError>(confirmed)
+            })
+            .await
+            {
+                Ok(confirmed) => confirmed,
+                Err(e) => {
+                    tracing::warn!(error = %e, "the cache could not confirm the packs of an unfinished write");
+                    HashSet::new()
+                }
+            };
             for k in keys {
+                if confirmed.contains(&k) {
+                    tracing::info!(pack = %k, "pack of an unfinished write kept: another segment names it");
+                    continue;
+                }
                 match self.objects.delete(&k).await {
                     Ok(()) => removed += 1,
                     Err(e) => {
@@ -623,7 +656,10 @@ pub(crate) struct DedupFileWriter {
     staging: PathBuf,
     previous: Option<PreviousTree>,
     tree_cache: PathBuf,
-    packer: Arc<Mutex<Packer>>,
+    /// The packer of the file being chunked. `None` while the blocking thread of
+    /// [`DedupWriter::add_file`] owns it: no async code ever waits on a `std::sync::Mutex`
+    /// that a blocking send to the upload queue can hold.
+    packer: Option<Packer>,
     cleanup: Arc<CleanupState>,
     tree: Option<SqliteConnection>,
     tree_path: PathBuf,
@@ -685,6 +721,7 @@ impl DedupFileWriter {
         };
         let cleanup = Arc::new(CleanupState {
             objects: repo.objects.clone(),
+            cache: repo.cache.clone(),
             uploads,
             uploader: Mutex::new(Some(uploader)),
             stop,
@@ -698,7 +735,7 @@ impl DedupFileWriter {
             staging,
             previous,
             tree_cache,
-            packer: Arc::new(Mutex::new(packer)),
+            packer: Some(packer),
             cleanup,
             tree: Some(tree),
             tree_path,
@@ -768,7 +805,9 @@ impl DedupFileWriter {
 
     /// The new chunks the tree names and their uncompressed bytes.
     fn new_of(&self, named: &HashSet<ChunkId>) -> (u64, u64) {
-        let packer = lock(&self.packer);
+        let Some(packer) = self.packer.as_ref() else {
+            return (0, 0);
+        };
         named
             .iter()
             .filter_map(|id| packer.new_chunks.get(id))
@@ -858,7 +897,13 @@ impl DedupWriter for DedupFileWriter {
             return Err(ArchiveError::Io(e.to_string()));
         }
         let (tx, rx) = mpsc::channel::<Message>(READ_QUEUE);
-        let packer = self.packer.clone();
+        // The packer goes with the blocking thread (and comes back with its result): no
+        // async code holds a lock it could wait on while a chunking thread waits for room
+        // in the upload queue.
+        let packer = self
+            .packer
+            .take()
+            .ok_or_else(|| ArchiveError::Io("the write was abandoned while chunking".to_owned()))?;
         let cancel = ctx.cancel.clone();
         let job = tokio::task::spawn_blocking(move || {
             let reader = ChannelReader {
@@ -867,7 +912,9 @@ impl DedupWriter for DedupFileWriter {
                 pos: 0,
                 ended: false,
             };
-            lock(&packer).chunk(reader, &cancel)
+            let mut packer = packer;
+            let result = packer.chunk(reader, &cancel);
+            (packer, result)
         });
         let mut buf = vec![0u8; READ_CHUNK];
         let mut done = 0u64;
@@ -904,9 +951,10 @@ impl DedupWriter for DedupFileWriter {
             });
         }
         drop(tx);
-        let chunked = job
+        let (packer, chunked) = job
             .await
             .map_err(|e| ArchiveError::Io(format!("chunking failed: {e}")))?;
+        self.packer = Some(packer);
         if let Some(source) = source_error {
             // Whatever was packed of it is garbage for the compaction; the write goes on.
             return Err(ArchiveError::Source(source));
@@ -930,7 +978,10 @@ impl DedupWriter for DedupFileWriter {
         };
         let chunks = chunked.chunks.len() as u64;
         let new_chunks = {
-            let packer = lock(&self.packer);
+            let packer = self
+                .packer
+                .as_ref()
+                .ok_or_else(|| ArchiveError::Io("the write was abandoned".to_owned()))?;
             chunked
                 .chunks
                 .iter()
@@ -983,15 +1034,19 @@ impl DedupWriter for DedupFileWriter {
     }
 
     async fn finish_packs(&mut self, ctx: &TransferContext) -> Result<(), StoreError> {
-        let packer = self.packer.clone();
-        blocking(move || {
-            let mut packer = lock(&packer);
+        let Some(packer) = self.packer.take() else {
+            return Ok(());
+        };
+        let (packer, closed) = blocking(move || {
+            let mut packer = packer;
             let closed = packer.close().map_err(dedup_error);
             // No more packs: the upload task ends once the queue is empty.
             packer.queue = None;
-            closed
+            Ok((packer, closed))
         })
         .await?;
+        self.packer = Some(packer);
+        closed?;
         let handle = lock(&self.cleanup.uploader).take();
         if let Some(mut handle) = handle {
             tokio::select! {
@@ -1017,7 +1072,9 @@ impl DedupWriter for DedupFileWriter {
     async fn verify(&mut self) -> Result<TreeCheck, StoreError> {
         let named = self.named_chunks().await?;
         let ours: HashSet<ChunkId> = {
-            let packer = lock(&self.packer);
+            let Some(packer) = self.packer.as_ref() else {
+                return Err(StoreError::Io("the write was abandoned".into()));
+            };
             named
                 .iter()
                 .filter(|id| packer.new_chunks.contains_key(id))
@@ -1080,8 +1137,12 @@ impl DedupWriter for DedupFileWriter {
             self.verify().await?;
         }
         let objects = self.repo.objects.clone();
-        // 1. The segment of the packs of this write.
+        // 1. Every pack is there before anything names it (not after: a segment and cache
+        // entry confirming a pack that the destination does not have would make the next
+        // write deduplicate against a chunk nobody can read).
         let packs = lock(&self.cleanup.uploads).packs.clone();
+        self.check_presence(&packs).await?;
+        // 2. The segment of the packs of this write.
         let mut segment_bytes = 0u64;
         if !packs.is_empty() {
             let now = self.clock.now();
@@ -1108,8 +1169,6 @@ impl DedupWriter for DedupFileWriter {
             })
             .await?;
         }
-        // 2. Every pack is there before anything names it.
-        self.check_presence(&packs).await?;
         // 3. The tree: `.sha256`, then the tree itself (the commit point).
         self.flush().await?;
         let stats_so_far = self.stats();
