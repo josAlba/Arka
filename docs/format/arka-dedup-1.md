@@ -201,6 +201,7 @@ El árbol **es** la versión: una base SQLite (el índice de la versión del SDD
   - `files.chunks BLOB`: los ids de sus fragmentos concatenados, en orden (`n × 32` bytes; vacío en un fichero vacío; `NULL` en carpetas, enlaces y ficheros no guardados);
   - `files.inode INTEGER`, `files.dev INTEGER`: solo en orígenes locales (detección de cambios);
   - `files.reused INTEGER`: 1 si se tomó del árbol anterior sin leerlo;
+  - `files.mtime_nsec INTEGER`, `files.ctime_nsec INTEGER`: nanosegundos de `mtime` y `ctime` en orígenes locales (la detección de cambios de las copias incrementales distingue un fichero reescrito dentro del mismo segundo). Un árbol escrito por una versión anterior no tiene las columnas: se leen como `NULL` y sus fechas siguen comparándose al segundo;
   - tabla `dedup(repo_id TEXT, key_id TEXT, parent_version TEXT, chunker TEXT, chunks_total INTEGER, chunks_new INTEGER, logical_bytes INTEGER, new_raw_bytes INTEGER, new_stored_bytes INTEGER, files_read INTEGER, files_reused INTEGER)`, con una sola fila: `repo_id` es el UUID con guiones de `repo.json`, `key_id` el `hex` de la clave (16 caracteres) y `chunker` el texto `fastcdc2020-keyed/524288/1048576/8388608`;
   - columna `backup.format` (`'dedup'`).
 
