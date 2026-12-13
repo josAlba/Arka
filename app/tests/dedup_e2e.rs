@@ -413,9 +413,12 @@ async fn incremental_copies_read_only_what_changed_and_restore_with_equal_hashes
 
 /// Bytes of every pack of the repository.
 fn pack_bytes(repository: &Path) -> u64 {
+    // A compaction can delete a pack between the listing and the `metadata`: it is gone,
+    // not an error (this runs while the compaction is in flight).
     packs(repository)
         .iter()
-        .map(|p| std::fs::metadata(p).unwrap().len())
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
         .sum()
 }
 
