@@ -7,6 +7,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **Contenedores de BD**: la salida de `docker exec` va a un sumidero y solo se guarda la parte acotada por `MAX_QUERY_OUTPUT`; una respuesta enorme ya no ocupa memoria sin límite.
+- **Redis**: el `stderr` de `redis-cli --rdb` se drena en paralelo; un aviso de más de 64 KiB ya no cuelga la espera hasta la cancelación.
+- **MongoDB**: el decodificador BSON limita la profundidad (48), así que una respuesta anidada a propósito no desborda la pila.
+- **Temporales con secretos**: `PrivateDir` usa `create_dir` (no sigue un enlace simbólico plantado), permisos `0700` y ficheros `O_EXCL` `0600`.
 - **Webhook de notificaciones**: solo `http(s)` y nunca direcciones locales, privadas, `link-local`, CGNAT, ULA, `localhost` ni multicast; ya no puede usarse para sondear servicios de la red local (SSRF).
 - **Diagnóstico**: comprueba el llavero leyendo atributos, así que abrir Ajustes → Diagnóstico no dispara el aviso de permisos de macOS.
 - **Cierre**: el outbox se para antes de la última pasada (no se publican eventos dos veces) y el cierre por `RunEvent::Exit` no bloquea el hilo principal; el cierre ordenado usa un plazo total de 5 s y aborta lo que quede.
