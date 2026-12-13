@@ -572,8 +572,12 @@ impl Backend {
             registry: Arc::new(limited_restore_registry(Some(governor.clone()))),
             archives: Arc::new(ZipArchiveReader::new()),
             reader: p.restore_history.clone(),
-            // The index of each version (SDD §12.3).
-            index: Arc::new(SqliteIndexReader::new(read_store.clone())),
+            // The index of each version (SDD §12.3), extracted to a private cache of the app
+            // when the destination cannot keep the sidecar (`#150`).
+            index: Arc::new(
+                SqliteIndexReader::new(read_store.clone())
+                    .with_fallback_dir(config.staging_root.with_file_name("index")),
+            ),
         };
         // One reader for both formats of a version (ADR-013 §7).
         let version_reader: Arc<dyn arka_application::ports::VersionReader> =
