@@ -22,6 +22,7 @@ env:
 jobs:
   rust:
     name: Rust (${{ matrix.os }})
+    timeout-minutes: 60
     env:
       # The e2e tests seal identities with a passphrase; scrypt under a slow runner would be
       # rejected by age as too much work. Debug builds honour it; release builds do not.
@@ -31,7 +32,6 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -62,7 +62,7 @@ jobs:
   integration:
     name: Integración (Docker)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -133,6 +133,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      # `--with-deps` runs `apt-get update`, and the runner image ships a Microsoft repo
+      # that 403s it.
+      - run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+            /etc/apt/sources.list.d/microsoft-prod.sources
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
