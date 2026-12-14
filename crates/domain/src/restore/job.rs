@@ -541,7 +541,9 @@ impl RestoreJob {
         for plan in self
             .items
             .iter()
-            .filter(|i| i.needs_safety_backup())
+            // A resource that failed or was skipped is not written to: its copy would be a
+            // "pre-restore" version of something nobody touches.
+            .filter(|i| i.is_alive() && i.needs_safety_backup())
             .filter_map(RestoreItem::resource_plan)
         {
             if !plans.contains(&plan) {

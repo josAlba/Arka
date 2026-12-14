@@ -383,9 +383,13 @@ pub fn report_subject(report: &WeeklyReport) -> String {
     let state = if report.all_good() {
         "todo en orden".to_owned()
     } else {
-        let problems = report.failures.len()
+        // The same things `all_good` looks at: a report with a failed run, an open alert or
+        // a damaged version is never "0 cosas que revisar".
+        let problems = usize::try_from(report.runs.failed).unwrap_or(usize::MAX)
             + report.stale.len()
             + report.low_space.len()
+            + report.alerts.len()
+            + usize::try_from(report.verification.damaged_now).unwrap_or(usize::MAX)
             + report.drills.failures.len();
         format!("{problems} cosas que revisar")
     };
@@ -940,7 +944,17 @@ mod tests {
             text.contains("1 correctas, 1 con avisos, 2 fallidas, 1 canceladas"),
             "{text}"
         );
-        assert!(report_subject(&report).contains("cosas que revisar"));
+        let problems = report.runs.failed as usize
+            + report.stale.len()
+            + report.low_space.len()
+            + report.alerts.len()
+            + report.verification.damaged_now as usize
+            + report.drills.failures.len();
+        assert!(
+            report_subject(&report).contains(&format!("{problems} cosas que revisar")),
+            "{}",
+            report_subject(&report)
+        );
         assert!(report_summary(&report).starts_with("2 copias correctas, 2 fallidas"));
     }
 

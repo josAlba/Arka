@@ -7,6 +7,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **Estadísticas incrementales**: se rechazan unas estadísticas en las que lo leído y lo reutilizado suman más que el tamaño lógico (producían ratios sin sentido).
+- **Destinos**: el agregado no deja que un destino no predeterminado pase a ser *Este Mac*; la edición de una tarea vuelve a comprobar que el volumen de origen no es el de un destino (antes, cambiar solo el volumen podía copiar el destino sobre sí mismo).
+- **Cuota con repositorio incremental**: la observación parte de lo que el planificador deja tras la compactación, así que la basura del repositorio no emite un `DestinationQuotaExceeded` falso.
+- **Cancelar**: cancelar una ejecución que acaba de terminar es un no-op; y un fallo al cerrar `Cataloging` o `Cleanup` (libro de fases) ya no marca `Failed` una ejecución con su versión registrada.
+- **Progreso de destinos**: `items_total` de `Storing` es el total de destinos y no decrece (antes la UI veía 3, 2, 1…).
+- **Copia previa de una restauración**: solo se hacen copias de las tareas de los elementos vivos; un elemento fallido o saltado ya no dispara una copia de algo que no se va a tocar.
+- **Informe**: el asunto del email cuenta también las ejecuciones fallidas, las alertas abiertas y las versiones dañadas; un informe con alertas ya no dice «0 cosas que revisar».
+- **Restaurar y exportar versiones incrementales**: el árbol se procesa en streaming (una versión de un millón de ficheros ya no duplica su índice en memoria) y la lectura comparte el token de la operación: cancelar detiene la descarga en curso, y el árbol se descarga al disco, nunca a memoria.
+- **Copias incrementales locales**: la detección de cambios usa nanosegundos (y el inodo, el dispositivo y el `ctime` del fichero), así que un fichero reescrito en el mismo segundo con el mismo tamaño se vuelve a leer; las fechas con nanosegundos se guardan en el árbol (columnas aditivas: los árboles anteriores siguen leyéndose).
 - **Cuota de un destino**: una copia corrupta (que ocupa espacio y no sirve para restaurar) se libera la primera cuando la cuota aprieta y bloquea las copias siguientes; protege igual las versiones protegidas, la copia del principal con pendientes y `min_keep`.
 - **Mover la carpeta de un destino**: el camino de copia ya no pierde el repositorio incremental ni las claves (se copian también las versiones de tareas borradas, el nombre sellado y `keys/identity.age`), y un destino con copias incrementales se rechaza con un mensaje claro sin tocar nada (`.arka/dedup` no es copiable objeto a objeto).
 - **Transferencias cifradas**: una copia descifrada y vuelta a cifrar solo cuenta como transferida si su contenido se comprobó contra la huella de la versión; el dominio lo exige (antes, con otra clave, bastaba con que la copia existiera).

@@ -527,6 +527,7 @@ impl Backend {
         // 5. Context and buses.
         let ctx = AppContext {
             servers: p.servers.clone(),
+            destinations: p.destinations.clone(),
             server_groups: p.server_groups.clone(),
             plans: p.plans.clone(),
             runs: p.runs.clone(),

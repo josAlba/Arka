@@ -179,6 +179,14 @@ impl Destination {
                 location: "thisMac",
             });
         }
+        // Only the default destination is *Este Mac*: another one cannot become it (the
+        // check of `add`, kept here for every caller, imports included).
+        if !self.is_default() && kind == DestinationKind::ThisMac {
+            return Err(DomainError::DestinationKindMismatch {
+                kind: kind.as_str(),
+                location: "notThisMac",
+            });
+        }
         if self.name != name || self.kind != kind || self.location != location {
             self.name = name;
             self.kind = kind;
@@ -705,6 +713,29 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn only_the_default_destination_is_this_mac() {
+        let mut d = usb();
+        let err = d
+            .update(
+                d.name().clone(),
+                DestinationKind::ThisMac,
+                DestinationLocation::ThisMac,
+                now(),
+            )
+            .unwrap_err();
+        assert!(matches!(err, DomainError::DestinationKindMismatch { .. }));
+        // The default one stays this Mac and can be updated as such.
+        let mut mac = Destination::this_mac(DestinationName::new("Este Mac").unwrap(), now());
+        mac.update(
+            DestinationName::new("Este Mac").unwrap(),
+            DestinationKind::ThisMac,
+            DestinationLocation::ThisMac,
+            now(),
+        )
+        .unwrap();
     }
 
     #[test]

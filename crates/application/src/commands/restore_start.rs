@@ -139,6 +139,7 @@ impl CommandHandler<StartRestore> for StartRestoreHandler {
 
 #[cfg(test)]
 mod tests {
+    use arka_domain::execution::{ErrorCode, RunError, RunErrorKind};
     use arka_domain::restore::RestoreState;
     use arka_domain::shared::RestoreId;
     use arka_time::SignedDuration;
@@ -250,6 +251,60 @@ mod tests {
         assert!(job.point_in_time().is_some());
         assert_eq!(env.restore.executor.submitted(), vec![id]);
         assert_eq!(env.events_named("RestoreQueued"), 1);
+    }
+
+    #[test]
+    fn the_safety_backup_only_covers_the_items_that_will_run() {
+        let env = TestEnv::new();
+        let server = env.seed_server("web-01", vec![mysql_access(), sftp_access(None)]);
+        let db_plan = env.seed_db_plan(&server, "shop");
+        let files_plan = env.seed_files_plan(&server, "/var/www");
+        let db_v = env.seed_version(&db_plan, env.clock.now(), 10);
+        let files_v = env.seed_version(&files_plan, env.clock.now(), 10);
+        let sid = server.id().to_string();
+        let id = block_on(env.restore_commands().dispatch(StartRestore {
+            items: vec![
+                RestoreItemInput {
+                    version_id: db_v.id().to_string(),
+                    target: RestoreTargetInput::Database {
+                        server_id: sid.clone(),
+                        access: None,
+                        database: "shop".into(),
+                        mode: DbRestoreModeDto::CreateNew,
+                        confirmed_name: None,
+                        tables: None,
+                        file: None,
+                    },
+                },
+                RestoreItemInput {
+                    version_id: files_v.id().to_string(),
+                    target: RestoreTargetInput::ServerFiles {
+                        server_id: sid,
+                        access: AccessKindDto::Sftp,
+                        root: "/var/www/html".into(),
+                        conflict: ConflictPolicyDto::Overwrite,
+                        subset: vec![],
+                    },
+                },
+            ],
+            point_in_time: None,
+            safety_backup: true,
+        }))
+        .unwrap();
+        let mut job = env.restore_job(id);
+        job.start(env.clock.now()).unwrap();
+        let failed = job.items()[0].id();
+        job.fail_item(
+            failed,
+            RunError::new(
+                RunErrorKind::Permanent,
+                ErrorCode::new("Test").unwrap(),
+                "boom",
+            ),
+            env.clock.now(),
+        )
+        .unwrap();
+        assert_eq!(job.safety_plans(), vec![files_plan.id()]);
     }
 
     #[test]

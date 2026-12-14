@@ -123,6 +123,9 @@ fn open_failure(e: DedupOpenError, destination: &str) -> Failure {
 const fn precision(kind: AccessKind) -> TimePrecision {
     match kind {
         AccessKind::Ftp => TimePrecision::Coarse,
+        // A local file re-written in the same second with the same size is a change only
+        // nanosecond timestamps (and the inode/ctime) can see.
+        AccessKind::Local => TimePrecision::Nanoseconds,
         _ => TimePrecision::Seconds,
     }
 }
@@ -587,13 +590,19 @@ impl BackupPipeline {
         }
         self.d.versions.save(&mut version).await?;
         exec.scratch.committed.clear();
-        self.complete(
-            exec,
-            RunPhase::Cataloging,
-            committed.stats.new_stored_bytes(),
-            1,
-        )
-        .await?;
+        // The version is registered: a failure to close the phase (bookkeeping) does not
+        // make the run fail.
+        if let Err(e) = self
+            .complete(
+                exec,
+                RunPhase::Cataloging,
+                committed.stats.new_stored_bytes(),
+                1,
+            )
+            .await
+        {
+            tracing::warn!(version_id = %version.id(), error = ?e, "Cataloging not closed after registering the version");
+        }
         Ok(version)
     }
 
@@ -682,11 +691,12 @@ impl BackupPipeline {
                 ));
                 continue;
             }
-            let ctx = self.transfer(
+            let ctx = self.transfer_at(
                 exec,
                 RunPhase::Storing,
                 0,
-                Some(total.saturating_sub(u64::try_from(i + 1).unwrap_or(0))),
+                Some(total),
+                u64::try_from(i).unwrap_or(0),
             );
             let started = std::time::Instant::now();
             let request = ReplicateRequest {
@@ -834,6 +844,13 @@ impl BackupPipeline {
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn local_sources_compare_nanoseconds() {
+        assert_eq!(precision(AccessKind::Local), TimePrecision::Nanoseconds);
+        assert_eq!(precision(AccessKind::Sftp), TimePrecision::Seconds);
+        assert_eq!(precision(AccessKind::Ftp), TimePrecision::Coarse);
+    }
 
     #[test]
     fn tree_names_never_collide_with_zips_or_trees() {

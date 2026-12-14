@@ -55,6 +55,8 @@ pub(crate) struct DedupEntries {
     /// The keys of the epochs this installation knows (HMAC of each chunk).
     keys: Arc<HashMap<KeyId, Keys>>,
     files: u64,
+    /// The operation the read belongs to: a cancelled restore or export stops fetching.
+    cancel: CancellationToken,
     /// The read of the repository: no compaction while the version or a reader of one of
     /// its files lives.
     reading: Arc<ReadLease>,
@@ -84,6 +86,7 @@ fn safe(path: &str) -> bool {
 }
 
 impl DedupEntries {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn open(
         repo: Repo,
         tree: &RepositoryPath,
@@ -91,6 +94,7 @@ impl DedupEntries {
         keys: HashMap<KeyId, Keys>,
         scratch: &Path,
         reading: ReadLease,
+        cancel: CancellationToken,
     ) -> Result<Self, ArchiveError> {
         tokio::fs::create_dir_all(scratch)
             .await
@@ -99,7 +103,7 @@ impl DedupEntries {
         // The tree, checked against the registry before anything is trusted (decrypted
         // first when the destination encrypts: the registry has the SHA-256 of the clear
         // tree).
-        let (compressed, guard) = match repo.fetch_plain(&object, scratch).await {
+        let (compressed, guard) = match repo.fetch_plain(&object, scratch, &cancel).await {
             Ok(found) => found,
             Err(StoreError::NotFound(_)) => {
                 return Err(corrupt(format!(
@@ -122,73 +126,81 @@ impl DedupEntries {
             let file = std::fs::File::open(&source).map_err(|e| ArchiveError::Io(e.to_string()))?;
             let reader = TreeReader::open(std::io::BufReader::new(file), &db)
                 .map_err(|e| corrupt(e.to_string()))?;
-            let mut rows = Vec::new();
+            // The rows are read once and only what the entries need is kept: a version of a
+            // million files does not keep a second copy of its tree in memory.
+            let mut entries = Vec::new();
+            let mut contents = Vec::new();
+            let mut needed: HashSet<ChunkId> = HashSet::new();
+            let mut files = 0u64;
             reader
-                .for_each_file(|f| {
-                    rows.push(f);
+                .for_each_file(|row| {
+                    if !safe(&row.path) {
+                        return Err(arka_dedup::DedupError::Corrupt {
+                            what: "tree",
+                            reason: format!("ruta no válida en el árbol: {}", row.path),
+                        });
+                    }
+                    let path = format!("files/{}", row.path);
+                    let modified = row.mtime.and_then(|secs| {
+                        arka_time::from_unix(
+                            secs,
+                            i32::try_from(row.mtime_nsec.unwrap_or(0)).unwrap_or(0),
+                        )
+                    });
+                    let unix_mode = row.mode.and_then(|m| u32::try_from(m).ok());
+                    let size = u64::try_from(row.size).unwrap_or(0);
+                    match (row.kind.as_str(), row.chunks) {
+                        ("dir", _) => {
+                            entries.push(ArchiveEntryInfo {
+                                path,
+                                kind: ArchiveEntryKind::Dir,
+                                size: 0,
+                                modified,
+                                unix_mode,
+                            });
+                            contents.push(None);
+                        }
+                        ("symlink", _) => {
+                            if let Some(target) = row.symlink_target {
+                                entries.push(ArchiveEntryInfo {
+                                    path,
+                                    kind: ArchiveEntryKind::Symlink { target },
+                                    size: 0,
+                                    modified,
+                                    unix_mode,
+                                });
+                                contents.push(None);
+                            }
+                        }
+                        (_, Some(chunks)) => {
+                            let sha256 =
+                                row.sha256.ok_or_else(|| arka_dedup::DedupError::Corrupt {
+                                    what: "tree",
+                                    reason: format!("{}: sin SHA-256", row.path),
+                                })?;
+                            needed.extend(chunks.iter().copied());
+                            entries.push(ArchiveEntryInfo {
+                                path,
+                                kind: ArchiveEntryKind::File,
+                                size,
+                                modified,
+                                unix_mode,
+                            });
+                            contents.push(Some(FileContent { chunks, sha256 }));
+                            files += 1;
+                        }
+                        // Files that vanished or could not be read: not in the version.
+                        _ => {}
+                    }
                     Ok(())
                 })
                 .map_err(|e| corrupt(e.to_string()))?;
-            Ok(rows)
+            Ok((entries, contents, needed, files))
         })
         .await
         .map_err(|e| ArchiveError::Io(e.to_string()));
         drop(guard);
-        let rows = read??;
-        let mut entries = Vec::with_capacity(rows.len());
-        let mut contents = Vec::with_capacity(rows.len());
-        let mut needed: HashSet<ChunkId> = HashSet::new();
-        let mut files = 0u64;
-        for row in rows {
-            if !safe(&row.path) {
-                return Err(corrupt(format!("ruta no válida en el árbol: {}", row.path)));
-            }
-            let path = format!("files/{}", row.path);
-            let modified = row.mtime.and_then(arka_time::from_unix_seconds);
-            let unix_mode = row.mode.and_then(|m| u32::try_from(m).ok());
-            let size = u64::try_from(row.size).unwrap_or(0);
-            match (row.kind.as_str(), row.chunks) {
-                ("dir", _) => {
-                    entries.push(ArchiveEntryInfo {
-                        path,
-                        kind: ArchiveEntryKind::Dir,
-                        size: 0,
-                        modified,
-                        unix_mode,
-                    });
-                    contents.push(None);
-                }
-                ("symlink", _) => {
-                    if let Some(target) = row.symlink_target {
-                        entries.push(ArchiveEntryInfo {
-                            path,
-                            kind: ArchiveEntryKind::Symlink { target },
-                            size: 0,
-                            modified,
-                            unix_mode,
-                        });
-                        contents.push(None);
-                    }
-                }
-                (_, Some(chunks)) => {
-                    let sha256 = row
-                        .sha256
-                        .ok_or_else(|| corrupt(format!("{}: sin SHA-256", row.path)))?;
-                    needed.extend(chunks.iter().copied());
-                    entries.push(ArchiveEntryInfo {
-                        path,
-                        kind: ArchiveEntryKind::File,
-                        size,
-                        modified,
-                        unix_mode,
-                    });
-                    contents.push(Some(FileContent { chunks, sha256 }));
-                    files += 1;
-                }
-                // Files that vanished or could not be read: not in the version.
-                _ => {}
-            }
-        }
+        let (entries, contents, needed, files) = read??;
         // Every chunk is indexed in a present pack.
         let cache = repo.cache.clone();
         let wanted: Vec<ChunkId> = needed.into_iter().collect();
@@ -222,6 +234,7 @@ impl DedupEntries {
             locations: Arc::new(locations),
             keys: Arc::new(keys),
             files,
+            cancel,
             reading: Arc::new(reading),
         })
     }
@@ -281,6 +294,9 @@ struct FileRead {
 }
 
 async fn next_chunk(mut st: FileRead) -> Result<Option<(Vec<u8>, FileRead)>, std::io::Error> {
+    if st.cancel.is_cancelled() {
+        return Err(std::io::Error::other("cancelled"));
+    }
     let Some(id) = st.chunks.get(st.next).copied() else {
         let actual = arka_dedup::hex::encode(&st.hasher.clone().finalize());
         if actual != st.expected {
@@ -302,6 +318,9 @@ async fn next_chunk(mut st: FileRead) -> Result<Option<(Vec<u8>, FileRead)>, std
         )
     })?;
     let blob = st.repo.read_blob(&location, &st.cancel).await?;
+    if st.cancel.is_cancelled() {
+        return Err(std::io::Error::other("cancelled"));
+    }
     let keys = st.keys.clone();
     let path = st.path.clone();
     let data = tokio::task::spawn_blocking(move || {
@@ -356,7 +375,7 @@ impl ArchiveEntries for DedupEntries {
                 .get(index)
                 .map(|e| e.path.clone())
                 .unwrap_or_default(),
-            cancel: CancellationToken::new(),
+            cancel: self.cancel.clone(),
             _reading: self.reading.clone(),
         };
         let stream = futures::stream::try_unfold(state, next_chunk);

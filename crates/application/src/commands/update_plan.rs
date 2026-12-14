@@ -60,6 +60,7 @@ impl Command for UpdatePlan {
 pub struct UpdatePlanHandler {
     servers: Arc<dyn ServerRepository>,
     plans: Arc<dyn PlanRepository>,
+    destinations: Arc<dyn crate::storage::ports::DestinationRepository>,
     clock: Arc<dyn Clock>,
 }
 
@@ -69,6 +70,7 @@ impl UpdatePlanHandler {
         Self {
             servers: ctx.servers.clone(),
             plans: ctx.plans.clone(),
+            destinations: ctx.destinations.clone(),
             clock: ctx.clock.clone(),
         }
     }
@@ -87,7 +89,13 @@ impl CommandHandler<UpdatePlan> for UpdatePlanHandler {
         }
         if let Some(source) = &cmd.source {
             let server = load_server(&*self.servers, plan.server_id()).await?;
-            plan.update_source(source.parse_on(server.id())?, &server, now)?;
+            let source = source.parse_on(server.id())?;
+            // Changing only the volume of a files source changes `resource_identity` not,
+            // so `update_source` alone would not see it: a volume that is the destination is
+            // refused like in `ChangePlanTargets`.
+            let destinations = self.destinations.list().await?;
+            arka_domain::tasks::check_targets(plan.targets(), &source, &destinations)?;
+            plan.update_source(source, &server, now)?;
         }
         if cmd.schedule.is_some() || cmd.misfire.is_some() {
             let schedule = match &cmd.schedule {
@@ -252,5 +260,114 @@ mod tests {
         .unwrap();
         let err = block_on(env.commands().dispatch(empty(plan.id()))).unwrap_err();
         assert_eq!(err.code(), "not_found");
+    }
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use arka_domain::inventory::AccessKind;
+    use arka_domain::storage::{
+        Destination, DestinationKind, DestinationLocation, DestinationName, RelativePath,
+        VolumeUuid,
+    };
+    use arka_domain::tasks::{
+        BackupOptions, BackupPlan, CronExpr, FileSelectionOptions, MisfirePolicy, NewPlan,
+        PlanTarget, PlanTargets, RemotePath, RetentionPolicy, Schedule, Source, VolumeRef,
+    };
+    use arka_time::Timestamp;
+    use futures::executor::block_on;
+
+    use crate::commands::inputs::{SourceInput, VolumeRefInput};
+    use crate::dto::AccessKindDto;
+    use crate::error::AppError;
+    use crate::ports::PlanRepository;
+    use crate::testing::{TestEnv, mysql_access};
+
+    #[test]
+    fn a_source_moved_to_the_volume_of_its_destination_is_refused() {
+        let env = TestEnv::new();
+        let server = env.seed_server(
+            "web-01",
+            vec![arka_domain::inventory::Access::local(), mysql_access()],
+        );
+        let uuid = VolumeUuid::new("AAAA-0001").unwrap();
+        let mut destination = Destination::add(
+            arka_domain::shared::DestinationId::new(),
+            DestinationName::new("Pendrive").unwrap(),
+            DestinationKind::UsbStick,
+            DestinationLocation::Volume {
+                volume: uuid.clone(),
+                root: RelativePath::root(),
+                share: None,
+            },
+            Timestamp::now(),
+        )
+        .unwrap();
+        destination.mark_connected(Timestamp::now()).unwrap();
+        env.destinations.insert(destination.clone());
+        let source = Source::Files {
+            access: AccessKind::Local,
+            root: RemotePath::new("/data").unwrap(),
+            include: vec![],
+            exclude: vec![],
+            follow_symlinks: false,
+            preserve_metadata: true,
+            volume: Some(VolumeRef::new(uuid.clone(), RelativePath::root(), "Pendrive").unwrap()),
+            selection: FileSelectionOptions::default(),
+            docker_volume: None,
+        };
+        let mut plan = BackupPlan::create(
+            NewPlan {
+                id: arka_domain::shared::PlanId::new(),
+                name: arka_domain::tasks::PlanName::new("files").unwrap(),
+                source,
+                schedule: Schedule::Cron(CronExpr::new("15 3 * * *").unwrap()),
+                misfire: MisfirePolicy::RunOnce,
+                retention: RetentionPolicy::basic(),
+                options: BackupOptions::default(),
+            },
+            &server,
+            &[],
+            Timestamp::now(),
+        )
+        .unwrap();
+        plan.change_targets(
+            PlanTargets::new(vec![PlanTarget::primary(destination.id())]).unwrap(),
+            Timestamp::now(),
+        )
+        .unwrap();
+        plan.pull_events();
+        block_on(env.plans.save(&mut plan)).unwrap();
+
+        // The same resource (kind, access, root) with the volume of the destination: the
+        // identity does not change, but the source would copy the destination into itself.
+        let err = block_on(env.commands().dispatch(super::UpdatePlan {
+            plan_id: plan.id().to_string(),
+            name: None,
+            source: Some(SourceInput::Files {
+                access: AccessKindDto::Local,
+                root: "/data".into(),
+                include: vec![],
+                exclude: vec![],
+                follow_symlinks: false,
+                preserve_metadata: true,
+                volume: Some(VolumeRefInput {
+                    uuid: uuid.as_str().to_owned(),
+                    relative_root: String::new(),
+                    label: "Pendrive".into(),
+                }),
+                respect_arkaignore: true,
+                respect_gitignore: false,
+                docker_volume: None,
+            }),
+            schedule: None,
+            misfire: None,
+            options: None,
+        }))
+        .unwrap_err();
+        assert_eq!(
+            err,
+            AppError::Validation(arka_domain::DomainError::SourceVolumeIsDestination)
+        );
     }
 }
