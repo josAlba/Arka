@@ -7,6 +7,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **Cuota de un destino**: una copia corrupta (que ocupa espacio y no sirve para restaurar) se libera la primera cuando la cuota aprieta y bloquea las copias siguientes; protege igual las versiones protegidas, la copia del principal con pendientes y `min_keep`.
+- **Mover la carpeta de un destino**: el camino de copia ya no pierde el repositorio incremental ni las claves (se copian también las versiones de tareas borradas, el nombre sellado y `keys/identity.age`), y un destino con copias incrementales se rechaza con un mensaje claro sin tocar nada (`.arka/dedup` no es copiable objeto a objeto).
 - **Transferencias cifradas**: una copia descifrada y vuelta a cifrar solo cuenta como transferida si su contenido se comprobó contra la huella de la versión; el dominio lo exige (antes, con otra clave, bastaba con que la copia existiera).
 - **Catálogo**: un destino caído o desmontado ya no se confunde con una versión inexistente al restaurar, explorar o «Versiones en las copias»: si ninguna copia se encuentra y un destino no respondió, se devuelve ese error para reintentar.
 - **Reconstruir el registro**: un destino que no se pudo mirar (disco desconectado, servidor caído) ya no marca sus versiones como desaparecidas; una versión recuperada se marca en la copia encontrada (no en la primaria, que podía seguir marcada como perdida) y una versión cuyo índice nombra una tarea borrada ya no se cuelga de ella.
