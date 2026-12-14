@@ -153,8 +153,10 @@ pub enum TreeAdoption {
     Nothing,
     /// A coherent tree: its `.sha256` matches and every chunk it names is indexed.
     Coherent(FoundTree),
-    /// A tree of the run that cannot be trusted (it was deleted): the reason.
-    Discarded {
+    /// A tree of the run that cannot be confirmed (a missing `.sha256`, a cache that does
+    /// not know every chunk…). It is left in the destination: a tree present there is a
+    /// confirmed version (ADR-013 §3), and deleting it would turn its packs into garbage.
+    Unconfirmed {
         file: RepositoryPath,
         reason: String,
     },
@@ -173,8 +175,8 @@ pub trait DedupCleanup: Send + Sync {
 ///
 /// Order (ADR-013 §3): files are added (read and chunked, or reused from the previous
 /// tree); packs are verified and uploaded as they close; [`Self::finish_packs`] uploads
-/// the last one; [`Self::verify`] checks the tree; [`Self::commit`] writes the segment,
-/// checks that every pack is present and only then writes the `.sha256` and the tree.
+/// the last one; [`Self::verify`] checks the tree; [`Self::commit`] checks that every pack
+/// is present, writes the segment and only then writes the `.sha256` and the tree.
 #[async_trait]
 pub trait DedupWriter: Send {
     /// The epoch of the deduplication key.

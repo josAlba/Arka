@@ -65,18 +65,26 @@ pub(crate) fn scope_of(plans: Option<&[String]>) -> Result<TransferScope, AppErr
 
 pub struct TransferDestinationHandler {
     ctx: StorageContext,
+    /// Serialises "is there another transfer between these destinations?" + "save and
+    /// queue it": the command is not transactional, so two requests could both pass the
+    /// check and run two transfers over the same destinations.
+    queueing: futures::lock::Mutex<()>,
 }
 
 impl TransferDestinationHandler {
     #[must_use]
     pub fn new(ctx: &StorageContext) -> Self {
-        Self { ctx: ctx.clone() }
+        Self {
+            ctx: ctx.clone(),
+            queueing: futures::lock::Mutex::new(()),
+        }
     }
 }
 
 #[async_trait]
 impl CommandHandler<TransferDestination> for TransferDestinationHandler {
     async fn handle(&self, cmd: TransferDestination) -> Result<String, AppError> {
+        let _queueing = self.queueing.lock().await;
         let from = load_destination(&*self.ctx.destinations, parse_id(&cmd.from_id)?).await?;
         let to = load_destination(&*self.ctx.destinations, parse_id(&cmd.to_id)?).await?;
         if same_location(&from, &to) {
@@ -104,7 +112,7 @@ impl CommandHandler<TransferDestination> for TransferDestinationHandler {
             (from.id(), from.name().clone()),
             (to.id(), to.name().clone()),
             cmd.mode.into(),
-            scope_of(cmd.plan_ids.as_deref())?,
+            scope,
             cmd.retarget_plans,
             cmd.remove_source,
             self.ctx.clock.now(),

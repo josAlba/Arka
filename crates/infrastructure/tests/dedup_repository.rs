@@ -211,6 +211,7 @@ struct Fixture {
     service: DedupService,
     destination: Destination,
     locks: Arc<DestinationLocks>,
+    secrets: Arc<MemorySecretStore>,
 }
 
 fn fixture() -> Fixture {
@@ -224,10 +225,11 @@ fn fixture_over(remote: Option<Arc<dyn RepositoryObjects>>) -> Fixture {
     let storage = Arc::new(LocalStorage::new(
         StoreConfig::new(&root).with_staging(dir.path().join("staging")),
     ));
+    let secrets = Arc::new(MemorySecretStore::default());
     let registry = Arc::new(DestinationRegistry::new(
         Arc::new(VolumeDestination::new(storage)),
         Arc::new(StaticVolumeWatcher::new()),
-        Arc::new(MemorySecretStore::default()),
+        secrets.clone(),
     ));
     let destination =
         Destination::this_mac(DestinationName::new("Este Mac").unwrap(), Timestamp::now());
@@ -257,9 +259,7 @@ fn fixture_over(remote: Option<Arc<dyn RepositoryObjects>>) -> Fixture {
         },
         cache_root: dir.path().join("dedup"),
         destination_keys: None,
-        keys: Arc::new(KeychainDedupKeys::new(Arc::new(
-            MemorySecretStore::default(),
-        ))),
+        keys: Arc::new(KeychainDedupKeys::new(secrets.clone())),
         clock: Arc::new(SystemClock),
     });
     Fixture {
@@ -269,6 +269,7 @@ fn fixture_over(remote: Option<Arc<dyn RepositoryObjects>>) -> Fixture {
         service,
         destination,
         locks,
+        secrets,
     }
 }
 
@@ -331,8 +332,16 @@ async fn begin(
     f: &Fixture,
     previous: Option<(VersionId, RepositoryPath)>,
 ) -> Result<Box<dyn DedupWriter>, DedupOpenError> {
+    begin_with(&f.service, f, previous).await
+}
+
+async fn begin_with(
+    service: &DedupService,
+    f: &Fixture,
+    previous: Option<(VersionId, RepositoryPath)>,
+) -> Result<Box<dyn DedupWriter>, DedupOpenError> {
     let run = RunId::new();
-    f.service
+    service
         .begin_write(
             &f.destination,
             DedupWriteRequest {
@@ -354,7 +363,18 @@ async fn write(
     reuse: &HashSet<&str>,
     name: &str,
 ) -> Result<(RepositoryPath, Sha256, arka_domain::catalog::DedupStats), StoreError> {
-    let mut writer = begin(f, previous).await.unwrap();
+    write_with(&f.service, f, files, previous, reuse, name).await
+}
+
+async fn write_with(
+    service: &DedupService,
+    f: &Fixture,
+    files: &Files,
+    previous: Option<(VersionId, RepositoryPath)>,
+    reuse: &HashSet<&str>,
+    name: &str,
+) -> Result<(RepositoryPath, Sha256, arka_domain::catalog::DedupStats), StoreError> {
+    let mut writer = begin_with(service, f, previous).await.unwrap();
     let cleanup = writer.cleanup();
     let result = async {
         writer
@@ -535,6 +555,64 @@ async fn a_failure_at_any_step_never_leaves_a_tree_without_its_packs() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_write_never_deletes_a_pack_that_already_existed() {
+    let f = fixture();
+    let files = source();
+    // A first version leaves its packs in the destination.
+    write(&f, &files, None, &HashSet::new(), "v1")
+        .await
+        .unwrap();
+    let packs = files_under(&f.root.join(".arka/dedup/packs"));
+    assert!(!packs.is_empty(), "{packs:?}");
+
+    // A local index that does not know them (rebuilt, another computer, a partial
+    // listing): the write re-chunks the same files and re-uploads the same pack ids.
+    for segment in files_under(&f.root.join(".arka/dedup/index")) {
+        std::fs::remove_file(segment).unwrap();
+    }
+    let registry = Arc::new(DestinationRegistry::new(
+        Arc::new(VolumeDestination::new(Arc::new(LocalStorage::new(
+            StoreConfig::new(&f.root).with_staging(f.dir.path().join("staging-fresh")),
+        )))),
+        Arc::new(StaticVolumeWatcher::new()),
+        Arc::new(MemorySecretStore::default()),
+    ));
+    let other = DedupService::new(DedupServiceDeps {
+        stores: Arc::new(Stores {
+            registry,
+            failing: f.failing.clone(),
+        }),
+        destination_locks: Arc::new(DestinationLocks::default()),
+        repository_locks: Arc::new(ObjectLocks),
+        owner: LockOwner {
+            install_id: "test-install".into(),
+            host: "Mac de pruebas".into(),
+        },
+        cache_root: f.dir.path().join("dedup-fresh"),
+        destination_keys: None,
+        keys: Arc::new(KeychainDedupKeys::new(f.secrets.clone())),
+        clock: Arc::new(SystemClock),
+    });
+
+    // It fails before its segment: the packs were not created by this write.
+    *f.failing.step.lock().unwrap() = Some(Step::Segment);
+    let failed = write_with(&other, &f, &files, None, &HashSet::new(), "v2").await;
+    assert!(failed.is_err(), "{:?}", failed.err());
+    assert_eq!(
+        files_under(&f.root.join(".arka/dedup/packs")),
+        packs,
+        "the packs of the first version stay"
+    );
+
+    // The repository is still usable.
+    *f.failing.step.lock().unwrap() = None;
+    let (tree, sha256, _) = write_with(&other, &f, &files, None, &HashSet::new(), "v3")
+        .await
+        .unwrap();
+    assert_eq!(read_all(&f, &tree, &sha256).await, files);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cancelled_write_leaves_nothing_behind() {
     let f = fixture();
     let mut writer = begin(&f, None).await.unwrap();
@@ -678,22 +756,36 @@ async fn trees_are_adopted_and_scanned() {
     assert_eq!(v.run_id, Some(run));
     assert_eq!(v.dedup.unwrap().files_read(), 4);
 
-    // A tree whose `.sha256` does not match is discarded.
+    // A tree whose `.sha256` does not match is left in the destination, not deleted: its
+    // packs stay referenced by a tree that a rebuild can still judge.
     std::fs::write(
         f.root.join(format!("{target}.sha256")),
         format!("{}  x\n", "0".repeat(64)),
     )
     .unwrap();
-    let discarded = f
+    let unconfirmed = f
         .service
         .adopt(&f.destination, "web-01/files-www", run, &known)
         .await
         .unwrap();
     assert!(
-        matches!(discarded, TreeAdoption::Discarded { .. }),
-        "{discarded:?}"
+        matches!(unconfirmed, TreeAdoption::Unconfirmed { .. }),
+        "{unconfirmed:?}"
     );
-    assert!(!f.root.join(target.as_str()).exists());
+    assert!(f.root.join(target.as_str()).exists());
+
+    // Nor is it adopted when its `.sha256` is missing (a partial copy of the repository).
+    std::fs::remove_file(f.root.join(format!("{target}.sha256"))).unwrap();
+    let missing = f
+        .service
+        .adopt(&f.destination, "web-01/files-www", run, &known)
+        .await
+        .unwrap();
+    assert!(
+        matches!(missing, TreeAdoption::Unconfirmed { .. }),
+        "{missing:?}"
+    );
+    assert!(f.root.join(target.as_str()).exists());
 }
 
 // --- Docker: SFTP and S3 (MinIO) --------------------------------------------------------------
@@ -957,7 +1049,7 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
                 Stop::Stall(at)
             };
             f.failing.arm(Some(stop));
-            let mut opening = {
+            let opening = {
                 let (f, previous) = (f.clone(), previous.clone());
                 tokio::spawn(async move {
                     let writer = begin(&f, previous).await;
@@ -967,22 +1059,36 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
                     writer.is_ok()
                 })
             };
-            let ended =
-                tokio::time::timeout(std::time::Duration::from_millis(500), &mut opening).await;
-            if ended.is_err() {
+            // Wait for the armed call to be reached (a slow CI runner can take a while to
+            // get there) or for the future to finish by itself.
+            let mut waited = 0u64;
+            while !opening.is_finished() && waited < 10_000 {
+                // A stall never returns: stop waiting once the call is reached. A panic
+                // finishes the task, so wait for `is_finished` (the flag is set first).
+                if !panics && f.failing.stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                waited += 10;
+            }
+            let reached = f.failing.stopped.load(Ordering::SeqCst);
+            if !opening.is_finished() {
                 // Dropped where it is, as `attempt_guarded` drops the attempt.
                 opening.abort();
                 let _ = opening.await;
-            }
-            let reached = f.failing.stopped.load(Ordering::SeqCst);
-            match ended {
-                // Stalled: the future is abandoned (dropped), as `attempt_guarded` does.
-                Err(_) => assert!(reached && !panics, "{stop:?}: stuck without a stall"),
-                Ok(Err(join)) => assert!(join.is_panic() && reached, "{stop:?}: {join}"),
-                Ok(Ok(opened)) => {
-                    assert!(!reached, "{stop:?}: reached but ended");
-                    assert!(opened, "{stop:?}: the write opened");
-                    break;
+                assert!(
+                    reached && !panics,
+                    "{stop:?}: stuck without reaching the stop"
+                );
+            } else {
+                match opening.await {
+                    Ok(opened) => {
+                        assert!(!reached, "{stop:?}: reached but ended");
+                        assert!(opened, "{stop:?}: the write opened");
+                        break;
+                    }
+                    // The injected panic of the armed call.
+                    Err(join) => assert!(join.is_panic() && reached, "{stop:?}: {join}"),
                 }
             }
             f.failing.arm(None);

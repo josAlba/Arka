@@ -1065,6 +1065,27 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_stored_again_in_clear_forgets_the_old_key() {
+        let usb = DestinationId::new();
+        let mut v = version();
+        let enc = Sha256::new("e".repeat(64)).unwrap();
+        v.copy_stored(
+            usb,
+            TargetRole::Copy,
+            (ByteSize::new(10), enc.clone()),
+            now(),
+        )
+        .unwrap();
+        v.seal_copy(usb, Some(KeyId::new("k1").unwrap())).unwrap();
+        assert!(v.copy(usb).unwrap().is_sealed());
+        // Stored again by a destination that no longer encrypts: the file is the clear one.
+        v.copy_stored(usb, TargetRole::Copy, (ByteSize::new(10), enc), now())
+            .unwrap();
+        assert!(!v.copy(usb).unwrap().is_sealed());
+        assert_eq!(v.copy_file(usb), *v.file());
+    }
+
+    #[test]
     fn recorded_version_is_available() {
         let v = version();
         assert_eq!(v.status(), VersionStatus::Available);

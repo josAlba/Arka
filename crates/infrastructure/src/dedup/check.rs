@@ -696,9 +696,12 @@ impl DedupService {
                 .copy_chunks(&from, source, repo, &wanted, &scratch, ctx)
                 .await
             {
-                Ok(written) => {
+                Ok((written, previous_packs)) => {
                     let pack_bytes: u64 = written.iter().map(|p| p.stored_size).sum();
-                    let segment = self.commit_packs(repo, &written).await.map_err(dst)?;
+                    let segment = self
+                        .commit_packs(repo, &written, &previous_packs)
+                        .await
+                        .map_err(dst)?;
                     out.bytes_written += pack_bytes + segment;
                     out.repaired_chunks += wanted.len() as u64;
                     out.sources.push(source.id());
