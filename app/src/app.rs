@@ -227,9 +227,10 @@ pub fn run() {
             }
         }
         RunEvent::Exit => {
-            // Quit without "Salir" (e.g. the system logs out): stop as cleanly as possible.
+            // Quit without "Salir" (e.g. the system logs out): cancel what we can
+            // **without blocking the main thread** (the tasks may need it to answer).
             if let Some(backend) = backend_of(app) {
-                tauri::async_runtime::block_on(backend.shutdown());
+                backend.cancel_all();
             }
             tracing::info!("Arka stopped");
         }
