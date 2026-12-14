@@ -184,9 +184,12 @@ impl SftpClient {
                     atime: mtime,
                     mtime,
                 };
-                sftp.set_metadata(temp.as_str(), attrs)
-                    .await
-                    .map_err(|e| map_sftp_error(&e, &temp))?;
+                // Best effort, like FTP and the local destination: some servers accept
+                // `chmod` but not the dates (or the other way round). Losing a complete
+                // upload because a date cannot be set is worse than the date.
+                if let Err(e) = sftp.set_metadata(temp.as_str(), attrs).await {
+                    tracing::warn!(path = %temp, error = %e, "sftp: metadata not applied; the file is kept");
+                }
             }
             Ok(written)
         }

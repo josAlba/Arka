@@ -458,6 +458,45 @@ fn insertable_columns(conn: &Connection, schema_name: &str, table: &str) -> Resu
     Ok(names)
 }
 
+/// The schema SQL of a version is untrusted (a shared destination can be manipulated): only
+/// the `CREATE` statements SQLite writes for a table, view, index or trigger, without
+/// `ATTACH`/`DETACH`, `PRAGMA`, `VACUUM` or a module that is not a normal SQLite one.
+fn safe_schema_sql(sql: &str) -> bool {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("create ") {
+        return false;
+    }
+    let words = |text: &str| {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    for bad in ["attach", "detach", "pragma", "vacuum", "load_extension"] {
+        if words(&lower).iter().any(|w| w == bad) {
+            return false;
+        }
+    }
+    if lower.contains("virtual table")
+        && let Some((_, rest)) = lower.split_once(" using ")
+    {
+        let module = rest
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .find(|w| !w.is_empty())
+            .unwrap_or_default();
+        if !matches!(module, "fts3" | "fts4" | "fts5" | "rtree" | "dbstat") {
+            return false;
+        }
+    }
+    // One statement (a trigger body legitimately has `;` inside `BEGIN … END`).
+    let body = trimmed.trim_end_matches(';');
+    lower.starts_with("create trigger") || !body.contains(';')
+}
+
 /// Copies `tables` (structure, rows, indexes and triggers) from the attached `src` into
 /// `main`, dropping them first in `main`. Returns the tables copied.
 fn copy_into_main(
@@ -491,6 +530,11 @@ fn copy_into_main(
             None => Ok(()),
         }
         .map_err(|e| sql_err(&e, name))?;
+        if !safe_schema_sql(&table.sql) {
+            return Err(EngineError::CorruptArchive(format!(
+                "unsafe schema SQL for table {name}"
+            )));
+        }
         conn.execute_batch(&table.sql)
             .map_err(|e| sql_err(&e, name))?;
         if table.kind == "table" && !is_virtual(table) {
@@ -509,6 +553,12 @@ fn copy_into_main(
             .filter(|r| &r.table == name && (r.kind == "index" || r.kind == "trigger"))
             .filter(|r| !r.sql.is_empty())
         {
+            if !safe_schema_sql(&dependent.sql) {
+                return Err(EngineError::CorruptArchive(format!(
+                    "unsafe schema SQL for {}",
+                    dependent.name
+                )));
+            }
             conn.execute_batch(&dependent.sql)
                 .map_err(|e| sql_err(&e, &dependent.name))?;
         }
