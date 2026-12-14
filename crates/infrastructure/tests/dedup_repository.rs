@@ -1062,10 +1062,12 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
             // Wait for the armed call to be reached (a slow CI runner can take a while to
             // get there) or for the future to finish by itself.
             let mut waited = 0u64;
-            while !opening.is_finished()
-                && !f.failing.stopped.load(Ordering::SeqCst)
-                && waited < 10_000
-            {
+            while !opening.is_finished() && waited < 10_000 {
+                // A stall never returns: stop waiting once the call is reached. A panic
+                // finishes the task, so wait for `is_finished` (the flag is set first).
+                if !panics && f.failing.stopped.load(Ordering::SeqCst) {
+                    break;
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 waited += 10;
             }
