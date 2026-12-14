@@ -326,19 +326,19 @@ where
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| EngineError::from_io(&e, &tool.path.display().to_string()))?;
-    let mut stderr = child.stderr.take();
+    // Drained in parallel: a `redis-cli` that writes more than a pipe holds would block
+    // `wait` forever.
+    let stderr = crate::postgres::dump::collect_stderr(child.stderr.take());
     let status = tokio::select! {
         biased;
         () = cancel.cancelled() => {
             let _ = child.kill().await;
+            let _ = stderr.await;
             return Err(EngineError::Cancelled);
         }
         status = child.wait() => status.map_err(|e| EngineError::from_io(&e, "redis-cli"))?,
     };
-    let mut err = String::new();
-    if let Some(stderr) = stderr.as_mut() {
-        let _ = stderr.take(64 * 1024).read_to_string(&mut err).await;
-    }
+    let err = stderr.await.unwrap_or_default();
     if !status.success() {
         let last = err
             .lines()
