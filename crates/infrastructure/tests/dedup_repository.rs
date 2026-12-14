@@ -1049,7 +1049,7 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
                 Stop::Stall(at)
             };
             f.failing.arm(Some(stop));
-            let mut opening = {
+            let opening = {
                 let (f, previous) = (f.clone(), previous.clone());
                 tokio::spawn(async move {
                     let writer = begin(&f, previous).await;
