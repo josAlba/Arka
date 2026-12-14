@@ -1127,13 +1127,13 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
                 );
             } else {
                 match opening.await {
-                    Ok(Err(join)) => assert!(join.is_panic() && reached, "{stop:?}: {join}"),
-                    Ok(Ok(opened)) => {
+                    Ok(opened) => {
                         assert!(!reached, "{stop:?}: reached but ended");
                         assert!(opened, "{stop:?}: the write opened");
                         break;
                     }
-                    Err(join) => panic!("{stop:?}: the task was aborted: {join}"),
+                    // The injected panic of the armed call.
+                    Err(join) => assert!(join.is_panic() && reached, "{stop:?}: {join}"),
                 }
             }
             f.failing.arm(None);
