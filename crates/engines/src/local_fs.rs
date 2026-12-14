@@ -669,7 +669,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_name_the_zip_cannot_represent_fails_the_copy() {
         let dir = tree();
