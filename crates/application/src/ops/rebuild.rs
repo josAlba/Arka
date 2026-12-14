@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use arka_domain::catalog::{BackupVersion, VersionStatus};
-use arka_domain::shared::{PlanId, ServerId};
+use arka_domain::shared::{DestinationId, PlanId, ServerId};
 use arka_domain::tasks::BackupPlan;
 
 use super::dto::{RebuildEntryDto, RebuildPreviewDto, RebuildSourceDto, UnreadableFileDto};
@@ -36,7 +36,8 @@ pub(crate) struct RebuildPlan {
     pub unchanged: u32,
     pub add: Vec<Addition>,
     pub mark_missing: Vec<BackupVersion>,
-    pub recover: Vec<BackupVersion>,
+    /// A missing entry whose file is back, with the destination it was found in.
+    pub recover: Vec<(BackupVersion, Option<DestinationId>)>,
     pub unassigned: Vec<ScannedVersion>,
     pub unreadable: Vec<UnreadableFile>,
     /// Names of the live tasks (labels of the preview).
@@ -71,12 +72,13 @@ pub(crate) async fn plan_rebuild(
             .collect(),
         ..RebuildPlan::default()
     };
+    let unscanned: HashSet<DestinationId> = scan.unscanned.iter().copied().collect();
     let mut present: HashSet<String> = scan.unreadable.iter().map(|u| u.file.clone()).collect();
     for scanned in scan.versions {
         present.insert(scanned.file.as_str().to_owned());
         if let Some(entry) = by_file.get(scanned.file.as_str()) {
             if entry.status() == VersionStatus::Missing && entry.sha256() == &scanned.sha256 {
-                out.recover.push((*entry).clone());
+                out.recover.push(((*entry).clone(), scanned.destination));
             } else {
                 out.unchanged += 1;
             }
@@ -88,7 +90,9 @@ pub(crate) async fn plan_rebuild(
             continue;
         }
         let by_id = match scanned.plan_id {
-            Some(id) => plans.get(id).await?,
+            // A deleted task is history: its id must not take the version back (it would be
+            // invisible and out of every retention and view). It falls back to its folder.
+            Some(id) => plans.get(id).await?.filter(|p| !p.is_deleted()),
             None => None,
         };
         let plan = by_id.or_else(|| {
@@ -108,12 +112,26 @@ pub(crate) async fn plan_rebuild(
     }
     for version in &known {
         let status = version.status();
-        if !status.is_deleted()
-            && status != VersionStatus::Missing
-            && !present.contains(version.file().as_str())
+        if status.is_deleted()
+            || status == VersionStatus::Missing
+            || present.contains(version.file().as_str())
         {
-            out.mark_missing.push(version.clone());
+            continue;
         }
+        // What a destination that could not be looked at holds is unknown: never degrade a
+        // version by a disk that is unplugged or a server that is down. Without copies in the
+        // registry either, nothing can be ruled out while something was not scanned.
+        let known_elsewhere = !unscanned.is_empty()
+            && (version.copies().is_empty()
+                || version
+                    .copies()
+                    .iter()
+                    .any(|c| unscanned.contains(&c.destination())));
+        if known_elsewhere {
+            out.unchanged += 1;
+            continue;
+        }
+        out.mark_missing.push(version.clone());
     }
     Ok(out)
 }
@@ -166,7 +184,7 @@ impl RebuildPlan {
             to_recover: self
                 .recover
                 .iter()
-                .map(|v| catalog_entry(v, &self.plan_names))
+                .map(|(v, _)| catalog_entry(v, &self.plan_names))
                 .collect(),
             unassigned: self
                 .unassigned

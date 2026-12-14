@@ -253,6 +253,7 @@ pub(crate) struct CopyRecord {
     pub deleted_at: Option<String>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    pub content_verified: bool,
 }
 
 impl CopyRecord {
@@ -282,6 +283,7 @@ impl CopyRecord {
             deleted_at,
             error_code,
             error_message,
+            content_verified: c.content_verified(),
         })
     }
 
@@ -325,6 +327,7 @@ impl CopyRecord {
             stored_at: parse_opt_ts(self.stored_at.as_deref())?,
             pending_since: parse_opt_ts(self.pending_since.as_deref())?,
             last_verified_at: parse_opt_ts(self.last_verified_at.as_deref())?,
+            content_verified: self.content_verified,
         }))
     }
 }

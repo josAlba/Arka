@@ -95,7 +95,7 @@ impl VersionRow {
 
 const COPY_COLUMNS: &str = "version_id, destination_id, role, state, key_id, stored_size,
                             sha256, stored_at, pending_since, last_verified_at, deleted_reason,
-                            deleted_at, error_code, error_message";
+                            deleted_at, error_code, error_message, content_verified";
 
 /// Loads the copies of `versions` (`version_copies`) into them.
 async fn with_copies(
@@ -398,8 +398,8 @@ impl VersionRepository for SqliteVersionRepository {
                         "INSERT INTO version_copies (version_id, destination_id, role, state,
                             key_id, stored_size, sha256, stored_at, pending_since,
                             last_verified_at, deleted_reason, deleted_at, error_code,
-                            error_message)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            error_message, content_verified)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
                     .bind(&cp.version_id)
                     .bind(&cp.destination_id)
@@ -415,6 +415,7 @@ impl VersionRepository for SqliteVersionRepository {
                     .bind(&cp.deleted_at)
                     .bind(&cp.error_code)
                     .bind(&cp.error_message)
+                    .bind(cp.content_verified)
                     .execute(&mut *c)
                     .await
                     .map_err(db_err)?;

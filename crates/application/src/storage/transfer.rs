@@ -368,7 +368,14 @@ impl DestinationTransferService {
                     let recorded = self
                         .update(version.id(), |v| {
                             if resealed {
-                                v.copy_resealed(from, to, stored.clone(), key.clone(), now)
+                                v.copy_resealed(
+                                    from,
+                                    to,
+                                    stored.clone(),
+                                    version.sha256(),
+                                    key.clone(),
+                                    now,
+                                )
                             } else {
                                 v.copy_transferred(from, to, stored.clone(), now)
                             }

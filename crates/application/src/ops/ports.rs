@@ -3,7 +3,9 @@
 //! the configuration and the sealing of its secrets (SDD §9.5), and the activity log.
 
 use arka_domain::catalog::{ContentsSummary, RepositoryPath};
-use arka_domain::shared::{ByteSize, PlanId, RestoreId, RunId, ServerId, Sha256, VersionId};
+use arka_domain::shared::{
+    ByteSize, DestinationId, PlanId, RestoreId, RunId, ServerId, Sha256, VersionId,
+};
 use arka_domain::tasks::SourceKind;
 use arka_time::{SignedDuration, Timestamp};
 use async_trait::async_trait;
@@ -409,6 +411,9 @@ impl UnreadableFile {
 pub struct RepositoryScan {
     pub versions: Vec<ScannedVersion>,
     pub unreadable: Vec<UnreadableFile>,
+    /// Destinations that could not be looked at (not mounted, not reachable, an error):
+    /// what they hold is unknown, so the registry must not call their versions missing.
+    pub unscanned: Vec<DestinationId>,
 }
 
 /// Walks the repository of a destination (`<server>/<plan>/<version>.zip`).

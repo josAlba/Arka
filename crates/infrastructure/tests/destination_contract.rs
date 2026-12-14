@@ -685,6 +685,75 @@ async fn an_unplugged_volume_is_unavailable_and_keeps_nothing_half_written() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_destination_that_cannot_answer_is_not_a_missing_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let mount = tempfile::tempdir().unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let mac_root = dir.path().join("ArkaBackups");
+    let storage = Arc::new(LocalStorage::new(
+        StoreConfig::new(&mac_root).with_staging(dir.path().join("staging")),
+    ));
+    let watcher = Arc::new(StaticVolumeWatcher::new());
+    usb(&watcher, "1234-ABCD", mount.path(), FileSystemKind::ExFat);
+    let registry = Arc::new(DestinationRegistry::new(
+        Arc::new(VolumeDestination::new(storage)),
+        watcher.clone(),
+        Arc::new(MemorySecretStore::default()),
+    ));
+    let destinations = Arc::new(arka_application::storage::testing::MemoryDestinations::new(
+        Arc::new(MemoryOutbox::default()),
+    ));
+    let usb_dest = destination(
+        DestinationKind::UsbStick,
+        DestinationLocation::Volume {
+            volume: VolumeUuid::new("1234-ABCD").unwrap(),
+            root: RelativePath::new("Arka").unwrap(),
+            share: None,
+        },
+    );
+    destinations.insert(usb_dest.clone());
+    let store = registry.store(&usb_dest).await.unwrap();
+    let target = RepositoryPath::new("s/db-x/2026-11-27_031500.zip").unwrap();
+    let file = staged(staging.path(), "v.zip", b"PK usb");
+    store
+        .store(
+            &file,
+            &target,
+            &Sha256::new(SHA).unwrap(),
+            Delivery::Copy,
+            &ctx(),
+        )
+        .await
+        .unwrap();
+
+    // The pen drive is unplugged: it cannot say "no", so neither `exists` nor `open` turn
+    // its silence into a missing version (the UI must offer a retry, not a lost copy).
+    watcher.unmount(&VolumeUuid::new("1234-ABCD").unwrap());
+    let reader = CatalogReadStore::new(registry.clone(), destinations.clone());
+    assert!(matches!(
+        reader.exists(&target).await,
+        Err(StoreError::Unavailable(_))
+    ));
+    assert!(matches!(
+        reader.open(&target).await,
+        Err(StoreError::Unavailable(_))
+    ));
+
+    // Plugged back: the copy is found and read.
+    usb(&watcher, "1234-ABCD", mount.path(), FileSystemKind::ExFat);
+    assert!(reader.exists(&target).await.unwrap());
+    let mut content = Vec::new();
+    reader
+        .open(&target)
+        .await
+        .unwrap()
+        .read_to_end(&mut content)
+        .await
+        .unwrap();
+    assert_eq!(content, b"PK usb");
+}
+
 fn destination(kind: DestinationKind, location: DestinationLocation) -> Destination {
     Destination::add(
         DestinationId::new(),
