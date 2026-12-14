@@ -22,6 +22,7 @@ env:
 jobs:
   rust:
     name: Rust (${{ matrix.os }})
+    timeout-minutes: 60
     env:
       # The e2e tests seal identities with a passphrase; scrypt under a slow runner would be
       # rejected by age as too much work. Debug builds honour it; release builds do not.

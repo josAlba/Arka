@@ -1106,22 +1106,34 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
                     writer.is_ok()
                 })
             };
-            let ended =
-                tokio::time::timeout(std::time::Duration::from_millis(500), &mut opening).await;
-            if ended.is_err() {
+            // Wait for the armed call to be reached (a slow CI runner can take a while to
+            // get there) or for the future to finish by itself.
+            let mut waited = 0u64;
+            while !opening.is_finished()
+                && !f.failing.stopped.load(Ordering::SeqCst)
+                && waited < 10_000
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                waited += 10;
+            }
+            let reached = f.failing.stopped.load(Ordering::SeqCst);
+            if !opening.is_finished() {
                 // Dropped where it is, as `attempt_guarded` drops the attempt.
                 opening.abort();
                 let _ = opening.await;
-            }
-            let reached = f.failing.stopped.load(Ordering::SeqCst);
-            match ended {
-                // Stalled: the future is abandoned (dropped), as `attempt_guarded` does.
-                Err(_) => assert!(reached && !panics, "{stop:?}: stuck without a stall"),
-                Ok(Err(join)) => assert!(join.is_panic() && reached, "{stop:?}: {join}"),
-                Ok(Ok(opened)) => {
-                    assert!(!reached, "{stop:?}: reached but ended");
-                    assert!(opened, "{stop:?}: the write opened");
-                    break;
+                assert!(
+                    reached && !panics,
+                    "{stop:?}: stuck without reaching the stop"
+                );
+            } else {
+                match opening.await {
+                    Ok(Err(join)) => assert!(join.is_panic() && reached, "{stop:?}: {join}"),
+                    Ok(Ok(opened)) => {
+                        assert!(!reached, "{stop:?}: reached but ended");
+                        assert!(opened, "{stop:?}: the write opened");
+                        break;
+                    }
+                    Err(join) => panic!("{stop:?}: the task was aborted: {join}"),
                 }
             }
             f.failing.arm(None);
