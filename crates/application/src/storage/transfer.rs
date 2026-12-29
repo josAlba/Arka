@@ -473,6 +473,17 @@ impl DestinationTransferService {
             }
             Err(e) => {
                 self.cleanup(&origin).await;
+                // Unplugged while it was being read: the transfer pauses, it skips nothing.
+                let gone = match sides.from_store.status().await {
+                    Ok(status) => !status.mounted,
+                    Err(status) => is_destination_gone(&status),
+                };
+                if gone {
+                    return Err(store_failure(
+                        &sides.from,
+                        &StoreError::Unavailable(sides.from.name().to_string()),
+                    ));
+                }
                 return Ok(Copied::Skipped(format!("ilegible en el origen: {e}")));
             }
         }

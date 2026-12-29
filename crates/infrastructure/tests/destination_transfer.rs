@@ -33,6 +33,7 @@ use arka_domain::storage::{
 use arka_domain::tasks::{PlanTarget, PlanTargets, RepoSubdir};
 use arka_infrastructure::destinations::{MountedVolumeStore, StaticVolumeWatcher};
 use arka_infrastructure::persistence::{Database, Persistence};
+use arka_infrastructure::repository::{LocalStaging, LocalStorage, StoreConfig};
 use async_trait::async_trait;
 use futures::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
@@ -173,6 +174,12 @@ async fn a_volume_to_volume_move_survives_a_disconnection_and_resumes() {
         (old.id(), old_store.clone() as Arc<dyn DestinationStore>),
         (new.id(), new_store.clone() as Arc<dyn DestinationStore>),
     ])));
+
+    // Real files: a real staging area checks them.
+    let staging = tempfile::tempdir().unwrap();
+    fakes.ctx.staging = Arc::new(LocalStaging::new(Arc::new(LocalStorage::new(
+        StoreConfig::new(staging.path().join("repo")).with_staging(staging.path().join("staging")),
+    ))));
 
     // The plan keeps three versions on the old disk (real files).
     let mut stored = env.plan(plan.id());
