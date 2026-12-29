@@ -647,3 +647,55 @@ async fn a_compaction_never_rewrites_the_packs_a_read_is_using() {
     assert!(outcome.packs_deleted > 0, "{outcome:?}");
     assert_eq!(read_all(&f, &tb, &sb).await, b);
 }
+
+/// Another Arka on the same destination deletes a version and compacts: its packs are gone,
+/// and this one must not count on their chunks from its own cache.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_after_another_arka_compacted_stores_the_deleted_chunks_again() {
+    let f = fixture();
+    let (gone, kept) = (files(&[1]), files(&[2]));
+    let (tree, _) = write(&f, &gone, "v1").await;
+    write(&f, &kept, "v2").await;
+    let other = Fixture {
+        service: DedupService::new(DedupServiceDeps {
+            stores: Arc::new(Stores {
+                registry: Arc::new(DestinationRegistry::new(
+                    Arc::new(VolumeDestination::new(Arc::new(LocalStorage::new(
+                        StoreConfig::new(&f.root).with_staging(f.dir.path().join("staging-b")),
+                    )))),
+                    Arc::new(StaticVolumeWatcher::new()),
+                    Arc::new(MemorySecretStore::default()),
+                )),
+                objects: f.objects.clone(),
+            }),
+            destination_locks: Arc::new(DestinationLocks::default()),
+            repository_locks: Arc::new(ObjectLocks),
+            owner: LockOwner {
+                install_id: "another-install".into(),
+                host: "Otro Mac".into(),
+            },
+            cache_root: f.dir.path().join("dedup-b"),
+            destination_keys: None,
+            keys: Arc::new(KeychainDedupKeys::new(Arc::new(
+                MemorySecretStore::default(),
+            ))),
+            clock: Arc::new(SystemClock),
+        }),
+        dir: tempfile::tempdir().unwrap(),
+        root: f.root.clone(),
+        objects: f.objects.clone(),
+        destination: f.destination.clone(),
+        locks: Arc::new(DestinationLocks::default()),
+    };
+    assert!(
+        other
+            .service
+            .delete_tree(&f.destination, &tree)
+            .await
+            .unwrap()
+    );
+    assert!(compact(&other, settings()).await.packs_deleted > 0);
+
+    let (again, sha) = write(&f, &gone, "v3").await;
+    assert_eq!(read_all(&f, &again, &sha).await, gone);
+}

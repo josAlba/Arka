@@ -23,38 +23,22 @@ impl std::fmt::Debug for WebhookUrl {
     }
 }
 
-/// A host the webhook must never reach: loopback, private, link-local, CGNAT, ULA… A
-/// notification URL pointing there would turn Arka into a probe (SSRF) of the local network.
-fn private_host(host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") {
-        return true;
-    }
-    let Ok(ip) = host.parse::<std::net::IpAddr>() else {
+/// A host no webhook has a reason to reach: link-local (the metadata service of a cloud
+/// machine), multicast, broadcast or "any". This computer and the local network are fine: the
+/// user types the URL, and ntfy, Home Assistant or n8n usually live there.
+fn forbidden_host(host: &str) -> bool {
+    let Ok(ip) = host.trim_end_matches('.').parse::<std::net::IpAddr>() else {
         return false;
     };
     match ip {
         std::net::IpAddr::V4(v4) => {
-            let o = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || o[0] == 0
-                || (o[0] == 100 && (64..=127).contains(&o[1]))
+            v4.is_link_local() || v4.is_multicast() || v4.is_broadcast() || v4.octets()[0] == 0
         }
         std::net::IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
-                return private_host(&v4.to_string());
+                return forbidden_host(&v4.to_string());
             }
-            let first = v6.segments()[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
+            v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -93,9 +77,9 @@ impl WebhookUrl {
         if host.is_empty() {
             return Err(invalid("must have a host"));
         }
-        if private_host(host) {
+        if forbidden_host(host) {
             return Err(invalid(
-                "must not point to a local, private or link-local address",
+                "must not point to a link-local or multicast address",
             ));
         }
         if let Some((_, port)) = host_port.rsplit_once(':')
@@ -152,6 +136,17 @@ mod tests {
     }
 
     #[test]
+    fn this_computer_and_the_local_network_are_allowed() {
+        for ok in [
+            "http://192.168.1.10:8123/api/webhook/arka",
+            "http://localhost:5678/hook",
+            "http://[fd00::1]/x",
+        ] {
+            assert!(parse(ok).is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
     fn invalid_urls_are_rejected() {
         for bad in [
             "",
@@ -161,17 +156,10 @@ mod tests {
             "https://exa mple.com",
             "https://example.com:99999/x",
             "https://example.com:0",
-            // SSRF: local and private addresses are refused.
-            "http://127.0.0.1:8080",
-            "http://[::1]:9000/x",
             "http://169.254.169.254/latest",
-            "http://10.0.0.1/hook",
-            "http://192.168.1.10/x",
-            "http://172.16.0.1/x",
-            "http://100.64.0.1/x",
-            "http://localhost:3000/hook",
-            "http://user@localhost/x",
-            "http://[fd00::1]/x",
+            "http://[::ffff:169.254.169.254]/latest",
+            "http://0.0.0.0/x",
+            "http://224.0.0.1/x",
             "http://[fe80::1]/x",
         ] {
             assert!(parse(bad).is_err(), "{bad}");

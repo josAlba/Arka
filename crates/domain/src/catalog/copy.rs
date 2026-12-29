@@ -30,6 +30,10 @@ pub enum CopyState {
     },
 }
 
+/// Code of a copy that was still pending when its task was deleted: nobody will deliver it,
+/// but its destination did nothing wrong (no alert, no failed delivery).
+pub const PLAN_DELETED: &str = "PLAN_DELETED";
+
 impl CopyState {
     #[must_use]
     pub const fn as_str(&self) -> &'static str {

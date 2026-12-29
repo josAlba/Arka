@@ -409,6 +409,9 @@ impl AlertPolicy {
                 ..
             } => {
                 let mut out = self.copy_settled(destination, *version_id, *occurred_at);
+                if code == crate::catalog::PLAN_DELETED {
+                    return out;
+                }
                 out.push(AlertSignal::Open {
                     kind: AlertKind::CopyFailed,
                     severity: Severity::Warning,

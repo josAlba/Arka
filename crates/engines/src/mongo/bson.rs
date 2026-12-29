@@ -257,7 +257,8 @@ fn read_string(bytes: &[u8], pos: &mut usize) -> Result<String> {
 }
 
 /// Deepest document/array nesting decoded (a hostile server cannot overflow the stack).
-const MAX_DEPTH: usize = 48;
+/// MongoDB itself allows 100 levels.
+const MAX_DEPTH: usize = 110;
 
 fn decode_doc(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<Doc> {
     if depth > MAX_DEPTH {

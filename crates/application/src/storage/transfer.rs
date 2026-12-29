@@ -455,23 +455,27 @@ impl DestinationTransferService {
                 ),
             ));
         }
-        // A leftover of an interrupted transfer at the same path (never recorded): it is
-        // ours, and the source still holds the version.
-        match sides.to_store.exists(&target).await {
-            Ok(true) => {
-                if let Err(e) = sides.to_store.delete(&target).await {
-                    return Err(store_failure(&sides.to, &e));
-                }
-            }
-            Ok(false) | Err(StoreError::NotFound(_)) => {}
-            Err(e) if e.is_transient() => return Err(store_failure(&sides.to, &e)),
-            Err(_) => {}
-        }
         let origin = match self.read(&*sides.from_store, &path).await {
             Ok(origin) => origin,
             Err(e) if is_destination_gone(&e) => return Err(store_failure(&sides.from, &e)),
             Err(e) => return Ok(Copied::Skipped(format!("ilegible en el origen: {e}"))),
         };
+        // The source is hashed before anything is written (or replaced) in the new destination:
+        // a rotten file or a cut download must not travel, let alone release the source.
+        match self.ctx.staging.sha256(origin.path()).await {
+            Ok(actual) if actual == expected => {}
+            Ok(_) => {
+                self.cleanup(&origin).await;
+                return Ok(Copied::Skipped(format!(
+                    "el fichero de {} no coincide con su huella",
+                    sides.from.name()
+                )));
+            }
+            Err(e) => {
+                self.cleanup(&origin).await;
+                return Ok(Copied::Skipped(format!("ilegible en el origen: {e}")));
+            }
+        }
         let prepared = if as_is {
             Ok((origin.path().to_path_buf(), expected.clone(), None))
         } else {
@@ -485,6 +489,15 @@ impl DestinationTransferService {
                 return Ok(Copied::Skipped(why));
             }
         };
+        // Only now, with a checked file to put in its place, what is at the same path goes: the
+        // leftover of an interrupted transfer, or a copy nothing proves is this version.
+        if let Err(e) = self.make_room(sides, version, &target).await {
+            self.cleanup(&origin).await;
+            if let Some(run) = scratch {
+                let _ = self.ctx.staging.cleanup(run).await;
+            }
+            return Err(e);
+        }
         let ctx = self.transfer_context(t, version, started, cancel);
         let write_started = std::time::Instant::now();
         let stored = sides
@@ -532,6 +545,34 @@ impl DestinationTransferService {
             elapsed_ms,
             throttled: ctx.trace().was_throttled(),
         })
+    }
+
+    /// Deletes the file at `target` in the new destination, if any. A copy the registry
+    /// counted on is recorded as missing first: if the write that follows is cut, the
+    /// registry does not name a file that is gone.
+    async fn make_room(
+        &self,
+        sides: &Sides,
+        version: &BackupVersion,
+        target: &RepositoryPath,
+    ) -> Result<(), (DestinationId, String)> {
+        match sides.to_store.exists(target).await {
+            Ok(true) => {}
+            Ok(false) | Err(StoreError::NotFound(_)) => return Ok(()),
+            Err(e) if e.is_transient() => return Err(store_failure(&sides.to, &e)),
+            Err(_) => return Ok(()),
+        }
+        let to = sides.to.id();
+        if version.copy(to).is_some_and(|c| c.state().is_available()) {
+            let now = self.ctx.clock.now();
+            self.update(version.id(), |v| v.mark_copy_missing(to, now))
+                .await
+                .map_err(|e| (to, e.to_string()))?;
+        }
+        match sides.to_store.delete(target).await {
+            Ok(()) | Err(StoreError::NotFound(_)) => Ok(()),
+            Err(e) => Err(store_failure(&sides.to, &e)),
+        }
     }
 
     /// Copies one deduplicated version (ADR-013 §6): only the chunks the new destination

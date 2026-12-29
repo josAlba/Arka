@@ -1113,7 +1113,7 @@ impl BackupPipeline {
                 let mut version =
                     BackupVersion::record_delivered(new_version, primary, primary_stored, now);
                 if primary_key.is_some() {
-                    version.seal_copy(primary, primary_key)?;
+                    version.seal_checked_copy(primary, primary_key)?;
                 }
                 version
             }
@@ -1124,7 +1124,7 @@ impl BackupPipeline {
                 CopyOutcome::Stored(dest, delivered) => {
                     version.copy_stored(dest, TargetRole::Copy, delivered.stored(), now)?;
                     if delivered.key.is_some() {
-                        version.seal_copy(dest, delivered.key)?;
+                        version.seal_checked_copy(dest, delivered.key)?;
                     }
                 }
                 CopyOutcome::Pending(dest) => version.copy_pending(dest, TargetRole::Copy, now)?,
@@ -1135,8 +1135,14 @@ impl BackupPipeline {
         }
         self.d.versions.save(&mut version).await?;
         exec.scratch.committed.clear();
-        self.complete(exec, RunPhase::Cataloging, stored_size, 1)
-            .await?;
+        // The version is registered: a failure to close the phase (bookkeeping) does not
+        // make the run fail.
+        if let Err(e) = self
+            .complete(exec, RunPhase::Cataloging, stored_size, 1)
+            .await
+        {
+            tracing::warn!(version_id = %version.id(), error = ?e, "Cataloging not closed after registering the version");
+        }
         Ok(version)
     }
 
@@ -2268,10 +2274,24 @@ impl BackupPipeline {
                 0
             }
         };
-        if let Err(e) = exec.run.succeed(version.id(), self.now()) {
-            tracing::warn!(version_id = %version.id(), error = %e, "the run could not be closed as succeeded; its version is registered");
-        } else if let Err(e) = self.save(exec).await {
-            tracing::warn!(version_id = %version.id(), error = %e, "the run could not be saved as succeeded; its version is registered");
+        let now = self.now();
+        exec.run.settle_phases(now);
+        exec.run.succeed(version.id(), now)?;
+        // A run left active would make every later one of its plan `Skipped`: insist.
+        let closed = exec.run.clone();
+        for wait in [1, 5, 15, 0] {
+            // Saving takes the events out of the run: each try needs them.
+            exec.run = closed.clone();
+            match self.save(exec).await {
+                Ok(()) => break,
+                Err(e) if wait == 0 => {
+                    tracing::error!(version_id = %version.id(), error = %e, "the run could not be saved as succeeded; its version is registered and the next start closes it");
+                }
+                Err(e) => {
+                    tracing::warn!(version_id = %version.id(), error = %e, "the run could not be saved as succeeded: trying again");
+                    self.d.sleeper.sleep(Duration::from_secs(wait)).await;
+                }
+            }
         }
         Ok(RunOutcome::Succeeded {
             version: version.id(),
@@ -2431,7 +2451,9 @@ impl BackupPipeline {
             }
         };
         if opened {
-            self.save(exec).await?;
+            if let Err(e) = self.save(exec).await {
+                tracing::warn!(run_id = %exec.run.id(), error = %e, "Cleanup phase not saved; files are removed anyway");
+            }
             exec.sink.publish(self.update(exec, RunPhase::Cleanup));
         }
         let removed = self.cleanup_files(exec).await;

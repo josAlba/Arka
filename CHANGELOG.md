@@ -7,34 +7,32 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
-- **PostgreSQL**: al restaurar solo pasan los meta-comandos que escribe `pg_dump` (`\restrict`/`\unrestrict`); `\!`, `\o`, `\copy … from program` o `\i` de un volcado manipulado se descartan con aviso.
-- **Copias de ficheros**: un enlace simbólico con destino absoluto o que sale de la raíz se omite con aviso, así que la versión se restaura (antes el archivo entero se rechazaba al abrirlo).
+- **PostgreSQL**: al restaurar solo pasan los meta-comandos que escribe `pg_dump` (`\restrict`/`\unrestrict`); `\!`, `\o`, `\copy … from program` o `\i` de un volcado manipulado se descartan con aviso, sin tocar las barras invertidas de literales, funciones y comentarios.
 - **Volcado de MySQL**: los valores numéricos cumplen una gramática real (`1-`, `1.2.3` o `e` se entrecomillan) y `DEFINER=` se quita solo en la cabecera del `CREATE`/`ALTER`, no dentro de un literal.
 - **Logs de contenedores**: el UTF-8 se decodifica entre lecturas (una `ñ` partida ya no sale `�`), los trozos se agrupan y `tail` se limita a 10 000 líneas.
 - **Contenedores de BD**: la salida de `docker exec` va a un sumidero y solo se guarda la parte acotada por `MAX_QUERY_OUTPUT`; una respuesta enorme ya no ocupa memoria sin límite.
 - **Redis**: el `stderr` de `redis-cli --rdb` se drena en paralelo; un aviso de más de 64 KiB ya no cuelga la espera hasta la cancelación.
-- **MongoDB**: el decodificador BSON limita la profundidad (48), así que una respuesta anidada a propósito no desborda la pila.
+- **MongoDB**: el decodificador BSON limita la profundidad (110), así que una respuesta anidada a propósito no desborda la pila.
 - **Temporales con secretos**: `PrivateDir` usa `create_dir` (no sigue un enlace simbólico plantado), permisos `0700` y ficheros `O_EXCL` `0600`.
-- **Webhook de notificaciones**: solo `http(s)` y nunca direcciones locales, privadas, `link-local`, CGNAT, ULA, `localhost` ni multicast; ya no puede usarse para sondear servicios de la red local (SSRF).
+- **Webhook de notificaciones**: solo `http(s)` y nunca direcciones `link-local` ni multicast (este equipo y la red local sí valen); uno que no vale ya no impide importar o recuperar la configuración.
 - **Diagnóstico**: comprueba el llavero leyendo atributos, así que abrir Ajustes → Diagnóstico no dispara el aviso de permisos de macOS.
-- **Cierre**: el outbox se para antes de la última pasada (no se publican eventos dos veces) y el cierre por `RunEvent::Exit` no bloquea el hilo principal; el cierre ordenado usa un plazo total de 5 s y aborta lo que quede.
+- **Cierre**: el outbox se para antes de la última pasada (no se publican eventos dos veces), el cierre ordenado usa un plazo total de 5 s y aborta lo que quede, y al cerrar la sesión del sistema se espera (8 s como mucho) a la limpieza de las copias en curso.
 - **WebDAV**: un `href` que, tras decodificar (`%2e%2e` incluido), lleva `.`/`..` o sale de la colección se ignora; un servidor hostil ya no puede hacer que la retención o el movimiento borren ficheros fuera de la carpeta del destino.
 - **FTP**: tras un `RETR` con `REST` que falla, la conexión vuelve al pool con `REST 0` (o no vuelve), así que la siguiente lectura no empieza en el offset viejo ni trunca el fichero en silencio.
 - **SFTP**: si el servidor no acepta las fechas o los permisos, se avisa y el fichero restaurado se conserva; un metadato no puede borrar una escritura completa.
-- **SQLite**: el `CREATE` de tablas, vistas, índices y triggers de una versión se valida antes de ejecutarse (solo `CREATE`, sin `ATTACH`/`PRAGMA`/`VACUUM`/`load_extension`, módulos virtuales normales y una sola sentencia salvo triggers); un `sqlite_schema.sql` manipulado se rechaza.
-- **Copias de ficheros**: un nombre que el zip no puede representar (una barra invertida en POSIX, NUL, `..`) hace fallar la copia con su nombre en vez de omitirse como un aviso y marcar la versión correcta.
+- **SQLite**: del esquema de una versión solo se ejecuta un `CREATE` por objeto, con módulos virtuales de SQLite; nada detrás de él llega a ejecutarse.
 - **Estadísticas incrementales**: se rechazan unas estadísticas en las que lo leído y lo reutilizado suman más que el tamaño lógico (producían ratios sin sentido).
 - **Destinos**: el agregado no deja que un destino no predeterminado pase a ser *Este Mac*; la edición de una tarea vuelve a comprobar que el volumen de origen no es el de un destino (antes, cambiar solo el volumen podía copiar el destino sobre sí mismo).
 - **Cuota con repositorio incremental**: la observación parte de lo que el planificador deja tras la compactación, así que la basura del repositorio no emite un `DestinationQuotaExceeded` falso.
-- **Cancelar**: cancelar una ejecución que acaba de terminar es un no-op; y un fallo al cerrar `Cataloging` o `Cleanup` (libro de fases) ya no marca `Failed` una ejecución con su versión registrada.
+- **Cancelar**: cancelar una ejecución que acaba de terminar es un no-op; y un fallo al cerrar `Cataloging` o `Cleanup` (libro de fases) ya no marca `Failed` una ejecución con su versión registrada, ni la deja activa (su tarea no volvía a copiar hasta reiniciar Arka).
 - **Progreso de destinos**: `items_total` de `Storing` es el total de destinos y no decrece (antes la UI veía 3, 2, 1…).
 - **Copia previa de una restauración**: solo se hacen copias de las tareas de los elementos vivos; un elemento fallido o saltado ya no dispara una copia de algo que no se va a tocar.
 - **Informe**: el asunto del email cuenta también las ejecuciones fallidas, las alertas abiertas y las versiones dañadas; un informe con alertas ya no dice «0 cosas que revisar».
 - **Restaurar y exportar versiones incrementales**: el árbol se procesa en streaming (una versión de un millón de ficheros ya no duplica su índice en memoria) y la lectura comparte el token de la operación: cancelar detiene la descarga en curso, y el árbol se descarga al disco, nunca a memoria.
 - **Copias incrementales locales**: la detección de cambios usa nanosegundos (y el inodo, el dispositivo y el `ctime` del fichero), así que un fichero reescrito en el mismo segundo con el mismo tamaño se vuelve a leer; las fechas con nanosegundos se guardan en el árbol (columnas aditivas: los árboles anteriores siguen leyéndose).
-- **Cuota de un destino**: una copia corrupta (que ocupa espacio y no sirve para restaurar) se libera la primera cuando la cuota aprieta y bloquea las copias siguientes; protege igual las versiones protegidas, la copia del principal con pendientes y `min_keep`.
-- **Mover la carpeta de un destino**: el camino de copia ya no pierde el repositorio incremental ni las claves (se copian también las versiones de tareas borradas, el nombre sellado y `keys/identity.age`), y un destino con copias incrementales se rechaza con un mensaje claro sin tocar nada (`.arka/dedup` no es copiable objeto a objeto).
-- **Transferencias cifradas**: una copia descifrada y vuelta a cifrar solo cuenta como transferida si su contenido se comprobó contra la huella de la versión; el dominio lo exige (antes, con otra clave, bastaba con que la copia existiera).
+- **Cuota de un destino**: una copia zip corrupta (que ocupa espacio y no sirve para restaurar) se libera la primera; las incrementales dañadas no, porque se pueden reparar.
+- **Mover la carpeta de un destino**: ya no pierde las claves ni las versiones de tareas borradas (también si el cifrado se desactivó después), comprueba cada fichero antes de borrar el original, nunca sustituye las claves de otro repositorio que haya en la carpeta nueva y rechaza sin tocar nada un destino con copias incrementales.
+- **Transferencias**: el contenido del origen se comprueba antes de escribir nada, y una copia que ya estaba en el destino nuevo nunca se borra antes de tener otra comprobada que la sustituya.
 - **Catálogo**: un destino caído o desmontado ya no se confunde con una versión inexistente al restaurar, explorar o «Versiones en las copias»: si ninguna copia se encuentra y un destino no respondió, se devuelve ese error para reintentar.
 - **Reconstruir el registro**: un destino que no se pudo mirar (disco desconectado, servidor caído) ya no marca sus versiones como desaparecidas; una versión recuperada se marca en la copia encontrada (no en la primaria, que podía seguir marcada como perdida) y una versión cuyo índice nombra una tarea borrada ya no se cuelga de ella.
 - **Índices extraídos**: la caché de índices es privada (`0700`/`0600`), única por destino y carpeta (sin colisiones entre dos copias con la misma ruta ni entre `a/b` y `a_b`), usa un temporal único por lectura (dos lecturas a la vez nunca publican un índice parcial) y se limpia y limita su tamaño.
@@ -43,11 +41,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Repositorio deduplicado**: una escritura que falla antes de su segmento borra solo los paquetes que ella creó; un paquete que ya estaba en el destino (caché perdida o parcial, otra escritura a la vez) se queda.
 - **Repositorio deduplicado**: la presencia de todos los paquetes se comprueba **antes** de escribir el segmento, también al copiar entre destinos; un fallo ya no deja un segmento ni una caché que confirman paquetes inexistentes.
 - **Repositorio deduplicado**: reemplazar el árbol de una copia es atómico (nada de borrar el anterior antes de escribir el nuevo), y un fallo de la copia no borra paquetes que ya existían.
-- **Repositorio deduplicado**: un listado parcial del destino (un servidor que trunca, consistencia eventual) ya no olvida segmentos, paquetes ni fragmentos reales: un segmento solo se olvida cuando dos listados seguidos no lo muestran.
+- **Repositorio deduplicado**: un listado parcial del destino (un servidor que trunca, consistencia eventual) ya no olvida segmentos, paquetes ni fragmentos reales: un segmento solo se olvida cuando tampoco está al preguntar por él por su nombre.
 - **Repositorio deduplicado**: el hilo que trocea y empaqueta ya no retiene el mutex del empaquetador mientras espera hueco en la cola de subida; con un destino lento u offline los demás workers no se bloquean.
 - Al re-almacenar una copia en un destino que ya no cifra se olvida la clave anterior: su fichero vuelve a ser el `.zip` (antes se informaba un `.zip.age` inexistente).
 - `TransferDestination` serializa la comprobación de otra transferencia activa y el guardado: dos peticiones simultáneas ya no encolan dos transferencias sobre los mismos destinos.
-- Borrar una tarea cierra como fallidas (`PLAN_DELETED`) sus copias pendientes, que hasta ahora esperaban para siempre y mantenían la alerta de copias pendientes.
+- Borrar una tarea cierra como fallidas (`PLAN_DELETED`) sus copias pendientes, que hasta ahora esperaban para siempre y mantenían la alerta de copias pendientes; no cuentan como fallos del destino.
 
 ## [0.4.3] - 2026-12-07
 

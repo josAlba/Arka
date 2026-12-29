@@ -312,7 +312,7 @@ impl CopySynchronizer {
                 self.update(version_id, |v| {
                     v.copy_stored(destination.id(), TargetRole::Copy, stored.stored(), now)?;
                     if stored.key.is_some() {
-                        v.seal_copy(destination.id(), stored.key.clone())?;
+                        v.seal_checked_copy(destination.id(), stored.key.clone())?;
                     }
                     Ok(())
                 })
@@ -441,7 +441,7 @@ impl CopySynchronizer {
                             now,
                         )?;
                         if copy.key.is_some() {
-                            v.seal_copy(destination.id(), copy.key.clone())?;
+                            v.seal_checked_copy(destination.id(), copy.key.clone())?;
                         }
                         Ok(())
                     })

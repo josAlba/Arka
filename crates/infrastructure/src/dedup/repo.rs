@@ -640,27 +640,18 @@ pub(crate) async fn sync_cache(repo: &Repo) -> Result<(), StoreError> {
         })
         .await?;
     }
-    // A known segment that a listing does not show is only forgotten when a **second**
-    // listing in a row does not show it either: a partial or non authoritative listing (a
-    // truncating server, eventual consistency, an interrupted pagination that still says
-    // `Ok`) must not drop real segments, packs and chunks.
-    let (gone, forgotten) = {
-        let cache = repo.cache.clone();
-        let listed_names = names.clone();
-        let missing: Vec<String> = known
-            .iter()
-            .filter(|n| !listed_names.contains(n))
-            .cloned()
-            .collect();
-        blocking(move || {
-            lock(&cache)
-                .reconcile_listing(&listed_names, &missing)
-                .map_err(dedup_error)
-        })
-        .await?
-    };
-    for name in &gone {
-        tracing::info!(segment = %name, "segment not listed once: kept until the next sync");
+    // A known segment that the listing does not show is asked for by its name: a partial or non
+    // authoritative listing (a truncating server, eventual consistency) must not drop real
+    // segments, packs and chunks, and one that is gone (another Arka compacted the destination)
+    // must be forgotten now, before this write counts on chunks whose packs were deleted.
+    let mut forgotten = Vec::new();
+    for name in known.iter().filter(|n| !names.contains(n)) {
+        let object = key(&arka_dedup::repo::segment_path(name))?;
+        if repo.objects.stat(&object).await?.is_some() {
+            tracing::info!(segment = %name, "segment not listed but there: kept");
+        } else {
+            forgotten.push(name.clone());
+        }
     }
     if !forgotten.is_empty() {
         let cache = repo.cache.clone();

@@ -468,6 +468,25 @@ fn internal_errors_still_clean_up_and_fail_the_run() {
     assert_clean(&env);
 }
 
+/// The version is registered: a hiccup of the database afterwards neither fails the run nor
+/// leaves it active (its plan would never copy again), and the staging is removed.
+#[test]
+fn a_run_with_its_version_registered_always_ends_succeeded() {
+    for phase in [RunPhase::Retention, RunPhase::Cleanup] {
+        let (env, plan) = db_env();
+        env.runs.fail_on_phase(phase);
+        let (id, outcome) = run_ok(&env, &plan);
+        assert!(
+            matches!(outcome, RunOutcome::Succeeded { .. }),
+            "{phase:?}: {outcome:?}"
+        );
+        assert_eq!(env.run(id).state(), RunState::Succeeded, "{phase:?}");
+        assert_eq!(env.events_named("RunSucceeded"), 1);
+        assert_eq!(env.versions.all().len(), 1);
+        assert_clean(&env);
+    }
+}
+
 #[test]
 fn orphan_partials_of_the_plan_are_removed() {
     let (env, plan) = db_env();

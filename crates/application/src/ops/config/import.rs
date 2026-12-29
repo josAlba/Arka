@@ -1988,11 +1988,17 @@ impl Apply<'_> {
             s.verification = schedule;
         }
         if let Some(sealed) = draft.webhook.as_ref().and_then(|w| w.value.as_deref()) {
-            let url = WebhookUrl::parse(&self.open(sealed)?)?;
-            let reference = SecretRef::new(WEBHOOK_SECRET)?;
-            self.secrets.push((reference.clone(), url.secret().clone()));
-            s.webhook = Some(reference);
-            s.webhook_display = Some(url.display().to_owned());
+            // One this version does not accept is left out: it must not undo the import of
+            // the servers and tasks (the recovery of a whole Arka, SDD §16.2).
+            match WebhookUrl::parse(&self.open(sealed)?) {
+                Ok(url) => {
+                    let reference = SecretRef::new(WEBHOOK_SECRET)?;
+                    self.secrets.push((reference.clone(), url.secret().clone()));
+                    s.webhook = Some(reference);
+                    s.webhook_display = Some(url.display().to_owned());
+                }
+                Err(e) => tracing::warn!(error = %e, "imported webhook left out"),
+            }
         }
         self.w.settings.save(&s).await?;
         if let Some(mac) = this_mac {

@@ -415,8 +415,10 @@ impl BackupVersion {
         }
         if source.key() != target.key() {
             // The stored hashes cannot be compared (different keys seal different bytes):
-            // only a copy whose content was checked counts.
-            return target.content_verified();
+            // only a copy whose content was checked counts, or one in clear, whose SHA-256
+            // is the one of the content.
+            return target.content_verified()
+                || (target.key().is_none() && target.sha256() == Some(&self.sha256));
         }
         let expected = source.sha256().unwrap_or(&self.sha256);
         target.sha256() == Some(expected)
@@ -433,6 +435,20 @@ impl BackupVersion {
             .copy_mut(destination)
             .ok_or(DomainError::CopyNotFound)?;
         copy.set_key(key);
+        Ok(())
+    }
+
+    /// [`Self::seal_copy`] of a file encrypted from content just checked against the SHA-256
+    /// of the version (a run, the synchronizer): the copy counts as proof in a transfer.
+    pub fn seal_checked_copy(
+        &mut self,
+        destination: DestinationId,
+        key: Option<KeyId>,
+    ) -> Result<(), DomainError> {
+        self.seal_copy(destination, key)?;
+        self.copy_mut(destination)
+            .ok_or(DomainError::CopyNotFound)?
+            .set_content_verified();
         Ok(())
     }
 

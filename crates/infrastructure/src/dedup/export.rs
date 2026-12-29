@@ -142,17 +142,32 @@ fn tree_to_index(tree_db: &Path) -> Result<(), String> {
          UPDATE backup SET compression = 'deflate:6', stored_bytes = NULL, format_version = 2,
                 encryption = NULL;
          DROP TABLE IF EXISTS dedup;
-         ALTER TABLE files DROP COLUMN chunks;
-         ALTER TABLE files DROP COLUMN inode;
-         ALTER TABLE files DROP COLUMN dev;
-         ALTER TABLE files DROP COLUMN reused;
-         ALTER TABLE files DROP COLUMN mtime_nsec;
-         ALTER TABLE files DROP COLUMN ctime_nsec;
-         ALTER TABLE backup DROP COLUMN format;
-         PRAGMA user_version = 2;
-         VACUUM;",
+         ALTER TABLE backup DROP COLUMN format;",
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    // A tree of an older Arka has no nanoseconds.
+    for column in [
+        "chunks",
+        "inode",
+        "dev",
+        "reused",
+        "mtime_nsec",
+        "ctime_nsec",
+    ] {
+        let there: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = ?1)",
+                [column],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if there {
+            conn.execute_batch(&format!("ALTER TABLE files DROP COLUMN {column};"))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    conn.execute_batch("PRAGMA user_version = 2; VACUUM;")
+        .map_err(|e| e.to_string())
 }
 
 /// A free file name in `folder`: `name`, else `stem (2).zip`, `stem (3).zip`…
@@ -334,5 +349,34 @@ mod tests {
             "sftp"
         );
         assert_eq!(source_field("not json", "root"), "");
+    }
+
+    #[test]
+    fn a_tree_without_nanoseconds_becomes_an_index_too() {
+        let dir = tempfile::tempdir().unwrap();
+        for nanos in ["", ", mtime_nsec INTEGER, ctime_nsec INTEGER"] {
+            let path = dir.path().join(format!("{}.sqlite", nanos.len()));
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE files (path TEXT PRIMARY KEY, zip_entry TEXT, chunks BLOB,
+                                     inode INTEGER, dev INTEGER, reused INTEGER{nanos});
+                 CREATE TABLE backup (compression TEXT, stored_bytes INTEGER,
+                                      format_version INTEGER, encryption TEXT, format TEXT);
+                 CREATE TABLE dedup (x);
+                 INSERT INTO files (path, chunks) VALUES ('a.txt', x'00');"
+            ))
+            .unwrap();
+            drop(conn);
+            super::tree_to_index(&path).unwrap();
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            let (entry, columns): (String, i64) = conn
+                .query_row(
+                    "SELECT zip_entry, (SELECT count(*) FROM pragma_table_info('files')) FROM files",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((entry.as_str(), columns), ("files/a.txt", 2));
+        }
     }
 }

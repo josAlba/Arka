@@ -567,7 +567,7 @@ impl BackupPipeline {
         );
         // Encrypted for the public key of the primary (SDD §16.4): its copy is the `.age`.
         if let Some(key) = committed.key.clone() {
-            version.seal_copy(primary.id(), Some(key))?;
+            version.seal_checked_copy(primary.id(), Some(key))?;
         }
         for copy in copies {
             match copy {
@@ -579,7 +579,7 @@ impl BackupPipeline {
                         now,
                     )?;
                     if copy.key.is_some() {
-                        version.seal_copy(id, copy.key.clone())?;
+                        version.seal_checked_copy(id, copy.key.clone())?;
                     }
                 }
                 DedupCopy::Pending(id) => version.copy_pending(id, TargetRole::Copy, now)?,

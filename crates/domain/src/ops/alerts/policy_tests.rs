@@ -618,6 +618,20 @@ fn destination_errors_and_failed_copies() {
         summary(&p.on_event(&failed, &destination_facts(false))),
         vec![(AlertKind::CopyFailed, Some(Severity::Warning))]
     );
+    // Deleting a task closes its pending copies: nothing failed.
+    let closed = storage(S::VersionCopyFailed {
+        version_id: version,
+        plan_id: plan,
+        destination_id: id,
+        code: crate::catalog::PLAN_DELETED.into(),
+        message: "La tarea se eliminó".into(),
+        occurred_at: Timestamp::now(),
+    });
+    assert!(
+        summary(&p.on_event(&closed, &destination_facts(false)))
+            .iter()
+            .all(|(kind, _)| *kind != AlertKind::CopyFailed)
+    );
     let removed = storage(S::DestinationRemoved {
         destination_id: id,
         name: DestinationName::new("SFTP").unwrap(),

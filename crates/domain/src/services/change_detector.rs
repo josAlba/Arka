@@ -42,6 +42,9 @@ pub struct PreviousFile {
     pub size: ByteSize,
     pub mtime: Option<Timestamp>,
     pub local: Option<LocalIdentity>,
+    /// Its row has no nanoseconds (a tree written before Arka kept them): its times are
+    /// compared by seconds, however precise the source is.
+    pub whole_seconds: bool,
     /// The epoch of the key its chunks were made with.
     pub key: DedupKeyId,
     /// Some of its chunks are marked as lost in the cache (a damaged pack, SDD §10.8).
@@ -122,6 +125,10 @@ impl ChangeDetector {
         let Some(previous) = previous else {
             return ChangeDecision::Read(R::New);
         };
+        let precision = match context.precision {
+            TimePrecision::Nanoseconds if previous.whole_seconds => TimePrecision::Seconds,
+            other => other,
+        };
         let reason = if !previous.stored {
             R::NotStored
         } else if previous.key != context.key {
@@ -140,14 +147,14 @@ impl ChangeDetector {
             };
             if now > context.listing_started_at - Self::RACY_WINDOW {
                 R::Racy
-            } else if !same_time(now, before, context.precision) {
+            } else if !same_time(now, before, precision) {
                 R::MtimeChanged
             } else if let Some(local) = observed.local {
                 match previous.local {
                     Some(prev)
                         if prev.inode == local.inode
                             && prev.device == local.device
-                            && same_time(prev.ctime, local.ctime, context.precision) =>
+                            && same_time(prev.ctime, local.ctime, precision) =>
                     {
                         return ChangeDecision::Reuse;
                     }
@@ -208,6 +215,7 @@ mod tests {
             size: ByteSize::new(size),
             mtime: Some(mtime),
             local: None,
+            whole_seconds: false,
             key: KEY,
             chunks_lost: false,
         }
@@ -231,6 +239,19 @@ mod tests {
                 Some(&prev)
             ),
             ChangeDecision::Read(ReadReason::MtimeChanged)
+        );
+        // A row of an older tree has no nanoseconds: compared by seconds.
+        let old = PreviousFile {
+            whole_seconds: true,
+            ..prev
+        };
+        assert!(
+            ChangeDetector::decide(
+                &context(TimePrecision::Nanoseconds),
+                &file(10, later),
+                Some(&old)
+            )
+            .is_reuse()
         );
     }
 
@@ -357,6 +378,7 @@ mod tests {
                 size: ByteSize::new(size_b),
                 mtime: Some(base + SignedDuration::from_nanos(mtime_b)),
                 local: None,
+                whole_seconds: false,
                 key: DedupKeyId::from_bytes([key_b; 8]),
                 chunks_lost: lost,
             };
