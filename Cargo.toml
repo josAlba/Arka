@@ -13,6 +13,8 @@ repository = "https://github.com/josAlba/Arka"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# Un lint de clippy más nuevo que el del equipo (abajo) no es un aviso.
+unknown_lints = "allow"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
@@ -20,6 +22,8 @@ expect_used = "warn"
 panic = "deny"
 dbg_macro = "deny"
 todo = "warn"
+# Los VOs se validan en `TryFrom`/`new` (AGENTS.md §4.2); clippy 1.101 pediría `FromStr`.
+try_from_instead_of_from_str = "allow"
 
 # Desarrollo: depuración ligera para que target/ no crezca a decenas de GB.
 [profile.dev]
