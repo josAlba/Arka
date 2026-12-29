@@ -171,61 +171,6 @@ impl FileWriter for LocalConnector {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use arka_domain::inventory::{Access, Host};
-    use arka_domain::shared::ServerId;
-    use futures::io::Cursor;
-    use tokio_util::sync::CancellationToken;
-
-    use super::*;
-
-    fn conn() -> ResolvedAccess {
-        ResolvedAccess::new(
-            ServerId::new(),
-            Host::parse("localhost").unwrap(),
-            Access::local(),
-            Duration::from_secs(5),
-            vec![],
-        )
-    }
-
-    #[tokio::test]
-    async fn local_writes_are_atomic_and_keep_metadata() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = RemotePath::new(dir.path().join("out").to_str().unwrap()).unwrap();
-        let w = LocalConnector::new();
-        w.check_writable(&conn(), &root).await.unwrap();
-        let file = RemotePath::new(format!("{root}/a/b.txt")).unwrap();
-        assert_eq!(w.exists(&conn(), &file).await.unwrap(), None);
-        w.create_dir_all(&conn(), &RemotePath::new(format!("{root}/a")).unwrap())
-            .await
-            .unwrap();
-        let modified = arka_time::from_unix_seconds(1_700_000_000);
-        let n = w
-            .write_atomic(
-                &conn(),
-                &file,
-                &EntryMeta {
-                    size: Some(5),
-                    modified,
-                    unix_mode: Some(0o600),
-                },
-                Box::new(Cursor::new(b"hello".to_vec())),
-                &TransferContext::detached(CancellationToken::new()),
-            )
-            .await
-            .unwrap();
-        assert_eq!(n, 5);
-        let st = w.exists(&conn(), &file).await.unwrap().unwrap();
-        assert_eq!(st.size, 5);
-        assert_eq!(st.modified, modified);
-        assert!(w.exists(&conn(), &root).await.unwrap().unwrap().is_dir);
-    }
-}
-
 /// `FileWriter` for a Docker volume (RF-58): the files of a restore go to its mount point
 /// through the SSH login of the Docker access (as SFTP), or straight to this computer.
 #[derive(Default)]
@@ -304,5 +249,60 @@ impl FileWriter for DockerVolumeWriter {
         self.writer(local)
             .write_atomic(&conn, path, meta, data, ctx)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use arka_domain::inventory::{Access, Host};
+    use arka_domain::shared::ServerId;
+    use futures::io::Cursor;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+
+    fn conn() -> ResolvedAccess {
+        ResolvedAccess::new(
+            ServerId::new(),
+            Host::parse("localhost").unwrap(),
+            Access::local(),
+            Duration::from_secs(5),
+            vec![],
+        )
+    }
+
+    #[tokio::test]
+    async fn local_writes_are_atomic_and_keep_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = RemotePath::new(dir.path().join("out").to_str().unwrap()).unwrap();
+        let w = LocalConnector::new();
+        w.check_writable(&conn(), &root).await.unwrap();
+        let file = RemotePath::new(format!("{root}/a/b.txt")).unwrap();
+        assert_eq!(w.exists(&conn(), &file).await.unwrap(), None);
+        w.create_dir_all(&conn(), &RemotePath::new(format!("{root}/a")).unwrap())
+            .await
+            .unwrap();
+        let modified = arka_time::from_unix_seconds(1_700_000_000);
+        let n = w
+            .write_atomic(
+                &conn(),
+                &file,
+                &EntryMeta {
+                    size: Some(5),
+                    modified,
+                    unix_mode: Some(0o600),
+                },
+                Box::new(Cursor::new(b"hello".to_vec())),
+                &TransferContext::detached(CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(n, 5);
+        let st = w.exists(&conn(), &file).await.unwrap().unwrap();
+        assert_eq!(st.size, 5);
+        assert_eq!(st.modified, modified);
+        assert!(w.exists(&conn(), &root).await.unwrap().unwrap().is_dir);
     }
 }
