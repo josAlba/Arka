@@ -333,12 +333,95 @@ pub fn run_log_targets() -> Targets {
         .with_target("arka_engines", LevelFilter::DEBUG)
 }
 
+/// Days of `arka.log.<date>` kept: older files are deleted when the day changes.
+const MAX_LOG_FILES: usize = 14;
+
+/// The most `arka.log` grows in a day (SDD §17).
+const MAX_LOG_BYTES_PER_DAY: u64 = 50_000_000;
+
+/// A writer that stops writing once a day has used its budget: a component that logs in a
+/// loop must never fill the disk. The day is the UTC day, the same one the daily file
+/// rotates on. Past the cap, one line says so and the rest of the day is dropped.
+pub struct DailyCap<W> {
+    inner: W,
+    cap: u64,
+    day: u64,
+    written: u64,
+    dropped: bool,
+    today: fn() -> u64,
+}
+
+fn utc_day() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400)
+}
+
+impl<W: io::Write> DailyCap<W> {
+    #[must_use]
+    pub fn new(inner: W, cap: u64) -> Self {
+        Self::with_clock(inner, cap, utc_day)
+    }
+
+    fn with_clock(inner: W, cap: u64, today: fn() -> u64) -> Self {
+        Self {
+            inner,
+            cap,
+            day: today(),
+            written: 0,
+            dropped: false,
+            today,
+        }
+    }
+}
+
+impl<W: io::Write> io::Write for DailyCap<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let day = (self.today)();
+        if day != self.day {
+            self.day = day;
+            self.written = 0;
+            self.dropped = false;
+        }
+        if self.written + buf.len() as u64 > self.cap {
+            if !self.dropped {
+                self.dropped = true;
+                let note = format!(
+                    "log limit reached: arka.log already has {} MB today; later lines are dropped until tomorrow\n",
+                    self.cap / 1_000_000
+                );
+                self.inner.write_all(note.as_bytes())?;
+            }
+            // Pretend it was written: the caller must not retry.
+            return Ok(buf.len());
+        }
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Installs the global subscriber. Keep the guard alive: it flushes the file on drop.
 #[must_use]
 pub fn init(logs_dir: &Path) -> Option<WorkerGuard> {
-    let file = std::fs::create_dir_all(logs_dir).ok().map(|()| {
-        tracing_appender::non_blocking(tracing_appender::rolling::daily(logs_dir, "arka.log"))
-    });
+    let file = std::fs::create_dir_all(logs_dir)
+        .ok()
+        .and_then(|()| {
+            tracing_appender::rolling::Builder::new()
+                .rotation(tracing_appender::rolling::Rotation::DAILY)
+                .filename_prefix("arka.log")
+                .max_log_files(MAX_LOG_FILES)
+                .build(logs_dir)
+                .map_err(|e| eprintln!("log file not opened: {e}"))
+                .ok()
+        })
+        .map(|appender| {
+            tracing_appender::non_blocking(DailyCap::new(appender, MAX_LOG_BYTES_PER_DAY))
+        });
     let (file_layer, guard) = match file {
         Some((writer, guard)) => (
             Some(
@@ -366,6 +449,33 @@ pub fn init(logs_dir: &Path) -> Option<WorkerGuard> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static DAY: AtomicU64 = AtomicU64::new(1);
+
+    fn fake_day() -> u64 {
+        DAY.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn the_daily_cap_drops_lines_until_the_next_day() {
+        let mut w = super::DailyCap::with_clock(Vec::new(), 100, fake_day);
+        for _ in 0..50 {
+            w.write_all(b"0123456789\n").unwrap();
+        }
+        let text = String::from_utf8(w.inner.clone()).unwrap();
+        assert_eq!(text.matches("0123456789").count(), 9, "{text}");
+        assert_eq!(text.matches("log limit reached").count(), 1, "{text}");
+        DAY.store(2, Ordering::SeqCst);
+        w.write_all(b"new day\n").unwrap();
+        assert!(
+            String::from_utf8(w.inner.clone())
+                .unwrap()
+                .ends_with("new day\n")
+        );
+    }
 
     use arka_application::ports::RunLogReader;
 
