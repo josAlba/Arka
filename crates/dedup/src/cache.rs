@@ -230,6 +230,17 @@ impl IndexCache {
         Ok(())
     }
 
+    /// Whether a segment in the destination names a pack (it is confirmed and present).
+    pub fn confirms_pack(&self, pack_id: &PackId) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM packs p WHERE p.pack_id = ?1 AND NOT p.missing
+                    AND EXISTS (SELECT 1 FROM pack_segments s WHERE s.pack_id = p.pack_id))",
+            [pack_id.0],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Marks a pack as damaged or absent (the periodic check): its chunks are not found
     /// there any more, and those with no other copy become *lost*.
     pub fn mark_pack_missing(&mut self, pack_id: &PackId, missing: bool) -> Result<()> {
@@ -255,6 +266,16 @@ impl IndexCache {
         )?;
         tx.commit()?;
         Ok(n as u64)
+    }
+
+    /// Whether a pack of the epoch `key` is known (confirmed or not, present or missing): a
+    /// segment of the destination names it, so `key.age` was sealed with it.
+    pub fn has_key(&self, key: &KeyId) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM packs WHERE key_id = ?1)",
+            [key.0],
+            |r| r.get(0),
+        )?)
     }
 
     /// Packs recorded but not confirmed yet.

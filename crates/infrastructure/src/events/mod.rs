@@ -89,6 +89,9 @@ pub struct OutboxRelay {
     projections: Option<ProjectionRunner>,
     poll_interval: Duration,
     batch: u32,
+    /// One pass at a time: the shut-down pass and the background loop must not read the same
+    /// pending events and publish them twice.
+    pass: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl OutboxRelay {
@@ -106,6 +109,7 @@ impl OutboxRelay {
             projections: None,
             poll_interval: Self::DEFAULT_POLL,
             batch: 256,
+            pass: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -126,6 +130,7 @@ impl OutboxRelay {
     /// Returns the number of events published. A projection error is logged and does not
     /// stop the publication (the projector retries on the next pass).
     pub async fn run_once(&self) -> Result<usize, RepoError> {
+        let _pass = self.pass.lock().await;
         if let Some(runner) = &self.projections
             && let Err(e) = runner.catch_up().await
         {

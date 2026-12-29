@@ -326,8 +326,10 @@ impl CopySynchronizer {
             Ok(stored) => {
                 self.update(version_id, |v| {
                     v.copy_stored(destination.id(), TargetRole::Copy, stored.stored(), now)?;
-                    // Also `None`: a repaired copy may have been encrypted before.
-                    v.seal_copy(destination.id(), stored.key.clone())
+                    if stored.key.is_some() {
+                        v.seal_checked_copy(destination.id(), stored.key.clone())?;
+                    }
+                    Ok(())
                 })
                 .await?;
                 super::support::record_speed(
@@ -453,7 +455,10 @@ impl CopySynchronizer {
                             (copy.stored_size, copy.stored_sha256.clone()),
                             now,
                         )?;
-                        v.seal_copy(destination.id(), copy.key.clone())
+                        if copy.key.is_some() {
+                            v.seal_checked_copy(destination.id(), copy.key.clone())?;
+                        }
+                        Ok(())
                     })
                     .await?;
                     super::support::record_speed(

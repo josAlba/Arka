@@ -49,6 +49,10 @@ pub struct FileStat {
     pub ctime: Option<i64>,
     /// Creación (`btime`: macOS, Windows y algunos sistemas de ficheros de Linux).
     pub btime: Option<i64>,
+    /// Nanosegundos de `mtime` y `ctime` (orígenes locales: la detección de cambios de las
+    /// copias incrementales exige más precisión que el segundo, ADR-013 §9).
+    pub mtime_nsec: Option<u32>,
+    pub ctime_nsec: Option<u32>,
     pub uid: Option<u32>,
     pub gid: Option<u32>,
     pub owner: Option<String>,
@@ -400,14 +404,29 @@ pub async fn copy_files_to_zip(
         match entry.kind {
             EntryKind::Dir => match sender.add_directory(&name, meta).await {
                 Ok(_) => stats.dirs += 1,
-                Err(EngineError::InvalidInput(m)) => warn(&mut stats, m),
+                // A name the zip cannot represent is a failed copy, not a silent warning:
+                // the version would not be what the source holds.
                 Err(e) => return Err(e),
             },
             EntryKind::Symlink => {
                 let target = entry.link_target.clone().unwrap_or_default();
+                // An absolute target or one that climbs out of the root would make the whole
+                // version unrestorable (the reader rejects it): it is left out with a warning.
+                if target.starts_with('/')
+                    || target.split('/').any(|s| s == "..")
+                    || target.contains('\0')
+                {
+                    warn(
+                        &mut stats,
+                        format!(
+                            "symlink not stored (its target leaves the root): {} -> {target}",
+                            entry.rel_path
+                        ),
+                    );
+                    continue;
+                }
                 match sender.add_symlink(&name, &target, meta).await {
                     Ok(_) => stats.symlinks += 1,
-                    Err(EngineError::InvalidInput(m)) => warn(&mut stats, m),
                     Err(e) => return Err(e),
                 }
             }
@@ -427,10 +446,6 @@ pub async fn copy_files_to_zip(
                 };
                 match sender.start_entry(&name, meta).await {
                     Ok(()) => {}
-                    Err(EngineError::InvalidInput(m)) => {
-                        warn(&mut stats, m);
-                        continue;
-                    }
                     Err(e) => return Err(e),
                 }
                 let mut copied: u64 = 0;

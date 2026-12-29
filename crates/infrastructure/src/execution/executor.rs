@@ -397,7 +397,7 @@ impl TokioRunExecutor {
             return Some(run);
         };
         let (version, size) = match adopter.adopt(&run).await {
-            Ok(AdoptOutcome::Nothing) => return Some(run),
+            Ok(AdoptOutcome::Nothing | AdoptOutcome::Unconfirmed { .. }) => return Some(run),
             Ok(AdoptOutcome::Discarded { file, reason }) => {
                 recovery.discarded.push(DiscardedFile {
                     run: run.id(),
@@ -425,7 +425,11 @@ impl TokioRunExecutor {
             if run.current_phase() == Some(RunPhase::Storing) {
                 run.begin_phase(RunPhase::Cataloging, now)?;
             }
-            run.complete_phase(RunPhase::Cataloging, size, 1, now)?;
+            if !run.phase_completed(RunPhase::Cataloging) {
+                run.complete_phase(RunPhase::Cataloging, size, 1, now)?;
+            }
+            // It may have died later, in the retention or the cleanup.
+            run.settle_phases(now);
             run.succeed(version, now)
         })();
         if let Err(e) = closed {

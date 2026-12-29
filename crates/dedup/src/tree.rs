@@ -55,7 +55,8 @@ CREATE TABLE files (
     mtime INTEGER, ctime INTEGER, btime INTEGER, atime INTEGER,
     symlink_target TEXT, sha256 TEXT, crc32 INTEGER, zip_entry TEXT, stored_size INTEGER,
     status TEXT NOT NULL, note TEXT,
-    chunks BLOB, inode INTEGER, dev INTEGER, reused INTEGER NOT NULL DEFAULT 0
+    chunks BLOB, inode INTEGER, dev INTEGER, reused INTEGER NOT NULL DEFAULT 0,
+    mtime_nsec INTEGER, ctime_nsec INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE db_tables (
     "schema" TEXT, name TEXT NOT NULL, kind TEXT NOT NULL, engine TEXT, collation TEXT,
@@ -124,6 +125,10 @@ pub struct TreeFile {
     pub dev: Option<i64>,
     /// Taken from the previous tree without reading the file.
     pub reused: bool,
+    /// Nanoseconds of `mtime` and `ctime` (local sources, ADR-013 §9). A tree written by an
+    /// older Arka has no column: they are `None` and their seconds still compare.
+    pub mtime_nsec: Option<i64>,
+    pub ctime_nsec: Option<i64>,
 }
 
 /// The row of `dedup`.
@@ -256,9 +261,10 @@ impl TreeWriter {
     pub fn add_file(&self, f: &TreeFile) -> Result<()> {
         let mut stmt = self.conn.prepare_cached(
             "INSERT INTO files (path, kind, size, mode, uid, gid, owner, group_name, mtime, ctime,
-                btime, atime, symlink_target, sha256, status, note, chunks, inode, dev, reused)
+                btime, atime, symlink_target, sha256, status, note, chunks, inode, dev, reused,
+                mtime_nsec, ctime_nsec)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?18, ?19, ?20)",
+                ?18, ?19, ?20, ?21, ?22)",
         )?;
         stmt.execute(params![
             f.path,
@@ -280,7 +286,9 @@ impl TreeWriter {
             chunks_blob(&f.chunks),
             f.inode,
             f.dev,
-            i64::from(f.reused)
+            i64::from(f.reused),
+            f.mtime_nsec,
+            f.ctime_nsec
         ])?;
         Ok(())
     }
@@ -436,6 +444,8 @@ pub struct TreeReader {
     // Fields drop in order: the connection closes before the scratch file is removed.
     conn: Connection,
     _scratch: ScratchFile,
+    /// The tree has the nanosecond columns (written by this Arka).
+    nanos: bool,
 }
 
 impl TreeReader {
@@ -445,9 +455,15 @@ impl TreeReader {
         let guard = ScratchFile(scratch.to_path_buf());
         decompress(compressed, scratch)?;
         let conn = open_checked(scratch)?;
+        let nanos: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('files') WHERE name = 'mtime_nsec'",
+            [],
+            |r| r.get(0),
+        )?;
         Ok(Self {
             conn,
             _scratch: guard,
+            nanos,
         })
     }
 
@@ -522,7 +538,23 @@ impl TreeReader {
     const FILE_COLUMNS: &'static str = "path, kind, size, mode, uid, gid, owner, group_name, \
         mtime, ctime, btime, atime, symlink_target, sha256, status, note, chunks, inode, dev, reused";
 
-    fn file_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(TreeFile, Option<Vec<u8>>)> {
+    /// The columns of a tree with the nanosecond ones (this Arka); an older tree has none.
+    const FILE_COLUMNS_NANOS: &'static str = "path, kind, size, mode, uid, gid, owner, group_name, \
+        mtime, ctime, btime, atime, symlink_target, sha256, status, note, chunks, inode, dev, reused, \
+        mtime_nsec, ctime_nsec";
+
+    fn columns(&self) -> &'static str {
+        if self.nanos {
+            Self::FILE_COLUMNS_NANOS
+        } else {
+            Self::FILE_COLUMNS
+        }
+    }
+
+    fn file_row(
+        r: &rusqlite::Row<'_>,
+        nanos: bool,
+    ) -> rusqlite::Result<(TreeFile, Option<Vec<u8>>)> {
         Ok((
             TreeFile {
                 path: r.get(0)?,
@@ -545,6 +577,16 @@ impl TreeReader {
                 inode: r.get(17)?,
                 dev: r.get(18)?,
                 reused: r.get::<_, i64>(19)? != 0,
+                mtime_nsec: if nanos {
+                    r.get::<_, Option<i64>>(20)?
+                } else {
+                    None
+                },
+                ctime_nsec: if nanos {
+                    r.get::<_, Option<i64>>(21)?
+                } else {
+                    None
+                },
             },
             r.get(16)?,
         ))
@@ -560,9 +602,9 @@ impl TreeReader {
         let row = self
             .connection()
             .query_row(
-                &format!("SELECT {} FROM files WHERE path = ?1", Self::FILE_COLUMNS),
+                &format!("SELECT {} FROM files WHERE path = ?1", self.columns()),
                 [path],
-                Self::file_row,
+                |r| Self::file_row(r, self.nanos),
             )
             .optional()?;
         row.map(Self::finish_row).transpose()
@@ -572,11 +614,11 @@ impl TreeReader {
     pub fn for_each_file(&self, mut f: impl FnMut(TreeFile) -> Result<()>) -> Result<()> {
         let mut stmt = self.connection().prepare(&format!(
             "SELECT {} FROM files ORDER BY path",
-            Self::FILE_COLUMNS
+            self.columns()
         ))?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
-            f(Self::finish_row(Self::file_row(row)?)?)?;
+            f(Self::finish_row(Self::file_row(row, self.nanos)?)?)?;
         }
         Ok(())
     }

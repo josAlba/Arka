@@ -381,6 +381,42 @@ fn cancelling_leaves_the_source_untouched() {
 }
 
 #[test]
+fn two_transfers_at_the_same_time_queue_only_one() {
+    let w = world();
+    let (disk, _) = w.disk("Disco nuevo", "AAAA-0009");
+    let bus = w.fakes.commands(&w.env);
+    let command = || TransferDestination {
+        from_id: w.fakes.this_mac().to_string(),
+        to_id: disk.id().to_string(),
+        mode: TransferModeDto::Copy,
+        plan_ids: None,
+        retarget_plans: false,
+        remove_source: false,
+        allow_decrypt: false,
+    };
+    // The same bus (the app's): the handler serialises the check and the save.
+    let (first, second) = block_on(futures::future::join(
+        bus.dispatch(command()),
+        bus.dispatch(command()),
+    ));
+    let outcomes = [first, second];
+    assert_eq!(
+        outcomes.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "only one transfer queues: {outcomes:?}"
+    );
+    let refused = outcomes.iter().find(|r| r.is_err()).unwrap();
+    assert_eq!(refused.as_ref().unwrap_err().code(), "transfer_busy");
+    let listed = block_on(
+        w.fakes
+            .queries(&w.env)
+            .ask(ListDestinationTransfers { open_only: true }),
+    )
+    .unwrap();
+    assert_eq!(listed.len(), 1);
+}
+
+#[test]
 fn a_second_transfer_on_the_same_destination_is_refused() {
     let w = world();
     let (disk, _) = w.disk("Disco nuevo", "AAAA-0001");
@@ -705,7 +741,10 @@ mod dedup {
         ReplicateRequest, ReplicatedCopy, TreeAdoption,
     };
     use super::super::ports::CompactionReason;
-    use super::{CopySynchronizer, NoProgress, TransferModeDto, World, world};
+    use super::{
+        CopySynchronizer, NoProgress, QuotaPolicyDto, TransferModeDto, World, quota, set_quota,
+        world,
+    };
     use crate::ops::ports::RepositoryScan;
     use crate::ports::{
         ArchiveEntries, ArchiveError, PlanRepository, StoreError, TransferContext,
@@ -856,6 +895,45 @@ mod dedup {
         v.pull_events();
         block_on(w.env.versions.save(&mut v)).unwrap();
         v
+    }
+
+    #[test]
+    fn the_quota_starts_from_what_the_planner_can_release() {
+        let mut w = world();
+        let repos = Arc::new(Repos::default());
+        w.fakes.ctx.repositories = repos.clone();
+        let versions = [
+            dedup_version(&w, 1, None),
+            dedup_version(&w, 2, None),
+            dedup_version(&w, 3, None),
+        ];
+        // 3.6 GB of trees plus 1.5 GB of garbage: the garbage is what the compaction frees,
+        // and the maximum (4 GB) is exceeded only if it is ignored.
+        let chunk = |n: u8| arka_domain::shared::ChunkId::from_bytes([n; 32]);
+        let mut space = arka_domain::services::RepositorySpace::new();
+        for (i, v) in versions.iter().enumerate() {
+            let id = chunk(u8::try_from(i + 1).unwrap());
+            space.add_chunk(id, ByteSize::new(1_200_000_000));
+            // The trees themselves are tiny; the chunks are what the versions share.
+            space.add_tree(v.id(), w.plan.id(), ByteSize::new(10), [id]);
+        }
+        space.add_chunk(chunk(9), ByteSize::new(1_500_000_000));
+        *repos.space.lock().unwrap() = Some(space);
+        set_quota(
+            &w,
+            w.fakes.this_mac(),
+            Some(quota(4, QuotaPolicyDto::FreeOldest)),
+        );
+        let sync = CopySynchronizer::new(w.fakes.ctx.clone(), Arc::new(NoProgress));
+        let report = block_on(sync.deliver(w.fakes.this_mac(), &CancellationToken::new())).unwrap();
+        assert_eq!(report.quota_freed, 0);
+        assert!(
+            !w.fakes
+                .destinations
+                .get_now(w.fakes.this_mac())
+                .is_quota_exceeded(),
+            "the garbage the compaction frees is not a false alarm"
+        );
     }
 
     #[test]

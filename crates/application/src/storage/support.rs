@@ -850,11 +850,14 @@ pub(crate) async fn enforce_quota(
         ),
     };
     let mut outcome = QuotaOutcome::default();
-    let mut used = decision.used;
+    // What the planner says is left once everything it can free is freed: it already
+    // discounts the garbage of the repository and the trees a compaction releases. Only a
+    // deletion that fails has to be added back.
+    let mut used = decision.used_after;
     let reason = arka_domain::catalog::DeletionReason::Retention {
         rule: RetentionRule::DestinationQuota,
     };
-    for (id, _, size) in &decision.delete {
+    for (id, _, frees) in &decision.delete {
         let Some(deleted) = release_copy(
             ctx,
             &*ctx.versions,
@@ -866,6 +869,7 @@ pub(crate) async fn enforce_quota(
         )
         .await
         else {
+            used = used + *frees;
             continue;
         };
         let tree = deleted.tree;
@@ -873,8 +877,7 @@ pub(crate) async fn enforce_quota(
         // A tree frees its chunks only when the compaction deletes them: until then the
         // destination still uses them (ADR-013 §5).
         if !tree {
-            outcome.freed = outcome.freed + *size;
-            used = used.saturating_sub(*size);
+            outcome.freed = outcome.freed + *frees;
         }
     }
     if decision.compact {

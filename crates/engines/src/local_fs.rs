@@ -167,6 +167,8 @@ fn file_stat(md: &std::fs::Metadata, names: &mut Names) -> FileStat {
             atime: Some(md.atime()),
             ctime: Some(md.ctime()),
             btime: unix_secs(md.created()),
+            mtime_nsec: u32::try_from(md.mtime_nsec()).ok(),
+            ctime_nsec: u32::try_from(md.ctime_nsec()).ok(),
             uid: Some(uid),
             gid: Some(gid),
             owner: names.user(uid),
@@ -577,8 +579,10 @@ mod tests {
         let idx = all.iter().find(|e| e.rel_path == "index.php").unwrap();
         assert_eq!(idx.size, 13);
         assert!(idx.mtime.is_some());
-        // Unix modes only exist on Unix.
+        // Unix modes only exist on Unix; local times carry nanoseconds (ADR-013 §9).
         assert_eq!(idx.mode.is_some(), cfg!(unix));
+        #[cfg(unix)]
+        assert!(idx.stat.mtime_nsec.is_some());
 
         let php = list(dir.path(), &s(&["*.php"]), &[]).await.unwrap();
         let names: Vec<&str> = php.iter().map(|e| e.rel_path.as_str()).collect();
@@ -662,6 +666,73 @@ mod tests {
         assert!(names.contains(&"files/src/app/b.js"));
         assert!(names.contains(&"files/empty/"));
         assert!(!names.iter().any(|n| n.contains("debug.log")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_absolute_symlink_is_left_out_and_the_version_restores() {
+        let dir = tree();
+        std::os::unix::fs::symlink("/etc/nginx/sites-enabled/x", dir.path().join("abs-link"))
+            .unwrap();
+        let entries = list(dir.path(), &[], &s(&["node_modules", "*.log"]))
+            .await
+            .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = out.path().join("files.zip.partial");
+        let (mut tx, handle) = spawn_streaming_zip(&zip_path, ArchiveOptions::default());
+        let stats = copy_files_to_zip(
+            &LocalFs::new(),
+            &entries,
+            &mut tx,
+            "files/",
+            &NoProgress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        tx.add_bytes("manifest.json", bytes::Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        tx.finish().await.unwrap();
+        let _ = handle.await.unwrap().unwrap();
+        assert!(
+            stats.warnings.iter().any(|w| w.rel_path == "abs-link"),
+            "{:?}",
+            stats.warnings
+        );
+        // The archive is readable (the rejected link is not in it).
+        let v = tokio::task::spawn_blocking(move || verify(&zip_path, &NoProgress))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!v.entries.iter().any(|e| e.name.contains("abs-link")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_name_the_zip_cannot_represent_fails_the_copy() {
+        let dir = tree();
+        // `\` is a valid POSIX name and the zip format cannot carry it as a path.
+        std::fs::write(dir.path().join("a\\b.txt"), b"x").unwrap();
+        let entries = list(dir.path(), &[], &s(&["node_modules", "*.log"]))
+            .await
+            .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = out.path().join("files.zip.partial");
+        let (mut tx, handle) = spawn_streaming_zip(&zip_path, ArchiveOptions::default());
+        let err = copy_files_to_zip(
+            &LocalFs::new(),
+            &entries,
+            &mut tx,
+            "files/",
+            &NoProgress,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, EngineError::InvalidInput(_)), "{err:?}");
+        drop(tx);
+        let _ = handle.await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

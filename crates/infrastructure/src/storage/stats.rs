@@ -90,6 +90,9 @@ fn change_of(event: &StorageEvent) -> Option<(DestinationId, Change, Timestamp)>
             (id, Change::Presence(false), at)
         }
         S::VersionCopyStored { .. } => (id, Change::Delivery(true), at),
+        S::VersionCopyFailed { code, .. } if code == arka_domain::catalog::PLAN_DELETED => {
+            return None;
+        }
         S::VersionCopyFailed { .. } => (id, Change::Delivery(false), at),
         S::DestinationRemoved { .. } => (id, Change::Remove, at),
         _ => return None,

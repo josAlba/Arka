@@ -356,11 +356,13 @@ impl Repo {
     }
 
     /// An object as a clear local file: in place on a volume when it is in clear, otherwise
-    /// downloaded (and decrypted) to `dir` (removed with the returned guard).
+    /// downloaded (and decrypted) to `dir` (removed with the returned guard). The download
+    /// streams to the file and stops as soon as `cancel` is cancelled.
     pub(crate) async fn fetch_plain(
         &self,
         object: &ObjectKey,
         dir: &Path,
+        cancel: &CancellationToken,
     ) -> Result<(PathBuf, Option<Temp>), StoreError> {
         let sealed = object.as_str().ends_with(AGE_SUFFIX);
         let local = self.objects.local_path(object).filter(|p| p.is_file());
@@ -376,10 +378,7 @@ impl Repo {
             None => {
                 let path = dir.join(format!("{id}.download"));
                 let guard = Temp(path.clone());
-                let bytes = read_all(&*self.objects, object).await?;
-                tokio::fs::write(&path, bytes)
-                    .await
-                    .map_err(|e| StoreError::Io(format!("{}: {e}", path.display())))?;
+                self.download(object, &path, cancel).await?;
                 (path, Some(guard))
             }
         };
@@ -399,6 +398,40 @@ impl Repo {
         .await?;
         drop(download);
         Ok((path, Some(guard)))
+    }
+
+    /// Streams an object to `path` (as it is stored), checking `cancel` between buffers.
+    pub(crate) async fn download(
+        &self,
+        object: &ObjectKey,
+        path: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<(), StoreError> {
+        use tokio::io::AsyncWriteExt;
+        let ctx = TransferContext::detached(cancel.clone());
+        let mut reader = self.objects.get(object, &ctx).await?;
+        let mut file = tokio::fs::File::create(path)
+            .await
+            .map_err(|e| StoreError::Io(format!("{}: {e}", path.display())))?;
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            if cancel.is_cancelled() {
+                return Err(StoreError::Io("cancelled".into()));
+            }
+            let n = futures::AsyncReadExt::read(&mut reader, &mut buf)
+                .await
+                .map_err(|e| StoreError::Io(format!("{object}: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(buf.get(..n).unwrap_or_default())
+                .await
+                .map_err(|e| StoreError::Io(format!("{}: {e}", path.display())))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| StoreError::Io(format!("{}: {e}", path.display())))?;
+        Ok(())
     }
 
     /// The stored bytes of a blob, decrypted: a byte range of its pack (in place on a
@@ -607,12 +640,24 @@ pub(crate) async fn sync_cache(repo: &Repo) -> Result<(), StoreError> {
         })
         .await?;
     }
-    let gone: Vec<String> = known.into_iter().filter(|n| !names.contains(n)).collect();
-    if !gone.is_empty() {
+    // A known segment that the listing does not show is asked for by its name: a partial or non
+    // authoritative listing (a truncating server, eventual consistency) must not drop real
+    // segments, packs and chunks, and one that is gone (another Arka compacted the destination)
+    // must be forgotten now, before this write counts on chunks whose packs were deleted.
+    let mut forgotten = Vec::new();
+    for name in known.iter().filter(|n| !names.contains(n)) {
+        let object = key(&arka_dedup::repo::segment_path(name))?;
+        if repo.objects.stat(&object).await?.is_some() {
+            tracing::info!(segment = %name, "segment not listed but there: kept");
+        } else {
+            forgotten.push(name.clone());
+        }
+    }
+    if !forgotten.is_empty() {
         let cache = repo.cache.clone();
         blocking(move || {
             let mut cache = lock(&cache);
-            for name in &gone {
+            for name in &forgotten {
                 cache.forget_segment(name).map_err(dedup_error)?;
             }
             cache.discard_unconfirmed().map_err(dedup_error)?;

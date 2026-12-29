@@ -87,6 +87,9 @@ pub struct AppContext {
     pub servers: Arc<dyn ServerRepository>,
     pub server_groups: Arc<dyn ServerGroupRepository>,
     pub plans: Arc<dyn PlanRepository>,
+    /// The destinations of this Arka: the source volume of a task must not be one of them
+    /// (`SourceVolumeIsDestination`).
+    pub destinations: Arc<dyn crate::storage::ports::DestinationRepository>,
     pub runs: Arc<dyn RunRepository>,
     pub versions: Arc<dyn VersionRepository>,
     pub settings: Arc<dyn SettingsRepository>,

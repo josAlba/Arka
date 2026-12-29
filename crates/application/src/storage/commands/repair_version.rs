@@ -191,9 +191,11 @@ impl CommandHandler<RepairVersion> for RepairVersionHandler {
                 }
                 continue;
             }
-            // The synchronizer only delivers to the destinations the task uses now.
+            // The synchronizer only delivers to the destinations a live task uses now.
             let used = destinations.get(id).is_some_and(Destination::is_enabled)
-                && plan.as_ref().is_some_and(|p| p.targets().contains(*id));
+                && plan
+                    .as_ref()
+                    .is_some_and(|p| !p.is_deleted() && p.targets().contains(*id));
             if !used {
                 out.not_targets.push(name(id));
                 continue;
@@ -521,6 +523,19 @@ mod tests {
         );
         let out = s.repair();
         assert_eq!(out.not_targets, vec!["NAS".to_owned()]);
+        assert_eq!(s.state(usb), CopyState::Corrupt);
+    }
+
+    #[test]
+    fn a_version_of_a_deleted_task_does_not_wait_forever() {
+        let s = setup();
+        let (usb, now) = (s.usb, s.env.clock.now());
+        s.store.put(&s.file(), b"rotten".to_vec(), "");
+        s.mark(|v| v.mark_copy_corrupt(usb, now).unwrap());
+        let mut plan = s.env.plan(s.plan.id());
+        plan.delete(now).unwrap();
+        block_on(s.env.plans.save(&mut plan)).unwrap();
+        assert_eq!(s.repair().not_targets, vec!["NAS".to_owned()]);
         assert_eq!(s.state(usb), CopyState::Corrupt);
     }
 }

@@ -120,6 +120,21 @@ impl DedupKey {
         KeyId(id)
     }
 
+    /// An HMAC of `data` with this key: a marker stored in clear in the destination that
+    /// this installation can check without the identity of the destination (the key itself
+    /// never leaves the keychain).
+    pub fn sign(&self, data: &[u8]) -> [u8; 32] {
+        use hmac::Mac;
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0)
+            .unwrap_or_else(|_| unreachable!("HMAC accepts any key length"));
+        mac.update(b"arka-key-age-marker\0");
+        mac.update(data);
+        let out = mac.finalize().into_bytes();
+        let mut mac = [0u8; 32];
+        mac.copy_from_slice(&out);
+        mac
+    }
+
     /// Derives the chunk-id key and the gear table.
     pub fn derive(&self) -> Keys {
         let hk = Hkdf::<Sha256>::new(Some(HKDF_SALT), &self.0);

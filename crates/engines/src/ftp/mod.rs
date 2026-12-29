@@ -415,8 +415,17 @@ impl FtpClient {
             }),
             Err(e) => {
                 let err = map_ftp_err(e, path);
-                // The connection is still fine after a refused RETR (missing file…).
+                // `REST` is session state: a failed `RETR` would leave the next reader of
+                // this pooled connection at the old offset (a silently truncated file).
+                let reset = if offset > 0 {
+                    self.stream.resume_transfer(0).await.is_ok()
+                } else {
+                    true
+                };
+                // The connection is still fine after a refused RETR (missing file…), but
+                // only once its restart offset is back to zero.
                 if let Some(release) = release
+                    && reset
                     && !matches!(err, EngineError::Network(_) | EngineError::Timeout(_))
                 {
                     release(self);

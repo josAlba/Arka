@@ -129,8 +129,33 @@ impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
                     version.mark_missing(now)?;
                     versions.save(&mut version).await?;
                 }
-                for mut version in plan.recover {
-                    version.mark_verified(now)?;
+                for (mut version, found) in plan.recover {
+                    // Only the copy that was actually found: `mark_verified` would prefer the
+                    // primary one even when it is the one that is missing or corrupt.
+                    let destination = found
+                        .destination
+                        .unwrap_or(arka_domain::storage::THIS_MAC_DESTINATION);
+                    let key = found.sealed.as_ref().map(|s| s.key.clone());
+                    if version
+                        .copy(destination)
+                        .is_some_and(|c| c.state().holds_file() && c.key() == key.as_ref())
+                    {
+                        version.mark_copy_verified(destination, now)?;
+                    } else {
+                        // Not where the registry had it (a disk copied by hand): a copy of its
+                        // own, instead of an error that would undo the whole rebuild.
+                        let stored = found.sealed.as_ref().map_or_else(
+                            || (found.stored_size, found.sha256.clone()),
+                            |s| (s.size, s.sha256.clone()),
+                        );
+                        version.copy_stored(
+                            destination,
+                            arka_domain::tasks::TargetRole::Copy,
+                            stored,
+                            now,
+                        )?;
+                        version.seal_copy(destination, key)?;
+                    }
                     versions.save(&mut version).await?;
                 }
                 if summary.added + summary.marked_missing + summary.recovered > 0 {
@@ -266,6 +291,126 @@ mod tests {
         let back = block_on(bus.dispatch(RebuildCatalog)).unwrap();
         assert_eq!(back.recovered, 1);
         assert_eq!(env.version(gone.id()).status(), VersionStatus::Available);
+    }
+
+    #[test]
+    fn a_missing_version_found_on_another_disk_gets_a_copy_there() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        let v = env.seed_version(&plan, env.clock.now(), 100);
+        let mut version = env.version(v.id());
+        version.mark_missing(env.clock.now()).unwrap();
+        version.pull_events();
+        block_on(env.versions.save(&mut version)).unwrap();
+        // A disk the user copied by hand: the registry has no copy there.
+        let usb = arka_domain::shared::DestinationId::new();
+        let mut found = scanned(v.file().as_str(), Some(plan.id()), v.sha256());
+        found.destination = Some(usb);
+        ops.scanner.push(found);
+        let done = block_on(ops.commands(&env).dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(done.recovered, 1);
+        let after = env.version(v.id());
+        assert_eq!(after.status(), VersionStatus::Available);
+        assert!(after.copy(usb).unwrap().state().is_available());
+    }
+
+    #[test]
+    fn a_destination_that_could_not_be_scanned_is_not_missing() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        let usb = arka_domain::shared::DestinationId::new();
+        let v = env.seed_version(&plan, env.clock.now(), 100);
+        let mut version = env.version(v.id());
+        version
+            .copy_stored(
+                usb,
+                arka_domain::tasks::TargetRole::Copy,
+                (arka_domain::shared::ByteSize::new(10), v.sha256().clone()),
+                env.clock.now(),
+            )
+            .unwrap();
+        version.pull_events();
+        block_on(env.versions.save(&mut version)).unwrap();
+        // The scan saw neither copy (the USB is unplugged, so it could not look) but it says
+        // which destination it could not look at.
+        ops.scanner.unscanned(usb);
+
+        let preview = block_on(ops.queries(&env).ask(PreviewRebuildCatalog)).unwrap();
+        assert!(
+            preview.to_mark_missing.is_empty(),
+            "{:?}",
+            preview.to_mark_missing
+        );
+        let done = block_on(ops.commands(&env).dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(done.marked_missing, 0);
+        assert_eq!(env.version(v.id()).status(), VersionStatus::Available);
+    }
+
+    #[test]
+    fn a_version_whose_index_names_a_deleted_plan_is_unassigned() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        let mut deleted = env.plan(plan.id());
+        deleted.delete(env.clock.now()).unwrap();
+        block_on(env.plans.save(&mut deleted)).unwrap();
+        ops.scanner.push(scanned(
+            &format!("{}/2026-11-01_031500.zip", plan.repo_subdir().as_str()),
+            Some(plan.id()),
+            &crate::testing::fake_sha256(b"z"),
+        ));
+        let preview = block_on(ops.queries(&env).ask(PreviewRebuildCatalog)).unwrap();
+        assert_eq!(preview.to_add.len(), 0, "a deleted task is not a home");
+        assert_eq!(preview.unassigned.len(), 1);
+        let done = block_on(ops.commands(&env).dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(done.added, 0);
+        assert!(env.versions.all().is_empty());
+    }
+
+    #[test]
+    fn a_recovered_copy_is_the_one_found_not_the_primary() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        let v = env.seed_version(&plan, env.clock.now(), 100);
+        let usb = arka_domain::shared::DestinationId::new();
+        let mac = arka_domain::storage::THIS_MAC_DESTINATION;
+        let mut version = env.version(v.id());
+        version
+            .copy_stored(
+                usb,
+                arka_domain::tasks::TargetRole::Copy,
+                (arka_domain::shared::ByteSize::new(10), v.sha256().clone()),
+                env.clock.now(),
+            )
+            .unwrap();
+        version.mark_copy_missing(mac, env.clock.now()).unwrap();
+        version.mark_copy_missing(usb, env.clock.now()).unwrap();
+        version.pull_events();
+        block_on(env.versions.save(&mut version)).unwrap();
+        assert_eq!(env.version(v.id()).status(), VersionStatus::Missing);
+
+        // The file is back, but only on the pen drive.
+        let mut found = scanned(v.file().as_str(), Some(plan.id()), v.sha256());
+        found.destination = Some(usb);
+        ops.scanner.push(found);
+        let done = block_on(ops.commands(&env).dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(done.recovered, 1);
+        let after = env.version(v.id());
+        assert!(after.copy(usb).unwrap().state().is_available());
+        assert!(
+            matches!(
+                after.copy(mac).unwrap().state(),
+                arka_domain::catalog::CopyState::Missing
+            ),
+            "the primary copy is not the one that was found"
+        );
     }
 
     #[test]

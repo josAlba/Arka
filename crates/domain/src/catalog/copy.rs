@@ -30,6 +30,10 @@ pub enum CopyState {
     },
 }
 
+/// Code of a copy that was still pending when its task was deleted: nobody will deliver it,
+/// but its destination did nothing wrong (no alert, no failed delivery).
+pub const PLAN_DELETED: &str = "PLAN_DELETED";
+
 impl CopyState {
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
@@ -84,6 +88,10 @@ pub struct VersionCopy {
     stored_at: Option<Timestamp>,
     pending_since: Option<Timestamp>,
     last_verified_at: Option<Timestamp>,
+    /// The clear content of this copy was checked against the SHA-256 of the version (a
+    /// transfer that decoded and re-encoded it). Required to consider it transferred when
+    /// its key differs from the source's: the stored hashes cannot be compared then.
+    content_verified: bool,
 }
 
 /// Raw state of a [`VersionCopy`], used only by repositories.
@@ -98,6 +106,7 @@ pub struct CopyParts {
     pub stored_at: Option<Timestamp>,
     pub pending_since: Option<Timestamp>,
     pub last_verified_at: Option<Timestamp>,
+    pub content_verified: bool,
 }
 
 impl VersionCopy {
@@ -120,6 +129,7 @@ impl VersionCopy {
             stored_at: Some(now),
             pending_since: None,
             last_verified_at: Some(now),
+            content_verified: false,
         }
     }
 
@@ -135,6 +145,7 @@ impl VersionCopy {
             stored_at,
             pending_since,
             last_verified_at,
+            content_verified,
         } = parts;
         Self {
             destination,
@@ -146,6 +157,7 @@ impl VersionCopy {
             stored_at,
             pending_since,
             last_verified_at,
+            content_verified,
         }
     }
 
@@ -160,16 +172,28 @@ impl VersionCopy {
             stored_at: None,
             pending_since: None,
             last_verified_at: None,
+            content_verified: false,
         }
     }
 
     pub(crate) fn set_stored(&mut self, size: ByteSize, sha256: Sha256, now: Timestamp) {
         self.state = CopyState::Available;
+        // The file stored is the clear one until `seal_copy` says otherwise: a copy that was
+        // encrypted and is stored again in clear must forget the old key (`copy_file`).
+        self.key = None;
         self.stored_size = Some(size);
         self.sha256 = Some(sha256);
         self.stored_at = Some(now);
         self.pending_since = None;
         self.last_verified_at = Some(now);
+        // A file just stored has not been compared with the content of the version yet.
+        self.content_verified = false;
+    }
+
+    /// The clear content of this copy matched the SHA-256 of the version (a transfer that
+    /// decoded it and re-encoded it, or a verified read).
+    pub(crate) fn set_content_verified(&mut self) {
+        self.content_verified = true;
     }
 
     pub(crate) fn set_pending(&mut self, now: Timestamp) {
@@ -219,6 +243,12 @@ impl VersionCopy {
     #[must_use]
     pub const fn key(&self) -> Option<&KeyId> {
         self.key.as_ref()
+    }
+
+    /// Its clear content was checked against the SHA-256 of the version.
+    #[must_use]
+    pub const fn content_verified(&self) -> bool {
+        self.content_verified
     }
 
     /// The file in the destination is encrypted with `age` (`.zip.age`, SDD §16.1).
