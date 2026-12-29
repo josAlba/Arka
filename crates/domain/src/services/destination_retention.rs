@@ -13,7 +13,8 @@ use crate::tasks::RetentionPolicy;
 /// - only the copies of that destination count (their status and size); pending or failed
 ///   copies hold no file there and are neither counted nor deleted;
 /// - in the **primary**, a version with copies still pending elsewhere is protected (it is
-///   their source), so no pending copy is ever left without its origin;
+///   their source), and so is the only available copy of such a version anywhere else (the
+///   copy of the primary is being repaired from it), so no pending copy is ever left without its origin;
 /// - pinned versions are protected in every destination, the newest available copy and
 ///   `just_created` are never deleted, and never fewer than `min_keep` available copies
 ///   stay (the rules of §7.2, which the evaluator guarantees on the view).
@@ -34,7 +35,11 @@ impl DestinationRetention {
         let view: Vec<BackupVersion> = versions
             .iter()
             .filter(|v| !v.status().is_deleted())
-            .filter_map(|v| v.as_seen_in(destination, is_primary && v.has_pending_copies()))
+            .filter_map(|v| {
+                let source =
+                    (is_primary && v.has_pending_copies()) || v.is_only_source(destination);
+                v.as_seen_in(destination, source)
+            })
             .collect();
         RetentionEvaluator::evaluate_in(tz, policy, &view, now, just_created)
     }
@@ -116,6 +121,33 @@ mod tests {
             NonZeroU32::new(min_keep).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_only_copy_a_repair_reads_from_is_kept_whatever_its_role() {
+        let (primary, usb) = (DestinationId::new(), DestinationId::new());
+        let mut versions: Vec<BackupVersion> = (0..3).map(|i| version(i, primary)).collect();
+        for v in &mut versions {
+            v.copy_stored(
+                usb,
+                TargetRole::Copy,
+                (ByteSize::new(10), Sha256::new("a".repeat(64)).unwrap()),
+                base(),
+            )
+            .unwrap();
+        }
+        versions[0].mark_copy_missing(primary, base()).unwrap();
+        versions[0].request_redelivery(primary, base()).unwrap();
+        let decision = DestinationRetention::evaluate(
+            &keep_last(1, 1),
+            &versions,
+            usb,
+            false,
+            base() + SignedDuration::from_hours(720),
+            None,
+        );
+        let deleted: Vec<VersionId> = decision.delete.iter().map(|(id, _)| *id).collect();
+        assert_eq!(deleted, vec![versions[1].id()]);
     }
 
     #[test]

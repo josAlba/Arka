@@ -234,6 +234,8 @@ struct CopyState {
     fail_after: Option<(usize, StoreError)>,
     /// Never deletable (a read-only source).
     refuse_deletes: bool,
+    /// It answers, but no file can be read (a flaky network, a damaged disk).
+    refuse_reads: bool,
 }
 
 /// A copy destination (pen drive, NAS, SFTP…) in memory. It reads the staged files of the
@@ -303,6 +305,10 @@ impl FakeCopyStore {
         let mut state = lock(&self.state);
         state.fail_after = None;
         state.fail_always = None;
+    }
+
+    pub fn refuse_reads(&self, refuse: bool) {
+        lock(&self.state).refuse_reads = refuse;
     }
 
     pub fn refuse_deletes(&self) {
@@ -508,6 +514,9 @@ impl DestinationStore for FakeCopyStore {
         path: &RepositoryPath,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
         self.mounted()?;
+        if lock(&self.state).refuse_reads {
+            return Err(StoreError::Io(format!("{path}: read error")));
+        }
         let bytes = lock(&self.state)
             .files
             .get(path.as_str())

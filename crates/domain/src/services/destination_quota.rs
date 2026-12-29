@@ -340,10 +340,11 @@ impl DestinationQuotaEvaluator {
             let keep = min_keep.get(&plan).copied().unwrap_or(1).max(1);
             let is_newest = newest.get(&plan).is_some_and(|n| n.1 == v.id());
             let left = count.get(&plan).copied().unwrap_or(0);
-            let source_of_pending = v
+            let source_of_pending = (v
                 .copy(destination)
                 .is_some_and(crate::catalog::VersionCopy::is_primary)
-                && v.has_pending_copies();
+                && v.has_pending_copies())
+                || v.is_only_source(destination);
             if v.is_pinned() || is_newest || left <= keep || source_of_pending {
                 continue;
             }

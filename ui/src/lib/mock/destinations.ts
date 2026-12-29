@@ -1233,6 +1233,13 @@ export class MockDestinations {
     this.invalidate([['versions'], ['destinations'], ['schematic']]);
   }
 
+  /** `RepairVersion`: the copy lost in Este Mac comes back from the pen drive. */
+  repairFromCopy(versionId: string): boolean {
+    if (!this.macMissing.delete(versionId)) return false;
+    this.invalidate([['versions'], ['destinations'], ['schematic'], ['plan']]);
+    return true;
+  }
+
   // --- Speed (SDD §6.11.1) ---------------------------------------------------------------------
 
   advice(planId: string | undefined, sizeBytes: number | undefined, versions: readonly VersionDto[], plans: readonly PlanDto[]): DestinationAdviceDto {

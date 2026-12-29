@@ -17,6 +17,7 @@ pub mod observe_destination;
 pub mod open_recovery_source;
 pub mod remove_destination;
 pub mod repair_repository;
+pub mod repair_version;
 pub mod resume_destination_transfer;
 pub mod rotate_destination_key;
 pub mod set_destination_quota;
@@ -55,6 +56,7 @@ pub use observe_destination::{
 pub use open_recovery_source::{OpenRecoverySource, OpenRecoverySourceHandler};
 pub use remove_destination::{RemoveDestination, RemoveDestinationHandler};
 pub use repair_repository::{RepairOutcomeDto, RepairRepository, RepairRepositoryHandler};
+pub use repair_version::{RepairVersion, RepairVersionHandler, VersionRepairDto};
 pub use resume_destination_transfer::{
     ResumeDestinationTransfer, ResumeDestinationTransferHandler,
 };

@@ -120,6 +120,7 @@ pub fn register_catalog_overrides(
     use crate::ops::commands::{VerifyVersion, VerifyVersionHandler};
     use commands::{
         CheckRepositories, CheckRepositoriesHandler, RepairRepository, RepairRepositoryHandler,
+        RepairVersion, RepairVersionHandler,
     };
     builder
         .handler::<DeleteVersion>(Arc::new(
@@ -129,6 +130,10 @@ pub fn register_catalog_overrides(
             VerifyVersionHandler::new(app, ops).with_storage(ctx.clone()),
         ))
         .handler::<RepairRepository>(Arc::new(RepairRepositoryHandler::new(
+            ctx,
+            Arc::new(VerifyVersionHandler::new(app, ops).with_storage(ctx.clone())),
+        )))
+        .handler::<RepairVersion>(Arc::new(RepairVersionHandler::new(
             ctx,
             Arc::new(VerifyVersionHandler::new(app, ops).with_storage(ctx.clone())),
         )))

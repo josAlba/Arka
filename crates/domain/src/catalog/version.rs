@@ -310,7 +310,7 @@ impl BackupVersion {
             .copy(destination)
             .filter(|c| !c.state().is_deleted())
             .ok_or(DomainError::CopyNotFound)?;
-        if copy.is_primary() && self.has_pending_copies() {
+        if (copy.is_primary() && self.has_pending_copies()) || self.is_only_source(destination) {
             return Err(DomainError::PrimaryHasPendingCopies);
         }
         self.mark_copy_deleted(destination, reason, now);
@@ -360,8 +360,11 @@ impl BackupVersion {
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         let (size, sha256) = stored;
-        self.copy_entry(destination, role)
-            .set_stored(size, sha256, now);
+        let status = self.status;
+        let copy = self.copy_entry(destination, role);
+        // A copy that had been stored before was lost and is written again (a repair).
+        let repaired = copy.state().is_pending() && copy.stored_at().is_some();
+        copy.set_stored(size, sha256, now);
         self.push_copy(StorageEvent::VersionCopyStored {
             version_id: self.id,
             plan_id: self.plan,
@@ -370,7 +373,64 @@ impl BackupVersion {
             occurred_at: now,
         });
         self.summarize(now);
+        if repaired && self.status == status {
+            self.copy_check_changed(&CopyState::Available, now);
+        }
         Ok(())
+    }
+
+    /// The copy of `destination` is missing, damaged or could not be delivered, and must be
+    /// written again ("Reparar", SDD §10.8): it waits for the synchronizer like any pending
+    /// copy. Fails when it is in another state, or when no other destination has the version
+    /// available (there is nothing to write it from: the copy keeps saying what is wrong).
+    /// It keeps its key until then: it names the damaged file to replace. Emits
+    /// `VersionCopyPending`.
+    pub fn request_redelivery(
+        &mut self,
+        destination: DestinationId,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        let has_source = self
+            .copies
+            .iter()
+            .any(|c| c.destination() != destination && c.state().is_available());
+        let copy = self
+            .copy_mut(destination)
+            .ok_or(DomainError::CopyNotFound)?;
+        if !copy.state().needs_repair() {
+            return Err(DomainError::InvalidTransition {
+                from: copy.state().as_str(),
+                action: "write the copy again",
+            });
+        }
+        if !has_source {
+            return Err(DomainError::CopyNotFound);
+        }
+        copy.set_pending(now);
+        self.push_copy(StorageEvent::VersionCopyPending {
+            version_id: self.id,
+            plan_id: self.plan,
+            destination_id: destination,
+            occurred_at: now,
+        });
+        self.summarize(now);
+        Ok(())
+    }
+
+    /// The copy of `destination` is the only available one while others are pending: they
+    /// can only be written from it, so neither the retention nor the maximum space may
+    /// delete it (SDD §7.4), whatever its role.
+    #[must_use]
+    pub fn is_only_source(&self, destination: DestinationId) -> bool {
+        self.has_pending_copies()
+            && self
+                .copy(destination)
+                .is_some_and(|c| c.state().is_available())
+            && !self
+                .copies
+                .iter()
+                .any(|c| c.destination() != destination && c.state().is_available())
     }
 
     /// A transfer (SDD §6.11.2) copied the file of `from` to `to` and checked it there:
@@ -1164,6 +1224,63 @@ mod tests {
         v.mark_copy_verified(THIS_MAC_DESTINATION, now()).unwrap();
         let names: Vec<_> = v.pull_events().iter().map(DomainEvent::name).collect();
         assert_eq!(names, vec!["VersionCorruptDetected", "VersionVerified"]);
+    }
+
+    #[test]
+    fn a_lost_copy_is_written_again_only_while_another_one_is_available() {
+        let mut v = version();
+        let usb = DestinationId::new();
+        v.copy_stored(
+            usb,
+            TargetRole::Copy,
+            (ByteSize::new(212_000_000), sha('a')),
+            now(),
+        )
+        .unwrap();
+        assert!(
+            v.request_redelivery(THIS_MAC_DESTINATION, now()).is_err(),
+            "a sound copy is not written again"
+        );
+        v.mark_copy_missing(THIS_MAC_DESTINATION, now()).unwrap();
+        v.pull_events();
+        v.request_redelivery(THIS_MAC_DESTINATION, now()).unwrap();
+        assert!(
+            v.copy(THIS_MAC_DESTINATION)
+                .is_some_and(|c| c.is_primary() && c.state().is_pending())
+        );
+        // The pen drive is now the only source: nothing may delete it meanwhile.
+        assert!(v.is_only_source(usb));
+        assert_eq!(
+            v.delete_copy(usb, DeletionReason::Manual, now()),
+            Err(DomainError::PrimaryHasPendingCopies)
+        );
+        v.copy_stored(
+            THIS_MAC_DESTINATION,
+            TargetRole::Copy,
+            (ByteSize::new(212_000_000), sha('a')),
+            now(),
+        )
+        .unwrap();
+        assert!(
+            v.copy(THIS_MAC_DESTINATION)
+                .is_some_and(VersionCopy::is_primary),
+            "it keeps its role"
+        );
+        assert!(!v.is_only_source(usb));
+        let names: Vec<_> = v.pull_events().iter().map(DomainEvent::name).collect();
+        assert_eq!(
+            names,
+            vec!["VersionCopyPending", "VersionCopyStored", "VersionVerified"],
+            "the alert of the damaged version resolves once it is stored"
+        );
+        // Lost everywhere: there is nothing to write it from.
+        v.mark_copy_missing(THIS_MAC_DESTINATION, now()).unwrap();
+        v.mark_copy_corrupt(usb, now()).unwrap();
+        assert!(v.request_redelivery(THIS_MAC_DESTINATION, now()).is_err());
+        assert!(matches!(
+            v.copy(THIS_MAC_DESTINATION).unwrap().state(),
+            CopyState::Missing
+        ));
     }
 
     #[test]
