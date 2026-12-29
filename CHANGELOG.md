@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
 ### Añadido
 
 - **Reparar una versión**: cuando una copia no se encuentra, está dañada o no se pudo entregar, el botón **Reparar** (detalle de la tarea, panel del recurso y Registro) la vuelve a buscar y, si no está, la guarda otra vez desde otro destino que la tenga sana. Si ya no queda ninguna copia sana, lo dice y ofrece hacer una copia completa o continuar sin ella.
@@ -50,11 +52,6 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Al re-almacenar una copia en un destino que ya no cifra se olvida la clave anterior: su fichero vuelve a ser el `.zip` (antes se informaba un `.zip.age` inexistente).
 - `TransferDestination` serializa la comprobación de otra transferencia activa y el guardado: dos peticiones simultáneas ya no encolan dos transferencias sobre los mismos destinos.
 - Borrar una tarea cierra como fallidas (`PLAN_DELETED`) sus copias pendientes, que hasta ahora esperaban para siempre y mantenían la alerta de copias pendientes; no cuentan como fallos del destino.
-
-## [0.4.3] - 2026-12-07
-
-### Corregido
-
 - El instalador `.dmg` de macOS ya no muestra `.VolumeIcon.icns` (el arreglo de la 0.4.2 no llegó a aplicarse). A cambio, el `.dmg` ya no pide aceptar la licencia al abrirlo; la licencia GPL-3.0 sigue en el repositorio, en la app y en el instalador de Windows.
 - **Arka ya no llena el disco con el log** cuando un volumen está montado dos veces (por ejemplo, la misma imagen de disco abierta dos veces: `/Volumes/X` y `/Volumes/X 1`, con el mismo UUID): cada lectura de los volúmenes lo tomaba por un volumen que se desmonta y se vuelve a montar, y el monitor de destinos volvía a leerlos al momento, en un bucle sin pausa que escribía miles de líneas por segundo. Ahora cada volumen cuenta una vez y el monitor no vuelve a leer los volúmenes al recibir un cambio.
 - **Los logs ya no pueden llenar el disco**: `arka.log` escribe como mucho 50 MB al día y se conservan los 14 últimos días (antes se guardaban todos, sin límite de tamaño); el log de cada ejecución, como mucho 20 MB.
@@ -62,6 +59,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Seguridad
 
 - `serde_json` 1.0.157 (RUSTSEC-2026-0649 y RUSTSEC-2026-0650).
+- `ecdsa`, `p521`, `zbus` y `serde` al día (RUSTSEC-2026-0662 y RUSTSEC-2026-0724).
 
 ## [0.4.2] - 2026-12-06
 
@@ -301,8 +299,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.4.3...HEAD
-[0.4.3]: https://github.com/josAlba/Arka/compare/v0.4.2...v0.4.3
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/josAlba/Arka/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/josAlba/Arka/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/josAlba/Arka/compare/v0.4.0...v0.4.1
 [0.2.1]: https://github.com/josAlba/Arka/compare/v0.2.0...v0.2.1
