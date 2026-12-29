@@ -381,6 +381,42 @@ fn cancelling_leaves_the_source_untouched() {
 }
 
 #[test]
+fn two_transfers_at_the_same_time_queue_only_one() {
+    let w = world();
+    let (disk, _) = w.disk("Disco nuevo", "AAAA-0009");
+    let bus = w.fakes.commands(&w.env);
+    let command = || TransferDestination {
+        from_id: w.fakes.this_mac().to_string(),
+        to_id: disk.id().to_string(),
+        mode: TransferModeDto::Copy,
+        plan_ids: None,
+        retarget_plans: false,
+        remove_source: false,
+        allow_decrypt: false,
+    };
+    // The same bus (the app's): the handler serialises the check and the save.
+    let (first, second) = block_on(futures::future::join(
+        bus.dispatch(command()),
+        bus.dispatch(command()),
+    ));
+    let outcomes = [first, second];
+    assert_eq!(
+        outcomes.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "only one transfer queues: {outcomes:?}"
+    );
+    let refused = outcomes.iter().find(|r| r.is_err()).unwrap();
+    assert_eq!(refused.as_ref().unwrap_err().code(), "transfer_busy");
+    let listed = block_on(
+        w.fakes
+            .queries(&w.env)
+            .ask(ListDestinationTransfers { open_only: true }),
+    )
+    .unwrap();
+    assert_eq!(listed.len(), 1);
+}
+
+#[test]
 fn a_second_transfer_on_the_same_destination_is_refused() {
     let w = world();
     let (disk, _) = w.disk("Disco nuevo", "AAAA-0001");

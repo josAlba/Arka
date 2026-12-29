@@ -158,6 +158,9 @@ impl VersionCopy {
 
     pub(crate) fn set_stored(&mut self, size: ByteSize, sha256: Sha256, now: Timestamp) {
         self.state = CopyState::Available;
+        // The file stored is the clear one until `seal_copy` says otherwise: a copy that was
+        // encrypted and is stored again in clear must forget the old key (`copy_file`).
+        self.key = None;
         self.stored_size = Some(size);
         self.sha256 = Some(sha256);
         self.stored_at = Some(now);

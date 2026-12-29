@@ -19,8 +19,8 @@
 //!
 //! A deduplicated version (ADR-013) is adopted the same way through its repository: its
 //! **tree** in the primary destination, if its `.sha256` matches and every chunk it names is
-//! indexed ([`DedupRepositories::adopt`]); otherwise the tree is deleted (its packs are
-//! garbage for the compaction).
+//! indexed ([`DedupRepositories::adopt`]); a tree that cannot be confirmed is **left in the
+//! destination** (never deleted: the local cache may be incomplete), reported and not adopted.
 //!
 //! Adopting is the safer choice: the file was verified before the commit and is verified
 //! again here, so recording it loses nothing, while deleting a good copy would throw away the
@@ -64,6 +64,11 @@ pub enum AdoptOutcome {
     },
     /// The committed file was not coherent and was deleted.
     Discarded {
+        file: RepositoryPath,
+        reason: String,
+    },
+    /// The committed file could not be confirmed and was left in the destination.
+    Unconfirmed {
         file: RepositoryPath,
         reason: String,
     },
@@ -136,9 +141,9 @@ impl ZipVersionAdopter {
         };
         match found {
             TreeAdoption::Nothing => Ok(AdoptOutcome::Nothing),
-            TreeAdoption::Discarded { file, reason } => {
-                tracing::warn!(run_id = %run.id(), file = %file, reason, "uncataloged tree discarded");
-                Ok(AdoptOutcome::Discarded { file, reason })
+            TreeAdoption::Unconfirmed { file, reason } => {
+                tracing::warn!(run_id = %run.id(), file = %file, reason, "uncataloged tree left unconfirmed");
+                Ok(AdoptOutcome::Unconfirmed { file, reason })
             }
             TreeAdoption::Coherent(tree) => {
                 let now = self.clock.now();

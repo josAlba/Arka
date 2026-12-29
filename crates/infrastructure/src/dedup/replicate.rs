@@ -9,7 +9,7 @@
 //! needed or it is on a volume in clear), checked (zstd and, with the key of their epoch,
 //! their HMAC), copied **without recompressing** to new packs of the destination (encrypted
 //! for it when it encrypts) and committed in the safe order of ADR-013 §3: packs →
-//! segment → presence check → `.sha256` → tree, read back and checked. A copy cut at any
+//! presence check → segment → `.sha256` → tree, read back and checked. A copy cut at any
 //! point leaves no tree without its chunks; repeating it sends only what is still missing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -22,9 +22,12 @@ use arka_application::ports::{StoreError, Transfer, TransferContext};
 use arka_application::storage::dedup::{
     DedupOpenError, ReplicateError, ReplicateRequest, ReplicatedCopy, TargetLock,
 };
-use arka_application::storage::objects::{LockOutcome, RepositoryLockKind};
+use arka_application::storage::objects::{
+    LockOutcome, ObjectPrefix, RepositoryLockKind, StoredObject,
+};
 use arka_dedup::cache::ChunkLocation;
 use arka_dedup::pack::{Blob, KIND_FILE_DATA, PackEntry, PackReader, decode_blob};
+use arka_dedup::repo::PACKS_DIR;
 use arka_dedup::segment::{Segment, SegmentKind, SegmentPack};
 use arka_dedup::tree::TreeReader;
 use arka_dedup::{ChunkId, KeyId, Keys, PackId};
@@ -277,27 +280,28 @@ impl DedupService {
         }
 
         // 1. The missing chunks, from the source to new packs of the destination.
-        let written = self
+        let (written, previous_packs) = self
             .copy_chunks(source, from, &target, &missing, scratch, ctx)
             .await?;
         let pack_bytes: u64 = written.iter().map(|p| p.stored_size).sum();
-        // 2. Their segment, and 3. every pack is there before anything names it.
-        let segment_bytes = self.commit_packs(&target, &written).await.map_err(dst)?;
+        // 2. Their segment, after checking that every pack is there.
+        let segment_bytes = self
+            .commit_packs(&target, &written, &previous_packs)
+            .await
+            .map_err(dst)?;
         if ctx.is_cancelled() {
             // Safe: the packs are indexed and no tree names them yet; the next copy reuses
             // them.
             return Err(ReplicateError::Cancelled);
         }
 
-        // 4. The tree: as it is when neither repository encrypts, otherwise encrypted for
+        // 3. The tree: as it is when neither repository encrypts, otherwise encrypted for
         // the destination. `.sha256` first, then the tree (the commit point).
         let tree_bytes = target.crypto.seal_bytes(plain_tree).await.map_err(dst)?;
         let stored_sha = hex(&sha2::Sha256::digest(&tree_bytes));
         let tree_size = tree_bytes.len() as u64;
-        if existing.is_some() {
-            // A tree whose chunks were not all there (damaged): replaced.
-            target.objects.delete(&tree_key).await.map_err(dst)?;
-        }
+        // No delete first: `put_bytes` replaces the object atomically, so an existing
+        // (damaged) tree stays named until this one is complete.
         let sidecar = key(&format!("{}.sha256", stored.as_str())).map_err(dst)?;
         target
             .objects
@@ -337,15 +341,30 @@ impl DedupService {
 
     /// The segment of the packs `written` to `target` (taken in by its cache) and the
     /// check that every one of them is in the destination. A failure writing the segment
-    /// deletes the packs (nothing names them). Returns the bytes of the segment (0 without
-    /// packs).
+    /// deletes the packs this copy created (`previous_packs` were already there). Returns
+    /// the bytes of the segment (0 without packs).
     pub(super) async fn commit_packs(
         &self,
         target: &Repo,
         written: &[SegmentPack],
+        previous_packs: &BTreeMap<PackId, StoredObject>,
     ) -> Result<u64, StoreError> {
         if written.is_empty() {
             return Ok(0);
+        }
+        // Every pack is there before anything names it: a segment (and a cache entry)
+        // naming a pack the destination does not have would make the next copy deduplicate
+        // against a chunk nobody can read.
+        for pack in written {
+            let k = target.pack_key(&pack.pack_id)?;
+            match target.objects.stat(&k).await? {
+                Some(o) if o.size.bytes() == pack.stored_size => {}
+                _ => {
+                    return Err(io(format!(
+                        "the pack {k} is not in the destination after its upload"
+                    )));
+                }
+            }
         }
         let now = self.d.clock.now();
         let segment = Segment {
@@ -363,7 +382,7 @@ impl DedupService {
         let segment_bytes = match put {
             Ok(n) => n,
             Err(e) => {
-                discard(target, written, &BTreeMap::new()).await;
+                discard(target, written, previous_packs).await;
                 return Err(e);
             }
         };
@@ -374,17 +393,6 @@ impl DedupService {
                 .map_err(dedup_error)
         })
         .await?;
-        for pack in written {
-            let k = target.pack_key(&pack.pack_id)?;
-            match target.objects.stat(&k).await? {
-                Some(o) if o.size.bytes() == pack.stored_size => {}
-                _ => {
-                    return Err(io(format!(
-                        "the pack {k} is not in the destination after its upload"
-                    )));
-                }
-            }
-        }
         Ok(segment_bytes)
     }
 
@@ -417,7 +425,9 @@ impl DedupService {
 
     /// Reads `missing` from the source and writes them to new packs of `target` (one per
     /// key epoch), each verified and uploaded as it fills. On a failure or a cancellation
-    /// the packs already uploaded are deleted (no segment names them).
+    /// the packs already uploaded are deleted (no segment names them), unless they were
+    /// already in the destination: those are returned in the map, so that a copy whose
+    /// local cache was incomplete never deletes a pack other versions need.
     pub(super) async fn copy_chunks(
         &self,
         source: &Repo,
@@ -426,11 +436,20 @@ impl DedupService {
         missing: &[ChunkId],
         scratch: &Path,
         ctx: &TransferContext,
-    ) -> Result<Vec<SegmentPack>, ReplicateError> {
+    ) -> Result<(Vec<SegmentPack>, BTreeMap<PackId, StoredObject>), ReplicateError> {
         let mut written: Vec<SegmentPack> = Vec::new();
         if missing.is_empty() {
-            return Ok(written);
+            return Ok((written, BTreeMap::new()));
         }
+        // What the destination already had: never removed by this copy's cleanup.
+        let previous_packs: BTreeMap<PackId, StoredObject> = target
+            .objects
+            .list(&ObjectPrefix::new(PACKS_DIR).map_err(dst)?)
+            .await
+            .map_err(dst)?
+            .into_iter()
+            .filter_map(|o| arka_dedup::repo::pack_id_from_name(o.key.as_str()).map(|id| (id, o)))
+            .collect();
         tokio::fs::create_dir_all(scratch)
             .await
             .map_err(|e| dst(io(format!("{}: {e}", scratch.display()))))?;
@@ -523,9 +542,9 @@ impl DedupService {
         }
         .await;
         match result {
-            Ok(()) => Ok(written),
+            Ok(()) => Ok((written, previous_packs)),
             Err(e) => {
-                discard(target, &written, &BTreeMap::new()).await;
+                discard(target, &written, &previous_packs).await;
                 Err(e)
             }
         }

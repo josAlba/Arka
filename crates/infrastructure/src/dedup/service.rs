@@ -759,11 +759,11 @@ impl DedupRepositories for DedupService {
                 },
             };
             if let Some(reason) = reason {
-                let _ = repo.objects.delete(&object).await;
-                if let Ok(sidecar) = key(&format!("{candidate}.sha256")) {
-                    let _ = repo.objects.delete(&sidecar).await;
-                }
-                return Ok(TreeAdoption::Discarded { file, reason });
+                // Never deleted: the tree is in the destination, and the local cache can
+                // be incomplete (a rebuilt one, another computer, a segment left out).
+                // Deleting it would make its packs garbage for the next compaction.
+                tracing::warn!(destination = %destination.id(), file = %file, reason, "uncataloged tree left unconfirmed");
+                return Ok(TreeAdoption::Unconfirmed { file, reason });
             }
             let stats = stats_of(&info.dedup, tree.stored_size).map_err(StoreError::Io)?;
             let (cache, name, owner, chunks) = (

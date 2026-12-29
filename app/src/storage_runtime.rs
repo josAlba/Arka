@@ -265,6 +265,20 @@ pub async fn prepare(
     // `age` per destination: copies sealed with the public key; the identities the
     // user unlocks are kept for a while (SDD §16.1).
     let staging_root = inputs.this_mac.config().staging_root.clone();
+    // Debug builds (including the end-to-end tests) may lower scrypt: a slow CI runner
+    // estimates a ~1 s sealing as >30 s of work when decrypting and age refuses it. Release
+    // builds always use age's calibrated work factor.
+    #[cfg(debug_assertions)]
+    let encryptor: Arc<dyn Encryptor> = {
+        let factor = std::env::var("ARKA_AGE_WORK_FACTOR")
+            .ok()
+            .and_then(|v| v.parse::<u8>().ok());
+        match factor {
+            Some(log_n) => Arc::new(AgeEncryptor::with_work_factor(log_n)),
+            None => Arc::new(AgeEncryptor::new()),
+        }
+    };
+    #[cfg(not(debug_assertions))]
     let encryptor: Arc<dyn Encryptor> = Arc::new(AgeEncryptor::new());
     let keys = Arc::new(DestinationKeys::new(
         encryptor.clone(),

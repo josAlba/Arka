@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [main, develop]
+  # Every pull request (also the stacked ones of a wave): a change must not reach main
+  # without the same checks.
   pull_request:
-    branches: [main, develop]
   workflow_dispatch:
 
 # Read-only token: nothing in this workflow writes to the repository.
@@ -21,12 +22,16 @@ env:
 jobs:
   rust:
     name: Rust (${{ matrix.os }})
+    timeout-minutes: 60
+    env:
+      # The e2e tests seal identities with a passphrase; scrypt under a slow runner would be
+      # rejected by age as too much work. Debug builds honour it; release builds do not.
+      ARKA_AGE_WORK_FACTOR: "12"
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -57,14 +62,19 @@ jobs:
   integration:
     name: Integración (Docker)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       # keyring usa el Secret Service por D-Bus en Linux (libdbus en tiempo de compilación).
+      # The runner image ships a third-party Microsoft repo that can 403 the whole
+      # `apt-get update`; it is not needed here.
       - name: Dependencias del sistema
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list             /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -123,6 +133,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      # `--with-deps` runs `apt-get update`, and the runner image ships a Microsoft repo
+      # that 403s it.
+      - run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+            /etc/apt/sources.list.d/microsoft-prod.sources
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -143,7 +158,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Dependencias del sistema
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list             /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
