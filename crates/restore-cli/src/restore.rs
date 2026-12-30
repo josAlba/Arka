@@ -105,17 +105,24 @@ pub fn list_files(tree: &TreeReader, prefix: Option<&str>, out: &mut dyn Write) 
 /// leave it (`..`, absolute paths). A name that Windows cannot write (`a:b`) gets another
 /// one there (`a%3Ab`, see [`local_name`]).
 pub fn safe_join(target: &Path, relative: &str) -> Option<PathBuf> {
-    let renamed = local_name::local_path(relative);
-    let mut out = target.to_path_buf();
-    let mut any = false;
-    for part in renamed.as_deref().unwrap_or(relative).split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.contains('\0') {
-            return None;
-        }
-        out.push(part);
-        any = true;
+    join_for(target, relative, cfg!(windows))
+}
+
+fn join_for(target: &Path, relative: &str, windows: bool) -> Option<PathBuf> {
+    // The path of the tree is what is checked: a new name must never hide a bad one.
+    if relative.contains('\0')
+        || relative
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return None;
     }
-    any.then_some(out)
+    let renamed = windows
+        .then(|| local_name::windows_path(relative))
+        .flatten();
+    let mut out = target.to_path_buf();
+    out.extend(renamed.as_deref().unwrap_or(relative).split('/'));
+    Some(out)
 }
 
 /// The selection of `--include`: a pattern also selects everything under a folder it
@@ -351,16 +358,33 @@ mod tests {
     #[test]
     fn ordinary_unix_names_are_joined_and_escapes_refused() {
         let root = Path::new("out");
-        for bad in ["../x", "/etc/passwd", "a//b", "a/./b", "a\0b", ""] {
-            assert!(safe_join(root, bad).is_none(), "{bad:?}");
-        }
-        for (name, on_windows) in [
-            ("cur/1700.M1:2,S", "cur/1700.M1%3A2,S"),
-            (r"a\b.txt", "a%5Cb.txt"),
-            (r"..\..\evil", "..%5C..%5Cevil"),
-        ] {
-            let expected = if cfg!(windows) { on_windows } else { name };
-            assert_eq!(safe_join(root, name).unwrap(), root.join(expected));
+        for windows in [false, true] {
+            for bad in [
+                "../x",
+                "/etc/passwd",
+                "a//b",
+                "a/./b",
+                "a\0b",
+                "",
+                "a:b/../x",
+                "a:b\0",
+            ] {
+                assert!(join_for(root, bad, windows).is_none(), "{bad:?} {windows}");
+            }
+            for (name, on_windows) in [
+                ("cur/1700.M1:2,S", "cur/1700.M1%3A2,S"),
+                (r"a\b.txt", "a%5Cb.txt"),
+                (r"..\..\evil", "..%5C..%5Cevil"),
+                ("C:/x", "C%3A/x"),
+                ("dir/plain.txt", "dir/plain.txt"),
+            ] {
+                if cfg!(windows) && !windows {
+                    continue; // There `C:/x` is a drive: these names only exist elsewhere.
+                }
+                let expected = if windows { on_windows } else { name };
+                let joined = join_for(root, name, windows).unwrap();
+                assert_eq!(joined, root.join(expected), "{windows}");
+            }
         }
     }
 }
