@@ -410,6 +410,21 @@ pub async fn copy_files_to_zip(
             },
             EntryKind::Symlink => {
                 let target = entry.link_target.clone().unwrap_or_default();
+                // An absolute target or one that climbs out of the root would make the whole
+                // version unrestorable (the reader rejects it): it is left out with a warning.
+                if target.starts_with('/')
+                    || target.split('/').any(|s| s == "..")
+                    || target.contains('\0')
+                {
+                    warn(
+                        &mut stats,
+                        format!(
+                            "symlink not stored (its target leaves the root): {} -> {target}",
+                            entry.rel_path
+                        ),
+                    );
+                    continue;
+                }
                 match sender.add_symlink(&name, &target, meta).await {
                     Ok(_) => stats.symlinks += 1,
                     Err(e) => return Err(e),

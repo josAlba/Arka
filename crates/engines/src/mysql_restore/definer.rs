@@ -2,7 +2,7 @@
 
 /// Where the `DEFINER=` clause of a `CREATE`/`ALTER` statement is, outside quotes and within
 /// its head (before the body).
-fn clause_start(statement: &str) -> Option<usize> {
+pub(crate) fn clause_start(statement: &str) -> Option<usize> {
     let head = statement.trim_start();
     let upper_head: String = head
         .chars()

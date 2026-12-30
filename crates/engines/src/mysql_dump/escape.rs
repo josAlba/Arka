@@ -86,7 +86,7 @@ pub(crate) fn write_value(out: &mut Vec<u8>, encoding: ValueEncoding, value: Opt
     };
     match encoding {
         ValueEncoding::Numeric => {
-            if !bytes.is_empty() && bytes.iter().all(|b| is_numeric_byte(*b)) {
+            if is_number(bytes) {
                 out.extend_from_slice(bytes);
             } else {
                 // Defensa: si el servidor devuelve algo no numérico, se entrecomilla.
@@ -98,8 +98,44 @@ pub(crate) fn write_value(out: &mut Vec<u8>, encoding: ValueEncoding, value: Opt
     }
 }
 
-fn is_numeric_byte(b: u8) -> bool {
-    b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E')
+/// `[+-]?digits(.digits)?([eE][+-]?digits)?` — anything else is quoted (a server can serve
+/// `1-`, `1.2.3` or `e` and an unquoted literal would not restore).
+fn is_number(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    let integer = i;
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    if i == integer {
+        return false;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        let fraction = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == fraction {
+            return false;
+        }
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let exponent = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == exponent {
+            return false;
+        }
+    }
+    i == bytes.len()
 }
 
 /// `0x…` en hexadecimal; la cadena vacía se escribe como `''` (MySQL no acepta `0x`).
@@ -164,7 +200,7 @@ pub(crate) fn quote_str(value: &str) -> String {
 /// Elimina la cláusula `DEFINER=…` de un DDL (vistas, triggers, rutinas y
 /// eventos) para que el volcado se pueda restaurar con otro usuario.
 pub(crate) fn strip_definer(ddl: &str) -> String {
-    let Some(start) = ddl.find("DEFINER=") else {
+    let Some(start) = crate::mysql_restore::definer::clause_start(ddl) else {
         return ddl.to_owned();
     };
     let bytes = ddl.as_bytes();
@@ -357,6 +393,28 @@ mod tests {
         assert_eq!(quote_ident("orders"), "`orders`");
         assert_eq!(quote_ident("we`ird"), "`we``ird`");
         assert_eq!(quote_str("it's"), "'it\\'s'");
+    }
+
+    #[test]
+    fn numeric_values_follow_a_real_grammar() {
+        for ok in ["0", "-1", "+1.5", "1.5", "1e10", "-2.5E-3", "12"] {
+            assert_eq!(
+                lit(ValueEncoding::Numeric, Some(ok.as_bytes())),
+                ok,
+                "{ok} must stay unquoted"
+            );
+        }
+        // A server can serve these; unquoted they would not restore (quote them).
+        for bad in ["1-", "1.2.3", "e", "-", "", "1e", "1.", "+-1"] {
+            let quoted = lit(ValueEncoding::Numeric, Some(bad.as_bytes()));
+            assert!(quoted.starts_with('\''), "{bad} -> {quoted}");
+        }
+    }
+
+    #[test]
+    fn a_definer_inside_a_literal_is_not_touched() {
+        let v = "CREATE VIEW `v` AS SELECT 'DEFINER=x' AS c";
+        assert_eq!(strip_definer(v), v);
     }
 
     #[test]

@@ -7,6 +7,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **PostgreSQL**: al restaurar solo pasan los meta-comandos que escribe `pg_dump` (`\restrict`/`\unrestrict`); `\!`, `\o`, `\copy … from program` o `\i` de un volcado manipulado se descartan con aviso.
+- **Copias de ficheros**: un enlace simbólico con destino absoluto o que sale de la raíz se omite con aviso, así que la versión se restaura (antes el archivo entero se rechazaba al abrirlo).
+- **Volcado de MySQL**: los valores numéricos cumplen una gramática real (`1-`, `1.2.3` o `e` se entrecomillan) y `DEFINER=` se quita solo en la cabecera del `CREATE`/`ALTER`, no dentro de un literal.
+- **Logs de contenedores**: el UTF-8 se decodifica entre lecturas (una `ñ` partida ya no sale `�`), los trozos se agrupan y `tail` se limita a 10 000 líneas.
 - **Contenedores de BD**: la salida de `docker exec` va a un sumidero y solo se guarda la parte acotada por `MAX_QUERY_OUTPUT`; una respuesta enorme ya no ocupa memoria sin límite.
 - **Redis**: el `stderr` de `redis-cli --rdb` se drena en paralelo; un aviso de más de 64 KiB ya no cuelga la espera hasta la cancelación.
 - **MongoDB**: el decodificador BSON limita la profundidad (48), así que una respuesta anidada a propósito no desborda la pila.

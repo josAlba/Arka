@@ -273,9 +273,17 @@ impl TocFilter {
             return;
         }
         if trimmed.starts_with(b"\\") {
-            // psql meta-commands (`\restrict`, `\unrestrict`) always run, in place.
-            self.close_entry(out);
-            self.emit(line, out);
+            // Only what `pg_dump` itself writes (`\restrict`/`\unrestrict`); `\!`, `\o`,
+            // `\copy … from program` or `\i` would run local shell commands from a dump.
+            if trimmed.starts_with(b"\\restrict") || trimmed.starts_with(b"\\unrestrict") {
+                self.close_entry(out);
+                self.emit(line, out);
+            } else {
+                self.warnings.push(format!(
+                    "Se omitió un meta-comando de psql del volcado: {}",
+                    String::from_utf8_lossy(trimmed)
+                ));
+            }
             return;
         }
         if trimmed.starts_with(b"COPY ") && trimmed.ends_with(b"FROM stdin;") {
@@ -634,6 +642,18 @@ ALTER TABLE ONLY public.invoices
         }
         f.finish(&mut out);
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn shell_meta_commands_are_dropped() {
+        let mut f = TocFilter::new(None, false, vec![]);
+        let mut out = Vec::new();
+        f.push(b"\\! touch /tmp/pwned\nselect 1;\n", &mut out);
+        f.finish(&mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("touch"), "{text}");
+        assert!(text.contains("select 1;"));
+        assert!(f.warnings.iter().any(|w| w.contains("meta-comando")));
     }
 
     #[test]

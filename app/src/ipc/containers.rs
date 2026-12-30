@@ -282,30 +282,117 @@ pub async fn run_container_action(
         .await?)
 }
 
-/// Sends the logs to the two channels of the viewer (never stored nor logged).
+/// Sends the logs to the two channels of the viewer (never stored nor logged). UTF-8 is
+/// decoded **across** chunks (a `ñ` split between two reads is not `�`) and small chunks are
+/// grouped before sending, so a fast `follow` does not flood the webview with JSON.
 struct LogChannels {
     chunks: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogChunkDto>,
     end: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogsEndDto>,
+    pending: std::sync::Mutex<PendingLogs>,
 }
 
-impl arka_application::containers::ports::LogSink for LogChannels {
-    fn chunk(&self, stderr: bool, data: Vec<u8>) {
+#[derive(Default)]
+struct PendingLogs {
+    /// Bytes of an incomplete UTF-8 sequence of each stream.
+    carry: [Vec<u8>; 2],
+    /// Decoded text not sent yet.
+    text: [String; 2],
+    /// When the last chunk of each stream was sent.
+    last: [Option<std::time::Instant>; 2],
+}
+
+impl LogChannels {
+    fn new(
+        chunks: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogChunkDto>,
+        end: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogsEndDto>,
+    ) -> Self {
+        Self {
+            chunks,
+            end,
+            pending: std::sync::Mutex::new(PendingLogs::default()),
+        }
+    }
+
+    /// One chunk of one stream; `flush` sends even a small one.
+    fn push(&self, stream: usize, data: &[u8], flush: bool) {
         use arka_application::containers::dto::{ContainerLogChunkDto, LogStreamDto};
+        let mut pending = match self.pending.lock() {
+            Ok(p) => p,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        pending.carry[stream].extend_from_slice(data);
+        let mut carry = std::mem::take(&mut pending.carry[stream]);
+        let decoded = match std::str::from_utf8(&carry) {
+            Ok(text) => {
+                let text = text.to_owned();
+                carry.clear();
+                text
+            }
+            Err(e) => {
+                let valid = e.valid_up_to();
+                let text = String::from_utf8_lossy(&carry[..valid]).into_owned();
+                let rest = carry.split_off(valid);
+                // Up to 3 bytes are an incomplete character: keep them for the next read.
+                if rest.len() >= 4 {
+                    pending.text[stream].push_str(&text);
+                    pending.text[stream].push_str(&String::from_utf8_lossy(&rest));
+                    carry.clear();
+                    String::new()
+                } else {
+                    carry = rest;
+                    text
+                }
+            }
+        };
+        pending.carry[stream] = carry;
+        pending.text[stream].push_str(&decoded);
+        let now = std::time::Instant::now();
+        let due = pending.last[stream].is_none_or(|t| now.duration_since(t).as_millis() >= 50);
+        if !flush && pending.text[stream].len() < 16 * 1024 && !due {
+            return;
+        }
+        let text = std::mem::take(&mut pending.text[stream]);
+        pending.last[stream] = Some(now);
+        drop(pending);
+        if text.is_empty() {
+            return;
+        }
         let chunk = ContainerLogChunkDto {
-            stream: if stderr {
+            stream: if stream == 1 {
                 LogStreamDto::Stderr
             } else {
                 LogStreamDto::Stdout
             },
-            text: String::from_utf8_lossy(&data).into_owned(),
+            text,
         };
         if self.chunks.send(chunk).is_err() {
             tracing::debug!("container logs not delivered");
         }
     }
+}
+
+impl arka_application::containers::ports::LogSink for LogChannels {
+    fn chunk(&self, stderr: bool, data: Vec<u8>) {
+        let stream = usize::from(stderr);
+        // The first chunk of a burst is sent at once; the rest group until 16 KiB or 50 ms.
+        self.push(stream, &data, false);
+    }
 
     fn ended(&self, end: arka_application::containers::ports::LogsEnd) {
         use arka_application::containers::dto::{ContainerLogsEndDto, LogsEndReasonDto};
+        // What was left in the decoder goes now (an incomplete sequence is shown lossy).
+        for stream in 0..2 {
+            let mut pending = match self.pending.lock() {
+                Ok(p) => p,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let carry = std::mem::take(&mut pending.carry[stream]);
+            if !carry.is_empty() {
+                pending.text[stream].push_str(&String::from_utf8_lossy(&carry));
+            }
+            drop(pending);
+            self.push(stream, b"", true);
+        }
         use arka_application::containers::ports::LogsEnd;
         let dto = match end {
             LogsEnd::Finished => ContainerLogsEndDto {
@@ -341,6 +428,9 @@ pub async fn open_container_logs(
     chunks: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogChunkDto>,
     ended: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogsEndDto>,
 ) -> Result<arka_application::containers::dto::ContainerLogsOpenedDto, IpcError> {
+    // A `tail` from the renderer is capped: `docker logs --tail` with a huge number is a
+    // slow, memory-hungry request.
+    let tail = tail.min(10_000);
     Ok(backend(&state)
         .await?
         .dispatch(arka_application::containers::commands::OpenContainerLogs {
@@ -351,7 +441,7 @@ pub async fn open_container_logs(
                 follow,
                 timestamps,
             },
-            sink: std::sync::Arc::new(LogChannels { chunks, end: ended }),
+            sink: std::sync::Arc::new(LogChannels::new(chunks, ended)),
         })
         .await?)
 }
