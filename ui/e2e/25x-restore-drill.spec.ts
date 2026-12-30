@@ -103,6 +103,8 @@ test('drill · the resource panel marks the tested versions on its timeline', as
 
 test('drill · Ajustes → Prueba de restauración, in dark and light', async ({ page }) => {
   for (const theme of ['dark', 'light'] as const) {
+    // The same `#/settings` twice would not reload the page, nor read the new theme.
+    await page.goto('about:blank');
     await open(page, '/#/settings', theme);
     await page.getByRole('button', { name: 'Prueba de restauración' }).click();
     const section = page.locator('#settings-drill');
