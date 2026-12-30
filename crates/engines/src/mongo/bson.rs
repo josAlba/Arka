@@ -126,7 +126,7 @@ impl Doc {
     /// Decodes one document that fills `bytes`.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let mut pos = 0;
-        let doc = decode_doc(bytes, &mut pos)?;
+        let doc = decode_doc(bytes, &mut pos, 0)?;
         if pos != bytes.len() {
             return Err(protocol("trailing bytes after a BSON document"));
         }
@@ -256,7 +256,13 @@ fn read_string(bytes: &[u8], pos: &mut usize) -> Result<String> {
     Ok(String::from_utf8_lossy(&raw[..len - 1]).into_owned())
 }
 
-fn decode_doc(bytes: &[u8], pos: &mut usize) -> Result<Doc> {
+/// Deepest document/array nesting decoded (a hostile server cannot overflow the stack).
+const MAX_DEPTH: usize = 48;
+
+fn decode_doc(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<Doc> {
+    if depth > MAX_DEPTH {
+        return Err(protocol("BSON document nested too deeply"));
+    }
     let start = *pos;
     let len = read_len(bytes, pos)?;
     if len < 5 || start + len > bytes.len() {
@@ -271,7 +277,7 @@ fn decode_doc(bytes: &[u8], pos: &mut usize) -> Result<Doc> {
             break;
         }
         let key = read_cstring(bytes, pos)?;
-        let value = decode_value(kind, bytes, pos)?;
+        let value = decode_value(kind, bytes, pos, depth + 1)?;
         fields.push((key, value));
         if *pos > end {
             return Err(protocol("BSON field past the end of its document"));
@@ -283,7 +289,7 @@ fn decode_doc(bytes: &[u8], pos: &mut usize) -> Result<Doc> {
     Ok(Doc(fields))
 }
 
-fn decode_value(kind: u8, bytes: &[u8], pos: &mut usize) -> Result<Value> {
+fn decode_value(kind: u8, bytes: &[u8], pos: &mut usize, depth: usize) -> Result<Value> {
     Ok(match kind {
         0x01 => {
             let b = take(bytes, pos, 8)?;
@@ -292,9 +298,9 @@ fn decode_value(kind: u8, bytes: &[u8], pos: &mut usize) -> Result<Value> {
             Value::Double(f64::from_le_bytes(a))
         }
         0x02 => Value::String(read_string(bytes, pos)?),
-        0x03 => Value::Document(decode_doc(bytes, pos)?),
+        0x03 => Value::Document(decode_doc(bytes, pos, depth)?),
         0x04 => Value::Array(
-            decode_doc(bytes, pos)?
+            decode_doc(bytes, pos, depth)?
                 .0
                 .into_iter()
                 .map(|(_, v)| v)
@@ -377,6 +383,16 @@ mod tests {
         let bytes = doc.encode();
         assert_eq!(Doc::decode(&bytes).unwrap(), doc);
         assert_eq!(doc.doc("nested").unwrap().i64("n"), Some(1 << 40));
+    }
+
+    #[test]
+    fn nesting_is_bounded_and_does_not_overflow_the_stack() {
+        let mut doc = Doc::new().with("x", Value::Int32(1));
+        for _ in 0..MAX_DEPTH + 2 {
+            doc = Doc::new().with("nested", Value::Document(doc));
+        }
+        let bytes = doc.encode();
+        assert!(Doc::decode(&bytes).is_err(), "too deep is a protocol error");
     }
 
     #[test]

@@ -183,22 +183,34 @@ pub struct PrivateDir {
 
 impl PrivateDir {
     pub async fn new(prefix: &str) -> Result<Self> {
-        let path = std::env::temp_dir().join(format!(
-            "{prefix}-{}-{}",
-            std::process::id(),
-            unique_suffix()
-        ));
-        tokio::fs::create_dir_all(&path)
-            .await
-            .map_err(|e| EngineError::from_io(&e, "private temp dir"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-                .await
-                .map_err(|e| EngineError::from_io(&e, "private temp dir"))?;
+        // `create_dir` (not `create_dir_all`) fails when the name exists: a symlink planted
+        // in the temporary folder cannot make us write the secret somewhere else.
+        let mut last = None;
+        for _ in 0..8 {
+            let path = std::env::temp_dir().join(format!(
+                "{prefix}-{}-{}",
+                std::process::id(),
+                unique_suffix()
+            ));
+            match tokio::fs::create_dir(&path).await {
+                Ok(()) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                            .await
+                            .map_err(|e| EngineError::from_io(&e, "private temp dir"))?;
+                    }
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+                Err(e) => return Err(EngineError::from_io(&e, "private temp dir")),
+            }
         }
-        Ok(Self { path })
+        Err(EngineError::from_io(
+            &last.unwrap_or_else(|| std::io::Error::other("no private temp dir")),
+            "private temp dir",
+        ))
     }
 
     #[must_use]
@@ -280,5 +292,16 @@ mod tests {
         let root = dir.path().to_path_buf();
         drop(dir);
         assert!(!root.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_planted_symlink_is_not_followed() {
+        let dir = PrivateDir::new("arka-test").await.unwrap();
+        let target = dir.path().join("outside");
+        std::os::unix::fs::symlink("/etc/passwd", &target).unwrap();
+        // `create_new` refuses an existing name (and an O_EXCL create never follows a
+        // symlink): the secret is not written over its target.
+        assert!(dir.write_private("outside", b"secret").await.is_err());
     }
 }
