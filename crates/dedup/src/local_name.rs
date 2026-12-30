@@ -46,9 +46,10 @@ fn is_device(segment: &str) -> bool {
     })
 }
 
-/// The name of `segment` on Windows (the same one when it can be written).
+/// The name of `segment` on Windows (the same one when it can be written). `.` and `..` are
+/// not names: they are kept, for the caller to refuse them.
 fn windows_segment(segment: &str) -> Cow<'_, str> {
-    if segment.is_empty() || !is_or_was_unwritable(segment) {
+    if matches!(segment, "" | "." | "..") || !is_or_was_unwritable(segment) {
         return Cow::Borrowed(segment);
     }
     let last = segment.chars().count() - 1;
@@ -182,6 +183,9 @@ mod tests {
         ] {
             assert_eq!(windows_path(name), None, "{name:?}");
         }
+        // Never disguised as a name: whoever joins the path refuses them.
+        assert_eq!(windows_path("../x"), None);
+        assert_eq!(windows_path("a:/../b").unwrap(), "a%3A/../b");
         if !cfg!(windows) {
             assert_eq!(local_path("a:b"), None);
         }
