@@ -80,6 +80,11 @@ async fn local_echo_resize_and_exit_code() {
     // The marker is computed by the shell: the echo of the typed line does not contain it.
     type_line(&session, "echo arka-$((40 + 2))").await;
     read_until(&mut rx, "arka-42").await;
+    // Wait for the prompt before resizing: the readline of bash (`/bin/sh` on macOS) reads the
+    // window size and writes it back just before showing it, undoing a resize in between. The
+    // quotes keep the echo of the typed line from matching.
+    type_line(&session, r#"PS1='rea''dy> '"#).await;
+    read_until(&mut rx, "ready> ").await;
 
     session
         .resize(PtySize {
