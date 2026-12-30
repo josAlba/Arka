@@ -8,6 +8,7 @@
  * Pure with respect to time and randomness: `tick(now)` is driven from outside
  * (a 10 Hz interval in the browser, explicit calls in tests).
  */
+import { platformWording } from '@/lib/platform';
 import { dockerConfig, dockerTest, validDockerInput } from './docker-access';
 import { transitOf } from './transit';
 import type { AppNavigatePayload, AppNotificationPayload, NotificationKind } from '../contracts-ops';
@@ -1971,7 +1972,7 @@ function runLog(
         if (version) lines.push(['debug', `SHA-256 ${version.sha256}`]);
         break;
       case 'storing':
-        if (version) lines.push(['info', `Guardado en Este Mac: ${version.file} (.sha256 + rename atómico)`]);
+        if (version) lines.push(['info', `Guardado en ${platformWording('Este Mac')}: ${version.file} (.sha256 + rename atómico)`]);
         break;
       case 'cataloging':
         if (version) lines.push(['info', `Versión registrada: ${version.file}`]);

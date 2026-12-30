@@ -5,6 +5,7 @@
  * destinations of each task and the copies of each version, and plays the deliveries of the
  * synchronizer (`destination://progress`).
  */
+import { platformWording } from '@/lib/platform';
 import type { DedupRepositoryDto } from '@/bindings';
 import type { PageDto, PlanDto, PlanTargetDto, SchematicDto, VersionDto } from '../contracts';
 import {
@@ -187,7 +188,7 @@ export class MockDestinations {
     seeded: boolean,
   ) {
     this.startedAt = now;
-    const mac = base(THIS_MAC_DESTINATION, 'Este Mac', 'thisMac', { kind: 'thisMac', root: '', plainFtp: false, pathStyle: false }, now);
+    const mac = base(THIS_MAC_DESTINATION, platformWording('Este Mac'), 'thisMac', { kind: 'thisMac', root: '', plainFtp: false, pathStyle: false }, now);
     this.items.set(mac.id, { dto: mac, pending: new Set(), delivered: new Set() });
     this.volumes.push({
       uuid: 'SYSTEM-0001',

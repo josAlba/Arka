@@ -248,7 +248,7 @@ impl DailyReader for SqliteDailyReader {
             .map(|r| {
                 let storage = r.subject_kind != "server";
                 let subject = match r.subject_kind.as_str() {
-                    "thisMac" => "Este Mac".to_owned(),
+                    "thisMac" => arka_application::format::THIS_COMPUTER.to_owned(),
                     "server" => r.server_name.unwrap_or(r.subject_id),
                     _ => r.subject_id,
                 };

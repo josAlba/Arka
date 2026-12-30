@@ -275,7 +275,7 @@ pub fn build_report(input: &ReportInputs<'_>) -> WeeklyReport {
 
     let this_mac = input.space.iter().find(|s| s.storage).cloned();
     let storage = vec![StorageLine {
-        name: "Este Mac".to_owned(),
+        name: crate::format::THIS_COMPUTER.to_owned(),
         used_bytes: input.stored_now,
         growth_bytes: i64::try_from(input.stored_now).unwrap_or(i64::MAX)
             - i64::try_from(input.stored_before).unwrap_or(i64::MAX),

@@ -229,6 +229,9 @@ describe('validation of the steps', () => {
     expect(stepIssues('where', d, ctx())).toEqual(['dbName', 'noTables', 'path', 'nothingSelected']);
     expect(isAbsolutePath('/srv/../etc')).toBe(false);
     expect(isAbsolutePath('/srv/www-restaurado')).toBe(true);
+    // The folder of a Windows computer, as its Explorer writes it.
+    expect(isAbsolutePath('C:\\Users\\ana\\Restaurado')).toBe(true);
+    expect(isAbsolutePath('C:\\Users\\..\\Windows')).toBe(false);
     const item = { index: 0, databaseExists: true, conflicts: 0, conflictSamples: [], writes: 1, bytes: 1, destructive: false };
     const preview = { items: [item], safetyBackup: false, totalBytes: 1 };
     expect(stepIssues('where', base, ctx({ preview, previewFresh: true }))).toEqual(['dbExists']);

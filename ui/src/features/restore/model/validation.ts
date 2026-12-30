@@ -2,6 +2,7 @@
  * Live validation of each step of the restore wizard. Pure: the server data (lanes, servers)
  * and the preview of the backend come in through the context.
  */
+import { normalizeRoot } from '@/features/tasks/model/paths';
 import type { RestoreLaneDto, RestorePreviewDto, ServerDto } from '@/lib/contracts';
 import { confirmNameOf, isSqliteLane, overwriteConfirmOf, resolution, STEPS, targetDatabase, type RestoreDraft, type StepId } from './draft';
 import { isValidDbName, isValidSqlitePath } from './naming';
@@ -31,9 +32,9 @@ export interface ValidationContext {
   now?: number;
 }
 
-/** A path the backend can write to: absolute, without `..`. */
+/** A path the backend can write to: absolute (`/srv`, `C:\datos`), without `..`. */
 export function isAbsolutePath(path: string): boolean {
-  const p = path.trim();
+  const p = normalizeRoot(path);
   return /^\/(?!.*(^|\/)\.\.(\/|$))/.test(p) && !p.includes('\0');
 }
 

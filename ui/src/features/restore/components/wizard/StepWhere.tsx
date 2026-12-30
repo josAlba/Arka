@@ -19,6 +19,7 @@ import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { RestoreItemPreviewDto, RestoreLaneDto, RestoreVersionPointDto, ServerDto } from '@/lib/contracts';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
+import { platformWording } from '@/lib/platform';
 import { problemKeyPath } from '../../i18n';
 import { isSqliteLane, originalRoot, targetDatabase, type DbTargetDraft, type FilesTargetDraft, type FilesWhere, type TargetDraft } from '../../model/draft';
 import { formatMoment } from '../../model/format';
@@ -97,8 +98,8 @@ function CardHeader({ item, tones, checking }: { item: WhereItem; tones: Identit
         <Icon size={16} aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <h3 className={cx('truncate font-semibold text-fg-1', db ? 'text-md' : 'num text-[13.5px]')}>{item.lane.title}</h3>
-        <p className="num text-xs text-fg-3">{t('restore.wizard.where.from', { date: formatMoment(item.version.createdAt, locale) })}</p>
+        <h3 className={cx('truncate font-semibold text-fg-1', db ? 'text-md' : 'num text-md')}>{item.lane.title}</h3>
+        <p className="tnum text-xs text-fg-3">{t('restore.wizard.where.from', { date: formatMoment(item.version.createdAt, locale) })}</p>
       </div>
       <AnimatePresence mode="wait" initial={false}>
         <motion.span
@@ -125,7 +126,7 @@ function CardHeader({ item, tones, checking }: { item: WhereItem; tones: Identit
           ) : (
             <>
               <CircleCheck size={13} className="shrink-0 text-ok" aria-hidden />
-              <span className="num text-fg-2">{t('restore.wizard.where.writes', { what, size: formatBytes(p.bytes, locale) })}</span>
+              <span className="tnum text-fg-2">{t('restore.wizard.where.writes', { what, size: formatBytes(p.bytes, locale) })}</span>
             </>
           )}
         </motion.span>
@@ -159,7 +160,7 @@ function OptionTile({
       aria-checked={checked}
       onClick={onSelect}
       className={cx(
-        'flex min-w-0 flex-1 items-start gap-3 rounded-md border px-3.5 py-3 text-left transition-[border-color,background-color] duration-150',
+        'flex min-w-0 flex-1 items-start gap-3 rounded-md border px-3.5 py-3 text-left transition-[border-color,background-color]',
         checked ? (danger ? 'border-err/55 bg-tint-err' : 'border-accent/60 bg-tint-ok') : 'border-border-1 bg-bg-1/60 hover:border-border-2',
       )}
     >
@@ -294,7 +295,7 @@ function DbTarget({
         </div>
         <AnimatePresence initial={false}>
           {!target.allTables && (
-            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={smooth} className="overflow-hidden">
+            <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={quick}>
               <TableExplorer versionId={item.version.id} selected={target.tables} onChange={(tables) => onChange({ ...target, tables })} />
             </motion.div>
           )}
@@ -382,7 +383,7 @@ function FilesTarget({
                   mono
                   spellCheck={false}
                   autoComplete="off"
-                  placeholder={target.where === 'local' ? '/Users/…/Restaurado' : `${lane.title}-restaurado`}
+                  placeholder={target.where === 'local' ? platformWording('/Users/…/Restaurado') : `${lane.title}-restaurado`}
                   aria-describedby={describedBy}
                   aria-invalid={invalid || undefined}
                   value={pathValue}
@@ -424,11 +425,11 @@ function FilesTarget({
         <AnimatePresence initial={false}>
           {samples && p && (
             <motion.ul
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={smooth}
-              className="num max-h-36 overflow-y-auto rounded-md border border-border-1 bg-bg-0/50 px-3.5 py-2 text-[11.5px] text-fg-2"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={quick}
+              className="num max-h-36 overflow-y-auto rounded-md border border-border-1 bg-bg-0/50 px-3.5 py-2 text-2xs text-fg-2"
             >
               {p.conflictSamples.map((s) => (
                 <li key={s} className="truncate leading-6">

@@ -13,6 +13,7 @@ import { errorText } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { useLocale } from '@/lib/hooks';
 import { useBrowseSource } from '@/lib/ipc';
+import { platformWording } from '@/lib/platform';
 import type { DraftAction } from '../../hooks/useWizardDraft';
 import { fileNameOf, type WizardDraft } from '../../model/draft';
 import { looksLikeSqlite } from '../../model/sqlite';
@@ -45,15 +46,15 @@ export function SqliteSource({
         <label className="flex flex-col gap-1 text-xs text-fg-2">
           {t('tasks.wizard.resource.sqlite.pathLabel')}
           <input
-            className="num rounded-sm border border-border-1 bg-bg-1 px-2.5 py-1.5 text-sm text-fg-1 focus-visible:outline-2 focus-visible:outline-accent"
+            className="num rounded-sm border border-border-1 bg-bg-1 px-2.5 py-1.5 text-sm text-fg-1"
             value={draft.sqlitePath}
-            placeholder={access === 'local' ? '/Users/…/datos.sqlite' : '/var/lib/app/datos.db'}
+            placeholder={access === 'local' ? platformWording('/Users/…/datos.sqlite') : '/var/lib/app/datos.db'}
             spellCheck={false}
             onChange={(e) => dispatch({ type: 'sqlitePath', path: e.target.value })}
             data-testid="sqlite-path"
           />
         </label>
-        <p className="mt-1 text-[11px] text-fg-3">{t('tasks.wizard.resource.sqlite.pathHint', { where })}</p>
+        <p className="mt-1 text-2xs text-fg-3">{t('tasks.wizard.resource.sqlite.pathHint', { where })}</p>
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col border-r border-border-1">
@@ -103,7 +104,7 @@ export function SqliteSource({
           )}
         </div>
       </div>
-      <p className="flex items-start gap-2 border-t border-border-1 bg-bg-1/60 px-4 py-2.5 text-[11px] leading-relaxed text-fg-2">
+      <p className="flex items-start gap-2 border-t border-border-1 bg-bg-1/60 px-4 py-2.5 text-2xs leading-relaxed text-fg-2">
         <Info size={13} className="mt-0.5 shrink-0 text-info" aria-hidden />
         {t('tasks.wizard.resource.sqlite.consistency')}
       </p>
@@ -135,7 +136,7 @@ function Entry({
         aria-label={entry.isDir ? t('tasks.wizard.resource.open', { name: entry.name }) : t('tasks.wizard.resource.sqlite.pick', { name: entry.name })}
         aria-current={chosen || undefined}
         className={cx(
-          'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors duration-150',
+          'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors',
           chosen ? 'bg-hover' : 'hover:bg-hover/60',
           !entry.isDir && !candidate && 'opacity-60',
         )}
@@ -143,7 +144,7 @@ function Entry({
       >
         <Icon size={14} className={candidate ? 'text-ok' : 'text-fg-3'} aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm text-fg-1">{entry.name}</span>
-        {!entry.isDir && <span className="num text-[11px] text-fg-3">{formatBytes(entry.sizeBytes, locale)}</span>}
+        {!entry.isDir && <span className="num text-2xs text-fg-3">{formatBytes(entry.sizeBytes, locale)}</span>}
       </button>
     </li>
   );

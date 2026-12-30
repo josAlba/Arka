@@ -2,6 +2,7 @@
  * Mock implementation of `Backend` (the browser build, without Tauri).
  * A 10 Hz driver ticks the simulation engine and emits `run://progress`.
  */
+import { platformWording } from '@/lib/platform';
 import type { Backend, BackendCapabilities } from '../ipc';
 import type { NotificationTargetDto } from '../contracts-ops';
 import { MockEngine, type EngineOptions } from './engine';
@@ -148,7 +149,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   if (options.localServer) {
     world.servers.push({
       id: 'srv-this-mac',
-      name: 'Este Mac',
+      name: platformWording('Este Mac'),
       host: 'localhost',
       health: 'online',
       latencyMs: 0,
@@ -590,10 +591,10 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     repairVersion: (versionId) =>
       delay(latency * 4, () => {
         const outcome = { versionId, recovered: [], queued: [], waiting: [], unreachable: [], notTargets: [], lockedSources: [], awaySources: [] };
-        if (destinations.repairFromCopy(versionId)) return { ...outcome, status: 'available', queued: ['Este Mac'], unrecoverable: false };
+        if (destinations.repairFromCopy(versionId)) return { ...outcome, status: 'available', queued: [platformWording('Este Mac')], unrecoverable: false };
         const { status } = ops.verifyVersion(versionId, Date.now());
         return status === 'available'
-          ? { ...outcome, status, recovered: ['Este Mac'], unrecoverable: false }
+          ? { ...outcome, status, recovered: [platformWording('Este Mac')], unrecoverable: false }
           : { ...outcome, status, unrecoverable: true };
       }),
     exportVersionAsZip: (versionId, folder) =>

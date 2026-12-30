@@ -44,6 +44,7 @@ use super::values::{
 use crate::daily::ports::DailyStore;
 use crate::dto::{AccessKindDto, ActivityCategory, ActivityLevel};
 use crate::error::{AppError, ConfigProblem};
+use crate::format::is_default_computer_name;
 use crate::ops::dto::{
     ImportActionDto, ImportCountsDto, ImportItemDto, ImportItemKindDto, ImportPreviewDto,
     ImportResultDto, ImportStatusDto, ImportTallyDto, MissingSecretDto,
@@ -1927,7 +1928,12 @@ impl Apply<'_> {
         let Some(mut mac) = self.w.destinations.get(THIS_MAC_DESTINATION).await? else {
             return Ok(());
         };
-        let name = if mac.name().key() == draft.name.key()
+        // A file of another system brings its default name ("Este Mac" on a Windows computer).
+        let name = if is_default_computer_name(draft.name.as_str())
+            && is_default_computer_name(mac.name().as_str())
+        {
+            mac.name().clone()
+        } else if mac.name().key() == draft.name.key()
             || self
                 .w
                 .destinations

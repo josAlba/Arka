@@ -13,6 +13,7 @@ import type {
   RestoreVersionPointDto,
   ServerDto,
 } from '@/lib/contracts';
+import { normalizeRoot } from '@/features/tasks/model/paths';
 import { resolveAt, type Resolution } from '@/lib/restore-resolver';
 import { fileName, proposedDbName, proposedSqlitePath } from './naming';
 import { selectionToSubset, ROOT } from './selection';
@@ -280,7 +281,7 @@ export function draftToItems(
         versionId: version.id,
         target:
           target.where === 'local'
-            ? { kind: 'localFolder', path: target.localPath.trim(), conflict: target.conflict, subset }
+            ? { kind: 'localFolder', path: normalizeRoot(target.localPath), conflict: target.conflict, subset }
             : {
                 kind: 'serverFiles',
                 serverId: draft.serverId,
