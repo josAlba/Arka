@@ -7,9 +7,9 @@ use arka_application::storage::commands::{
     CompactRepository, DeliverPendingCopies, DestinationDraftInput, DisableDestinationEncryption,
     EjectDestination, EjectVolume, EnableDestinationEncryption, ExportVersionAsZip, ExportedZipDto,
     LockDestination, MoveDestinationRoot, OpenRecoverySource, RemoveDestination, RepairOutcomeDto,
-    RepairRepository, ResumeDestinationTransfer, RotateDestinationKey, SetDestinationQuota,
-    TestDestination, TransferDestination, TrustDestinationHostKey, UnlockDestination,
-    UpdateDestination,
+    RepairRepository, RepairVersion, ResumeDestinationTransfer, RotateDestinationKey,
+    SetDestinationQuota, TestDestination, TransferDestination, TrustDestinationHostKey,
+    UnlockDestination, UpdateDestination, VersionRepairDto,
 };
 use arka_application::storage::dto::{
     DedupRepositoryDto, DestinationAdviceDto, RecoveryKeyDto, RecoverySnapshotDto,
@@ -283,6 +283,20 @@ pub async fn repair_repository(
     Ok(backend(&state)
         .await?
         .dispatch(RepairRepository { destination_id })
+        .await?)
+}
+
+/// `RepairVersion` ("Reparar" a version, SDD §10.8): looks again for its missing and
+/// damaged copies and writes them again from another destination that has the version.
+#[tauri::command]
+#[specta::specta]
+pub async fn repair_version(
+    state: State<'_, AppState>,
+    version_id: String,
+) -> Result<VersionRepairDto, IpcError> {
+    Ok(backend(&state)
+        .await?
+        .dispatch(RepairVersion { version_id })
         .await?)
 }
 

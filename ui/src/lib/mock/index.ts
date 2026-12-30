@@ -587,6 +587,15 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
         lockedSources: [],
         restoredCopies: 0,
       })),
+    repairVersion: (versionId) =>
+      delay(latency * 4, () => {
+        const outcome = { versionId, recovered: [], queued: [], waiting: [], unreachable: [], notTargets: [], lockedSources: [], awaySources: [] };
+        if (destinations.repairFromCopy(versionId)) return { ...outcome, status: 'available', queued: ['Este Mac'], unrecoverable: false };
+        const { status } = ops.verifyVersion(versionId, Date.now());
+        return status === 'available'
+          ? { ...outcome, status, recovered: ['Este Mac'], unrecoverable: false }
+          : { ...outcome, status, unrecoverable: true };
+      }),
     exportVersionAsZip: (versionId, folder) =>
       delay(latency * 3, () => ({
         path: `${folder}/${versionId}.zip`,

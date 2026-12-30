@@ -458,6 +458,51 @@ fn insertable_columns(conn: &Connection, schema_name: &str, table: &str) -> Resu
     Ok(names)
 }
 
+/// The schema SQL of a version is untrusted (a shared destination can be manipulated): only
+/// the `CREATE` statements SQLite writes for a table, view, index or trigger, and only with
+/// the virtual table modules of SQLite. What comes after the first statement never runs
+/// ([`create`]), so the text is not searched for words or `;`: SQLite keeps the comments and
+/// the literals of the original, where both are legitimate.
+fn safe_schema_sql(sql: &str) -> bool {
+    let lower = sql.trim().to_ascii_lowercase();
+    if !lower.starts_with("create ") {
+        return false;
+    }
+    let mut words = lower.split_ascii_whitespace().skip(1);
+    if words.next() == Some("virtual")
+        && let Some((_, rest)) = lower.split_once(" using ")
+    {
+        let module = rest
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .find(|w| !w.is_empty())
+            .unwrap_or_default();
+        return matches!(
+            module,
+            "fts3"
+                | "fts4"
+                | "fts4aux"
+                | "fts5"
+                | "fts5vocab"
+                | "rtree"
+                | "rtree_i32"
+                | "geopoly"
+                | "dbstat"
+        );
+    }
+    true
+}
+
+/// Runs one `CREATE` of the schema of a version: a second statement after it is an error.
+fn create(conn: &Connection, sql: &str, name: &str) -> Result<()> {
+    if !safe_schema_sql(sql) {
+        return Err(EngineError::CorruptArchive(format!(
+            "unsafe schema SQL for {name}"
+        )));
+    }
+    conn.execute(sql, []).map_err(|e| sql_err(&e, name))?;
+    Ok(())
+}
+
 /// Copies `tables` (structure, rows, indexes and triggers) from the attached `src` into
 /// `main`, dropping them first in `main`. Returns the tables copied.
 fn copy_into_main(
@@ -491,8 +536,7 @@ fn copy_into_main(
             None => Ok(()),
         }
         .map_err(|e| sql_err(&e, name))?;
-        conn.execute_batch(&table.sql)
-            .map_err(|e| sql_err(&e, name))?;
+        create(conn, &table.sql, name)?;
         if table.kind == "table" && !is_virtual(table) {
             let columns = insertable_columns(conn, "src", name)?
                 .iter()
@@ -509,8 +553,7 @@ fn copy_into_main(
             .filter(|r| &r.table == name && (r.kind == "index" || r.kind == "trigger"))
             .filter(|r| !r.sql.is_empty())
         {
-            conn.execute_batch(&dependent.sql)
-                .map_err(|e| sql_err(&e, &dependent.name))?;
+            create(conn, &dependent.sql, &dependent.name)?;
         }
         copied.push(name.clone());
     }

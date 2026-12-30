@@ -23,6 +23,26 @@ impl std::fmt::Debug for WebhookUrl {
     }
 }
 
+/// A host no webhook has a reason to reach: link-local (the metadata service of a cloud
+/// machine), multicast, broadcast or "any". This computer and the local network are fine: the
+/// user types the URL, and ntfy, Home Assistant or n8n usually live there.
+fn forbidden_host(host: &str) -> bool {
+    let Ok(ip) = host.trim_end_matches('.').parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_link_local() || v4.is_multicast() || v4.is_broadcast() || v4.octets()[0] == 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return forbidden_host(&v4.to_string());
+            }
+            v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 fn invalid(reason: &str) -> DomainError {
     DomainError::InvalidValue {
         field: "webhook_url",
@@ -56,6 +76,11 @@ impl WebhookUrl {
         };
         if host.is_empty() {
             return Err(invalid("must have a host"));
+        }
+        if forbidden_host(host) {
+            return Err(invalid(
+                "must not point to a link-local or multicast address",
+            ));
         }
         if let Some((_, port)) = host_port.rsplit_once(':')
             && !host_port.ends_with(']')
@@ -104,18 +129,21 @@ mod tests {
             "https://hooks.slack.com/services/T0/B1/XyZ?token=abc"
         );
         assert_eq!(
-            parse("http://127.0.0.1:8080").unwrap().display(),
-            "http://127.0.0.1:8080"
-        );
-        assert_eq!(
             parse("https://user:pass@ntfy.sh/arka").unwrap().display(),
             "https://ntfy.sh/…"
         );
-        assert_eq!(
-            parse("http://[::1]:9000/x").unwrap().display(),
-            "http://[::1]:9000/…"
-        );
         assert!(!format!("{:?}", parse("https://h.io/secret").unwrap()).contains("secret"));
+    }
+
+    #[test]
+    fn this_computer_and_the_local_network_are_allowed() {
+        for ok in [
+            "http://192.168.1.10:8123/api/webhook/arka",
+            "http://localhost:5678/hook",
+            "http://[fd00::1]/x",
+        ] {
+            assert!(parse(ok).is_ok(), "{ok}");
+        }
     }
 
     #[test]
@@ -128,6 +156,11 @@ mod tests {
             "https://exa mple.com",
             "https://example.com:99999/x",
             "https://example.com:0",
+            "http://169.254.169.254/latest",
+            "http://[::ffff:169.254.169.254]/latest",
+            "http://0.0.0.0/x",
+            "http://224.0.0.1/x",
+            "http://[fe80::1]/x",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

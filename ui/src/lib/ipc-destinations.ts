@@ -313,6 +313,19 @@ export function useRepairRepository() {
   });
 }
 
+/** `RepairVersion` ("Reparar" a version, SDD §10.8). */
+export function useRepairVersion() {
+  const invalidate = useInvalidateDestinations();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (versionId: string) => getBackend().repairVersion(versionId),
+    onSettled: async () => {
+      await invalidate();
+      await Promise.all([client.invalidateQueries({ queryKey: ['versions'] }), client.invalidateQueries({ queryKey: ['plan'] })]);
+    },
+  });
+}
+
 export function useDeliverPendingCopies() {
   const invalidate = useInvalidateDestinations();
   return useMutation({ mutationFn: (id?: string) => getBackend().deliverPendingCopies(id), onSettled: invalidate });

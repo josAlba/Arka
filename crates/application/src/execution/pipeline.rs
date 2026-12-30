@@ -1113,7 +1113,7 @@ impl BackupPipeline {
                 let mut version =
                     BackupVersion::record_delivered(new_version, primary, primary_stored, now);
                 if primary_key.is_some() {
-                    version.seal_copy(primary, primary_key)?;
+                    version.seal_checked_copy(primary, primary_key)?;
                 }
                 version
             }
@@ -1124,7 +1124,7 @@ impl BackupPipeline {
                 CopyOutcome::Stored(dest, delivered) => {
                     version.copy_stored(dest, TargetRole::Copy, delivered.stored(), now)?;
                     if delivered.key.is_some() {
-                        version.seal_copy(dest, delivered.key)?;
+                        version.seal_checked_copy(dest, delivered.key)?;
                     }
                 }
                 CopyOutcome::Pending(dest) => version.copy_pending(dest, TargetRole::Copy, now)?,
@@ -1135,8 +1135,14 @@ impl BackupPipeline {
         }
         self.d.versions.save(&mut version).await?;
         exec.scratch.committed.clear();
-        self.complete(exec, RunPhase::Cataloging, stored_size, 1)
-            .await?;
+        // The version is registered: a failure to close the phase (bookkeeping) does not
+        // make the run fail.
+        if let Err(e) = self
+            .complete(exec, RunPhase::Cataloging, stored_size, 1)
+            .await
+        {
+            tracing::warn!(version_id = %version.id(), error = ?e, "Cataloging not closed after registering the version");
+        }
         Ok(version)
     }
 
@@ -2016,11 +2022,12 @@ impl BackupPipeline {
                 )
                 .await;
             }
-            let ctx = self.transfer(
+            let ctx = self.transfer_at(
                 exec,
                 RunPhase::Storing,
                 delivered_bytes,
-                Some(total.saturating_sub(u64::try_from(i + 1).unwrap_or(0))),
+                Some(total),
+                u64::try_from(i).unwrap_or(0),
             );
             match deliver(
                 &*storage.ctx.encryptor,
@@ -2254,11 +2261,38 @@ impl BackupPipeline {
         exec: &mut Exec,
         version: &BackupVersion,
     ) -> Result<RunOutcome, AppError> {
+        // The version is delivered and cataloged: nothing that fails from here (the
+        // retention, the cleanup, closing the run) may turn it into a failed run.
         let retention = self.retention_phase(exec, version).await;
-        self.cleanup_phase(exec).await?;
-        let deleted = retention?;
-        exec.run.succeed(version.id(), self.now())?;
-        self.save(exec).await?;
+        if let Err(e) = self.cleanup_phase(exec).await {
+            tracing::warn!(version_id = %version.id(), error = %e, "Cleanup after a cataloged version failed");
+        }
+        let deleted = match retention {
+            Ok(deleted) => deleted,
+            Err(e) => {
+                tracing::warn!(version_id = %version.id(), error = %e, "retention after a cataloged version failed");
+                0
+            }
+        };
+        let now = self.now();
+        exec.run.settle_phases(now);
+        exec.run.succeed(version.id(), now)?;
+        // A run left active would make every later one of its plan `Skipped`: insist.
+        let closed = exec.run.clone();
+        for wait in [1, 5, 15, 0] {
+            // Saving takes the events out of the run: each try needs them.
+            exec.run = closed.clone();
+            match self.save(exec).await {
+                Ok(()) => break,
+                Err(e) if wait == 0 => {
+                    tracing::error!(version_id = %version.id(), error = %e, "the run could not be saved as succeeded; its version is registered and the next start closes it");
+                }
+                Err(e) => {
+                    tracing::warn!(version_id = %version.id(), error = %e, "the run could not be saved as succeeded: trying again");
+                    self.d.sleeper.sleep(Duration::from_secs(wait)).await;
+                }
+            }
+        }
         Ok(RunOutcome::Succeeded {
             version: version.id(),
             warnings: version.warnings(),
@@ -2406,9 +2440,20 @@ impl BackupPipeline {
     async fn cleanup_phase(&self, exec: &mut Exec) -> Result<(), AppError> {
         // The snapshot of the volume goes first.
         exec.snapshot = None;
-        let opened = exec.run.begin_phase(RunPhase::Cleanup, self.now()).is_ok();
+        let opened = match exec.run.begin_phase(RunPhase::Cleanup, self.now()) {
+            Ok(()) => true,
+            Err(e) => {
+                // The files are removed anyway (a cleanup that does not run would leak the
+                // staging and the uncataloged versions); the failure only costs the phase
+                // row.
+                tracing::warn!(run_id = %exec.run.id(), error = %e, "Cleanup phase not opened; files are removed anyway");
+                false
+            }
+        };
         if opened {
-            self.save(exec).await?;
+            if let Err(e) = self.save(exec).await {
+                tracing::warn!(run_id = %exec.run.id(), error = %e, "Cleanup phase not saved; files are removed anyway");
+            }
             exec.sink.publish(self.update(exec, RunPhase::Cleanup));
         }
         let removed = self.cleanup_files(exec).await;
@@ -2565,6 +2610,19 @@ impl BackupPipeline {
         bytes_offset: u64,
         items_total: Option<u64>,
     ) -> TransferContext {
+        self.transfer_at(exec, phase, bytes_offset, items_total, 0)
+    }
+
+    /// [`Self::transfer`] whose `items_done` starts at `items_done_base`: a loop over N
+    /// destinations keeps `items_total = N` and advances `items_done` 0..N.
+    fn transfer_at(
+        &self,
+        exec: &Exec,
+        phase: RunPhase,
+        bytes_offset: u64,
+        items_total: Option<u64>,
+        items_done_base: u64,
+    ) -> TransferContext {
         let sink = exec.sink.clone();
         let base = exec.meter.base.saturating_add(bytes_offset);
         let total = exec.meter.total;
@@ -2575,7 +2633,7 @@ impl BackupPipeline {
                 phase,
                 bytes_done: clamp(base.saturating_add(t.bytes), total),
                 bytes_total: total,
-                items_done: t.items,
+                items_done: items_done_base.saturating_add(t.items),
                 items_total,
                 current_item: t.current_item,
                 ..ProgressUpdate::phase_start(phase)

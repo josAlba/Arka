@@ -326,23 +326,39 @@ impl DestinationStore for CatalogReadStore {
     }
 
     async fn exists(&self, path: &RepositoryPath) -> Result<bool, StoreError> {
-        if matches!(self.this_mac().exists(path).await, Ok(true)) {
-            return Ok(true);
+        // A destination that could not be asked is not a destination that says "no": if none
+        // has the file and one failed to answer, that failure is the answer (restore and the
+        // catalog must show "the server did not answer", not "the version does not exist").
+        let mut failed: Option<StoreError> = None;
+        match self.this_mac().exists(path).await {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) if e.is_transient() => failed = Some(e),
+            Err(_) => {}
         }
         for store in self.others().await {
-            if matches!(store.exists(path).await, Ok(true)) {
-                return Ok(true);
+            match store.exists(path).await {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(e) if e.is_transient() && failed.is_none() => failed = Some(e),
+                Err(_) => {}
             }
         }
         // Kept only encrypted: it exists (opening it may need the password).
         if self.crypto.is_some() && !path.is_sealed() {
             for (_, store) in self.all_stores().await {
-                if matches!(store.exists(&path.sealed()).await, Ok(true)) {
-                    return Ok(true);
+                match store.exists(&path.sealed()).await {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {}
+                    Err(e) if e.is_transient() && failed.is_none() => failed = Some(e),
+                    Err(_) => {}
                 }
             }
         }
-        Ok(false)
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(false),
+        }
     }
 
     async fn remove_orphans(&self, subdir: &RepoSubdir) -> Result<u32, StoreError> {
@@ -353,23 +369,36 @@ impl DestinationStore for CatalogReadStore {
         &self,
         path: &RepositoryPath,
     ) -> Result<Box<dyn AsyncRead + Unpin + Send>, StoreError> {
+        // A destination that could not be asked (a timeout, a server that is down) is not one
+        // that says "no": its error is kept and returned if no copy can be read anywhere.
+        let mut failed: Option<StoreError> = None;
         let first = match self.this_mac().open(path).await {
             Ok(reader) => return Ok(reader),
-            Err(e) => e,
+            Err(e) => {
+                if e.is_transient() {
+                    failed = Some(e.clone());
+                }
+                e
+            }
         };
         for store in self.others().await {
-            if matches!(store.exists(path).await, Ok(true))
-                && let Ok(reader) = store.open(path).await
-            {
-                return Ok(reader);
+            match store.exists(path).await {
+                Ok(true) => match store.open(path).await {
+                    Ok(reader) => return Ok(reader),
+                    Err(e) if e.is_transient() && failed.is_none() => failed = Some(e),
+                    Err(_) => {}
+                },
+                Ok(false) => {}
+                Err(e) if e.is_transient() && failed.is_none() => failed = Some(e),
+                Err(_) => {}
             }
         }
         if path.is_sealed() {
-            return Err(first);
+            return Err(failed.unwrap_or(first));
         }
         let sealed = path.sealed();
         let Some((store, identity)) = self.sealed_holder(&sealed).await? else {
-            return Err(first);
+            return Err(failed.unwrap_or(first));
         };
         let name = format!("{}-{}", uuid::Uuid::now_v7().simple(), path.file_name());
         let output = self.decrypt_to(&*store, &identity, &sealed, &name).await?;

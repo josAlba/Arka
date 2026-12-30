@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   Telescope,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useDismissOnOutside } from '@/lib/useDismissOnOutside';
@@ -44,6 +45,7 @@ import { formatBytes, formatClock, formatDateTime, formatDuration, formatNumber,
 import { useLocale } from '@/lib/hooks';
 import { useActivity, useCapabilities, usePinVersion, useRevealInFinder, useVersions } from '@/lib/ipc';
 import { useVerifyNow } from '../hooks/useVerifyNow';
+import { useRepairVersion } from '../hooks/useRepairVersion';
 import { useExportZip } from '../hooks/useExportZip';
 import { DrillBadge } from '@/features/drill/components/DrillBadge';
 import { DrillPanel } from '@/features/drill/components/DrillPanel';
@@ -69,6 +71,7 @@ import { useSticky } from '../hooks/useSticky';
 import { useCatalogUi } from '../store';
 import { DayHeader, DAY_HEADER_H } from './DayHeader';
 import { DeleteVersionDialog } from './DeleteVersionDialog';
+import { RepairButton } from './RepairButton';
 import { StatusIcon } from './icons';
 
 const ROW_H = 56;
@@ -209,6 +212,7 @@ function VersionRow({
   const TriggerIcon = TRIGGER_ICON[v.trigger];
   const pin = usePinTool(v);
   const verify = useVerifyNow(v);
+  const repair = useRepairVersion(v);
   const finder = useFinderTool(v);
   const openReport = useCatalogUi((s) => s.openReport);
   const startDrill = useDrillTool(v);
@@ -347,6 +351,9 @@ function VersionRow({
                 : []),
               ...(verify.available
                 ? [{ key: 'verify', label: verify.pending ? t('ops.verify.running') : t('ops.verify.now'), icon: <ShieldCheck size={14} />, onSelect: verify.verify, disabled: verify.pending }]
+                : []),
+              ...(repair.available
+                ? [{ key: 'repair', label: repair.pending ? t('ops.repair.running') : t('ops.repair.now'), icon: <Wrench size={14} />, onSelect: repair.repair, disabled: repair.pending }]
                 : []),
               ...(exportZip.available
                 ? [
@@ -574,6 +581,7 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
             {v.pinned ? t('catalog.version.unpin') : t('catalog.version.pin')}
           </Button>
         )}
+        <RepairButton version={v} />
         {verify.available && (
           <Button size="sm" icon={<ShieldCheck size={13} aria-hidden />} disabled={verify.pending} onClick={verify.verify}>
             {verify.pending ? t('ops.verify.running') : t('ops.verify.now')}

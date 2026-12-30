@@ -68,6 +68,98 @@ struct Entry {
     body: Vec<u8>,
 }
 
+/// Where the text of the dump is, as `psql` reads it: a backslash command only exists outside
+/// the literals, the quoted identifiers and the comments.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum Lexer {
+    #[default]
+    Normal,
+    /// `'…'`; `true` for `E'…'`, where a backslash escapes the next character.
+    Quote(bool),
+    /// `"…"`
+    Ident,
+    /// `$tag$ … $tag$`: the whole delimiter.
+    Dollar(Vec<u8>),
+    /// `/* … */`, which nest.
+    Comment(u32),
+}
+
+const fn is_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+}
+
+/// The `$tag$` that starts at `at`, if there is one.
+fn dollar_tag(line: &[u8], at: usize) -> Option<&[u8]> {
+    let rest = line.get(at + 1..)?;
+    let len = rest.iter().position(|&b| !is_word(b))?;
+    let valid = rest[len] == b'$' && !rest[..len].first().is_some_and(u8::is_ascii_digit);
+    valid.then(|| &line[at..=at + 1 + len])
+}
+
+impl Lexer {
+    /// Reads a line from here; stops at the first backslash outside everything (the start of
+    /// a `psql` command) and returns where it is.
+    fn read(&mut self, line: &[u8]) -> Option<usize> {
+        let mut i = 0;
+        while i < line.len() {
+            let (b, next) = (line[i], line.get(i + 1).copied());
+            match self {
+                Self::Normal => match b {
+                    b'\\' => return Some(i),
+                    b'-' if next == Some(b'-') => return None,
+                    b'/' if next == Some(b'*') => {
+                        *self = Self::Comment(1);
+                        i += 1;
+                    }
+                    b'\'' => {
+                        let escapes = i > 0
+                            && matches!(line[i - 1], b'e' | b'E')
+                            && (i < 2 || !is_word(line[i - 2]));
+                        *self = Self::Quote(escapes);
+                    }
+                    b'"' => *self = Self::Ident,
+                    b'$' if i == 0 || !is_word(line[i - 1]) => {
+                        if let Some(tag) = dollar_tag(line, i) {
+                            let tag = tag.to_vec();
+                            i += tag.len() - 1;
+                            *self = Self::Dollar(tag);
+                        }
+                    }
+                    _ => {}
+                },
+                // A doubled quote closes and opens again: the same state.
+                Self::Quote(true) if b == b'\\' => i += 1,
+                Self::Quote(_) if b == b'\'' => {
+                    if next == Some(b'\'') {
+                        i += 1;
+                    } else {
+                        *self = Self::Normal;
+                    }
+                }
+                Self::Ident if b == b'"' => *self = Self::Normal,
+                Self::Dollar(tag) if line[i..].starts_with(tag) => {
+                    i += tag.len() - 1;
+                    *self = Self::Normal;
+                }
+                Self::Comment(depth) if b == b'*' && next == Some(b'/') => {
+                    i += 1;
+                    *depth -= 1;
+                    if *depth == 0 {
+                        *self = Self::Normal;
+                    }
+                }
+                Self::Comment(depth) if b == b'/' && next == Some(b'*') => {
+                    i += 1;
+                    *depth += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+}
+
 /// The filter (see the module docs). Without a selection every line passes, except
 /// `\connect`.
 pub struct TocFilter {
@@ -80,6 +172,7 @@ pub struct TocFilter {
     schemas: HashSet<String>,
     entry: Option<Entry>,
     partial: Vec<u8>,
+    lexer: Lexer,
     in_copy: bool,
     /// Tables (and views) whose entries ran, in dump order.
     pub tables: Vec<String>,
@@ -181,6 +274,7 @@ impl TocFilter {
             schemas: ["public".to_owned()].into(),
             entry: None,
             partial: Vec::new(),
+            lexer: Lexer::Normal,
             in_copy: false,
             tables: Vec::new(),
             warnings: Vec::new(),
@@ -258,6 +352,23 @@ impl TocFilter {
             self.route(line, out);
             return;
         }
+        // Inside a literal or a comment that started before, nothing of this line is a
+        // header, a `COPY` or a command: a function body may look like any of them.
+        let inside = self.lexer != Lexer::Normal;
+        let command = self.lexer.read(line);
+        if inside || command.is_some_and(|at| !line[..at].trim_ascii().is_empty()) {
+            match command {
+                None => self.route(line, out),
+                Some(at) => {
+                    self.meta_command(&line[at..]);
+                    let mut kept = line[..at].to_vec();
+                    kept.push(b'\n');
+                    self.route(&kept, out);
+                }
+            }
+            return;
+        }
+        let trimmed = trimmed.trim_ascii_start();
         if trimmed.starts_with(b"-- Name: ") || trimmed.starts_with(b"-- Data for Name: ") {
             let text = String::from_utf8_lossy(trimmed);
             if let Some(header) = parse_toc_header(&text) {
@@ -273,9 +384,26 @@ impl TocFilter {
             return;
         }
         if trimmed.starts_with(b"\\") {
-            // psql meta-commands (`\restrict`, `\unrestrict`) always run, in place.
-            self.close_entry(out);
-            self.emit(line, out);
+            // Only what `pg_dump` itself writes (`\restrict`/`\unrestrict`); `\!`, `\o`,
+            // `\copy … from program` or `\i` would run local shell commands from a dump.
+            if trimmed.starts_with(b"\\restrict") || trimmed.starts_with(b"\\unrestrict") {
+                self.close_entry(out);
+                self.emit(line, out);
+            } else {
+                self.meta_command(trimmed);
+            }
+            return;
+        }
+        // Off, a backslash would escape a quote in a plain literal and hide a command from us:
+        // `pg_dump` always turns it on.
+        let lower = trimmed.to_ascii_lowercase();
+        if lower
+            .windows(27)
+            .any(|w| w == b"standard_conforming_strings")
+            && trimmed != b"SET standard_conforming_strings = on;"
+        {
+            self.warnings
+                .push("Se omitió un cambio de standard_conforming_strings del volcado".to_owned());
             return;
         }
         if trimmed.starts_with(b"COPY ") && trimmed.ends_with(b"FROM stdin;") {
@@ -317,6 +445,13 @@ impl TocFilter {
                 }
             }
         }
+    }
+
+    fn meta_command(&mut self, command: &[u8]) {
+        self.warnings.push(format!(
+            "Se omitió un meta-comando de psql del volcado: {}",
+            String::from_utf8_lossy(command.trim_ascii_end())
+        ));
     }
 
     fn record_table(&mut self, name: String) {
@@ -634,6 +769,59 @@ ALTER TABLE ONLY public.invoices
         }
         f.finish(&mut out);
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn shell_meta_commands_are_dropped() {
+        let mut f = TocFilter::new(None, false, vec![]);
+        let mut out = Vec::new();
+        f.push(b"\\! touch /tmp/pwned\nselect 1;\n", &mut out);
+        f.finish(&mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("touch"), "{text}");
+        assert!(text.contains("select 1;"));
+        assert!(f.warnings.iter().any(|w| w.contains("meta-comando")));
+    }
+
+    fn filtered(dump: &str) -> (String, usize) {
+        let mut f = TocFilter::new(None, false, vec![]);
+        let mut out = Vec::new();
+        for chunk in dump.as_bytes().chunks(7) {
+            f.push(chunk, &mut out);
+        }
+        f.finish(&mut out);
+        (String::from_utf8(out).unwrap(), f.warnings.len())
+    }
+
+    #[test]
+    fn a_meta_command_is_dropped_wherever_psql_would_run_it() {
+        for dump in [
+            "  \\! touch pwned\n",
+            "select 1 \\! touch pwned\n",
+            "select 'a''b', E'it\\'s', $$x$$ \\! touch pwned\n",
+            "/* a\n*/ \\! touch pwned\n",
+            "select 'a\nb' \\g |touch pwned\n",
+        ] {
+            let (text, warnings) = filtered(dump);
+            assert!(!text.contains("touch"), "{dump:?} -> {text:?}");
+            assert_eq!(warnings, 1, "{dump:?}");
+        }
+        let (text, _) = filtered("SET standard_conforming_strings = off;\nselect 1;\n");
+        assert_eq!(text, "select 1;\n");
+    }
+
+    #[test]
+    fn a_backslash_inside_a_literal_or_a_comment_is_data() {
+        for dump in [
+            "CREATE FUNCTION f() RETURNS text AS $_$\n\\d is text\n-- Name: x; Type: TABLE; Schema: public; Owner: -\nCOPY a FROM stdin;\n$_$ LANGUAGE sql;\n",
+            "COMMENT ON TABLE a IS 'one\n\\! two\nthree';\n",
+            "SELECT E'a\\\\', \"we\\ird\";\n",
+            "-- C:\\path\nselect $1;\n",
+            "SET standard_conforming_strings = on;\n",
+            "COPY public.a (b) FROM stdin;\n\\N\n\\\\! x'\n\\.\nselect 1;\n",
+        ] {
+            assert_eq!(filtered(dump), (dump.to_owned(), 0));
+        }
     }
 
     #[test]

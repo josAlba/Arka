@@ -27,6 +27,12 @@ use super::service::DedupService;
 /// The cache's metadata: `<key of the destination>|<epoch>,<epoch>…` of `key.age`.
 const SEALED_KEYS: &str = "key_age";
 
+/// A **clear** marker in the destination with the same `<key>|<epochs>` text, signed with the
+/// deduplication key. It survives a lost local cache (and is checked without the identity of
+/// the destination), so a scheduled copy does not ask for the password to learn that
+/// `key.age` already holds its key.
+const KEY_EPOCHS_FILE: &str = ".arka/key-age.epochs";
+
 /// What `key.age` held the last time this installation wrote or read it.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Recorded {
@@ -57,6 +63,34 @@ impl DedupService {
         let cache = repo.cache.clone();
         let text = blocking(move || lock(&cache).meta(SEALED_KEYS).map_err(dedup_error)).await?;
         Ok(text.as_deref().map(Recorded::parse))
+    }
+
+    /// Reads the signed marker (if any) and checks it with `ours`.
+    async fn marker(repo: &Repo, ours: &DedupKey) -> Option<Recorded> {
+        let object = key(KEY_EPOCHS_FILE).ok()?;
+        let bytes = read_all(&*repo.objects, &object).await.ok()?;
+        let text = String::from_utf8(bytes).ok()?;
+        let (mac_hex, body) = text.split_once('\n')?;
+        let claimed = arka_dedup::hex::decode_array::<32>(mac_hex.trim())?;
+        if claimed != ours.sign(body.as_bytes()) {
+            tracing::warn!(
+                "key.age marker in the destination does not match its signature: ignored"
+            );
+            return None;
+        }
+        Some(Recorded::parse(body.trim()))
+    }
+
+    /// Writes the signed marker (best effort: it is only an optimization).
+    async fn write_marker(repo: &Repo, ours: &DedupKey, recorded: &Recorded) {
+        let body = recorded.text();
+        let mac = arka_dedup::hex::encode(&ours.sign(body.as_bytes()));
+        if let Ok(object) = key(KEY_EPOCHS_FILE) {
+            let bytes = format!("{mac}\n{body}").into_bytes();
+            if let Err(e) = repo.objects.put_bytes(&object, bytes).await {
+                tracing::debug!(error = %e, "key.age marker not written");
+            }
+        }
     }
 
     async fn record(repo: &Repo, recorded: &Recorded) -> Result<(), StoreError> {
@@ -141,6 +175,14 @@ impl DedupService {
         Ok(())
     }
 
+    /// Whether a pack of the epoch `key` is in the destination (a segment names it). Every
+    /// write ensures `key.age` holds its key before naming such a pack, so this is a proof
+    /// that survives losing the local cache (and its `key_age` marker), unlike a row of it.
+    async fn cache_has_epoch(repo: &Repo, key: KeyId) -> Result<bool, StoreError> {
+        let cache = repo.cache.clone();
+        blocking(move || lock(&cache).has_key(&key).map_err(dedup_error)).await
+    }
+
     /// The key a write uses (ADR-013 §4): the one of the keychain (created the first time)
     /// and, when the repository encrypts, held by its `key.age`.
     pub(super) async fn write_key(
@@ -196,13 +238,20 @@ impl DedupService {
             .encryption()
             .map(|e| e.key.as_str().to_owned())
             .unwrap_or_default();
-        let recorded = Self::recorded(repo).await?;
-        let holds_ours = recorded.as_ref().is_some_and(|r| r.epochs.contains(&id));
+        let recorded = match Self::recorded(repo).await? {
+            Some(recorded) => Some(recorded),
+            None => Self::marker(repo, &ours).await,
+        };
+        let holds_ours = recorded.as_ref().is_some_and(|r| r.epochs.contains(&id))
+            || Self::cache_has_epoch(repo, ours.key_id()).await?;
         if holds_ours
             && recorded
                 .as_ref()
                 .is_some_and(|r| r.sealed_for == sealed_for)
         {
+            if let Some(recorded) = &recorded {
+                Self::write_marker(repo, &ours, recorded).await;
+            }
             return Ok(ours);
         }
         // `key.age` must hold our key, sealed for the current key of the destination.
@@ -219,6 +268,11 @@ impl DedupService {
         };
         file.push(&ours, self.d.clock.now());
         Self::write_key_file(repo, destination, &file).await?;
+        let epochs = match file.keys() {
+            Ok(keys) => keys.iter().map(|k| k.key_id().to_hex()).collect(),
+            Err(_) => Vec::new(),
+        };
+        Self::write_marker(repo, &ours, &Recorded { sealed_for, epochs }).await;
         Ok(ours)
     }
 

@@ -19,6 +19,7 @@ import { usePinVersion } from '@/lib/ipc';
 import { useToasts } from '@/shell/toasts';
 import { timelinePoints } from '../../model/versions';
 import { exploreVersion } from '@/features/data-explorer/entry';
+import { RepairButton } from '@/features/catalog/components/RepairButton';
 import { DrillBadge } from '@/features/drill/components/DrillBadge';
 import { activeDrillOf } from '@/features/drill/model/drill';
 import { useDrillStatus, useStartDrill } from '@/lib/ipc-drill';
@@ -176,6 +177,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
                 {td('action.start')}
               </button>
             )}
+            <RepairButton version={focused} look="link" className={cx('mt-2', focused.status === 'available' && 'ml-3')} />
           </motion.div>
         )}
       </AnimatePresence>

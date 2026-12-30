@@ -24,6 +24,7 @@ export type EjectReportDto = NoNulls<B.EjectReportDto>;
 export type MoveRootReportDto = NoNulls<B.MoveRootReportDto>;
 export type PendingCopyDto = NoNulls<B.PendingCopyDto>;
 export type VersionCopyDto = NoNulls<B.VersionCopyDto>;
+export type VersionRepairDto = B.VersionRepairDto;
 export type VolumeDto = NoNulls<B.VolumeDto>;
 /** The fields of a volume the schematic graph needs (its free space changes all the time). */
 export type SchematicVolume = Pick<
@@ -160,6 +161,9 @@ export interface DestinationsBackend {
   /** `RepairRepository` ("Reparar", SDD §10.8): writes again the chunks of the damaged packs,
    *  copied from the other connected destinations, and verifies the corrupt copies again. */
   repairRepository(destinationId: string): Promise<B.RepairOutcomeDto>;
+  /** `RepairVersion` ("Reparar", SDD §10.8): looks again for the bad copies of a version and
+   *  writes them again from another destination (in the background). */
+  repairVersion(versionId: string): Promise<VersionRepairDto>;
   /** `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): an incremental version as a
    *  plain zip in a folder of this computer. */
   exportVersionAsZip(versionId: string, folder: string): Promise<B.ExportedZipDto>;

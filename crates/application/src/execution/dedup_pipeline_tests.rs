@@ -427,6 +427,7 @@ fn unchanged_files_are_reused_and_the_previous_tree_is_named() {
         size: ByteSize::new(size),
         mtime: Some(listed),
         local: None,
+        whole_seconds: false,
         key: KEY,
         chunks_lost: false,
     };

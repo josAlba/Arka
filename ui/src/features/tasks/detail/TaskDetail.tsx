@@ -24,6 +24,8 @@ import { useTranslation } from 'react-i18next';
 import { navigate } from '@/app/router';
 import { cx } from '@/design-system/cx';
 import { Badge, Button, ConfirmDialog, Skeleton } from '@/design-system/primitives';
+import { RepairButton } from '@/features/catalog/components/RepairButton';
+import { needsRepair } from '@/features/catalog/model/repair';
 import { useCatalogUi } from '@/features/catalog/store';
 import { DestinationIcon } from '@/features/destinations/components/DestinationIcon';
 import { StatusLabel } from '@/features/destinations/components/DestinationCard';
@@ -358,7 +360,7 @@ function VersionsList({ plan, versions }: { plan: PlanDto; versions: VersionDto[
   return (
     <ul className="mt-4 grid grid-cols-1 gap-x-6 gap-y-0.5 md:grid-cols-2" aria-label={t('tasks.detail.latestVersions')}>
       {latest.map((v) => (
-        <DetailRow key={v.id} label={t('tasks.detail.openVersion', { when: formatDateTime(v.createdAt, locale) })} onOpen={() => openInRegistry(v)} testId="task-version">
+        <DetailRow key={v.id} label={t('tasks.detail.openVersion', { when: formatDateTime(v.createdAt, locale) })} onOpen={() => openInRegistry(v)} testId="task-version" action={needsRepair(v) ? <RepairButton version={v} className="shrink-0" /> : undefined}>
           <span className="num w-36 shrink-0 text-fg-2">{formatDateTime(v.createdAt, locale)}</span>
           <span className="num min-w-0 flex-1 truncate text-fg-1">{formatBytes(v.storedSize, locale)}</span>
           {v.pinned && <Badge tone="info">{t('catalog.filters.statuses.pinned')}</Badge>}

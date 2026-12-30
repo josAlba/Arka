@@ -858,7 +858,9 @@ pub async fn query(target: &DbExecTarget, db: Option<&str>, sql: &str) -> Result
     let mut out = Vec::new();
     let mut too_big = false;
     let cancel = CancellationToken::new();
-    let mut sink = Vec::new();
+    // The result is collected (bounded) by `tap`: the raw output goes to the sink, so a huge
+    // answer does not allocate past the limit.
+    let mut sink = tokio::io::sink();
     tokio::time::timeout(
         QUERY_TIMEOUT,
         run(
@@ -881,7 +883,6 @@ pub async fn query(target: &DbExecTarget, db: Option<&str>, sql: &str) -> Result
     )
     .await
     .map_err(|_| EngineError::Timeout("docker exec: query".to_owned()))??;
-    drop(sink);
     if too_big {
         return Err(EngineError::Protocol(
             "docker exec: answer too large".to_owned(),

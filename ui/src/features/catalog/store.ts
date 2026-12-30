@@ -75,6 +75,9 @@ interface CatalogUiState {
   /** "Comparar con…": the version the comparison starts from. */
   compareFrom: VersionDto | null;
   openCompare: (version: VersionDto | null) => void;
+  /** "No se puede reparar": the version with no sound copy left (`null` = closed). */
+  lost: VersionDto | null;
+  openLost: (version: VersionDto | null) => void;
 }
 
 export const useCatalogUi = create<CatalogUiState>()((set) => ({
@@ -94,4 +97,6 @@ export const useCatalogUi = create<CatalogUiState>()((set) => ({
   openFileSearch: (fileSearch) => set({ fileSearch }),
   compareFrom: null,
   openCompare: (compareFrom) => set({ compareFrom }),
+  lost: null,
+  openLost: (lost) => set({ lost }),
 }));

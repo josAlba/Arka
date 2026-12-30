@@ -274,6 +274,12 @@ impl DrillPipeline {
                 format!("La versión está {}", version.status().as_str()),
             ))
         };
+        // A read cut by the cancellation (or by closing Arka) says nothing about the copy.
+        let outcome = if cancel.is_cancelled() {
+            Err(Stop::Cancelled)
+        } else {
+            outcome
+        };
         let (outcome, mut findings) = match outcome {
             Ok(()) if checked.findings.is_empty() => (DrillOutcome::Passed, Vec::new()),
             Ok(()) => {

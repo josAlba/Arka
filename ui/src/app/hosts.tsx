@@ -18,6 +18,7 @@ import { useGroupDialogs } from '@/features/servers/groupDialogs';
 import { useOpsDialogs } from '@/features/settings/store/opsDialogs';
 import { useTasksUi } from '@/features/tasks/store';
 
+const LostVersionHost = lazy(() => import('@/features/catalog/LostVersionHost').then((m) => ({ default: m.LostVersionHost })));
 const RunDetailHost = lazy(() => import('@/features/catalog/RunDetailHost').then((m) => ({ default: m.RunDetailHost })));
 const RestoreDetailHost = lazy(() => import('@/features/restore/RestoreDetailHost').then((m) => ({ default: m.RestoreDetailHost })));
 const DataExplorerHost = lazy(() => import('@/features/data-explorer/DataExplorerHost').then((m) => ({ default: m.DataExplorerHost })));
@@ -44,6 +45,7 @@ function HostGate({ active, component: Component }: { active: boolean; component
 
 export function RootHosts() {
   const runId = useCatalogUi((s) => s.runId !== null);
+  const lost = useCatalogUi((s) => s.lost !== null);
   const detailId = useRestoreUi((s) => s.detailId !== null);
   const explorerOpen = useExplorerUi((s) => s.prepare !== null || s.explorerId !== null);
   const filesOpen = useFilesUi((s) => s.target !== null || s.transfersOpen);
@@ -59,6 +61,7 @@ export function RootHosts() {
   return (
     <>
       <HostGate active={runId} component={RunDetailHost} />
+      <HostGate active={lost} component={LostVersionHost} />
       <HostGate active={detailId} component={RestoreDetailHost} />
       <HostGate active={explorerOpen} component={DataExplorerHost} />
       <HostGate active={filesOpen} component={FilesHost} />
