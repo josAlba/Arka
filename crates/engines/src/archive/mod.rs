@@ -167,12 +167,36 @@ fn zip_read_err(err: zip::result::ZipError, context: &str) -> EngineError {
     }
 }
 
+/// Comment of an entry whose name is stored encoded (see [`stored_name`]).
+const ENCODED_NAME: &str = "arka:name=percent";
+
+/// The name an entry has inside the zip. A backslash is an ordinary character of a POSIX
+/// name, but unzip tools and Windows read it as a separator: a name with one is stored with
+/// `\` as `%5C` (and `%` as `%25`), and the entry carries [`ENCODED_NAME`] as its comment, so
+/// that a file really called `a%5Cb` is never taken for an encoded one.
+fn stored_name(name: &str) -> (std::borrow::Cow<'_, str>, bool) {
+    if name.contains('\\') {
+        let encoded = name.replace('%', "%25").replace('\\', "%5C");
+        (encoded.into(), true)
+    } else {
+        (name.into(), false)
+    }
+}
+
+/// The real name of an entry stored as `stored` with `comment` (inverse of [`stored_name`]).
+fn real_name(stored: String, comment: &str) -> String {
+    if comment == ENCODED_NAME {
+        stored.replace("%5C", "\\").replace("%25", "%")
+    } else {
+        stored
+    }
+}
+
 /// Valida un nombre de entrada: relativo, con `/`, sin `..` ni componentes vacíos.
 pub(crate) fn validate_entry_name(name: &str) -> Result<()> {
     let trimmed = name.strip_suffix('/').unwrap_or(name);
     let bad = trimmed.is_empty()
         || trimmed.starts_with('/')
-        || trimmed.contains('\\')
         || trimmed.contains('\0')
         || trimmed
             .split('/')
@@ -227,6 +251,18 @@ fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// Marks the entry as stored with an encoded name (see [`stored_name`]).
+fn marked(
+    options: FullFileOptions<'static, 'static>,
+    encoded: bool,
+) -> FullFileOptions<'static, 'static> {
+    if encoded {
+        options.with_file_comment(ENCODED_NAME)
+    } else {
+        options
+    }
 }
 
 /// Constructor de zips síncrono.
@@ -368,7 +404,8 @@ impl ZipBuilder {
                 "cannot start entry {name}: another entry is open"
             )));
         }
-        if !self.names.insert(name.to_owned()) {
+        // By its stored form: `a\b` and a real `a%5Cb` would be the same entry of the zip.
+        if !self.names.insert(stored_name(name).0.into_owned()) {
             return Err(EngineError::InvalidInput(format!(
                 "duplicate zip entry: {name}"
             )));
@@ -379,10 +416,11 @@ impl ZipBuilder {
     /// Abre una entrada para escribirla por bloques con [`write_chunk`](Self::write_chunk).
     pub fn start_entry(&mut self, name: &str, meta: EntryMeta) -> Result<()> {
         self.register_name(name)?;
-        let options = self.file_options(&meta)?;
-        let res = self.writer()?.start_file(name, options);
+        let (stored, encoded) = stored_name(name);
+        let options = marked(self.file_options(&meta)?, encoded);
+        let res = self.writer()?.start_file(&*stored, options);
         if let Err(e) = res {
-            self.names.remove(name);
+            self.names.remove(&*stored);
             return Err(zip_write_err(e, name));
         }
         self.note_start(name);
@@ -437,7 +475,7 @@ impl ZipBuilder {
         let Some(current) = self.current.take() else {
             return Ok(());
         };
-        self.names.remove(&current.name);
+        self.names.remove(&*stored_name(&current.name).0);
         if self
             .starts
             .last()
@@ -566,12 +604,14 @@ impl ZipBuilder {
     pub fn add_directory(&mut self, entry_name: &str, meta: EntryMeta) -> Result<EntrySummary> {
         let name = format!("{}/", entry_name.trim_end_matches('/'));
         self.register_name(&name)?;
+        let (stored, encoded) = stored_name(&name);
         let options = self.file_options(&EntryMeta {
             size_hint: Some(0),
             ..meta
         })?;
-        if let Err(e) = self.writer()?.add_directory(name.clone(), options) {
-            self.names.remove(&name);
+        let options = marked(options, encoded);
+        if let Err(e) = self.writer()?.add_directory(&*stored, options) {
+            self.names.remove(&*stored);
             return Err(zip_write_err(e, &name));
         }
         self.note_start(&name);
@@ -597,8 +637,10 @@ impl ZipBuilder {
             size_hint: Some(target.len() as u64),
             ..meta
         })?;
-        if let Err(e) = self.writer()?.add_symlink(entry_name, target, options) {
-            self.names.remove(entry_name);
+        let (stored, encoded) = stored_name(entry_name);
+        let options = marked(options, encoded);
+        if let Err(e) = self.writer()?.add_symlink(&*stored, target, options) {
+            self.names.remove(&*stored);
             return Err(zip_write_err(e, entry_name));
         }
         self.note_start(entry_name);
@@ -736,6 +778,7 @@ pub fn verify_with_cancel(
             .name()
             .map(|n| n.into_owned())
             .unwrap_or_else(|_| String::from_utf8_lossy(f.name_raw()).into_owned());
+        let name = real_name(name, f.comment());
         let declared = f.size();
         let mut read: u64 = 0;
         loop {

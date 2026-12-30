@@ -3,7 +3,8 @@
 //! - [`ZipReader::open`] lists the archive and checks every entry name against *zip slip*:
 //!   an absolute path, a drive (`C:`), a backslash, a `..` segment or a NUL byte, and a
 //!   symbolic link whose target leaves the root, make the whole archive unsafe
-//!   ([`EngineError::InvalidInput`]): a version written by Arka never has them. On Windows
+//!   ([`EngineError::InvalidInput`]): a version written by Arka never has them (a backslash in
+//!   a POSIX name is stored encoded, and decoded here). On Windows
 //!   also a segment that the system would change or treat as a device
 //!   ([`windows_unsafe_segment`]): a `:` (an alternate data stream), a trailing dot or space
 //!   (dropped, so `a.` would overwrite `a`) and the reserved names (`CON`, `NUL`, `COM1`…).
@@ -24,7 +25,7 @@ use tokio::sync::mpsc;
 use zip::ZipArchive;
 use zip::extra_fields::ExtraField;
 
-use super::{CHUNK_SIZE, zip_read_err};
+use super::{CHUNK_SIZE, real_name, zip_read_err};
 use crate::common::{EngineError, Result};
 
 /// Unix file type bits of a symbolic link (`S_IFLNK`).
@@ -220,7 +221,13 @@ fn list(archive: &mut ZipArchive<BufReader<File>>, path: &Path) -> Result<Vec<Zi
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).map_err(|e| zip_read_err(e, &ctx))?;
         let name = file.name().map_err(|e| zip_read_err(e, &ctx))?.into_owned();
-        let safe = safe_relative_path(&name)?;
+        // The stored name is checked, not the real one: decoding only adds backslashes and
+        // percent signs, ordinary characters of a POSIX name. On Windows, where a backslash
+        // separates folders, the file keeps its encoded name.
+        let mut safe = safe_relative_path(&name)?;
+        if !cfg!(windows) {
+            safe = real_name(safe, file.comment());
+        }
         let mode = file.unix_mode();
         let is_link = mode.is_some_and(|m| m & 0o170_000 == S_IFLNK) || file.is_symlink();
         let mtime = file

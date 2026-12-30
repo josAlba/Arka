@@ -101,7 +101,8 @@ pub fn list_files(tree: &TreeReader, prefix: Option<&str>, out: &mut dyn Write) 
 }
 
 /// A relative path of the tree as a path under `target`, refusing anything that would
-/// leave it (`..`, absolute paths, drive letters, backslashes).
+/// leave it (`..`, absolute paths and, on Windows, drive letters and backslashes: on Linux
+/// and macOS `\` and `:` are ordinary characters of a name).
 pub fn safe_join(target: &Path, relative: &str) -> Option<PathBuf> {
     let mut out = target.to_path_buf();
     let mut any = false;
@@ -109,9 +110,8 @@ pub fn safe_join(target: &Path, relative: &str) -> Option<PathBuf> {
         if part.is_empty()
             || part == "."
             || part == ".."
-            || part.contains('\\')
-            || part.contains(':')
             || part.contains('\0')
+            || (cfg!(windows) && part.contains(['\\', ':']))
         {
             return None;
         }
@@ -342,4 +342,25 @@ pub fn copy_zip(
     temp.persist(&dest)
         .map_err(|e| io(dest.display(), &e.error))?;
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_unix_names_are_joined_and_escapes_refused() {
+        let root = Path::new("out");
+        for bad in ["../x", "/etc/passwd", "a//b", "a/./b", "a\0b", ""] {
+            assert!(safe_join(root, bad).is_none(), "{bad:?}");
+        }
+        for name in ["cur/1700.M1:2,S", r"a\b.txt"] {
+            let joined = safe_join(root, name);
+            if cfg!(windows) {
+                assert!(joined.is_none(), "{name}");
+            } else {
+                assert_eq!(joined.unwrap(), root.join(name));
+            }
+        }
+    }
 }

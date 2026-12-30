@@ -710,17 +710,16 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_name_the_zip_cannot_represent_fails_the_copy() {
+    async fn a_name_with_a_backslash_makes_the_round_trip() {
         let dir = tree();
-        // `\` is a valid POSIX name and the zip format cannot carry it as a path.
-        std::fs::write(dir.path().join("a\\b.txt"), b"x").unwrap();
+        std::fs::write(dir.path().join("a\\b.txt"), b"backslash").unwrap();
         let entries = list(dir.path(), &[], &s(&["node_modules", "*.log"]))
             .await
             .unwrap();
         let out = tempfile::tempdir().unwrap();
         let zip_path = out.path().join("files.zip.partial");
         let (mut tx, handle) = spawn_streaming_zip(&zip_path, ArchiveOptions::default());
-        let err = copy_files_to_zip(
+        let stats = copy_files_to_zip(
             &LocalFs::new(),
             &entries,
             &mut tx,
@@ -729,10 +728,22 @@ mod tests {
             &CancellationToken::new(),
         )
         .await
-        .unwrap_err();
-        assert!(matches!(err, EngineError::InvalidInput(_)), "{err:?}");
-        drop(tx);
-        let _ = handle.await;
+        .unwrap();
+        assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+        tx.finish().await.unwrap();
+        handle.await.unwrap().unwrap();
+        let reader = crate::archive::ZipReader::open(&zip_path).await.unwrap();
+        let entry = reader
+            .entries()
+            .iter()
+            .find(|e| e.path == "files/a\\b.txt")
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut data = reader.open_entry(entry.index).unwrap();
+        tokio::io::AsyncReadExt::read_to_end(&mut data, &mut bytes)
+            .await
+            .unwrap();
+        assert_eq!(bytes, b"backslash");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
