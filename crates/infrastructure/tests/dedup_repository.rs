@@ -1155,3 +1155,20 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
         assert!(at > 3, "the opening makes several calls ({at})");
     }
 }
+
+/// Names that are ordinary on Linux and macOS (Maildir uses `:`): the version stays readable.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn posix_names_with_colons_and_backslashes_read_back() {
+    let f = fixture();
+    let files: Files = [
+        ("cur/1700000000.M1.mail:2,S".to_owned(), b"mail".to_vec()),
+        (r"dir\a/b\c.txt".to_owned(), b"backslash".to_vec()),
+        ("plain.txt".to_owned(), b"plain".to_vec()),
+    ]
+    .into();
+    let written = write(&f, &files, None, &HashSet::new(), "v1")
+        .await
+        .unwrap();
+    assert_eq!(read_all(&f, &written.0, &written.1).await, files);
+}

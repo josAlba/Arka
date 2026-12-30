@@ -303,7 +303,7 @@ pub struct IndexObject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexWarning {
     pub at: Timestamp,
-    /// `FileVanished`, `FileUnreadable`, `FileChanged`, `NameNotStorable`, `ListingSkipped`…
+    /// `FileVanished`, `FileUnreadable`, `FileChanged`, `ListingSkipped`…
     pub code: String,
     pub path: Option<String>,
     pub message: String,

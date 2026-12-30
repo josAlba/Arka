@@ -5,6 +5,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Corregido
+
+- **Copias incrementales**: un fichero con `:` o `\` en el nombre (habituales en Linux: los buzones Maildir usan `:2,S`) impedía abrir la versión entera, que constaba como correcta. Ahora se restaura, también la de copias ya hechas y con `arka-restore`.
+- **Copias en zip**: un fichero con una barra invertida en el nombre se guarda y se restaura con su nombre (antes se omitía con un aviso). Si un nombre no se puede guardar, la copia falla e indica cuál es, en vez de darse por buena (#168).
+- **Restaurar una selección**: elegir en el árbol un fichero o una carpeta con caracteres de patrón en el nombre (`[id]`) ya lo restaura.
+
 ## [0.5.0] - 2026-12-29
 
 ### Añadido

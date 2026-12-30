@@ -187,8 +187,8 @@ impl ArchiveWriter for ZipArchiveWriter {
             .start_entry(name, engine_meta)
             .await
             .map_err(|e| match e {
-                // The name cannot be a zip entry (e.g. a backslash): nothing was written,
-                // the archive stays usable and the caller can skip this file.
+                // The name cannot be an entry of this zip (e.g. another one has it): the
+                // caller says which file it was.
                 EngineError::InvalidInput(m) => {
                     ArchiveError::Source(ConnectorError::new(ConnectorErrorKind::InvalidInput, m))
                 }
