@@ -226,6 +226,23 @@ fn unreadable_files_are_warnings_not_failures() {
     assert_clean(&env);
 }
 
+/// A file whose name the zip cannot hold used to be left out with a warning, and the version
+/// passed for a good one (issue #168): the copy fails and says which file.
+#[test]
+fn a_name_the_zip_cannot_hold_fails_the_run_and_says_which() {
+    let (env, plan) = files_env();
+    env.files.add_file("/var/www/a%5Cb.txt", b"one");
+    env.files.add_file(r"/var/www/a\b.txt", b"two");
+    let (_, outcome) = run_ok(&env, &plan);
+    assert_eq!(failed_code(&outcome), "NameNotStorable");
+    let RunOutcome::Failed(e) = &outcome else {
+        unreachable!()
+    };
+    assert!(e.message().contains("b.txt"), "{}", e.message());
+    assert!(env.versions.all().is_empty());
+    assert_clean(&env);
+}
+
 /// Folders the listing could not read reach the version as warnings (they used to be only
 /// logged, so the version looked complete).
 #[test]

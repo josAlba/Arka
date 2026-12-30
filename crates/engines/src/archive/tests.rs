@@ -46,10 +46,16 @@ fn civil_date_conversion() {
 
 #[test]
 fn entry_name_validation() {
-    for ok in ["db/shop.sql", "files/a b/c.txt", "manifest.json", "dir/"] {
+    for ok in [
+        "db/shop.sql",
+        "files/a b/c.txt",
+        "manifest.json",
+        "dir/",
+        "a\\b",
+    ] {
         assert!(validate_entry_name(ok).is_ok(), "{ok}");
     }
-    for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "a\\b", "./a"] {
+    for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "a\0b", "./a"] {
         assert!(validate_entry_name(bad).is_err(), "{bad}");
     }
 }
@@ -461,4 +467,52 @@ fn entries_carry_their_sha256_and_compressed_size() {
     assert!(extract_entry(&path, ".arka/index.sqlite", &out).unwrap());
     assert_eq!(std::fs::read(&out).unwrap(), b"index");
     assert!(!extract_entry(&path, "missing", &out).unwrap());
+}
+
+/// `\` is an ordinary character of a POSIX name (issue #168).
+#[test]
+fn names_with_backslashes_are_stored_encoded_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v.zip");
+    let mut b = ZipBuilder::create(&path, ArchiveOptions::default()).unwrap();
+    // The last two: names that look encoded and are not.
+    let names = [
+        "files/a\\b.txt",
+        "files/50%\\25%5C.txt",
+        "files/c%5Cd.txt",
+        "files/%25",
+    ];
+    for name in names {
+        assert_eq!(b.add_bytes(name, name.as_bytes()).unwrap().name, name);
+    }
+    b.add_directory("files/d\\e", EntryMeta::default()).unwrap();
+    // The same entry of the zip as `a\b.txt`: refused, never one over the other.
+    assert!(matches!(
+        b.add_bytes("files/a%5Cb.txt", b"x"),
+        Err(EngineError::InvalidInput(_))
+    ));
+    b.finish().unwrap();
+
+    // Any other tool sees one file, not a folder.
+    let raw = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+    assert!(raw.file_names().all(|n| !n.unwrap().contains('\\')));
+    let verified: Vec<_> = verify(&path, &NoProgress)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(verified[..4], names);
+    assert_eq!(verified[4], "files/d\\e/");
+    let listed: Vec<_> = extract::list_entries(&path)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    if cfg!(windows) {
+        assert_eq!(listed[0], "files/a%5Cb.txt");
+    } else {
+        assert_eq!(listed[..4], names);
+        assert_eq!(listed[4], "files/d\\e");
+    }
 }

@@ -1659,21 +1659,17 @@ impl BackupPipeline {
                         }
                         warnings += 1;
                     }
+                    // The version would not be what the source holds: the copy fails and says
+                    // which file, instead of passing for a good one (issue #168).
                     Err(ArchiveError::Source(e)) if e.kind == ConnectorErrorKind::InvalidInput => {
-                        tracing::warn!(path = %file.path, error = %e, "file skipped: its name cannot be stored in a zip");
-                        exec.journal.warn(
-                            self.now(),
-                            "NameNotStorable",
-                            Some(&file.relative),
-                            "Su nombre no cabe en un zip",
-                        );
-                        if indexing {
-                            let mut row = file_row(file, IndexFileStatus::Skipped);
-                            row.note = Some("Su nombre no se puede guardar en un zip".into());
-                            index.add(row);
-                            index.flush_if_full().await?;
-                        }
-                        warnings += 1;
+                        tracing::error!(path = %file.path, error = %e, "the file cannot be stored in a zip");
+                        return Err(Failure::Run(RunError::permanent(
+                            code("NameNotStorable"),
+                            format!(
+                                "«{}» no se puede guardar en un zip por su nombre: cámbialo en el origen o exclúyelo de la tarea",
+                                file.relative
+                            ),
+                        )));
                     }
                     Err(e) => return Err(e.into()),
                 }

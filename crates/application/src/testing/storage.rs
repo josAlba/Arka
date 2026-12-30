@@ -550,6 +550,14 @@ impl ArchiveWriter for FakeWriter {
         mut reader: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
     ) -> Result<EntryStats, ArchiveError> {
+        // Like the real writer: `a\b` is stored as `a%5Cb`, so both cannot be in one zip.
+        let stored = |n: &str| n.replace('\\', "%5C");
+        if self.sizes.iter().any(|(n, _)| stored(n) == stored(name)) {
+            return Err(ArchiveError::Source(ConnectorError::new(
+                ConnectorErrorKind::InvalidInput,
+                format!("duplicate zip entry: {name}"),
+            )));
+        }
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {

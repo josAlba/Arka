@@ -1536,7 +1536,8 @@ impl RestorePipeline {
 }
 
 /// Whether `rel` is part of the chosen subset (empty = everything). A pattern that matches a
-/// folder selects everything below it.
+/// folder selects everything below it. A pattern is also the literal path it was chosen as in
+/// the tree of the wizard (`[id].tsx`, `a\b.txt`).
 fn selected(rel: &str, subset: &[Glob]) -> bool {
     if subset.is_empty() {
         return true;
@@ -1547,7 +1548,10 @@ fn selected(rel: &str, subset: &[Glob]) -> bool {
             prefix.push('/');
         }
         prefix.push_str(part);
-        if subset.iter().any(|g| g.is_match(&prefix)) {
+        if subset
+            .iter()
+            .any(|g| g.as_str() == prefix || g.is_match(&prefix))
+        {
             return true;
         }
     }
@@ -1581,6 +1585,9 @@ mod tests {
         assert!(selected("src/app/a.php", &[g("src/**")]));
         assert!(selected("index.php", &[g("*.php")]));
         assert!(!selected("srcx/a", &[g("src")]));
+        // Chosen in the tree, not written as a pattern.
+        assert!(selected("app/[id]/page.tsx", &[g("app/[id]")]));
+        assert!(selected(r"a\b.txt", &[g(r"a\b.txt")]));
         assert!(!selected("docs/a.md", &[g("src"), g("*.php")]));
     }
 

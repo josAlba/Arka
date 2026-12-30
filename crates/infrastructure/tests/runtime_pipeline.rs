@@ -922,13 +922,14 @@ async fn local_files_plan(h: &Harness, root: &Path) -> BackupPlan {
     plan
 }
 
-/// A file whose name cannot be a zip entry (a backslash, legal on APFS and Linux, e.g.
-/// systemd units) is skipped with a warning: it must not fail the whole backup.
+/// A backslash is legal in a name on APFS and Linux (e.g. the systemd units
+/// `dev-disk-by\x2duuid.swap`): the file is copied and read back with its name, without a
+/// warning (issue #168).
 ///
 /// Unix only: on Windows `\` is a path separator, so such a file cannot exist there.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_file_name_with_a_backslash_is_a_warning_not_a_failure() {
+async fn a_file_name_with_a_backslash_is_copied_and_read_back() {
     let src = tempfile::tempdir().unwrap();
     std::fs::write(src.path().join("ok.txt"), b"fine").unwrap();
     std::fs::write(src.path().join("dev-disk-by\\x2duuid.swap"), b"odd").unwrap();
@@ -937,12 +938,29 @@ async fn a_file_name_with_a_backslash_is_a_warning_not_a_failure() {
     let run = h.run(&plan).await;
     assert_eq!(run.state(), RunState::Succeeded, "{:?}", run.error());
     let version = h.env.version(run.produced_version().unwrap());
-    assert_eq!(version.warnings(), 1);
+    assert_eq!(version.warnings(), 0);
     let mut zip = open_version(
         &h.root.join(version.file().as_str()),
         version.sha256().as_str(),
     );
     assert_eq!(read_entry(&mut zip, "files/ok.txt"), b"fine");
+    let archive = arka_application::ports::ArchiveReader::open(
+        &arka_infrastructure::connectors::ZipArchiveReader::new(),
+        &h.root.join(version.file().as_str()),
+    )
+    .await
+    .unwrap();
+    let index = archive
+        .entries()
+        .iter()
+        .position(|e| e.path == "files/dev-disk-by\\x2duuid.swap")
+        .unwrap();
+    let mut bytes = Vec::new();
+    let mut data = archive.read(index).await.unwrap();
+    futures::AsyncReadExt::read_to_end(&mut data, &mut bytes)
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"odd");
     assert!(h.staging_is_empty());
     assert!(h.executor.shutdown(Duration::from_secs(5)).await);
 }
