@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-30
+
 ### Corregido
 
 - **Copias incrementales**: un fichero con `:` o `\` en el nombre (habituales en Linux: los buzones Maildir usan `:2,S`) impedía abrir la versión entera, que constaba como correcta. Ahora se restaura, también la de copias ya hechas y con `arka-restore`.
@@ -305,7 +307,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/josAlba/Arka/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/josAlba/Arka/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/josAlba/Arka/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/josAlba/Arka/compare/v0.4.0...v0.4.1
