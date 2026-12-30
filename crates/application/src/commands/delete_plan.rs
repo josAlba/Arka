@@ -75,7 +75,7 @@ impl CommandHandler<DeletePlan> for DeletePlanHandler {
                 version.copy_failed(
                     destination,
                     role,
-                    "PLAN_DELETED",
+                    arka_domain::catalog::PLAN_DELETED,
                     "La tarea se eliminó antes de entregar la copia",
                     now,
                 )?;

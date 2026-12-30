@@ -271,10 +271,25 @@ fn schema_sql_reaches_outside_only_through_forbidden_statements() {
     assert!(safe_schema_sql(
         "CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET x = 1; END;"
     ));
-    assert!(!safe_schema_sql(
-        "CREATE TABLE t (x); ATTACH DATABASE 'x' AS y"
-    ));
-    assert!(!safe_schema_sql("CREATE TABLE t (x); DROP TABLE s"));
+    // Comments and literals are kept in the schema: they are not statements.
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    for ok in [
+        "CREATE TABLE a (id INTEGER, -- the key; never reused, see PRAGMA docs\n sep TEXT DEFAULT ';')",
+        "CREATE TABLE b (attach TEXT, vacuum INTEGER)",
+    ] {
+        create(&conn, ok, "t").unwrap();
+    }
+    // Nothing runs after the first statement.
+    assert!(create(&conn, "CREATE TABLE c (x); DROP TABLE a", "c").is_err());
+    assert!(create(&conn, "CREATE TABLE d (x); ATTACH DATABASE 'x' AS y", "d").is_err());
+    let tables: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 1);
     assert!(!safe_schema_sql("PRAGMA writable_schema = 1"));
     assert!(!safe_schema_sql(
         "CREATE VIRTUAL TABLE f USING malicious_module(x)"

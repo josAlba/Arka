@@ -326,10 +326,13 @@ impl DestinationQuotaEvaluator {
                 })
                 .or_insert(key);
         }
-        // A corrupt copy is useless: it goes first, even when its version is the newest or
+        // A corrupt file is useless: it goes first, even when its version is the newest or
         // the only one left (it does not count as an available copy). Then the oldest ones.
+        // Not a deduplicated one: a damaged pack spoils many trees at once, they are repaired
+        // by writing its chunks again (SDD §10.8), and each frees next to nothing.
+        let useless = |h: &Held<'_>| !h.available && !h.version.format().is_dedup();
         let mut order: Vec<&Held<'_>> = space.held.iter().collect();
-        order.sort_by_key(|h| (h.available, h.version.created_at(), h.version.id()));
+        order.sort_by_key(|h| (!useless(h), h.version.created_at(), h.version.id()));
         // The deduplicated versions freed so far, and what they free together.
         let mut freed_shared: BTreeSet<VersionId> = BTreeSet::new();
         let mut exclusive = ByteSize::ZERO;
@@ -346,14 +349,16 @@ impl DestinationQuotaEvaluator {
             if v.is_pinned() || source_of_pending {
                 continue;
             }
-            if h.available {
+            if !useless(h) {
                 let keep = min_keep.get(&plan).copied().unwrap_or(1).max(1);
                 let is_newest = newest.get(&plan).is_some_and(|n| n.1 == v.id());
                 let left = count.get(&plan).copied().unwrap_or(0);
                 if is_newest || left <= keep {
                     continue;
                 }
-                count.insert(plan, left - 1);
+                if h.available {
+                    count.insert(plan, left - 1);
+                }
             }
             // A deletion that frees nothing by itself is allowed: it may make the chunks of
             // another one exclusive.
@@ -460,6 +465,29 @@ mod tests {
         assert_eq!(freed, vec![versions[0].id(), versions[1].id()]);
         assert_eq!(d.used_after, ByteSize::new(30 * GB));
         assert!(!d.exceeded);
+    }
+
+    #[test]
+    fn damaged_incremental_copies_are_not_freed_before_the_good_ones() {
+        let (plan, dest) = (PlanId::new(), DestinationId::new());
+        let mut versions: Vec<_> = (0..4).map(|i| dedup_version(plan, i, dest)).collect();
+        for v in &mut versions[2..] {
+            v.mark_copy_corrupt(dest, base()).unwrap();
+        }
+        // Nothing fits: whatever may go, goes. The damaged trees (repairable) are the newest
+        // of the plan and only the rules of any other copy apply to them.
+        let decision = DestinationQuotaEvaluator::free_to(
+            QuotaPolicy::FreeOldest,
+            ByteSize::ZERO,
+            &DestinationQuotaEvaluator::space(&versions, dest, None),
+            dest,
+            &BTreeMap::from([(plan, 1)]),
+        );
+        assert_eq!(
+            decision.delete.first().map(|d| d.0),
+            Some(versions[0].id()),
+            "the oldest first, damaged or not"
+        );
     }
 
     #[test]

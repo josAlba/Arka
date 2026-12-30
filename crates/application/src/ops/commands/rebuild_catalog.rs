@@ -129,13 +129,32 @@ impl CommandHandler<RebuildCatalog> for RebuildCatalogHandler {
                     version.mark_missing(now)?;
                     versions.save(&mut version).await?;
                 }
-                for (mut version, found_in) in plan.recover {
+                for (mut version, found) in plan.recover {
                     // Only the copy that was actually found: `mark_verified` would prefer the
                     // primary one even when it is the one that is missing or corrupt.
-                    match found_in {
-                        Some(destination) => version.mark_copy_verified(destination, now)?,
-                        None => version
-                            .mark_copy_verified(arka_domain::storage::THIS_MAC_DESTINATION, now)?,
+                    let destination = found
+                        .destination
+                        .unwrap_or(arka_domain::storage::THIS_MAC_DESTINATION);
+                    let key = found.sealed.as_ref().map(|s| s.key.clone());
+                    if version
+                        .copy(destination)
+                        .is_some_and(|c| c.state().holds_file() && c.key() == key.as_ref())
+                    {
+                        version.mark_copy_verified(destination, now)?;
+                    } else {
+                        // Not where the registry had it (a disk copied by hand): a copy of its
+                        // own, instead of an error that would undo the whole rebuild.
+                        let stored = found.sealed.as_ref().map_or_else(
+                            || (found.stored_size, found.sha256.clone()),
+                            |s| (s.size, s.sha256.clone()),
+                        );
+                        version.copy_stored(
+                            destination,
+                            arka_domain::tasks::TargetRole::Copy,
+                            stored,
+                            now,
+                        )?;
+                        version.seal_copy(destination, key)?;
                     }
                     versions.save(&mut version).await?;
                 }
@@ -272,6 +291,29 @@ mod tests {
         let back = block_on(bus.dispatch(RebuildCatalog)).unwrap();
         assert_eq!(back.recovered, 1);
         assert_eq!(env.version(gone.id()).status(), VersionStatus::Available);
+    }
+
+    #[test]
+    fn a_missing_version_found_on_another_disk_gets_a_copy_there() {
+        let env = TestEnv::new();
+        let ops = OpsFakes::new();
+        let server = env.seed_server("web-01", vec![mysql_access()]);
+        let plan = env.seed_db_plan(&server, "shop");
+        let v = env.seed_version(&plan, env.clock.now(), 100);
+        let mut version = env.version(v.id());
+        version.mark_missing(env.clock.now()).unwrap();
+        version.pull_events();
+        block_on(env.versions.save(&mut version)).unwrap();
+        // A disk the user copied by hand: the registry has no copy there.
+        let usb = arka_domain::shared::DestinationId::new();
+        let mut found = scanned(v.file().as_str(), Some(plan.id()), v.sha256());
+        found.destination = Some(usb);
+        ops.scanner.push(found);
+        let done = block_on(ops.commands(&env).dispatch(RebuildCatalog)).unwrap();
+        assert_eq!(done.recovered, 1);
+        let after = env.version(v.id());
+        assert_eq!(after.status(), VersionStatus::Available);
+        assert!(after.copy(usb).unwrap().state().is_available());
     }
 
     #[test]

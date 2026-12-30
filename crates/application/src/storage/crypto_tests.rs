@@ -380,3 +380,74 @@ fn transfers_reencrypt_and_ask_before_leaving_copies_in_clear() {
     assert_eq!(disk_store.zips(), vec![version.file().to_string()]);
     assert!(env.store.staging_is_empty());
 }
+
+/// A sealed copy the registry has, but nothing proves it is the version (an older registry).
+#[test]
+fn a_transfer_never_deletes_a_recorded_copy_before_it_has_a_sound_one() {
+    let (env, fakes, plan) = env_with_plan();
+    let (usb, store) = fakes.seed_usb(&env, "Pendrive", "AAAA-1111");
+    enable(&fakes, &env, &usb.id().to_string()).unwrap();
+    let mac = arka_domain::storage::THIS_MAC_DESTINATION;
+    retarget(
+        &env,
+        &plan,
+        vec![PlanTarget::primary(mac), PlanTarget::copy(usb.id())],
+    );
+    run(&env, &fakes, &env.plan(plan.id()));
+    let mut version = env.versions.all().pop().unwrap();
+    assert!(
+        version.is_transferred(mac, usb.id()),
+        "the copy of a run was encrypted from checked content"
+    );
+    let sealed = version.copy_file(usb.id());
+    let copy = version.copy(usb.id()).unwrap().clone();
+    let now = env.clock.now();
+    version
+        .copy_stored(
+            usb.id(),
+            arka_domain::tasks::TargetRole::Copy,
+            (copy.stored_size().unwrap(), copy.sha256().unwrap().clone()),
+            now,
+        )
+        .unwrap();
+    version.seal_copy(usb.id(), copy.key().cloned()).unwrap();
+    assert!(!version.is_transferred(mac, usb.id()));
+    block_on(crate::ports::VersionRepository::save(
+        &*env.versions,
+        &mut version,
+    ))
+    .unwrap();
+    // The source rotted: its content is not the version any more.
+    env.store.put_file(version.file().as_str(), b"rotten");
+    let before = store.file(sealed.as_str()).unwrap();
+    let id = block_on(fakes.commands(&env).dispatch(TransferDestination {
+        from_id: mac.to_string(),
+        to_id: usb.id().to_string(),
+        mode: TransferModeDto::Move,
+        plan_ids: None,
+        retarget_plans: false,
+        remove_source: false,
+        allow_decrypt: false,
+    }))
+    .unwrap();
+    let service = super::transfer::DestinationTransferService::new(
+        fakes.ctx.clone(),
+        std::sync::Arc::new(super::transfer::NoTransferProgress),
+        std::sync::Arc::new(NoProgress),
+    );
+    let done = block_on(service.run(
+        id.parse().unwrap(),
+        &CancellationToken::new(),
+        &CancellationToken::new(),
+    ))
+    .unwrap();
+    assert_eq!((done.copied, done.released), (0, 0), "{done:?}");
+    assert_eq!(store.file(sealed.as_str()).unwrap(), before, "untouched");
+    assert!(
+        env.version(version.id())
+            .copy(usb.id())
+            .unwrap()
+            .state()
+            .is_available()
+    );
+}

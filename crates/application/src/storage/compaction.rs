@@ -71,9 +71,10 @@ impl RepositoryCompactor {
             }
         };
         self.record(destination, &outcome).await;
+        // What the copies use now: also when nothing could go (a locked destination), because
+        // the maximum space had counted on it.
+        observe_quota(&self.ctx, destination, None, false).await;
         if outcome.packs_deleted > 0 {
-            // What the copies use now (the maximum space) and the measure of the destination.
-            observe_quota(&self.ctx, destination, None, false).await;
             self.ctx.observer.delivered(destination);
         }
         tracing::info!(

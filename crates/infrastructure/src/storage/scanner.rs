@@ -104,7 +104,12 @@ impl RepositoryScanner for DestinationsScanner {
             .map(|v| v.file.as_str().to_owned())
             .collect();
         // Destinations that could not be looked at: what they hold is unknown.
-        let mut unscanned: HashSet<DestinationId> = HashSet::new();
+        // The disabled ones neither: nobody looks at them.
+        let mut unscanned: HashSet<DestinationId> = destinations
+            .iter()
+            .filter(|d| !d.is_enabled())
+            .map(Destination::id)
+            .collect();
         // The trees (`.tree.zst`) of every connected destination, *Este Mac* included.
         if let Some((dedup, plans)) = &self.dedup {
             let folders: Vec<String> = plans
@@ -125,7 +130,8 @@ impl RepositoryScanner for DestinationsScanner {
                 }
                 match dedup.scan(d, &folders).await {
                     Ok(scan) => {
-                        for v in scan.versions {
+                        for mut v in scan.versions {
+                            v.destination = (!d.is_default()).then(|| d.id());
                             if seen.insert(v.file.as_str().to_owned()) {
                                 out.versions.push(v);
                             }

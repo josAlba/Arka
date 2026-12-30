@@ -285,7 +285,10 @@ pub async fn run_container_action(
 /// Sends the logs to the two channels of the viewer (never stored nor logged). UTF-8 is
 /// decoded **across** chunks (a `ñ` split between two reads is not `�`) and small chunks are
 /// grouped before sending, so a fast `follow` does not flood the webview with JSON.
-struct LogChannels {
+#[derive(Clone)]
+struct LogChannels(std::sync::Arc<LogState>);
+
+struct LogState {
     chunks: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogChunkDto>,
     end: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogsEndDto>,
     pending: std::sync::Mutex<PendingLogs>,
@@ -299,6 +302,8 @@ struct PendingLogs {
     text: [String; 2],
     /// When the last chunk of each stream was sent.
     last: [Option<std::time::Instant>; 2],
+    /// A delayed send of each stream is on its way.
+    scheduled: [bool; 2],
 }
 
 impl LogChannels {
@@ -306,17 +311,17 @@ impl LogChannels {
         chunks: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogChunkDto>,
         end: tauri::ipc::Channel<arka_application::containers::dto::ContainerLogsEndDto>,
     ) -> Self {
-        Self {
+        Self(std::sync::Arc::new(LogState {
             chunks,
             end,
             pending: std::sync::Mutex::new(PendingLogs::default()),
-        }
+        }))
     }
 
     /// One chunk of one stream; `flush` sends even a small one.
     fn push(&self, stream: usize, data: &[u8], flush: bool) {
         use arka_application::containers::dto::{ContainerLogChunkDto, LogStreamDto};
-        let mut pending = match self.pending.lock() {
+        let mut pending = match self.0.pending.lock() {
             Ok(p) => p,
             Err(poisoned) => poisoned.into_inner(),
         };
@@ -349,14 +354,25 @@ impl LogChannels {
         let now = std::time::Instant::now();
         let due = pending.last[stream].is_none_or(|t| now.duration_since(t).as_millis() >= 50);
         if !flush && pending.text[stream].len() < 16 * 1024 && !due {
+            // Nothing else may come for hours (a quiet container): it goes on its own soon.
+            if !pending.text[stream].is_empty() && !pending.scheduled[stream] {
+                pending.scheduled[stream] = true;
+                let me = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    me.push(stream, b"", true);
+                });
+            }
             return;
         }
+        if flush {
+            pending.scheduled[stream] = false;
+        }
         let text = std::mem::take(&mut pending.text[stream]);
-        pending.last[stream] = Some(now);
-        drop(pending);
         if text.is_empty() {
             return;
         }
+        pending.last[stream] = Some(now);
         let chunk = ContainerLogChunkDto {
             stream: if stream == 1 {
                 LogStreamDto::Stderr
@@ -365,7 +381,8 @@ impl LogChannels {
             },
             text,
         };
-        if self.chunks.send(chunk).is_err() {
+        // Still locked: the delayed send and the next chunk must not swap places.
+        if self.0.chunks.send(chunk).is_err() {
             tracing::debug!("container logs not delivered");
         }
     }
@@ -382,7 +399,7 @@ impl arka_application::containers::ports::LogSink for LogChannels {
         use arka_application::containers::dto::{ContainerLogsEndDto, LogsEndReasonDto};
         // What was left in the decoder goes now (an incomplete sequence is shown lossy).
         for stream in 0..2 {
-            let mut pending = match self.pending.lock() {
+            let mut pending = match self.0.pending.lock() {
                 Ok(p) => p,
                 Err(poisoned) => poisoned.into_inner(),
             };
@@ -408,7 +425,7 @@ impl arka_application::containers::ports::LogSink for LogChannels {
                 message: Some(message),
             },
         };
-        if self.end.send(dto).is_err() {
+        if self.0.end.send(dto).is_err() {
             tracing::debug!("container logs end not delivered");
         }
     }

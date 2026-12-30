@@ -1511,6 +1511,23 @@ impl Backend {
         self.files.shutdown();
     }
 
+    /// Cancels the runs and restores and waits for their cleanup, `limit` at most: a paused
+    /// container is resumed and a half-made database dropped even when the system closes the
+    /// session. They never need the main thread, unlike the rest of [`Self::shutdown`].
+    /// Nothing to do after an ordered shutdown.
+    pub async fn stop_runs(&self, limit: Duration) {
+        if self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let grace = limit.saturating_sub(Duration::from_secs(2));
+        if tokio::time::timeout(limit, self.executor.shutdown(grace))
+            .await
+            .is_err()
+        {
+            tracing::warn!("the runs did not stop in time");
+        }
+    }
+
     /// Ordered shutdown (idempotent): background tasks → runs (cleanup included) → last
     /// relay pass → database. Returns `false` if some run had to be aborted.
     pub async fn shutdown(&self) -> bool {
@@ -1529,8 +1546,10 @@ impl Backend {
         // outbox (two passes would publish the same events twice).
         self.relay_cancel.cancel();
         join_all(take(&self.relay_tasks)).await;
-        if let Err(e) = self.relay.run_once().await {
-            tracing::warn!(error = %e, "last outbox pass failed");
+        match tokio::time::timeout(Duration::from_secs(5), self.relay.run_once()).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "last outbox pass failed"),
+            Err(_) => tracing::warn!("last outbox pass did not end in time"),
         }
         self.persistence.db.close().await;
         tracing::info!(drained, "backend stopped");
@@ -1556,14 +1575,19 @@ async fn join_all(tasks: Vec<JoinHandle<()>>) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     for task in tasks {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        // Dropping the handle on a timeout would only detach the task.
+        let abort = task.abort_handle();
         if left.is_zero() {
-            task.abort();
+            abort.abort();
             continue;
         }
         match tokio::time::timeout(left, task).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::warn!(error = %e, "background task failed"),
-            Err(_) => tracing::warn!("background tasks did not stop in time"),
+            Err(_) => {
+                abort.abort();
+                tracing::warn!("a background task did not stop in time");
+            }
         }
     }
 }

@@ -25,9 +25,6 @@ use crate::{DedupError, Result};
 /// `PRAGMA user_version` of the cache.
 pub const CACHE_VERSION: i64 = 2;
 
-/// Prefix of the `meta` rows that remember a segment a listing did not show.
-const UNLISTED: &str = "unlisted/";
-
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE packs (
@@ -219,52 +216,8 @@ impl IndexCache {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM pack_segments WHERE segment = ?1", [name])?;
         tx.execute("DELETE FROM segments WHERE name = ?1", [name])?;
-        tx.execute(
-            "DELETE FROM meta WHERE key = ?1",
-            [format!("{UNLISTED}{name}")],
-        )?;
         tx.commit()?;
         Ok(())
-    }
-
-    /// Takes in a listing of the segments of the destination: clears the "not listed"
-    /// marks of the ones it shows and records the ones `missing` (known segments it does
-    /// not show). Returns those that were missing once and those missing for the second
-    /// time in a row. One partial or non authoritative listing (a server that truncates,
-    /// eventual consistency) must not forget a segment: only the second one does.
-    pub fn reconcile_listing(
-        &mut self,
-        listed: &[String],
-        missing: &[String],
-    ) -> Result<(Vec<String>, Vec<String>)> {
-        let tx = self.conn.transaction()?;
-        {
-            let mut clear = tx.prepare_cached("DELETE FROM meta WHERE key = ?1")?;
-            for name in listed {
-                clear.execute([format!("{UNLISTED}{name}")])?;
-            }
-        }
-        let mut once = Vec::new();
-        let mut twice = Vec::new();
-        {
-            let mut seen = tx.prepare_cached("SELECT value FROM meta WHERE key = ?1")?;
-            let mut mark = tx.prepare_cached(
-                "INSERT INTO meta (key, value) VALUES (?1, '1')
-                 ON CONFLICT (key) DO UPDATE SET value = '1'",
-            )?;
-            for name in missing {
-                let key = format!("{UNLISTED}{name}");
-                let was: Option<String> = seen.query_row([&key], |r| r.get(0)).optional()?;
-                mark.execute([&key])?;
-                if was.is_some() {
-                    twice.push(name.clone());
-                } else {
-                    once.push(name.clone());
-                }
-            }
-        }
-        tx.commit()?;
-        Ok((once, twice))
     }
 
     /// Forgets a pack deleted from the destination.

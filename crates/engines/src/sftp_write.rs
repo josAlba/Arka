@@ -188,6 +188,22 @@ impl SftpClient {
                 // `chmod` but not the dates (or the other way round). Losing a complete
                 // upload because a date cannot be set is worse than the date.
                 if let Err(e) = sftp.set_metadata(temp.as_str(), attrs).await {
+                    // The dates may be what it refuses: a private file stays private.
+                    if mtime.is_some() && meta.mode.is_some() {
+                        let only_mode = Metadata {
+                            size: None,
+                            uid: None,
+                            user: None,
+                            gid: None,
+                            group: None,
+                            permissions: meta.mode.map(|m| m & 0o7777),
+                            atime: None,
+                            mtime: None,
+                        };
+                        if let Err(e) = sftp.set_metadata(temp.as_str(), only_mode).await {
+                            tracing::warn!(path = %temp, error = %e, "sftp: permissions not applied");
+                        }
+                    }
                     tracing::warn!(path = %temp, error = %e, "sftp: metadata not applied; the file is kept");
                 }
             }

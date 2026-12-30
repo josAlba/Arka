@@ -292,6 +292,13 @@ impl BackupRun {
         Ok(())
     }
 
+    /// Closes as completed the phases still open in this attempt: the version is registered
+    /// and only the bookkeeping of a phase failed. An open phase would keep the run active,
+    /// and its plan would never copy again.
+    pub fn settle_phases(&mut self, now: Timestamp) {
+        self.close_open_phases(PhaseOutcome::Completed, now);
+    }
+
     /// `Running → Failed`, for any error kind (a transient error with no retries left also
     /// ends here). Open phases are closed as failed. Emits `RunFailed`.
     pub fn fail(&mut self, error: RunError, now: Timestamp) -> Result<(), DomainError> {

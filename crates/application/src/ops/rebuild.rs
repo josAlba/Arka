@@ -36,8 +36,8 @@ pub(crate) struct RebuildPlan {
     pub unchanged: u32,
     pub add: Vec<Addition>,
     pub mark_missing: Vec<BackupVersion>,
-    /// A missing entry whose file is back, with the destination it was found in.
-    pub recover: Vec<(BackupVersion, Option<DestinationId>)>,
+    /// A missing entry whose file is back, and what was found.
+    pub recover: Vec<(BackupVersion, ScannedVersion)>,
     pub unassigned: Vec<ScannedVersion>,
     pub unreadable: Vec<UnreadableFile>,
     /// Names of the live tasks (labels of the preview).
@@ -78,7 +78,7 @@ pub(crate) async fn plan_rebuild(
         present.insert(scanned.file.as_str().to_owned());
         if let Some(entry) = by_file.get(scanned.file.as_str()) {
             if entry.status() == VersionStatus::Missing && entry.sha256() == &scanned.sha256 {
-                out.recover.push(((*entry).clone(), scanned.destination));
+                out.recover.push(((*entry).clone(), scanned));
             } else {
                 out.unchanged += 1;
             }

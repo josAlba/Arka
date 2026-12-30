@@ -882,6 +882,7 @@ impl DedupWriter for DedupFileWriter {
             size: ByteSize::new(row.size),
             mtime: time(row.mtime, row.mtime_nsec),
             local,
+            whole_seconds: row.mtime_nsec.is_none(),
             key: previous.key,
             chunks_lost: row.lost,
         })
