@@ -22,7 +22,7 @@ use arka_application::storage::crypto::{DestinationKeys, UnlockedIdentity};
 use arka_application::storage::dedup::DedupRepositories;
 use arka_application::storage::ports::{DestinationRepository, DestinationStores};
 use arka_domain::catalog::RepositoryPath;
-use arka_domain::shared::{ByteSize, Sha256};
+use arka_domain::shared::{ByteSize, DestinationId, Sha256};
 use arka_domain::storage::Destination;
 use async_trait::async_trait;
 
@@ -103,6 +103,8 @@ impl RepositoryScanner for DestinationsScanner {
             .iter()
             .map(|v| v.file.as_str().to_owned())
             .collect();
+        // Destinations that could not be looked at: what they hold is unknown.
+        let mut unscanned: HashSet<DestinationId> = HashSet::new();
         // The trees (`.tree.zst`) of every connected destination, *Este Mac* included.
         if let Some((dedup, plans)) = &self.dedup {
             let folders: Vec<String> = plans
@@ -114,9 +116,11 @@ impl RepositoryScanner for DestinationsScanner {
                 .collect();
             for d in destinations.iter().filter(|d| d.is_enabled()) {
                 let Ok(store) = self.stores.store(d).await else {
+                    unscanned.insert(d.id());
                     continue;
                 };
                 if !store.status().await.is_ok_and(|s| s.mounted) {
+                    unscanned.insert(d.id());
                     continue;
                 }
                 match dedup.scan(d, &folders).await {
@@ -130,6 +134,7 @@ impl RepositoryScanner for DestinationsScanner {
                     }
                     Err(e) => {
                         tracing::info!(destination = %d.id(), error = %e, "trees not scanned");
+                        unscanned.insert(d.id());
                     }
                 }
             }
@@ -139,15 +144,18 @@ impl RepositoryScanner for DestinationsScanner {
             .filter(|d| !d.is_default() && d.is_enabled())
         {
             let Ok(store) = self.stores.store(d).await else {
+                unscanned.insert(d.id());
                 continue;
             };
             if !store.status().await.is_ok_and(|s| s.mounted) {
+                unscanned.insert(d.id());
                 continue;
             }
             let mut scan = match store.scan().await {
                 Ok(scan) => scan,
                 Err(e) => {
                     tracing::info!(destination = %d.id(), error = %e, "destination not scanned");
+                    unscanned.insert(d.id());
                     continue;
                 }
             };
@@ -160,6 +168,7 @@ impl RepositoryScanner for DestinationsScanner {
             }
             out.unreadable.extend(scan.unreadable);
         }
+        out.unscanned.extend(unscanned);
         Ok(out)
     }
 }

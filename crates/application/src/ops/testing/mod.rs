@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use arka_domain::catalog::{BackupVersion, ContentsSummary, RepositoryPath};
 use arka_domain::inventory::SecretRef;
-use arka_domain::shared::{ByteSize, PlanId, RunId, Sha256, VersionId};
+use arka_domain::shared::{ByteSize, DestinationId, PlanId, RunId, Sha256, VersionId};
 use arka_domain::tasks::SourceKind;
 use arka_time::Timestamp;
 use async_trait::async_trait;
@@ -211,6 +211,11 @@ impl FakeScanner {
         lock(&self.scan)
             .unreadable
             .push(UnreadableFile::new(file, reason));
+    }
+
+    /// A destination the scan could not look at (unplugged, unreachable).
+    pub fn unscanned(&self, destination: DestinationId) {
+        lock(&self.scan).unscanned.push(destination);
     }
 
     /// An encrypted copy of a locked destination (issue #27).

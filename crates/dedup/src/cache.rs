@@ -315,6 +315,16 @@ impl IndexCache {
         Ok(n as u64)
     }
 
+    /// Whether a pack of the epoch `key` is known (confirmed or not, present or missing): a
+    /// segment of the destination names it, so `key.age` was sealed with it.
+    pub fn has_key(&self, key: &KeyId) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM packs WHERE key_id = ?1)",
+            [key.0],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Packs recorded but not confirmed yet.
     pub fn unconfirmed_packs(&self) -> Result<Vec<PackId>> {
         let mut stmt = self.conn.prepare(

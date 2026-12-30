@@ -231,8 +231,13 @@ impl Fixture {
 
     /// A new installation of Arka over this destination (`name`: its cache folder).
     fn arka(&self, name: &str) -> Arka {
+        self.arka_with(name, Arc::new(MemorySecretStore::default()))
+    }
+
+    /// Another installation over the same destination that shares the keychain (and so the
+    /// deduplication key) but has its own cache folder.
+    fn arka_with(&self, name: &str, secrets: Arc<MemorySecretStore>) -> Arka {
         let registry = self.registry();
-        let secrets = Arc::new(MemorySecretStore::default());
         let keys = Arc::new(DestinationKeys::new(
             self.encryptor.clone(),
             secrets.clone(),
@@ -887,6 +892,26 @@ async fn an_encrypted_repository_is_compacted_and_only_deletes_whole_packs_while
         (0, 0),
         "{third:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_scheduled_copy_does_not_ask_for_the_password_after_losing_the_cache() {
+    let f = Fixture::new(false).await;
+    let secrets = Arc::new(MemorySecretStore::default());
+    let arka = f.arka_with("a", secrets.clone());
+    let files = source();
+    let plan = PlanId::new();
+    let first = write(&arka, &f, plan, &files, None, "v1").await;
+    // The local index of this computer is lost (a new one, a rebuild, "Recuperar Arka").
+    // The destination stays locked and there is no password at hand, as in a scheduled copy:
+    // the segments of the destination prove that `key.age` already holds our key. The first
+    // service is dropped first: Windows keeps its open cache file locked.
+    drop(arka);
+    std::fs::remove_dir_all(f.dir.path().join("cache-a")).unwrap();
+    let arka = f.arka_with("a", secrets);
+    let second = write(&arka, &f, plan, &files, None, "v2").await;
+    assert_ne!(first.run, second.run);
+    assert!(f.root.join(second.stored.as_str()).is_file());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

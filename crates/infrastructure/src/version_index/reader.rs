@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use arka_application::ports::{
     DestinationStore, DirScope, FileChange, FileDiff, FilePattern, INDEX_FORMAT_VERSION,
@@ -22,6 +23,7 @@ use arka_application::ports::{
 use arka_domain::catalog::RepositoryPath;
 use arka_engines::PathFilter;
 use async_trait::async_trait;
+use sha2::Digest;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -31,6 +33,10 @@ use super::{db_error, io_error, time, to_i64, to_u64};
 const LARGEST: i64 = 10;
 /// Rows read per page when a whole table is scanned (keyset pagination by path).
 const PAGE: i64 = 5000;
+/// The fallback cache of extracted indexes never grows past this.
+const MAX_CACHE: u64 = 2 * 1024 * 1024 * 1024;
+/// An extracted index not read for this long is removed on the next start.
+const MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// Columns of `files`, in the order [`file_from_row`] reads them.
 const FILE_COLUMNS: &str = "path, kind, size, mode, uid, gid, owner, group_name, mtime, ctime, \
@@ -46,6 +52,8 @@ pub struct SqliteIndexReader {
     destination: Arc<dyn DestinationStore>,
     /// Where indexes extracted from a zip go when the destination cannot be written.
     fallback_dir: PathBuf,
+    /// The cache is pruned once per reader, on its first extraction.
+    pruned: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for SqliteIndexReader {
@@ -62,6 +70,7 @@ impl SqliteIndexReader {
         Self {
             destination,
             fallback_dir: std::env::temp_dir().join("arka-index"),
+            pruned: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -69,6 +78,53 @@ impl SqliteIndexReader {
     pub fn with_fallback_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.fallback_dir = dir.into();
         self
+    }
+
+    /// The name of an extracted index in the fallback folder: a hash of the **absolute file**
+    /// when the destination is a volume of this computer (unique per destination and folder)
+    /// or of the version path otherwise. Two destinations with the same relative path never
+    /// share an index, and `a/b` and `a_b` do not collide either.
+    fn cache_name(&self, version: &RepositoryPath) -> String {
+        let scope = self.destination.local_file(version).map_or_else(
+            || format!("remote:{}", version.as_str()),
+            |path| format!("local:{}", path.display()),
+        );
+        cache_file_name(&scope)
+    }
+
+    /// Creates the fallback folder private to this user (`0700`).
+    async fn prepare_dir(&self) -> Result<(), IndexError> {
+        tokio::fs::create_dir_all(&self.fallback_dir)
+            .await
+            .map_err(|e| io_error(&e, &self.fallback_dir))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                &self.fallback_dir,
+                std::fs::Permissions::from_mode(0o700),
+            );
+        }
+        Ok(())
+    }
+
+    /// Removes the leftover temporaries and what nobody read for a month, and keeps the
+    /// folder under [`MAX_CACHE`]. Best effort; once per reader.
+    async fn prune(&self) {
+        if self.pruned.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let dir = self.fallback_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || prune_dir(&dir)).await;
+    }
+
+    /// A unique temporary next to `out`: two concurrent extractions never write the same one.
+    fn unique_tmp(&self, out: &Path) -> PathBuf {
+        let name = out
+            .file_name()
+            .map_or_else(|| "index".to_owned(), |n| n.to_string_lossy().into_owned());
+        self.fallback_dir
+            .join(format!(".{name}.{}.tmp", uuid::Uuid::now_v7()))
     }
 
     fn sidecar(&self, version: &RepositoryPath) -> Result<PathBuf, IndexError> {
@@ -95,15 +151,12 @@ impl SqliteIndexReader {
     /// The index of a deduplicated version: its tree (ADR-013), decompressed once to the
     /// private folder (trees never change under their name). `None` if it is gone.
     async fn tree(&self, version: &RepositoryPath) -> Result<Option<PathBuf>, IndexError> {
-        let name = format!("{}.sqlite", version.as_str().replace(['/', '\\', ':'], "_"));
-        let out = self.fallback_dir.join(name);
+        let out = self.fallback_dir.join(self.cache_name(version));
         if tokio::fs::try_exists(&out).await.unwrap_or(false) {
             return Ok(Some(out));
         }
-        tokio::fs::create_dir_all(&self.fallback_dir)
-            .await
-            .map_err(|e| io_error(&e, &self.fallback_dir))?;
-        let tmp = out.with_extension("sqlite.tmp");
+        self.prepare_dir().await?;
+        self.prune().await;
         // In place on a volume of this computer; downloaded otherwise.
         let local = self.destination.local_file(version).filter(|p| p.is_file());
         let compressed = if let Some(local) = local {
@@ -114,10 +167,15 @@ impl SqliteIndexReader {
                 Err(arka_application::ports::StoreError::NotFound(_)) => return Ok(None),
                 Err(e) => return Err(IndexError::Unavailable(e.to_string())),
             };
-            let download = out.with_extension("zst.tmp");
+            let download = self.unique_tmp(&out);
             let mut file = tokio::fs::File::create(&download)
                 .await
                 .map_err(|e| io_error(&e, &download))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&download, std::fs::Permissions::from_mode(0o600));
+            }
             let mut buf = vec![0u8; 256 * 1024];
             loop {
                 let n = futures::AsyncReadExt::read(&mut reader, &mut buf)
@@ -136,20 +194,32 @@ impl SqliteIndexReader {
             download
         };
         let downloaded = compressed.extension().is_some_and(|e| e == "tmp");
-        let (src, dst, tmp2) = (compressed.clone(), out.clone(), tmp.clone());
+        let (src, dst) = (compressed.clone(), out.clone());
         let extracted = tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::open(&src).map_err(|e| io_error(&e, &src))?;
-            arka_dedup::tree::extract(std::io::BufReader::new(file), &tmp2)
-                .map_err(|e| IndexError::Corrupt(e.to_string()))?;
-            std::fs::rename(&tmp2, &dst).map_err(|e| io_error(&e, &dst))
+            let name = dst
+                .file_name()
+                .map_or_else(|| "tree".to_owned(), |n| n.to_string_lossy().into_owned());
+            let tmp = dst.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::now_v7()));
+            let result = (|| {
+                let file = std::fs::File::open(&src).map_err(|e| io_error(&e, &src))?;
+                arka_dedup::tree::extract(std::io::BufReader::new(file), &tmp)
+                    .map_err(|e| IndexError::Corrupt(e.to_string()))?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+                }
+                std::fs::rename(&tmp, &dst).map_err(|e| io_error(&e, &dst))
+            })();
+            if result.is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            result
         })
         .await
         .map_err(|e| IndexError::Io(format!("tree extraction failed: {e}")));
         if downloaded {
             let _ = tokio::fs::remove_file(&compressed).await;
-        }
-        if !matches!(extracted, Ok(Ok(()))) {
-            let _ = tokio::fs::remove_file(&tmp).await;
         }
         extracted??;
         Ok(Some(out))
@@ -198,11 +268,9 @@ impl SqliteIndexReader {
             }
             Err(e) => {
                 tracing::warn!(version = %version, error = %e, "sidecar index not regenerated; using a temporary copy");
-                tokio::fs::create_dir_all(&self.fallback_dir)
-                    .await
-                    .map_err(|e| io_error(&e, &self.fallback_dir))?;
-                let name = format!("{}.sqlite", version.as_str().replace(['/', '\\', ':'], "_"));
-                let copy = self.fallback_dir.join(name);
+                self.prepare_dir().await?;
+                self.prune().await;
+                let copy = self.fallback_dir.join(self.cache_name(version));
                 Ok(extract(&zip, &copy).await?.then_some(copy))
             }
         }
@@ -215,13 +283,15 @@ fn is_tree(version: &RepositoryPath) -> bool {
         && !version.file_name().ends_with(".age")
 }
 
-/// Extracts the index of `zip` to `dest` atomically (temporary name, then rename).
+/// Extracts the index of `zip` to `dest` atomically (a temporary unique to this attempt, then
+/// a rename): two concurrent reads of the same version never publish a partial file.
 async fn extract(zip: &Path, dest: &Path) -> Result<bool, IndexError> {
     let (zip, dest) = (zip.to_owned(), dest.to_owned());
     tokio::task::spawn_blocking(move || {
-        let mut tmp = dest.clone().into_os_string();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
+        let name = dest
+            .file_name()
+            .map_or_else(|| "index".to_owned(), |n| n.to_string_lossy().into_owned());
+        let tmp = dest.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::now_v7()));
         let found = arka_engines::archive::extract_entry(&zip, INDEX_ZIP_ENTRY, &tmp).map_err(
             |e| match e {
                 arka_engines::EngineError::CorruptArchive(m) => IndexError::Corrupt(m),
@@ -230,6 +300,11 @@ async fn extract(zip: &Path, dest: &Path) -> Result<bool, IndexError> {
         );
         match found {
             Ok(true) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+                }
                 std::fs::rename(&tmp, &dest).map_err(|e| {
                     let _ = std::fs::remove_file(&tmp);
                     io_error(&e, &dest)
@@ -245,6 +320,60 @@ async fn extract(zip: &Path, dest: &Path) -> Result<bool, IndexError> {
     })
     .await
     .map_err(|e| IndexError::Io(format!("index extraction failed: {e}")))?
+}
+
+/// The name of an extracted index in the fallback folder: a hash of the scope (the absolute
+/// file when the destination is a volume, the version path otherwise).
+fn cache_file_name(scope: &str) -> String {
+    let digest = sha2::Sha256::digest(scope.as_bytes());
+    format!("{}.sqlite", arka_dedup::hex::encode(&digest))
+}
+
+/// Leftover temporaries out, then what nobody read for [`MAX_AGE_SECS`], then the oldest
+/// until the folder fits in [`MAX_CACHE`]. Best effort.
+fn prune_dir(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".tmp") {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        if !name.ends_with(".sqlite") {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(now);
+        let age = now.duration_since(modified).map_or(0, |d| d.as_secs());
+        if age > MAX_AGE_SECS {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        files.push((modified, meta.len(), path));
+    }
+    let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    if total <= MAX_CACHE {
+        return;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    for (_, len, path) in files {
+        if total <= MAX_CACHE {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
 }
 
 /// Opens an index read-only and checks its format.
@@ -926,5 +1055,52 @@ impl VersionIndexReader for SqliteIndexReader {
         let compared = compare(&mut conn, &path_b, change, page).await;
         close(conn).await;
         compared.map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_extracted_index_is_unique_per_destination_and_path() {
+        // The same version on two disks (or two folders) does not share its index.
+        assert_ne!(
+            cache_file_name("local:/Volumes/A/Arka/s/db-x/2026.zip"),
+            cache_file_name("local:/Volumes/B/Arka/s/db-x/2026.zip")
+        );
+        // Neither `a/b` nor `a_b` collide, and the same scope gives the same name.
+        assert_ne!(
+            cache_file_name("remote:s/a/b/2026.zip"),
+            cache_file_name("remote:s/a_b/2026.zip")
+        );
+        assert_eq!(
+            cache_file_name("remote:s/a/b/2026.zip"),
+            cache_file_name("remote:s/a/b/2026.zip")
+        );
+    }
+
+    #[test]
+    fn the_cache_drops_temporaries_and_what_nobody_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".x.1.tmp"), b"partial").unwrap();
+        let old = dir.path().join("old.sqlite");
+        std::fs::write(&old, b"x").unwrap();
+        let modified =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(MAX_AGE_SECS + 60);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let fresh = dir.path().join("fresh.sqlite");
+        std::fs::write(&fresh, b"x").unwrap();
+
+        prune_dir(dir.path());
+
+        assert!(!dir.path().join(".x.1.tmp").exists());
+        assert!(!old.exists());
+        assert!(fresh.exists());
     }
 }

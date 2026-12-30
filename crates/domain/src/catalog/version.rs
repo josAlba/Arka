@@ -401,9 +401,10 @@ impl BackupVersion {
         self.seal_copy(to, key)
     }
 
-    /// `to` holds an available copy with the same SHA-256 as the copy of `from` (or one
-    /// sealed with another key, recorded by [`Self::copy_resealed`] once its content was
-    /// checked): the copy of `from` may be released by a transfer.
+    /// `to` holds an available copy of this version: the same file as the copy of `from`
+    /// (same key and SHA-256), or one decoded and re-encoded with another key whose clear
+    /// content was checked against the SHA-256 of the version ([`Self::copy_resealed`]). The
+    /// copy of `from` may then be released by a transfer.
     #[must_use]
     pub fn is_transferred(&self, from: DestinationId, to: DestinationId) -> bool {
         let (Some(source), Some(target)) = (self.copy(from), self.copy(to)) else {
@@ -413,7 +414,9 @@ impl BackupVersion {
             return false;
         }
         if source.key() != target.key() {
-            return true;
+            // The stored hashes cannot be compared (different keys seal different bytes):
+            // only a copy whose content was checked counts.
+            return target.content_verified();
         }
         let expected = source.sha256().unwrap_or(&self.sha256);
         target.sha256() == Some(expected)
@@ -444,19 +447,24 @@ impl BackupVersion {
         }
     }
 
-    /// A transfer (SDD §6.11.2, §16.1) decrypted the copy of `from`, checked its content
-    /// against the SHA-256 of the version and encrypted it again for `to` with `key` (or
-    /// stored it in clear with `None`). The keys must differ (the same key copies the file
-    /// as it is: [`Self::copy_transferred`]). Emits `VersionCopyStored`.
+    /// A transfer (SDD §6.11.2, §16.1) decrypted the copy of `from`, checked its **clear
+    /// content** against `content` (the SHA-256 of the version) and encrypted it again for
+    /// `to` with `key` (or stored it in clear with `None`). The keys must differ (the same
+    /// key copies the file as it is: [`Self::copy_transferred`]). Emits
+    /// `VersionCopyStored`.
     pub fn copy_resealed(
         &mut self,
         from: DestinationId,
         to: DestinationId,
         stored: (ByteSize, Sha256),
+        content: &Sha256,
         key: Option<KeyId>,
         now: Timestamp,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
+        if content != &self.sha256 {
+            return Err(DomainError::CopyNotTransferred);
+        }
         let source_key = self
             .copy(from)
             .filter(|c| c.state().is_available())
@@ -468,7 +476,11 @@ impl BackupVersion {
         }
         let role = self.copy(to).map_or(TargetRole::Copy, VersionCopy::role);
         self.copy_stored(to, role, stored, now)?;
-        self.seal_copy(to, key)
+        self.seal_copy(to, key)?;
+        self.copy_mut(to)
+            .ok_or(DomainError::CopyNotFound)?
+            .set_content_verified();
+        Ok(())
     }
 
     /// The plan moved its primary from `from` to `to` (a transfer): when `to` holds the same
@@ -1052,16 +1064,75 @@ mod tests {
         assert!(v.is_transferred(usb, nas));
         // Re-sealed with the same key is refused; with another key (or in clear) it counts.
         let other = DestinationId::new();
+        let content = v.sha256().clone();
         assert_eq!(
-            v.copy_resealed(usb, other, (ByteSize::new(9), enc.clone()), Some(k1), now()),
+            v.copy_resealed(
+                usb,
+                other,
+                (ByteSize::new(9), enc.clone()),
+                &content,
+                Some(k1),
+                now()
+            ),
             Err(DomainError::CopyNotTransferred)
         );
         let clear = Sha256::new("c".repeat(64)).unwrap();
-        v.copy_resealed(usb, other, (ByteSize::new(9), clear), None, now())
+        v.copy_resealed(usb, other, (ByteSize::new(9), clear), &content, None, now())
             .unwrap();
         assert!(!v.copy(other).unwrap().is_sealed());
         assert!(v.is_transferred(usb, other));
         v.release_transferred(usb, other, now()).unwrap();
+    }
+
+    #[test]
+    fn a_resealed_copy_must_prove_its_content() {
+        let usb = DestinationId::new();
+        let nas = DestinationId::new();
+        let mut v = version();
+        let enc = Sha256::new("e".repeat(64)).unwrap();
+        v.copy_stored(usb, TargetRole::Copy, (ByteSize::new(10), enc), now())
+            .unwrap();
+        v.seal_copy(usb, Some(KeyId::new("k1").unwrap())).unwrap();
+        // A copy sealed with another key but recorded without checking its content is not
+        // a transfer of this version.
+        let stored = Sha256::new("c".repeat(64)).unwrap();
+        v.copy_stored(
+            nas,
+            TargetRole::Copy,
+            (ByteSize::new(9), stored.clone()),
+            now(),
+        )
+        .unwrap();
+        v.seal_copy(nas, Some(KeyId::new("k2").unwrap())).unwrap();
+        assert!(!v.is_transferred(usb, nas));
+
+        // Recording it with a content hash that is not the version's is refused.
+        let wrong = Sha256::new("d".repeat(64)).unwrap();
+        assert_eq!(
+            v.copy_resealed(
+                usb,
+                nas,
+                (ByteSize::new(9), stored.clone()),
+                &wrong,
+                Some(KeyId::new("k2").unwrap()),
+                now()
+            ),
+            Err(DomainError::CopyNotTransferred)
+        );
+        assert!(!v.is_transferred(usb, nas));
+
+        // With the content of the version it counts.
+        let content = v.sha256().clone();
+        v.copy_resealed(
+            usb,
+            nas,
+            (ByteSize::new(9), stored),
+            &content,
+            Some(KeyId::new("k2").unwrap()),
+            now(),
+        )
+        .unwrap();
+        assert!(v.is_transferred(usb, nas));
     }
 
     #[test]
