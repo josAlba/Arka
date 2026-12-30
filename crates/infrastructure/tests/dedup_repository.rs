@@ -700,6 +700,53 @@ async fn another_installation_cannot_write_at_the_same_time() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_previous_tree_keeps_the_nanoseconds_of_its_rows() {
+    let f = fixture();
+    let files = source();
+    let version = VersionId::new();
+    let (tree, _, _) = write(&f, &files, None, &HashSet::new(), "v1")
+        .await
+        .unwrap();
+    // A local row re-written in the same second with the same size only differs in its
+    // nanoseconds (and its inode/ctime): the tree keeps them.
+    let writer = begin(&f, Some((version, tree))).await.unwrap();
+    let previous = writer.previous("a.txt").unwrap();
+    let mtime = previous.mtime.expect("the row has a modification time");
+    assert_ne!(mtime.subsec_nanosecond(), 0, "{mtime}");
+    writer.cleanup().cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_a_read_stops_it() {
+    let f = fixture();
+    let files = source();
+    let (tree, sha256, _) = write(&f, &files, None, &HashSet::new(), "v1")
+        .await
+        .unwrap();
+    let cancel = CancellationToken::new();
+    let ctx = TransferContext::detached(cancel.clone());
+    let entries = f
+        .service
+        .open_version(&f.destination, &tree, &sha256, &ctx)
+        .await
+        .unwrap();
+    let big = entries
+        .entries()
+        .iter()
+        .position(|e| e.path.ends_with("big.bin"))
+        .unwrap();
+    let mut reader = entries.read(big).await.unwrap();
+    // The operation is cancelled: the read stops at once instead of fetching every chunk of
+    // the file (the token of the restore or the export reaches the reader).
+    cancel.cancel();
+    let mut buf = vec![0u8; 64 * 1024];
+    assert!(
+        AsyncReadExt::read(&mut reader, &mut buf).await.is_err(),
+        "a cancelled read must fail"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn trees_are_adopted_and_scanned() {
     let f = fixture();
     let files = source();

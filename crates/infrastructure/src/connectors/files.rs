@@ -168,6 +168,12 @@ pub(crate) fn one_level() -> Vec<String> {
     vec!["*/*".to_owned()]
 }
 
+/// A unix time with its nanoseconds when the source gives them.
+fn unix_time(seconds: Option<i64>, nanos: Option<u32>) -> Option<arka_time::Timestamp> {
+    let seconds = seconds?;
+    arka_time::from_unix(seconds, i32::try_from(nanos.unwrap_or(0)).unwrap_or(0))
+}
+
 pub(crate) fn to_port_entry(e: EngineEntry) -> RemoteEntry {
     RemoteEntry {
         path: e.path,
@@ -178,11 +184,11 @@ pub(crate) fn to_port_entry(e: EngineEntry) -> RemoteEntry {
             EngineKind::Symlink => EntryKind::Symlink,
         },
         size: e.size,
-        modified: e.mtime.and_then(arka_time::from_unix_seconds),
+        modified: unix_time(e.mtime, e.stat.mtime_nsec),
         mode: e.mode,
         stat: FileStat {
             accessed: e.stat.atime.and_then(arka_time::from_unix_seconds),
-            changed: e.stat.ctime.and_then(arka_time::from_unix_seconds),
+            changed: unix_time(e.stat.ctime, e.stat.ctime_nsec),
             created: e.stat.btime.and_then(arka_time::from_unix_seconds),
             uid: e.stat.uid,
             gid: e.stat.gid,

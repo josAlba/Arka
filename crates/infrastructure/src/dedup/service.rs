@@ -506,7 +506,10 @@ impl DedupService {
         let (path, temp) = if tokio::fs::try_exists(&cached).await.unwrap_or(false) {
             (cached, None)
         } else {
-            match repo.fetch_plain(&object, staging).await {
+            match repo
+                .fetch_plain(&object, staging, &CancellationToken::new())
+                .await
+            {
                 Ok(found) => found,
                 Err(StoreError::NotFound(_)) => return Ok(None),
                 Err(StoreError::Locked(_)) => {
@@ -548,7 +551,9 @@ impl DedupService {
                         PreviousRow {
                             size: u64::try_from(f.size).unwrap_or(0),
                             mtime: f.mtime,
+                            mtime_nsec: f.mtime_nsec,
                             ctime: f.ctime,
+                            ctime_nsec: f.ctime_nsec,
                             inode: f.inode,
                             dev: f.dev,
                             stored: f.status == "stored",
@@ -597,32 +602,58 @@ impl DedupService {
 
     /// A tree of the destination, as stored and decrypted: its clear file in `dir`, the
     /// SHA-256 of both and the size as stored. `Locked` when it is encrypted and the
-    /// destination is locked.
+    /// destination is locked. The stored tree streams to disk (never into memory) and the
+    /// download stops with the operation.
     pub(super) async fn load_tree(
         repo: &Repo,
         object: &ObjectKey,
         dir: &Path,
+        cancel: &CancellationToken,
     ) -> Result<LoadedTree, StoreError> {
         tokio::fs::create_dir_all(dir)
             .await
             .map_err(|e| StoreError::Io(format!("{}: {e}", dir.display())))?;
-        let bytes = read_all(&*repo.objects, object).await?;
-        let stored_size = bytes.len() as u64;
-        let stored_sha256 = arka_dedup::hex::encode(&sha2::Sha256::digest(&bytes));
-        let plain_bytes = repo.crypto.open_bytes(object.as_str(), bytes).await?;
-        let plain_sha256 = arka_dedup::hex::encode(&sha2::Sha256::digest(&plain_bytes));
-        let path = dir.join(format!("{}.tree.zst", uuid::Uuid::now_v7()));
-        let guard = Temp(path.clone());
-        tokio::fs::write(&path, plain_bytes)
+        let id = uuid::Uuid::now_v7();
+        let stored_path = dir.join(format!("{id}.tree.zst.stored"));
+        let stored_guard = Temp(stored_path.clone());
+        repo.download(object, &stored_path, cancel).await?;
+        let stored_size = tokio::fs::metadata(&stored_path)
             .await
-            .map_err(|e| StoreError::Io(format!("{}: {e}", path.display())))?;
-        Ok(LoadedTree {
-            plain: path,
-            _guard: guard,
-            plain_sha256,
-            stored_sha256,
-            stored_size,
-        })
+            .map_err(|e| StoreError::Io(format!("{}: {e}", stored_path.display())))?
+            .len();
+        let stored_sha256 = hash_file_at(&stored_path).await?;
+        let plain = if object.as_str().ends_with(AGE_SUFFIX) {
+            let opener = repo.crypto.opener().await?;
+            let path = dir.join(format!("{id}.tree.zst"));
+            let guard = Temp(path.clone());
+            let (source, output) = (stored_path.clone(), path.clone());
+            blocking(move || {
+                opener
+                    .open_file(&source, &output)
+                    .map(|_| ())
+                    .map_err(dedup_error)
+            })
+            .await?;
+            drop(stored_guard);
+            let _ = tokio::fs::remove_file(&stored_path).await;
+            let plain_sha256 = hash_file_at(&path).await?;
+            LoadedTree {
+                plain: path,
+                _guard: guard,
+                plain_sha256,
+                stored_sha256,
+                stored_size,
+            }
+        } else {
+            LoadedTree {
+                plain: stored_path.clone(),
+                _guard: stored_guard,
+                plain_sha256: stored_sha256.clone(),
+                stored_sha256,
+                stored_size,
+            }
+        };
+        Ok(plain)
     }
 
     /// The `.sha256` of a tree (`None` if it has none).
@@ -631,6 +662,15 @@ impl DedupService {
         let bytes = read_all(objects, &object).await.ok()?;
         crate::ops::parse_sha256_sidecar(&String::from_utf8_lossy(&bytes))
     }
+}
+
+/// The SHA-256 (hex) of a file, in a blocking thread.
+async fn hash_file_at(path: &Path) -> Result<String, StoreError> {
+    let path = path.to_path_buf();
+    blocking(move || {
+        crate::ops::hash_file(&path).map_err(|e| StoreError::Io(format!("{}: {e}", path.display())))
+    })
+    .await
 }
 
 fn to_open_error(e: DedupOpenError) -> StoreError {
@@ -697,6 +737,7 @@ impl DedupRepositories for DedupService {
             keys,
             &self.scratch_dir(destination.id()),
             reading,
+            ctx.cancel.clone(),
         )
         .await
         .map(|e| Box::new(e) as Box<dyn ArchiveEntries>)
@@ -729,7 +770,8 @@ impl DedupRepositories for DedupService {
         let dir = self.scratch_dir(destination.id());
         for candidate in candidates {
             let object = key(&candidate)?;
-            let tree = match Self::load_tree(&repo, &object, &dir).await {
+            let tree = match Self::load_tree(&repo, &object, &dir, &CancellationToken::new()).await
+            {
                 Ok(tree) => tree,
                 // Encrypted and locked: it cannot be judged, so it is left alone.
                 Err(StoreError::Locked(_)) => return Ok(TreeAdoption::Nothing),
@@ -830,13 +872,12 @@ impl DedupRepositories for DedupService {
                     continue;
                 }
                 let described: Result<ScannedVersion, String> = async {
-                    let tree =
-                        Self::load_tree(&repo, &object.key, &dir)
-                            .await
-                            .map_err(|e| match e {
-                                StoreError::Locked(_) => TREE_LOCKED.to_owned(),
-                                other => other.to_string(),
-                            })?;
+                    let tree = Self::load_tree(&repo, &object.key, &dir, &CancellationToken::new())
+                        .await
+                        .map_err(|e| match e {
+                            StoreError::Locked(_) => TREE_LOCKED.to_owned(),
+                            other => other.to_string(),
+                        })?;
                     let stored_sha = Self::sidecar(&*repo.objects, object.key.as_str())
                         .await
                         .unwrap_or_else(|| tree.stored_sha256.clone());

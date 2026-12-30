@@ -66,6 +66,10 @@ impl CommandHandler<CancelRun> for CancelRunHandler {
         // The executor may have finished the run between the load and `cancel` (it forgets a
         // run only after its last save): decide on the current state, never a stale copy.
         let mut run = load_run(&*self.runs, id).await?;
+        // It finished between both reads: there is nothing to cancel.
+        if run.state().is_terminal() {
+            return Ok(());
+        }
         let now = self.clock.now();
         match run.state() {
             RunState::Running | RunState::Retrying => {
@@ -133,11 +137,12 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(env.run(id).state(), RunState::Cancelled);
-        let err = block_on(env.commands().dispatch(CancelRun {
+        // Cancelling it again is a no-op.
+        block_on(env.commands().dispatch(CancelRun {
             run_id: id.to_string(),
         }))
-        .unwrap_err();
-        assert_eq!(err.message_key(), "errors.validation.invalidTransition");
+        .unwrap();
+        assert_eq!(env.run(id).state(), RunState::Cancelled);
     }
 
     #[test]
@@ -228,7 +233,10 @@ mod tests {
                 run_id: id.to_string(),
             },
         ));
-        assert!(result.is_err(), "a finished run cannot be cancelled");
+        assert!(
+            result.is_ok(),
+            "cancelling a run that just finished is a no-op"
+        );
         let run = env.run(id);
         assert_eq!(run.state(), RunState::Succeeded);
         assert_eq!(run.produced_version(), version);

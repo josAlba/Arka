@@ -75,7 +75,9 @@ const LOCK_REFRESH: std::time::Duration = std::time::Duration::from_secs(5 * 60)
 pub(crate) struct PreviousRow {
     pub size: u64,
     pub mtime: Option<i64>,
+    pub mtime_nsec: Option<i64>,
     pub ctime: Option<i64>,
+    pub ctime_nsec: Option<i64>,
     pub inode: Option<i64>,
     pub dev: Option<i64>,
     pub stored: bool,
@@ -93,8 +95,10 @@ pub(crate) struct PreviousTree {
     pub rows: HashMap<String, PreviousRow>,
 }
 
-fn secs_time(secs: Option<i64>) -> Option<Timestamp> {
-    secs.and_then(arka_time::from_unix_seconds)
+/// A unix time with its nanoseconds (the rows of an older tree have none).
+fn time(secs: Option<i64>, nanos: Option<i64>) -> Option<Timestamp> {
+    let secs = secs?;
+    arka_time::from_unix(secs, i32::try_from(nanos.unwrap_or(0)).unwrap_or(0))
 }
 
 fn to_i64(n: u64) -> i64 {
@@ -775,12 +779,19 @@ impl DedupFileWriter {
         Ok(())
     }
 
-    fn columns(local: Option<LocalIdentity>, chunks: Option<Vec<u8>>, reused: bool) -> TreeColumns {
+    fn columns(
+        row: &IndexFile,
+        local: Option<LocalIdentity>,
+        chunks: Option<Vec<u8>>,
+        reused: bool,
+    ) -> TreeColumns {
         TreeColumns {
             chunks,
             inode: local.map(|l| to_i64(l.inode)),
             dev: local.map(|l| to_i64(l.device)),
             reused,
+            mtime_nsec: row.mtime.map(|t| i64::from(t.subsec_nanosecond())),
+            ctime_nsec: row.ctime.map(|t| i64::from(t.subsec_nanosecond())),
         }
     }
 
@@ -858,7 +869,7 @@ impl DedupWriter for DedupFileWriter {
     fn previous(&self, path: &str) -> Option<PreviousFile> {
         let previous = self.previous.as_ref()?;
         let row = previous.rows.get(path)?;
-        let local = match (row.inode, row.dev, secs_time(row.ctime)) {
+        let local = match (row.inode, row.dev, time(row.ctime, row.ctime_nsec)) {
             (Some(inode), Some(dev), Some(ctime)) => Some(LocalIdentity {
                 inode: u64::try_from(inode).unwrap_or(0),
                 device: u64::try_from(dev).unwrap_or(0),
@@ -869,7 +880,7 @@ impl DedupWriter for DedupFileWriter {
         Some(PreviousFile {
             stored: row.stored,
             size: ByteSize::new(row.size),
-            mtime: secs_time(row.mtime),
+            mtime: time(row.mtime, row.mtime_nsec),
             local,
             key: previous.key,
             chunks_lost: row.lost,
@@ -998,7 +1009,8 @@ impl DedupWriter for DedupFileWriter {
         self.stats.files_read += 1;
         self.stats.read_bytes += chunked.size;
         self.stats.logical_bytes += chunked.size;
-        self.push(row, Self::columns(local, Some(blob), false))
+        let columns = Self::columns(&row, local, Some(blob), false);
+        self.push(row, columns)
             .await
             .map_err(|e| ArchiveError::Io(e.to_string()))?;
         Ok(AddedFile {
@@ -1025,8 +1037,8 @@ impl DedupWriter for DedupFileWriter {
         row.status = IndexFileStatus::Stored;
         self.stats.files_reused += 1;
         self.stats.logical_bytes += previous.size;
-        self.push(row, Self::columns(local, Some(previous.chunks), true))
-            .await
+        let columns = Self::columns(&row, local, Some(previous.chunks), true);
+        self.push(row, columns).await
     }
 
     async fn add_entry(&mut self, row: IndexFile) -> Result<(), StoreError> {

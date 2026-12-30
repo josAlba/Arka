@@ -167,6 +167,8 @@ fn file_stat(md: &std::fs::Metadata, names: &mut Names) -> FileStat {
             atime: Some(md.atime()),
             ctime: Some(md.ctime()),
             btime: unix_secs(md.created()),
+            mtime_nsec: u32::try_from(md.mtime_nsec()).ok(),
+            ctime_nsec: u32::try_from(md.ctime_nsec()).ok(),
             uid: Some(uid),
             gid: Some(gid),
             owner: names.user(uid),
@@ -577,8 +579,10 @@ mod tests {
         let idx = all.iter().find(|e| e.rel_path == "index.php").unwrap();
         assert_eq!(idx.size, 13);
         assert!(idx.mtime.is_some());
-        // Unix modes only exist on Unix.
+        // Unix modes only exist on Unix; local times carry nanoseconds (ADR-013 §9).
         assert_eq!(idx.mode.is_some(), cfg!(unix));
+        #[cfg(unix)]
+        assert!(idx.stat.mtime_nsec.is_some());
 
         let php = list(dir.path(), &s(&["*.php"]), &[]).await.unwrap();
         let names: Vec<&str> = php.iter().map(|e| e.rel_path.as_str()).collect();

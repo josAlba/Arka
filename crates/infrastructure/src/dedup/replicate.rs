@@ -138,9 +138,14 @@ impl DedupService {
         let scratch = self.scratch_dir(to.id()).join("replicate");
         // The tree of the source, checked against the registry before anything is trusted.
         let stored = Self::stored_tree(&source, &request.tree);
-        let tree = Self::load_tree(&source, &key(stored.as_str()).map_err(src)?, &scratch)
-            .await
-            .map_err(src)?;
+        let tree = Self::load_tree(
+            &source,
+            &key(stored.as_str()).map_err(src)?,
+            &scratch,
+            &ctx.cancel,
+        )
+        .await
+        .map_err(src)?;
         if tree.plain_sha256 != request.sha256.as_str() {
             return Err(src(StoreError::NotFound(format!(
                 "el árbol `{}` de {} no coincide con el registro",
@@ -599,7 +604,7 @@ impl DedupService {
         let mut raw: Vec<(ChunkId, ChunkLocation, Vec<u8>)> = Vec::with_capacity(chunks.len());
         if whole {
             let (path, temp) = source
-                .fetch_plain(&object, scratch)
+                .fetch_plain(&object, scratch, &ctx.cancel)
                 .await
                 .map_err(|e| match e {
                     StoreError::NotFound(m) => src(StoreError::NotFound(m)),

@@ -49,6 +49,10 @@ pub struct FileStat {
     pub ctime: Option<i64>,
     /// Creación (`btime`: macOS, Windows y algunos sistemas de ficheros de Linux).
     pub btime: Option<i64>,
+    /// Nanosegundos de `mtime` y `ctime` (orígenes locales: la detección de cambios de las
+    /// copias incrementales exige más precisión que el segundo, ADR-013 §9).
+    pub mtime_nsec: Option<u32>,
+    pub ctime_nsec: Option<u32>,
     pub uid: Option<u32>,
     pub gid: Option<u32>,
     pub owner: Option<String>,

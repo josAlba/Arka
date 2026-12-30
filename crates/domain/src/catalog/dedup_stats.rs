@@ -55,7 +55,7 @@ impl DedupStats {
             key,
             parent,
         } = parts;
-        if new_raw_bytes > logical_bytes || reused_bytes > logical_bytes {
+        if new_raw_bytes.saturating_add(reused_bytes) > logical_bytes {
             return Err(DomainError::invalid(
                 "dedup_stats",
                 "new and reused bytes cannot exceed the logical size",
@@ -176,6 +176,12 @@ mod tests {
         assert!(DedupStats::new(p).is_err());
         let mut p = parts();
         p.chunks_new = 51;
+        assert!(DedupStats::new(p).is_err());
+        // New plus reused cannot exceed the logical size (90 % new + 90 % reused is not one
+        // version).
+        let mut p = parts();
+        p.new_raw_bytes = ByteSize::new(900);
+        p.reused_bytes = ByteSize::new(900);
         assert!(DedupStats::new(p).is_err());
     }
 }

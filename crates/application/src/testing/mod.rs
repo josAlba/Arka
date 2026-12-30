@@ -228,6 +228,8 @@ pub struct TestEnv {
     pub servers: Arc<MemoryServerRepository>,
     pub server_groups: Arc<MemoryServerGroupRepository>,
     pub plans: Arc<MemoryPlanRepository>,
+    /// The destinations of the fake computer (a volume source must not be one of them).
+    pub destinations: Arc<crate::storage::testing::MemoryDestinations>,
     pub runs: Arc<MemoryRunRepository>,
     pub versions: Arc<MemoryVersionRepository>,
     pub settings: Arc<MemorySettingsRepository>,
@@ -305,10 +307,14 @@ impl TestEnv {
             store.clone(),
             clock.clone(),
         );
+        let destinations = Arc::new(crate::storage::testing::MemoryDestinations::new(
+            outbox.clone(),
+        ));
         let ctx = AppContext {
             servers: servers.clone(),
             server_groups: server_groups.clone(),
             plans: plans.clone(),
+            destinations: destinations.clone(),
             runs: runs.clone(),
             versions: versions.clone(),
             settings: settings.clone(),
@@ -334,6 +340,7 @@ impl TestEnv {
             servers,
             server_groups,
             plans,
+            destinations,
             runs,
             versions,
             settings,

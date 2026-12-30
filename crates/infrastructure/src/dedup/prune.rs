@@ -171,16 +171,19 @@ impl DedupService {
             }
             // An encrypted tree the cache does not know needs the identity; locked, the
             // error stops whoever needs every tree (nothing is deleted).
-            let (path, temp) = repo.fetch_plain(&tree.key, scratch).await.map_err(|e| {
-                if matches!(e, StoreError::Locked(_)) {
-                    io(format!(
-                        "{}: árbol cifrado que este equipo no conoce: desbloquea el destino",
-                        tree.key
-                    ))
-                } else {
-                    e
-                }
-            })?;
+            let (path, temp) = repo
+                .fetch_plain(&tree.key, scratch, &CancellationToken::new())
+                .await
+                .map_err(|e| {
+                    if matches!(e, StoreError::Locked(_)) {
+                        io(format!(
+                            "{}: árbol cifrado que este equipo no conoce: desbloquea el destino",
+                            tree.key
+                        ))
+                    } else {
+                        e
+                    }
+                })?;
             let db = scratch.join(format!("{}.sqlite", uuid::Uuid::now_v7()));
             let chunks = blocking(move || {
                 let _temp = temp;
@@ -824,7 +827,7 @@ impl DedupService {
             return Err(io("cancelado"));
         }
         // In place on a volume in clear; downloaded (and decrypted) otherwise.
-        repo.fetch_plain(&object, scratch).await
+        repo.fetch_plain(&object, scratch, cancel).await
     }
 
     /// Closes a new pack, verifies it, uploads it and records it (unconfirmed).
