@@ -1156,8 +1156,8 @@ async fn a_write_abandoned_or_panicking_while_opening_releases_its_locks() {
     }
 }
 
-/// Names that are ordinary on Linux and macOS (Maildir uses `:`): the version stays readable.
-#[cfg(unix)]
+/// Names that are ordinary on Linux and macOS (Maildir uses `:`): the version stays readable,
+/// also from Windows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn posix_names_with_colons_and_backslashes_read_back() {
     let f = fixture();

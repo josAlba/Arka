@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use arka_dedup::local_name;
 use arka_dedup::tree::{TreeFile, TreeReader};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use sha2::Digest as _;
@@ -101,18 +102,14 @@ pub fn list_files(tree: &TreeReader, prefix: Option<&str>, out: &mut dyn Write) 
 }
 
 /// A relative path of the tree as a path under `target`, refusing anything that would
-/// leave it (`..`, absolute paths and, on Windows, drive letters and backslashes: on Linux
-/// and macOS `\` and `:` are ordinary characters of a name).
+/// leave it (`..`, absolute paths). A name that Windows cannot write (`a:b`) gets another
+/// one there (`a%3Ab`, see [`local_name`]).
 pub fn safe_join(target: &Path, relative: &str) -> Option<PathBuf> {
+    let renamed = local_name::local_path(relative);
     let mut out = target.to_path_buf();
     let mut any = false;
-    for part in relative.split('/') {
-        if part.is_empty()
-            || part == "."
-            || part == ".."
-            || part.contains('\0')
-            || (cfg!(windows) && part.contains(['\\', ':']))
-        {
+    for part in renamed.as_deref().unwrap_or(relative).split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains('\0') {
             return None;
         }
         out.push(part);
@@ -148,6 +145,8 @@ pub struct Outcome {
     pub bytes: u64,
     pub existing: u64,
     pub links: u64,
+    /// Files written with another name, because Windows refuses theirs.
+    pub renamed: u64,
     pub failed: u64,
 }
 
@@ -189,6 +188,7 @@ pub fn restore_tree(
             _ => match restore_file(&f, &dest, index, unlocked, overwrite, scratch) {
                 Ok(Some(n)) => {
                     outcome.restored += 1;
+                    outcome.renamed += u64::from(local_name::local_path(&f.path).is_some());
                     outcome.bytes += n;
                 }
                 Ok(None) => outcome.existing += 1,
@@ -354,13 +354,13 @@ mod tests {
         for bad in ["../x", "/etc/passwd", "a//b", "a/./b", "a\0b", ""] {
             assert!(safe_join(root, bad).is_none(), "{bad:?}");
         }
-        for name in ["cur/1700.M1:2,S", r"a\b.txt"] {
-            let joined = safe_join(root, name);
-            if cfg!(windows) {
-                assert!(joined.is_none(), "{name}");
-            } else {
-                assert_eq!(joined.unwrap(), root.join(name));
-            }
+        for (name, on_windows) in [
+            ("cur/1700.M1:2,S", "cur/1700.M1%3A2,S"),
+            (r"a\b.txt", "a%5Cb.txt"),
+            (r"..\..\evil", "..%5C..%5Cevil"),
+        ] {
+            let expected = if cfg!(windows) { on_windows } else { name };
+            assert_eq!(safe_join(root, name).unwrap(), root.join(expected));
         }
     }
 }

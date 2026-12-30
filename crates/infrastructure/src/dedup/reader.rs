@@ -75,13 +75,12 @@ fn store(e: StoreError) -> ArchiveError {
 }
 
 /// A relative path of the tree that cannot escape the folder it is restored to. `\` and `:`
-/// are ordinary characters on Linux and macOS (Maildir names have a `:`); only Windows reads
-/// them as separators, drives or streams.
+/// are ordinary characters on Linux and macOS (Maildir names have a `:`); whoever writes the
+/// file on Windows gives it another name (`arka_dedup::local_name`).
 fn safe(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.contains('\0')
-        && !(cfg!(windows) && path.contains(['\\', ':']))
         && path
             .split('/')
             .all(|s| !s.is_empty() && s != "." && s != "..")

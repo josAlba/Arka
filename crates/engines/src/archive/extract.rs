@@ -4,10 +4,9 @@
 //!   an absolute path, a drive (`C:`), a backslash, a `..` segment or a NUL byte, and a
 //!   symbolic link whose target leaves the root, make the whole archive unsafe
 //!   ([`EngineError::InvalidInput`]): a version written by Arka never has them (a backslash in
-//!   a POSIX name is stored encoded, and decoded here). On Windows
-//!   also a segment that the system would change or treat as a device
-//!   ([`windows_unsafe_segment`]): a `:` (an alternate data stream), a trailing dot or space
-//!   (dropped, so `a.` would overwrite `a`) and the reserved names (`CON`, `NUL`, `COM1`…).
+//!   a POSIX name is stored encoded, and decoded here). The names are the real ones on every
+//!   system, also those Windows cannot write (`a:b`, `NUL`): whoever writes them there gives
+//!   them another name.
 //! - [`ZipReader::open_entry`] streams one entry (`AsyncRead`) from a dedicated blocking
 //!   worker that keeps the archive open (the central directory is read once). The CRC is
 //!   checked by the zip reader at the end of the entry: a damaged entry ends with an error.
@@ -85,64 +84,13 @@ pub fn safe_relative_path(name: &str) -> Result<String> {
         match part {
             "" | "." => {}
             ".." => return Err(unsafe_name("'..' segment")),
-            p => {
-                if cfg!(windows)
-                    && let Some(why) = windows_unsafe_segment(p)
-                {
-                    return Err(unsafe_name(why));
-                }
-                parts.push(p);
-            }
+            p => parts.push(p),
         }
     }
     if parts.is_empty() {
         return Err(unsafe_name("empty path"));
     }
     Ok(parts.join("/"))
-}
-
-/// Why Windows cannot write a path segment as it is (`None`: it can): a `:` anywhere (an
-/// alternate data stream, or a drive), a trailing dot or space (Windows drops them, so the
-/// file would land on another name) or a reserved device name, with or without an
-/// extension (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, `CONIN$`,
-/// `CONOUT$`; also with the superscript digits `¹²³`). Checked on Windows only: on macOS and
-/// Linux these are ordinary names.
-#[must_use]
-pub fn windows_unsafe_segment(segment: &str) -> Option<&'static str> {
-    if segment.contains(':') {
-        return Some("':' in a name (Windows)");
-    }
-    if segment.ends_with('.') || segment.ends_with(' ') {
-        return Some("trailing dot or space (Windows)");
-    }
-    let stem = segment
-        .split('.')
-        .next()
-        .unwrap_or(segment)
-        .trim_end_matches(' ');
-    let upper = stem.to_uppercase();
-    let reserved = matches!(
-        upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|prefix| {
-        upper.strip_prefix(prefix).is_some_and(|rest| {
-            matches!(
-                rest,
-                "1" | "2"
-                    | "3"
-                    | "4"
-                    | "5"
-                    | "6"
-                    | "7"
-                    | "8"
-                    | "9"
-                    | "\u{b9}"
-                    | "\u{b2}"
-                    | "\u{b3}"
-            )
-        })
-    });
-    reserved.then_some("reserved device name (Windows)")
 }
 
 /// Whether a symbolic link at `link_path` (relative to the root) pointing to `target` stays
@@ -222,12 +170,8 @@ fn list(archive: &mut ZipArchive<BufReader<File>>, path: &Path) -> Result<Vec<Zi
         let mut file = archive.by_index(index).map_err(|e| zip_read_err(e, &ctx))?;
         let name = file.name().map_err(|e| zip_read_err(e, &ctx))?.into_owned();
         // The stored name is checked, not the real one: decoding only adds backslashes and
-        // percent signs, ordinary characters of a POSIX name. On Windows, where a backslash
-        // separates folders, the file keeps its encoded name.
-        let mut safe = safe_relative_path(&name)?;
-        if !cfg!(windows) {
-            safe = real_name(safe, file.comment());
-        }
+        // percent signs, ordinary characters of a POSIX name.
+        let safe = real_name(safe_relative_path(&name)?, file.comment());
         let mode = file.unix_mode();
         let is_link = mode.is_some_and(|m| m & 0o170_000 == S_IFLNK) || file.is_symlink();
         let mtime = file
@@ -473,39 +417,11 @@ mod tests {
     }
 
     #[test]
-    fn names_windows_cannot_write_are_spotted() {
-        for bad in [
-            "a:b.txt",
-            "file.txt:stream",
-            "dir.",
-            "name ",
-            "CON",
-            "con.txt",
-            "Nul",
-            "nul.tar.gz",
-            "COM1",
-            "lpt9.log",
-            "COM\u{b9}",
-            "CONOUT$",
-            "aux .txt",
-        ] {
-            assert!(windows_unsafe_segment(bad).is_some(), "{bad:?}");
+    fn names_only_windows_refuses_are_listed_everywhere() {
+        // Whoever writes them on Windows gives them another name (SDD §10.7).
+        for name in ["files/cur/1.M1:2,S", "files/CON/a.", "files/a?b "] {
+            assert_eq!(safe_relative_path(name).unwrap(), name);
         }
-        for good in [
-            "a.txt",
-            ".env",
-            "console.log",
-            "COM10",
-            "LPT",
-            "nul_device",
-            "CONFIG",
-            "a b",
-            "x.y.z",
-        ] {
-            assert_eq!(windows_unsafe_segment(good), None, "{good:?}");
-        }
-        // Rejected when extracting on Windows; ordinary names elsewhere.
-        assert_eq!(safe_relative_path("files/CON/a:b.").is_err(), cfg!(windows));
     }
 
     #[test]
