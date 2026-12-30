@@ -7,6 +7,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Corregido
 
+- **Webhook de notificaciones**: solo `http(s)` y nunca direcciones locales, privadas, `link-local`, CGNAT, ULA, `localhost` ni multicast; ya no puede usarse para sondear servicios de la red local (SSRF).
+- **Diagnóstico**: comprueba el llavero leyendo atributos, así que abrir Ajustes → Diagnóstico no dispara el aviso de permisos de macOS.
+- **Cierre**: el outbox se para antes de la última pasada (no se publican eventos dos veces) y el cierre por `RunEvent::Exit` no bloquea el hilo principal; el cierre ordenado usa un plazo total de 5 s y aborta lo que quede.
 - **WebDAV**: un `href` que, tras decodificar (`%2e%2e` incluido), lleva `.`/`..` o sale de la colección se ignora; un servidor hostil ya no puede hacer que la retención o el movimiento borren ficheros fuera de la carpeta del destino.
 - **FTP**: tras un `RETR` con `REST` que falla, la conexión vuelve al pool con `REST 0` (o no vuelve), así que la siguiente lectura no empieza en el offset viejo ni trunca el fichero en silencio.
 - **SFTP**: si el servidor no acepta las fechas o los permisos, se avisa y el fichero restaurado se conserva; un metadato no puede borrar una escritura completa.

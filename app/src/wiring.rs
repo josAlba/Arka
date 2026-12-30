@@ -1324,7 +1324,12 @@ impl Backend {
     pub async fn diagnostics(&self) -> BackendDiagnostics {
         let probe = SecretRef::new("arka/diagnostics/probe").ok();
         let keychain_available = match &probe {
-            Some(r) => !matches!(self.secrets.get(r).await, Err(SecretError::Unavailable(_))),
+            // `exists` reads attributes only: opening Diagnóstico must not prompt for the
+            // keychain (and a denied prompt is cached for minutes).
+            Some(r) => !matches!(
+                self.secrets.exists(r).await,
+                Err(SecretError::Unavailable(_))
+            ),
             None => false,
         };
         let pending_outbox = self
@@ -1496,6 +1501,16 @@ impl Backend {
         &self.restore_progress
     }
 
+    /// Best-effort stop without waiting. `RunEvent::Exit` runs on the main thread, which the
+    /// background tasks may need to answer (a webview `eval`): blocking it in `shutdown`
+    /// could take tens of seconds. The process is going away anyway; this cancels what it
+    /// can and lets the OS close the rest.
+    pub fn cancel_all(&self) {
+        self.cancel.cancel();
+        self.relay_cancel.cancel();
+        self.files.shutdown();
+    }
+
     /// Ordered shutdown (idempotent): background tasks → runs (cleanup included) → last
     /// relay pass → database. Returns `false` if some run had to be aborted.
     pub async fn shutdown(&self) -> bool {
@@ -1510,11 +1525,13 @@ impl Backend {
         self.terminals.close_all().await;
         join_all(take(&self.tasks)).await;
         let drained = self.executor.shutdown(self.shutdown_grace).await;
+        // The background relay stops first: the last pass is the only one reading the
+        // outbox (two passes would publish the same events twice).
+        self.relay_cancel.cancel();
+        join_all(take(&self.relay_tasks)).await;
         if let Err(e) = self.relay.run_once().await {
             tracing::warn!(error = %e, "last outbox pass failed");
         }
-        self.relay_cancel.cancel();
-        join_all(take(&self.relay_tasks)).await;
         self.persistence.db.close().await;
         tracing::info!(drained, "backend stopped");
         drained
@@ -1534,11 +1551,19 @@ fn take(tasks: &Mutex<Vec<JoinHandle<()>>>) -> Vec<JoinHandle<()>> {
 }
 
 async fn join_all(tasks: Vec<JoinHandle<()>>) {
+    // One deadline for all of them: waiting 5 s per task would add up to minutes when a
+    // task that talks to the webview cannot get an answer. What is left is aborted.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     for task in tasks {
-        match tokio::time::timeout(Duration::from_secs(5), task).await {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            task.abort();
+            continue;
+        }
+        match tokio::time::timeout(left, task).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::warn!(error = %e, "background task failed"),
-            Err(_) => tracing::warn!("background task did not stop in time"),
+            Err(_) => tracing::warn!("background tasks did not stop in time"),
         }
     }
 }
