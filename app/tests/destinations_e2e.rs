@@ -22,9 +22,10 @@ use arka_application::commands::{CreatePlan, RegisterServer, RunPlanNow, StartRe
 use arka_application::dto::{
     AccessKindDto, ConflictPolicyDto, RestoreStateDto, RunStateDto, VersionDto,
 };
+use arka_application::ops::commands::VerifyVersion;
 use arka_application::ports::PageRequest;
 use arka_application::queries::{GetRestoreDetail, GetRunDetail, ListVersions, VersionFilterInput};
-use arka_application::storage::commands::{AddDestination, ChangePlanTargets};
+use arka_application::storage::commands::{AddDestination, ChangePlanTargets, RepairVersion};
 use arka_application::storage::dto::{DestinationKindDto, DestinationLocationInput};
 use arka_application::storage::ports::VolumeKind;
 use arka_application::storage::queries::ListDestinations;
@@ -191,6 +192,125 @@ fn zips(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(dir, &mut out);
     out
+}
+
+/// "Reparar" (SDD §10.8): the copy of *Este Mac* deleted by hand comes back from the pen
+/// drive, a damaged one on the pen drive from *Este Mac*, and a version lost in both is said
+/// to be unrecoverable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_or_damaged_copy_is_repaired_from_the_other_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = dir.path().join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("index.html"), "<h1>hola</h1>").unwrap();
+    let mount = dir.path().join("Volumes/PENDRIVE");
+    let watcher = Arc::new(StaticVolumeWatcher::new());
+    usb(&watcher, USB_UUID, "PENDRIVE", &mount);
+    let backend = start(dir.path(), watcher.clone()).await;
+    let server = local_server(&backend).await;
+    let plan = files_plan(
+        &backend,
+        &server,
+        "site",
+        &site,
+        None,
+        ScheduleInput::Manual,
+    )
+    .await;
+    let usb_id = backend
+        .dispatch(AddDestination {
+            name: "Pendrive azul".into(),
+            kind: DestinationKindDto::UsbStick,
+            location: DestinationLocationInput::Volume {
+                volume_uuid: USB_UUID.into(),
+                root: "Arka".into(),
+                share: None,
+            },
+        })
+        .await
+        .unwrap();
+    let this_mac = THIS_MAC_DESTINATION.to_string();
+    let target = |id: &str, role| TargetInput {
+        destination_id: id.to_owned(),
+        role,
+        retention: None,
+    };
+    backend
+        .dispatch(ChangePlanTargets {
+            plan_id: plan.clone(),
+            targets: vec![
+                target(&this_mac, TargetRoleInput::Primary),
+                target(&usb_id, TargetRoleInput::Copy),
+            ],
+        })
+        .await
+        .unwrap();
+    assert_eq!(run_to_end(&backend, &plan).await, RunStateDto::Succeeded);
+    let id = eventually("the version in the registry", 10, || async {
+        versions(&backend, &plan).await.pop().map(|v| v.id)
+    })
+    .await;
+    let mac_zip = zips(&dir.path().join("ArkaBackups")).pop().unwrap();
+    let usb_zip = zips(&mount.join("Arka")).pop().unwrap();
+    let sound = std::fs::read(&mac_zip).unwrap();
+    let verify = || async {
+        backend
+            .dispatch(VerifyVersion {
+                version_id: id.clone(),
+            })
+            .await
+            .unwrap()
+    };
+    let repair = || async {
+        backend
+            .dispatch(RepairVersion {
+                version_id: id.clone(),
+            })
+            .await
+            .unwrap()
+    };
+    // The stored state, not the registry: that one is a projection and may still show the
+    // copies as they were before the check.
+    let healthy = |what: &'static str| {
+        let db = dir.path().join("arka.db");
+        async move {
+            eventually(what, 30, || async {
+                let conn = rusqlite::Connection::open(&db).unwrap();
+                let states: Vec<String> = conn
+                    .prepare("SELECT state FROM version_copies")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                (states == ["available", "available"]).then_some(())
+            })
+            .await;
+        }
+    };
+
+    // 1. Missing in the primary.
+    std::fs::remove_file(&mac_zip).unwrap();
+    verify().await;
+    assert_eq!(repair().await.queued.len(), 1);
+    healthy("the primary to be repaired").await;
+    assert_eq!(std::fs::read(&mac_zip).unwrap(), sound);
+
+    // 2. Damaged on the pen drive.
+    std::fs::write(&usb_zip, b"rotten").unwrap();
+    verify().await;
+    assert_eq!(repair().await.queued, vec!["Pendrive azul".to_owned()]);
+    healthy("the pen drive to be repaired").await;
+    assert_eq!(std::fs::read(&usb_zip).unwrap(), sound);
+
+    // 3. Lost in both.
+    std::fs::remove_file(&mac_zip).unwrap();
+    std::fs::remove_file(&usb_zip).unwrap();
+    verify().await;
+    let out = repair().await;
+    assert!(out.unrecoverable, "{out:?}");
+    assert!(zips(&mount.join("Arka")).is_empty());
+    backend.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

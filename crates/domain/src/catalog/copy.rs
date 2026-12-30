@@ -62,6 +62,13 @@ impl CopyState {
         matches!(self, Self::Deleted { .. })
     }
 
+    /// The version should be there and is not usable: it can be written again from another
+    /// copy ("Reparar", SDD §10.8).
+    #[must_use]
+    pub const fn needs_repair(&self) -> bool {
+        matches!(self, Self::Missing | Self::Corrupt | Self::Failed { .. })
+    }
+
     /// A file of the version is (or should be) in the destination.
     #[must_use]
     pub const fn holds_file(&self) -> bool {

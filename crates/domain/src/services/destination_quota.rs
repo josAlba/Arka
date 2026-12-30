@@ -342,10 +342,11 @@ impl DestinationQuotaEvaluator {
             }
             let v = h.version;
             let plan = v.plan_id();
-            let source_of_pending = v
+            let source_of_pending = (v
                 .copy(destination)
                 .is_some_and(crate::catalog::VersionCopy::is_primary)
-                && v.has_pending_copies();
+                && v.has_pending_copies())
+                || v.is_only_source(destination);
             if v.is_pinned() || source_of_pending {
                 continue;
             }

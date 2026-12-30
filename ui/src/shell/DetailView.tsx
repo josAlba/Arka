@@ -128,18 +128,19 @@ export function Fact({ label, children, className }: { label: string; children: 
 }
 
 /** A row of a list inside a section that opens something (a run, a version, a task). */
-export function DetailRow({ onOpen, label, children, testId }: { onOpen: () => void; label: string; children: ReactNode; testId?: string }) {
+export function DetailRow({ onOpen, label, children, testId, action }: { onOpen: () => void; label: string; children: ReactNode; testId?: string; /** A control of its own, next to the row (never inside its button). */ action?: ReactNode }) {
   return (
-    <li>
+    <li className="flex min-w-0 items-center gap-2">
       <button
         type="button"
         onClick={onOpen}
         aria-label={label}
         data-testid={testId}
-        className="flex w-full min-w-0 items-center gap-3 rounded-sm px-2 py-1.5 text-left text-sm transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-sm px-2 py-1.5 text-left text-sm transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
       >
         {children}
       </button>
+      {action}
     </li>
   );
 }

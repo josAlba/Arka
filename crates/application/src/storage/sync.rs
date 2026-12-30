@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use arka_domain::catalog::{BackupVersion, CopyState};
+use arka_domain::catalog::{BackupVersion, CopyState, RepositoryPath};
 use arka_domain::shared::{DestinationId, RunId, VersionId};
 use arka_domain::storage::Destination;
 use arka_domain::tasks::{BackupPlan, TargetRole};
@@ -27,7 +27,9 @@ use super::support::{
     quota_reached_message, retention_paused,
 };
 use crate::error::AppError;
-use crate::ports::{Delivery, DestinationStore, StoreError, Transfer, TransferContext};
+use crate::ports::{
+    Delivery, DestinationStore, StagingArea, StoreError, Transfer, TransferContext,
+};
 
 /// Live progress of the deliveries (`destination://progress`).
 pub trait DeliveryProgressSink: Send + Sync {
@@ -266,6 +268,19 @@ impl CopySynchronizer {
         let file = match &origin {
             Origin::Local(p) | Origin::Downloaded(_, p) => p.clone(),
         };
+        // The origin is sound: whatever is there under the name of this copy (a damaged copy
+        // being repaired, or a delivery cut before it was recorded) gives way to it.
+        if let Err(e) = clear_leftover(store, &version, destination.id()).await {
+            if let Origin::Downloaded(run, _) = origin {
+                let _ = self.ctx.staging.cleanup(run).await;
+            }
+            tracing::info!(version_id = %version_id, error = %e, "synchronizer: leftover not removed; the copy keeps waiting");
+            return Ok(if matches!(e, StoreError::Unavailable(_)) {
+                Delivered::DestinationGone
+            } else {
+                Delivered::Later
+            });
+        }
         let started = self.ctx.clock.now();
         let (progress, dest, plan_id) = (
             self.progress.clone(),
@@ -559,9 +574,14 @@ impl CopySynchronizer {
             Origin::Local(local)
         } else {
             let run = RunId::new();
-            let Some(path) = self
-                .download(&*store, version.file(), run, version.file().file_name())
-                .await
+            let Some(path) = download(
+                &*self.ctx.staging,
+                &*store,
+                version.file(),
+                run,
+                version.file().file_name(),
+            )
+            .await
             else {
                 return Read::Unreadable;
             };
@@ -582,25 +602,6 @@ impl CopySynchronizer {
             let _ = self.ctx.staging.cleanup(run).await;
         }
         read
-    }
-
-    /// Copies a file of `store` to `staging/<run>/<name>`.
-    async fn download(
-        &self,
-        store: &dyn DestinationStore,
-        file: &arka_domain::catalog::RepositoryPath,
-        run: RunId,
-        name: &str,
-    ) -> Option<std::path::PathBuf> {
-        let mut reader = store.open(file).await.ok()?;
-        let mut writer = self.ctx.staging.writer(run, name).await.ok()?;
-        let copied = futures::io::copy(&mut reader, &mut writer).await;
-        let closed = writer.close().await;
-        if copied.is_err() || closed.is_err() {
-            let _ = self.ctx.staging.cleanup(run).await;
-            return None;
-        }
-        self.ctx.staging.path(run, name).await.ok()
     }
 
     /// The copy of an encrypted primary, decrypted into the staging area (SDD §16.1): only
@@ -628,9 +629,14 @@ impl CopySynchronizer {
         let sealed = match store.local_file(&sealed_file) {
             Some(local) => local,
             None => {
-                let Some(path) = self
-                    .download(store, &sealed_file, run, sealed_file.file_name())
-                    .await
+                let Some(path) = download(
+                    &*self.ctx.staging,
+                    store,
+                    &sealed_file,
+                    run,
+                    sealed_file.file_name(),
+                )
+                .await
                 else {
                     return Read::Unreadable;
                 };
@@ -715,6 +721,51 @@ impl CopySynchronizer {
         }
         purged
     }
+}
+
+/// Copies a file of `store` to `staging/<run>/<name>` (the caller cleans it up).
+pub(crate) async fn download(
+    staging: &dyn StagingArea,
+    store: &dyn DestinationStore,
+    file: &RepositoryPath,
+    run: RunId,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    let mut reader = store.open(file).await.ok()?;
+    let mut writer = staging.writer(run, name).await.ok()?;
+    let copied = futures::io::copy(&mut reader, &mut writer).await;
+    let closed = writer.close().await;
+    if copied.is_err() || closed.is_err() {
+        let _ = staging.cleanup(run).await;
+        return None;
+    }
+    staging.path(run, name).await.ok()
+}
+
+/// Deletes the file a pending copy may have in `destination` (in clear or encrypted): no
+/// pending copy is recorded as stored, so it is a damaged copy to replace (SDD §10.8) or the
+/// rest of a delivery cut before it was recorded, and the stores never overwrite a version.
+async fn clear_leftover(
+    store: &dyn DestinationStore,
+    version: &BackupVersion,
+    destination: DestinationId,
+) -> Result<(), StoreError> {
+    if !version
+        .copy(destination)
+        .is_some_and(|c| c.state().is_pending())
+    {
+        return Ok(());
+    }
+    for file in [version.file().clone(), version.file().sealed()] {
+        if store.exists(&file).await? {
+            tracing::info!(version_id = %version.id(), %destination, %file, "synchronizer: replacing the file of a pending copy");
+            match store.delete(&file).await {
+                Ok(()) | Err(StoreError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The code of a copy refused by the maximum space of its destination (SDD §6.11.3).

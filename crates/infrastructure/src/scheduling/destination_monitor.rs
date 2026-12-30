@@ -174,6 +174,10 @@ impl DestinationMonitor {
                 if connected && (changed || deliver == Deliver::Always) {
                     self.d.sync.deliver_now(Some(id));
                 }
+                // It may hold the only sound copy the others are waiting for (SDD §10.8).
+                if connected && changed {
+                    self.d.sync.deliver_now(None);
+                }
                 changed
             }
             Err(e) => {

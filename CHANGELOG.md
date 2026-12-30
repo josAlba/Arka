@@ -5,6 +5,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Añadido
+
+- **Reparar una versión**: cuando una copia no se encuentra, está dañada o no se pudo entregar, el botón **Reparar** (detalle de la tarea, panel del recurso y Registro) la vuelve a buscar y, si no está, la guarda otra vez desde otro destino que la tenga sana. Si ya no queda ninguna copia sana, lo dice y ofrece hacer una copia completa o continuar sin ella.
+
 ### Corregido
 
 - **PostgreSQL**: al restaurar solo pasan los meta-comandos que escribe `pg_dump` (`\restrict`/`\unrestrict`); `\!`, `\o`, `\copy … from program` o `\i` de un volcado manipulado se descartan con aviso, sin tocar las barras invertidas de literales, funciones y comentarios.

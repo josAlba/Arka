@@ -1,10 +1,12 @@
 //! `VerifyVersion` (RF-22, "Verificar ahora"): re-hashes the stored file of a version (and
 //! checks its sidecar index) and marks it `Available`, `Corrupt` or `Missing`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use arka_domain::DomainError;
-use arka_domain::shared::VersionId;
+use arka_domain::catalog::BackupVersion;
+use arka_domain::shared::{DestinationId, VersionId};
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
@@ -39,6 +41,16 @@ impl Command for VerifyVersion {
     }
 }
 
+/// Which copies a check looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// Every copy that holds a file ("Verificar ahora", the periodic pass).
+    All,
+    /// Only the missing and corrupt ones ("Reparar", SDD §10.8). A remote one whose file is
+    /// there is downloaded and hashed: its presence alone does not say it is sound.
+    Damaged,
+}
+
 pub struct VerifyVersionHandler {
     versions: Arc<dyn VersionRepository>,
     verifier: Arc<dyn VersionVerifier>,
@@ -71,6 +83,7 @@ impl VerifyVersionHandler {
         &self,
         storage: &crate::storage::StorageContext,
         version: &arka_domain::catalog::BackupVersion,
+        scope: Scope,
         ctx: &TransferContext,
     ) -> Result<
         (
@@ -81,12 +94,18 @@ impl VerifyVersionHandler {
     > {
         let mut outcomes = Vec::new();
         let mut index = None;
-        for copy in version.copies().iter().filter(|c| c.state().holds_file()) {
+        for copy in version.copies().iter().filter(|c| {
+            c.state().holds_file() && (scope == Scope::All || !c.state().is_available())
+        }) {
             let id = copy.destination();
             let expected = copy.sha256().unwrap_or_else(|| version.sha256()).clone();
             let Some(destination) = storage.destinations.get(id).await? else {
                 continue;
             };
+            // One destination away does not stop the repair of the others.
+            if scope == Scope::Damaged && !is_connected(storage, &destination).await {
+                continue;
+            }
             // An encrypted copy is checked by the SHA-256 of the encrypted file: no password
             // is needed (SDD §16.1.6); its index stays inside the encrypted zip.
             let file = version.copy_file(id);
@@ -133,6 +152,9 @@ impl VerifyVersionHandler {
                             outcome: IntegrityOutcome::Missing,
                             index: IndexIntegrity::Absent,
                         }),
+                        Ok(true) if scope == Scope::Damaged => {
+                            remote_content(storage, &*store, &file, &expected).await
+                        }
                         _ => None,
                     },
                 }
@@ -143,6 +165,81 @@ impl VerifyVersionHandler {
             }
         }
         Ok((outcomes, index.unwrap_or(IndexIntegrity::Absent)))
+    }
+}
+
+/// The copy of a remote destination, downloaded to the staging area and hashed.
+async fn remote_content(
+    storage: &crate::storage::StorageContext,
+    store: &dyn crate::ports::DestinationStore,
+    file: &arka_domain::catalog::RepositoryPath,
+    expected: &arka_domain::shared::Sha256,
+) -> Option<crate::ops::ports::IntegrityReport> {
+    let run = arka_domain::shared::RunId::new();
+    let staging = &*storage.staging;
+    let path = crate::storage::sync::download(staging, store, file, run, file.file_name()).await?;
+    let actual = staging.sha256(&path).await;
+    if let Err(e) = staging.cleanup(run).await {
+        tracing::warn!(error = %e, "downloaded copy not removed");
+    }
+    let actual = actual.ok()?;
+    Some(crate::ops::ports::IntegrityReport {
+        outcome: if actual == *expected {
+            IntegrityOutcome::Intact
+        } else {
+            IntegrityOutcome::Corrupt { actual }
+        },
+        index: IndexIntegrity::Absent,
+    })
+}
+
+impl VerifyVersionHandler {
+    /// Checks again the missing and corrupt copies of `version` whose destination answers
+    /// ("Reparar", SDD §10.8). Returns the version with what it found and the destinations it
+    /// could look at: a copy of any other one may still be sound.
+    pub(crate) async fn recheck_damaged(
+        &self,
+        storage: &crate::storage::StorageContext,
+        version: &BackupVersion,
+    ) -> Result<(BackupVersion, BTreeSet<DestinationId>), AppError> {
+        let ctx = TransferContext::detached(CancellationToken::new());
+        let (outcomes, _) = self
+            .verify_copies(storage, version, Scope::Damaged, &ctx)
+            .await?;
+        let looked_at = outcomes.iter().map(|(id, _)| *id).collect();
+        let version = self
+            .record(version.id(), &outcomes, self.clock.now())
+            .await?;
+        Ok((version, looked_at))
+    }
+
+    /// Records what a check found. The latest stored state decides, re-read on a concurrent
+    /// change (SDD §6.5).
+    async fn record(
+        &self,
+        id: VersionId,
+        outcomes: &[(arka_domain::shared::DestinationId, IntegrityOutcome)],
+        now: arka_time::Timestamp,
+    ) -> Result<BackupVersion, AppError> {
+        crate::catalog_update::update_version(&*self.versions, id, |fresh| {
+            if fresh.status().is_deleted() {
+                return Err(DomainError::VersionDeleted.into());
+            }
+            for (id, outcome) in outcomes {
+                let marked = match outcome {
+                    IntegrityOutcome::Intact => fresh.mark_copy_verified(*id, now),
+                    IntegrityOutcome::Corrupt { .. } => fresh.mark_copy_corrupt(*id, now),
+                    IntegrityOutcome::Missing => fresh.mark_copy_missing(*id, now),
+                };
+                if let Err(e) = marked {
+                    tracing::debug!(destination = %id, error = %e, "copy changed while verified");
+                }
+            }
+            Ok(Some(()))
+        })
+        .await?
+        .map(|(fresh, ())| fresh)
+        .ok_or_else(|| DomainError::VersionDeleted.into())
     }
 }
 
@@ -157,32 +254,11 @@ impl CommandHandler<VerifyVersion> for VerifyVersionHandler {
         if let Some(storage) = &self.storage
             && !version.copies().is_empty()
         {
-            let (outcomes, index) = self.verify_copies(storage, &version, &ctx).await?;
+            let (outcomes, index) = self
+                .verify_copies(storage, &version, Scope::All, &ctx)
+                .await?;
             let now = self.clock.now();
-            // The latest stored state decides, re-read on a concurrent change (SDD §6.5).
-            let fresh = crate::catalog_update::update_version(
-                &*self.versions,
-                version.id(),
-                |fresh| {
-                    if fresh.status().is_deleted() {
-                        return Err(DomainError::VersionDeleted.into());
-                    }
-                    for (id, outcome) in &outcomes {
-                        let marked = match outcome {
-                            IntegrityOutcome::Intact => fresh.mark_copy_verified(*id, now),
-                            IntegrityOutcome::Corrupt { .. } => fresh.mark_copy_corrupt(*id, now),
-                            IntegrityOutcome::Missing => fresh.mark_copy_missing(*id, now),
-                        };
-                        if let Err(e) = marked {
-                            tracing::debug!(destination = %id, error = %e, "copy changed while verified");
-                        }
-                    }
-                    Ok(Some(()))
-                },
-            )
-            .await?
-            .map(|(fresh, ())| fresh)
-            .ok_or(DomainError::VersionDeleted)?;
+            let fresh = self.record(version.id(), &outcomes, now).await?;
             return Ok(VersionIntegrityDto {
                 version_id: fresh.id().to_string(),
                 status: VersionStatusDto::from(&fresh.status()),

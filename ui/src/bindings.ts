@@ -225,6 +225,11 @@ export const commands = {
 	 */
 	repairRepository: (destinationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RepairOutcomeDto>("repair_repository", { destinationId }, options),
 	/**
+	 *  `RepairVersion` ("Reparar" a version, SDD §10.8): looks again for its missing and
+	 *  damaged copies and writes them again from another destination that has the version.
+	 */
+	repairVersion: (versionId: string, options?: InvokeOptions) => __TAURI_INVOKE<VersionRepairDto>("repair_version", { versionId }, options),
+	/**
 	 *  `ExportVersionAsZip` ("Exportar como zip", SDD §16.4): a deduplicated version as a
 	 *  plain zip in a folder of this computer.
 	 */
@@ -5603,6 +5608,34 @@ export type VersionIntegrityDto = {
 	status: VersionStatusDto,
 	index: IndexIntegrityDto,
 	checkedAt: string,
+};
+
+/**  What the repair of a version did. The lists are names of destinations. */
+export type VersionRepairDto = {
+	versionId: string,
+	status: VersionStatusDto,
+	/**  The file was there again, with its SHA-256: nothing had to be written. */
+	recovered: string[],
+	/**  Being written again from another copy. */
+	queued: string[],
+	/**  Will be written again once their destination is connected. */
+	waiting: string[],
+	/**
+	 *  Bad copies that could not be looked at (their destination does not answer or cannot be
+	 *  read), with nothing to write them from: they may still be sound.
+	 */
+	unreachable: string[],
+	/**  Bad copies in destinations the task no longer uses: not written again. */
+	notTargets: string[],
+	/**  The only sound copies are encrypted and locked: unlock one of these to go on. */
+	lockedSources: string[],
+	/**
+	 *  The sound copies are in these destinations, not connected now: the bad ones are
+	 *  written again when one of them is back.
+	 */
+	awaySources: string[],
+	/**  No sound copy is left in any destination: this version cannot be repaired. */
+	unrecoverable: boolean,
 };
 
 /**
