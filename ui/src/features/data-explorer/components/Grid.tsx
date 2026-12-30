@@ -155,7 +155,7 @@ export function Grid({ label, columns, rowCount, row, onRange, sort = [], onSort
     >
       <div style={{ width: total, minWidth: '100%' }}>
         <div role="row" aria-rowindex={1} className="sticky top-0 z-20 flex h-9 border-b border-border-2 bg-bg-1">
-          <div role="columnheader" className="sticky left-0 z-10 flex shrink-0 items-center justify-end border-r border-border-1 bg-bg-1 px-2 text-[11px] text-fg-3" style={{ width: NUMBER_WIDTH }}>
+          <div role="columnheader" className="sticky left-0 z-10 flex shrink-0 items-center justify-end border-r border-border-1 bg-bg-1 px-2 text-2xs text-fg-3" style={{ width: NUMBER_WIDTH }}>
             #
           </div>
           {headers.map((h, i) => {
@@ -215,7 +215,7 @@ export function Grid({ label, columns, rowCount, row, onRange, sort = [], onSort
                 style={{ height: ROW_HEIGHT, transform: `translateY(${item.start}px)` }}
                 data-row={item.index}
               >
-                <div role="rowheader" className="num sticky left-0 z-10 flex shrink-0 items-center justify-end border-r border-border-1 bg-bg-1 px-2 text-[11px] text-fg-3" style={{ width: NUMBER_WIDTH }}>
+                <div role="rowheader" className="num sticky left-0 z-10 flex shrink-0 items-center justify-end border-r border-border-1 bg-bg-1 px-2 text-2xs text-fg-3" style={{ width: NUMBER_WIDTH }}>
                   {item.index + 1}
                 </div>
                 {columns.map((c, ci) => {
@@ -229,7 +229,7 @@ export function Grid({ label, columns, rowCount, row, onRange, sort = [], onSort
                       onClick={() => onSelect({ row: item.index, col: ci })}
                       onDoubleClick={() => onOpen?.({ row: item.index, col: ci })}
                       className={cx(
-                        'flex shrink-0 items-center overflow-hidden border-r border-border-1 px-2.5 text-[12.5px]',
+                        'flex shrink-0 items-center overflow-hidden border-r border-border-1 px-2.5 text-xs',
                         active && 'relative z-[1] outline outline-2 -outline-offset-2 outline-info',
                         alignsRight(c.kind, cell) && 'justify-end',
                       )}
@@ -254,7 +254,7 @@ export function CellView({ cell, kind }: { cell: ExplorerCellDto; kind: ColumnKi
   const locale = useLocale();
   switch (cell.kind) {
     case 'null':
-      return <span className="rounded-[4px] bg-hover px-1.5 py-px text-[10px] font-medium tracking-wide text-fg-3">{t('explorer.sheet.null')}</span>;
+      return <span className="rounded-2xs bg-hover px-1.5 py-px text-2xs font-medium tracking-wide text-fg-3">{t('explorer.sheet.null')}</span>;
     case 'blob':
       return (
         <span className={cx('inline-flex min-w-0 items-center gap-1.5 text-xs', cell.mime ? 'text-info' : 'text-fg-2')}>

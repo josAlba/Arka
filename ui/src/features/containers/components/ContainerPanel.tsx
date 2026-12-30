@@ -29,7 +29,7 @@ const EMPTY_PLANS: never[] = [];
 function Chart({ label, value, values, max, color }: { label: string; value: string; values: number[]; max?: number; color: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-sm bg-bg-2 px-3 py-2">
-      <span className="truncate text-[11px] text-fg-3">{label}</span>
+      <span className="truncate text-2xs text-fg-3">{label}</span>
       <span className="num truncate text-xs font-medium whitespace-nowrap text-fg-1" title={value}>
         {value}
       </span>
@@ -71,7 +71,7 @@ export function ContainerPanel() {
     <SidePanel origin={null} label={c.name}>
       <header className="flex items-start gap-3 px-5 pt-5 pb-4">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-lg font-semibold tracking-[-0.01em] text-fg-1">{c.name}</h2>
+          <h2 className="truncate text-lg font-semibold text-fg-1">{c.name}</h2>
           <p className="truncate font-mono text-xs text-fg-3">{c.image}</p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             <StatusLabel status={status} />
@@ -136,7 +136,7 @@ export function ContainerPanel() {
                   {detail.live.healthcheck.failingStreak > 0 && <span className="text-warn">{t('panel.failingStreak', { count: detail.live.healthcheck.failingStreak })}</span>}
                 </div>
                 {detail.live.healthcheck.lastOutput && (
-                  <pre className="max-h-24 overflow-auto rounded-sm bg-bg-2 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-fg-2">{detail.live.healthcheck.lastOutput}</pre>
+                  <pre className="max-h-24 overflow-auto rounded-sm bg-bg-2 px-3 py-2 font-mono text-2xs whitespace-pre-wrap text-fg-2">{detail.live.healthcheck.lastOutput}</pre>
                 )}
                 {detail.live.healthcheck.lastCheckAt && (
                   <p className="text-xs text-fg-3">{t('panel.lastCheck', { when: formatRelative(detail.live.healthcheck.lastCheckAt, now, locale) })}</p>
@@ -146,7 +146,7 @@ export function ContainerPanel() {
             <Section title={t('panel.ports')} icon={<Network size={12} aria-hidden />}>
               <div className="flex flex-wrap gap-1.5 font-mono text-xs text-fg-2">
                 {(detail.live.ports.length ? detail.live.ports : ['—']).map((p) => (
-                  <span key={p} className="rounded-[5px] border border-border-1 px-1.5 py-0.5">{p}</span>
+                  <span key={p} className="rounded-2xs border border-border-1 px-1.5 py-0.5">{p}</span>
                 ))}
               </div>
               <p className="text-xs text-fg-3">
@@ -166,7 +166,7 @@ export function ContainerPanel() {
               </Section>
             )}
             <Section title={t('panel.labels')} icon={<Tag size={12} aria-hidden />}>
-              <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-1 font-mono text-[11px]">
+              <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-1 font-mono text-2xs">
                 {detail.live.labels.slice(0, 20).map((l) => (
                   <div key={l.key} className="contents">
                     <dt className="truncate text-fg-3" title={l.key}>{l.key}</dt>

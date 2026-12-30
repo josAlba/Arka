@@ -33,7 +33,7 @@ export function StateCell({ plan }: { plan: PlanDto }) {
         <ProgressRing value={f} size={18} stroke={2.5} label={t('tasks.row.copying', { phase: t(`phase.${progress.phase}`), percent: formatPercent(f, locale) })} />
         <span className="flex flex-col leading-tight">
           <span>{isPreparing(progress) ? preparingLabel(t, progress) : t(`phase.${progress.phase}`)}</span>
-          <span className="num text-[11px] text-fg-3">
+          <span className="num text-2xs text-fg-3">
             {isPreparing(progress) ? (preparingFound(t, progress, locale) ?? t(`phase.${progress.phase}`)) : formatPercent(f, locale)}
           </span>
         </span>
@@ -93,7 +93,7 @@ export function NextRunCell({ plan }: { plan: PlanDto }) {
   if (!plan.nextRunAt) return <span className="text-xs text-fg-3">{t('tasks.row.manual')}</span>;
   return (
     <span className="flex flex-col gap-0.5">
-      <span className="num text-xs whitespace-nowrap text-fg-2">{formatNextRun(plan.nextRunAt, now, locale)}</span>
+      <span className="tnum text-xs whitespace-nowrap text-fg-2">{formatNextRun(plan.nextRunAt, now, locale)}</span>
       <DeferredBadge planId={plan.id} />
     </span>
   );
@@ -153,7 +153,7 @@ export function StateStripe({ plan, className }: { plan: PlanDto; className?: st
   return (
     <span
       aria-hidden
-      className={cx('absolute top-2 bottom-2 left-0 w-[3px] rounded-full transition-colors duration-300', className)}
+      className={cx('absolute top-2 bottom-2 left-0 w-[3px] rounded-full transition-colors duration-smooth', className)}
       style={{ background: lineColor(plan.lineState, tones), opacity: plan.lineState === 'disabled' ? 0.6 : calm ? 0.7 : 1 }}
     />
   );

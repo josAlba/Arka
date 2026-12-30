@@ -100,7 +100,7 @@ function Loaded({ plan }: { plan: PlanDto }) {
           <button
             type="button"
             onClick={() => navigate('servers', plan.serverId)}
-            className="inline-flex items-center gap-1.5 rounded-sm text-fg-1 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+            className="inline-flex items-center gap-1.5 rounded-sm text-fg-1 underline-offset-2 hover:underline"
             aria-label={t('tasks.detail.openServer', { name: plan.serverName })}
           >
             <IdentityMark identity={plan.serverIdentity} size={16} />
@@ -145,7 +145,7 @@ function Loaded({ plan }: { plan: PlanDto }) {
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <Fact label={t('panel.last')}>
               {plan.lastRun ? (
-                <span className={cx('num', plan.lastRun.outcome === 'failed' && 'text-err')}>
+                <span className={cx('tnum', plan.lastRun.outcome === 'failed' && 'text-err')}>
                   {formatRelative(plan.lastRun.at, now, locale)} · {formatDuration(plan.lastRun.durationMs, locale)}
                 </span>
               ) : (
@@ -157,7 +157,7 @@ function Loaded({ plan }: { plan: PlanDto }) {
                 <span className="text-fg-3">{t('tasks.row.paused')}</span>
               ) : plan.nextRunAt ? (
                 <span className="flex flex-col gap-0.5">
-                  <span className="num">{formatNextRun(plan.nextRunAt, now, locale)}</span>
+                  <span className="tnum">{formatNextRun(plan.nextRunAt, now, locale)}</span>
                   <DeferredBadge planId={plan.id} />
                 </span>
               ) : (
@@ -243,7 +243,7 @@ function LinkButton({ onClick, children }: { onClick: () => void; children: Reac
     <button
       type="button"
       onClick={onClick}
-      className="rounded-sm text-xs font-medium text-info underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+      className="rounded-sm text-xs font-medium text-info underline-offset-2 hover:underline"
     >
       {children}
     </button>
@@ -287,7 +287,7 @@ function RetentionSection({ plan, index, label }: { plan: PlanDto; index: number
       wide
       testId="task-retention"
       aside={
-        <span className="num text-xs text-fg-3">
+        <span className="tnum text-xs text-fg-3">
           {plan.versionsMax !== undefined
             ? t('tasks.row.versions', { kept: plan.versionsKept, max: plan.versionsMax })
             : t('tasks.row.versionsNoMax', { kept: plan.versionsKept })}
@@ -328,7 +328,7 @@ function DestinationsSection({ plan, versions, index }: { plan: PlanDto; version
                   <span className="truncate font-medium text-fg-1">{d?.name ?? t('tasks.detail.unknownDestination')}</span>
                   <Badge tone={target.role === 'primary' ? 'info' : 'neutral'}>{t(`tasks.detail.role.${target.role}`)}</Badge>
                 </span>
-                <span className="num truncate text-xs text-fg-3">
+                <span className="tnum truncate text-xs text-fg-3">
                   {t('tasks.detail.copiesHere', { count: available })}
                   {target.retention && ` · ${t('tasks.detail.ownRetention')}`}
                 </span>
@@ -412,7 +412,7 @@ function RunsSection({ plan, index }: { plan: PlanDto; index: number }) {
               <DetailRow key={r.runId} label={t('tasks.detail.openRun', { when: formatDateTime(r.endedAt, locale) })} onOpen={() => openRun(r.runId)} testId="task-run">
                 <Icon size={14} strokeWidth={2.4} className={cx('shrink-0', OUTCOME_CLASS[r.outcome])} aria-hidden />
                 <span className="w-24 shrink-0 text-fg-1">{t(`tasks.detail.outcome.${r.outcome}`)}</span>
-                <span className="num min-w-0 flex-1 truncate text-fg-2">{formatRelative(r.startedAt ?? r.endedAt, now, locale)}</span>
+                <span className="tnum min-w-0 flex-1 truncate text-fg-2">{formatRelative(r.startedAt ?? r.endedAt, now, locale)}</span>
                 <span className="num shrink-0 text-fg-3">{r.durationMs !== undefined ? formatDuration(r.durationMs, locale) : '—'}</span>
               </DetailRow>
             );

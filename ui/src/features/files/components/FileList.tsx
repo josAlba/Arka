@@ -207,7 +207,7 @@ export function FileList(props: FileListProps) {
           <button
             type="button"
             aria-label={t('menu.actions', { name: entry.name })}
-            className="grid size-6 place-items-center rounded-[5px] text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-hover hover:text-fg-1 data-[state=open]:opacity-100"
+            className="grid size-6 place-items-center rounded-2xs text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-hover hover:text-fg-1 data-[state=open]:opacity-100"
             onClick={(e) => e.stopPropagation()}
           >
             <MoreHorizontal size={14} aria-hidden />
@@ -225,7 +225,7 @@ export function FileList(props: FileListProps) {
         >
           <Icon size={30} strokeWidth={1.5} aria-hidden className={entry.kind === 'directory' ? 'shrink-0 text-info' : 'shrink-0 text-fg-2'} />
           <span className="line-clamp-2 w-full break-all text-xs">{entry.name}</span>
-          <span className="num text-[11px] text-fg-3">{entry.kind === 'directory' ? t('list.folder') : formatBytes(entry.size, locale)}</span>
+          <span className="num text-2xs text-fg-3">{entry.kind === 'directory' ? t('list.folder') : formatBytes(entry.size, locale)}</span>
           <span className="absolute top-1 right-1">{menu}</span>
         </div>
       );
@@ -263,7 +263,7 @@ export function FileList(props: FileListProps) {
     >
       {view === 'list' && (
         <div className="shrink-0 px-2 pt-1">
-          <div role="row" className={`grid ${cols} items-center gap-3 border-b border-border-1 px-3 py-1.5 text-[11px] font-medium tracking-wide text-fg-3 uppercase`}>
+          <div role="row" className={`grid ${cols} items-center gap-3 border-b border-border-1 px-3 py-1.5 text-2xs font-medium tracking-wide text-fg-3 uppercase`}>
             <span role="columnheader">{t('list.name')}</span>
             <span role="columnheader" className="text-right">{t('list.size')}</span>
             {!compact && (

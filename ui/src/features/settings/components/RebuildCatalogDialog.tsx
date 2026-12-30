@@ -64,7 +64,7 @@ function RebuildBody({ onDone }: { onDone: () => void }) {
   const lockedCount = p.unreadable.filter((u) => u.locked).length;
   return (
     <div className="flex flex-col gap-4" data-testid="rebuild-preview">
-      <p className="num text-xs text-fg-2" role="status">
+      <p className="tnum text-xs text-fg-2" role="status">
         {t('ops.rebuild.scanned', { count: p.scanned, unchanged: p.unchanged })}
       </p>
       {total === 0 && (
@@ -82,7 +82,7 @@ function RebuildBody({ onDone }: { onDone: () => void }) {
           <h3 className="mb-1.5 flex items-center gap-2 text-xs font-medium text-fg-2">
             <FileWarning size={14} className="text-err" aria-hidden />
             {t('ops.rebuild.unreadable')}
-            <Badge className="h-5 px-2 text-[11px]">{p.unreadable.length}</Badge>
+            <Badge className="h-5 px-2 text-2xs">{p.unreadable.length}</Badge>
           </h3>
           {lockedCount > 0 && (
             <p role="note" className="mb-1.5 flex items-center gap-2 text-xs text-warn">
@@ -140,7 +140,7 @@ function Group({ title, icon, entries, muted }: { title: string; icon: ReactNode
       <h3 className="mb-1.5 flex items-center gap-2 text-xs font-medium text-fg-2">
         {icon}
         {title}
-        <Badge className="h-5 px-2 text-[11px]">{entries.length}</Badge>
+        <Badge className="h-5 px-2 text-2xs">{entries.length}</Badge>
       </h3>
       <ul className="divide-y divide-border-1 rounded-md border border-border-1 bg-bg-2">
         {entries.slice(0, SHOWN).map((e) => (

@@ -31,7 +31,7 @@ export function AppearanceSection() {
                 aria-checked={active}
                 onClick={() => theme.setSetting(v)}
                 className={cx(
-                  'group flex flex-col gap-2 rounded-md border p-2 text-left transition-colors duration-150',
+                  'group flex flex-col gap-2 rounded-md border p-2 text-left transition-colors',
                   active ? 'border-accent bg-tint-ok' : 'border-border-2 hover:border-fg-3',
                 )}
               >

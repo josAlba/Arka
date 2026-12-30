@@ -206,7 +206,7 @@ function Advice({ advice, destinationId, primary = false }: { advice: Destinatio
   if (!time && !recommended) return null;
   return (
     <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-fg-2" data-testid={`advice-${destinationId}`}>
-      {time && <span className="num">{t('speed.perCopy', { time })}</span>}
+      {time && <span className="tnum">{t('speed.perCopy', { time })}</span>}
       {recommended && (
         <span className="inline-flex items-center gap-1 text-info" data-testid={primary ? 'recommended-primary' : 'recommended-offsite'}>
           <Sparkles size={11} aria-hidden />

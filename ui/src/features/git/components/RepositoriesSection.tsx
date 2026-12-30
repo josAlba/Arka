@@ -39,7 +39,7 @@ export function RepositoriesSection({ ctx }: ServerPanelSlotProps) {
       title={t('section.title')}
       testId="panel-repositories"
       aside={
-        <span className="flex items-center gap-1.5 text-[11px] text-fg-3" data-testid="git-capability">
+        <span className="flex items-center gap-1.5 text-2xs text-fg-3" data-testid="git-capability">
           {capabilityText(t, cap, access)}
           {(access === 'sftp' || access === 'local') && (
             <button type="button" className="text-info hover:underline" disabled={probe.isPending} onClick={() => probe.mutate({ serverId: ctx.serverId, access })}>
@@ -67,7 +67,7 @@ export function RepositoriesSection({ ctx }: ServerPanelSlotProps) {
                 <FolderGit2 size={15} className="shrink-0 text-fg-3" aria-hidden />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-fg-1">{r.name}</span>
-                  <span className="num block truncate text-[11px] text-fg-3">{r.path}</span>
+                  <span className="num block truncate text-2xs text-fg-3">{r.path}</span>
                 </span>
                 {r.mode === 'readOnly' ? (
                   <Badge tone="neutral" icon={<Lock size={11} aria-hidden />}>

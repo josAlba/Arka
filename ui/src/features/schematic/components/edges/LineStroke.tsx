@@ -9,7 +9,7 @@ import type { LineState } from '@/lib/contracts';
 import { heartbeatDelayS, lineColor, lineVisual } from '../../model/lineStates';
 
 /** Colour changes (a new identity) crossfade like the states: 400 ms. */
-const STROKE_TRANSITION = { transition: 'stroke 400ms ease-in-out' } as const;
+const STROKE_TRANSITION = { transition: 'stroke var(--motion-crossfade) ease-in-out' } as const;
 
 export function LineStroke({
   id,

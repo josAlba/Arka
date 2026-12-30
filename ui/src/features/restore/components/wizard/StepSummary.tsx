@@ -98,7 +98,7 @@ export function StepSummary({
         )}
         <Row label={t('restore.wizard.summary.size')}>
           <span className="flex items-center gap-3">
-            <span className="num">{t('restore.wizard.summary.total', { size: formatBytes(total, locale) })}</span>
+            <span className="tnum">{t('restore.wizard.summary.total', { size: formatBytes(total, locale) })}</span>
             <span className="flex items-center gap-1.5 text-fg-2">
               <Clock size={13} aria-hidden />
               {t('restore.wizard.summary.eta', { time: formatDuration(estimateMs(total, safety), locale) })}
@@ -172,7 +172,7 @@ function ItemRow({ item, servers, onEdit }: { item: WhereItem; servers: readonly
     <Row label={db ? t('restore.wizard.what.database') : t('restore.wizard.what.files')} onEdit={onEdit}>
       <span className="flex min-w-0 items-center gap-3">
         <span className="flex min-w-0 flex-col">
-          <span className={cx('truncate', !db && 'num text-[13px]')}>{t('restore.wizard.summary.item', { what, where })}</span>
+          <span className={cx('truncate', !db && 'num text-sm')}>{t('restore.wizard.summary.item', { what, where })}</span>
           <span className="num truncate text-xs text-fg-3">
             {t('restore.wizard.summary.version')} {formatMoment(item.version.createdAt, locale)}
             {item.preview ? ` · ${formatBytes(item.preview.bytes, locale)}` : ''}
@@ -283,7 +283,7 @@ function ReverseSchematic({ items, servers, local, tones }: { items: readonly Wh
                   <Icon size={16} aria-hidden />
                 </span>
                 <div className="min-w-0">
-                  <p className={cx('truncate font-semibold', db ? 'text-[15px]' : 'num text-[13px]')}>{title}</p>
+                  <p className={cx('truncate font-semibold', db ? 'text-lg' : 'num text-sm')}>{title}</p>
                   <p className="num truncate text-xs" style={{ color: tones.vivid }}>
                     <RotateCcw size={11} className={cx('mr-1 inline align-[-1px]', !reduced && 'loop-spin-reverse')} aria-hidden />
                     {t('lineState.restoring')}
@@ -298,12 +298,12 @@ function ReverseSchematic({ items, servers, local, tones }: { items: readonly Wh
       })}
 
       {/* Source (right): this Mac, where the versions are */}
-      <motion.div {...enter(0)} className="relative flex min-w-0 items-center gap-3 rounded-[20px] border border-border-2 bg-bg-2 p-4 shadow-float" style={{ gridColumn: 5, gridRow: `1 / span ${rows}` }}>
+      <motion.div {...enter(0)} className="relative flex min-w-0 items-center gap-3 rounded-lg border border-border-2 bg-bg-2 p-4 shadow-float" style={{ gridColumn: 5, gridRow: `1 / span ${rows}` }}>
         <MacSilhouette model={local?.model ?? 'mac-mini'} active width={60} />
         <div className="min-w-0">
           <p className="text-xs text-fg-3">{t('restore.wizard.summary.mac')}</p>
           <p className="truncate text-sm font-semibold">{local?.hostName}</p>
-          <p className="truncate text-[11px] text-fg-3">{t('restore.wizard.summary.macSub')}</p>
+          <p className="truncate text-2xs text-fg-3">{t('restore.wizard.summary.macSub')}</p>
         </div>
       </motion.div>
     </figure>

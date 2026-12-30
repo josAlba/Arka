@@ -13,7 +13,7 @@ const ICON = { off: EyeOff, onDemand: Eye, always: Radio } as const;
 export function MonitoringSwitch({ value, onChange, name, disabled }: { value: MonitoringMode; onChange: (mode: MonitoringMode) => void; name: string; disabled?: boolean }) {
   const { t } = useTranslation('containers');
   return (
-    <div role="radiogroup" aria-label={t('monitoring.label', { name })} className="nodrag inline-flex rounded-[7px] border border-border-1 bg-bg-0/40 p-0.5">
+    <div role="radiogroup" aria-label={t('monitoring.label', { name })} className="nodrag inline-flex rounded-xs border border-border-1 bg-bg-0/40 p-0.5">
       {MONITORING_MODES.map((mode) => {
         const Icon = ICON[mode];
         const active = mode === value;
@@ -30,7 +30,7 @@ export function MonitoringSwitch({ value, onChange, name, disabled }: { value: M
                 if (!active) onChange(mode);
               }}
               className={cx(
-                'grid size-6 place-items-center rounded-[5px] transition-colors duration-150',
+                'grid size-6 place-items-center rounded-2xs transition-colors',
                 active ? (mode === 'off' ? 'bg-hover text-fg-2' : 'bg-tint-ok text-ok') : 'text-fg-3 hover:bg-hover hover:text-fg-1',
               )}
             >

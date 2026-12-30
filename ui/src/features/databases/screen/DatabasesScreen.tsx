@@ -28,7 +28,7 @@ import { ENGINES, useDatabaseLabel } from '../model/engine';
 import { createPreset, databaseParam, useDatabaseRows } from '../hooks';
 import { NO_DB_FILTERS, filterDbRows, lastCopy, nextCopy, rowName, sortDbRows, type DbFilters, type DbRow, type DbSort, type DbSortKey } from '../model/table';
 
-const GRID = 'grid grid-cols-[minmax(120px,0.8fr)_minmax(130px,0.9fr)_minmax(160px,1.2fr)_96px_72px_minmax(170px,1.2fr)_minmax(110px,0.8fr)_minmax(110px,0.8fr)] items-center gap-x-4';
+const GRID = 'grid grid-cols-[minmax(104px,0.8fr)_minmax(116px,0.9fr)_minmax(140px,1.2fr)_minmax(80px,96px)_minmax(60px,72px)_minmax(156px,1.2fr)_minmax(100px,0.8fr)_minmax(100px,0.8fr)] items-center gap-x-4';
 const COLUMNS: DbSortKey[] = ['engine', 'server', 'database', 'size', 'tables', 'coverage', 'last', 'next'];
 
 export default function DatabasesScreen() {
@@ -67,7 +67,7 @@ export default function DatabasesScreen() {
           <span className="grid size-12 place-items-center rounded-lg border border-dashed border-border-2 text-fg-3">
             <Database size={20} aria-hidden />
           </span>
-          <h2 className="mt-5 text-xl font-semibold tracking-[-0.02em]">{t('empty.title')}</h2>
+          <h2 className="mt-5 text-xl font-semibold">{t('empty.title')}</h2>
           <p className="mt-2 text-sm leading-relaxed text-fg-2">{t('empty.body')}</p>
           <Button variant="primary" className="mt-6" onClick={() => navigate('servers')}>
             {t('empty.action')}
@@ -87,7 +87,7 @@ export default function DatabasesScreen() {
                     type="button"
                     onClick={() => setSort((s) => ({ key: c, desc: s.key === c ? !s.desc : false }))}
                     aria-label={t('sortBy', { column: t(`columns.${c}`) })}
-                    className={cx('inline-flex items-center gap-1 rounded-sm hover:text-fg-1 focus-visible:outline-2 focus-visible:outline-accent', active && 'text-fg-1')}
+                    className={cx('inline-flex items-center gap-1 rounded-sm hover:text-fg-1', active && 'text-fg-1')}
                   >
                     {t(`columns.${c}`)}
                     <Icon size={11} aria-hidden className={active ? 'opacity-100' : 'opacity-40'} />
@@ -190,7 +190,7 @@ function DatabaseRow({ row, index }: { row: DbRow; index: number }) {
       className={cx(
         GRID,
         'relative min-h-[60px] border-b border-border-1 px-5 py-2.5 text-sm transition-colors last:border-b-0',
-        !placeholder && 'cursor-pointer hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+        !placeholder && 'cursor-pointer hover:bg-hover focus-visible:bg-hover focus-visible:-outline-offset-2',
       )}
     >
       <span role="cell" className="flex min-w-0 flex-col">
@@ -255,7 +255,7 @@ function DatabaseRow({ row, index }: { row: DbRow; index: number }) {
       <span role="cell" className="text-xs text-fg-2">
         {placeholder ? null : last ? formatRelative(last, now, locale) : row.plans.length > 0 ? t('never') : t('none')}
       </span>
-      <span role="cell" className="num text-xs text-fg-2">
+      <span role="cell" className="tnum text-xs text-fg-2">
         {placeholder ? null : next ? formatNextRun(next, now, locale) : t('none')}
       </span>
     </motion.div>

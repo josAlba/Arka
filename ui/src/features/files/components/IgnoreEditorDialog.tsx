@@ -169,7 +169,7 @@ function Editor({
                   setDocKey((k) => k + 1);
                 }}
                 className={cx(
-                  'motion-css inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs transition-colors duration-150',
+                  'inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs transition-colors',
                   done ? 'border-transparent bg-tint-ok text-fg-1' : 'border-border-2 bg-bg-1 text-fg-2 hover:bg-hover hover:text-fg-1',
                 )}
               >
@@ -185,7 +185,7 @@ function Editor({
           <TextEditor initial={text} docKey={`ignore#${docKey}`} language="arkaignore" label={t('ignore.editorLabel')} onChange={setText} onSave={() => save(false)} />
         </Suspense>
       </div>
-      <p className="text-[11px] leading-relaxed text-fg-3">{t('ignore.help')}</p>
+      <p className="text-2xs leading-relaxed text-fg-3">{t('ignore.help')}</p>
       <IgnoreChecks text={text} dir={target.dir} {...(root ? { root } : {})} />
       {removable && <p className="text-xs text-fg-3">{t('ignore.removable')}</p>}
       {conflict && (

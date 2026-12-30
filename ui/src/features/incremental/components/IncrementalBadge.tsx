@@ -29,7 +29,7 @@ export function IncrementalBadge({
       title={title ?? t('badge.task')}
       data-testid={testId}
       className={cx(
-        'inline-flex shrink-0 items-center gap-1 rounded-full text-[11px] font-medium leading-none text-info',
+        'inline-flex shrink-0 items-center gap-1 rounded-full text-2xs font-medium leading-none text-info',
         iconOnly ? 'size-5 justify-center bg-[var(--tint-info)]' : 'h-5 bg-[var(--tint-info)] px-1.5',
         className,
       )}

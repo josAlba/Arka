@@ -73,7 +73,7 @@ export function ColorField({ value, onChange, inherited, children, preview }: Co
                 title={name}
                 tabIndex={selected || (selectedIndex < 0 && i === 0) ? 0 : -1}
                 onClick={() => pick(o)}
-                className="grid size-7 place-items-center rounded-full outline-offset-2 transition-transform duration-150 hover:scale-110"
+                className="grid size-7 place-items-center rounded-full outline-offset-2 transition-transform full-motion:hover:scale-110"
                 style={{
                   background: o ? tones.base : `repeating-linear-gradient(135deg, ${tones.tint} 0 4px, transparent 4px 7px)`,
                   boxShadow: selected
@@ -222,12 +222,12 @@ function HueWheel({
         style={{
           width: custom ? 22 : 16,
           height: custom ? 22 : 16,
-          left: kx,
-          top: ky,
-          transform: 'translate(-50%, -50%)',
+          left: 0,
+          top: 0,
+          transform: `translate(${kx}px, ${ky}px) translate(-50%, -50%)`,
           background: knob.base,
           boxShadow: `0 0 0 3px var(--bg-1), 0 0 0 4.5px ${custom ? 'var(--fg-1)' : knob.base}, var(--shadow-node)`,
-          transition: dragging ? undefined : 'left 160ms ease-out, top 160ms ease-out',
+          transition: dragging ? undefined : 'transform var(--motion-quick) var(--ease-standard)',
         }}
       />
       <div className={cx('pointer-events-none absolute inset-0 grid place-items-center')}>{children}</div>

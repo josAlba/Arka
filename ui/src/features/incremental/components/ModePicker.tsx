@@ -65,7 +65,7 @@ export function ModePicker({
           tag={
             recommended ? (
               <span
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--tint-ok)] px-2 py-0.5 text-[11px] font-medium text-ok"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--tint-ok)] px-2 py-0.5 text-2xs font-medium text-ok"
                 title={t('mode.recommendedWhy')}
                 data-testid="mode-recommended"
               >
@@ -77,7 +77,7 @@ export function ModePicker({
         />
       </div>
       {estimate && recommended && (
-        <p className="num mt-3 text-xs text-fg-2" data-testid="mode-estimate">
+        <p className="tnum mt-3 text-xs text-fg-2" data-testid="mode-estimate">
           {t('mode.estimate', {
             versions: ESTIMATE_VERSIONS,
             zip: formatBytes(estimate.zipBytes, locale),
@@ -136,7 +136,7 @@ function ModeCard({
       data-testid={`mode-${value}`}
       onClick={() => onSelect(value)}
       className={cx(
-        'flex min-w-0 flex-col items-start gap-2 rounded-md border p-4 text-left transition-colors duration-150',
+        'flex min-w-0 flex-col items-start gap-2 rounded-md border p-4 text-left transition-colors',
         checked ? 'border-info bg-[var(--tint-info)]' : 'border-border-1 bg-bg-1 hover:bg-hover',
       )}
     >

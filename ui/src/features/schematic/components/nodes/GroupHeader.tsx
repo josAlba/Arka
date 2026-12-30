@@ -68,7 +68,7 @@ export function GroupHeader({
       >
         {group && reorderable && <GripVertical size={14} aria-hidden className="shrink-0 text-fg-3" />}
         <GroupDot identity={group?.identity ?? null} size={group ? 24 : 10} icon />
-        <h3 className={`${stateBadge ? 'max-w-[150px]' : 'max-w-[240px]'} shrink-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-fg-1`}>{name}</h3>
+        <h3 className={`${stateBadge ? 'max-w-[150px]' : 'max-w-[240px]'} shrink-0 truncate text-lg font-semibold text-fg-1`}>{name}</h3>
         {compact && stateBadge && (
           <span
             className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-fg-2"
@@ -79,7 +79,7 @@ export function GroupHeader({
           </span>
         )}
         {!compact && (
-          <span className="num min-w-0 truncate text-xs whitespace-nowrap text-fg-3">
+          <span className="tnum min-w-0 truncate text-xs whitespace-nowrap text-fg-3">
             {t('groups.servers', { count: serverCount })} · {t('groups.tasks', { count: taskCount })}
           </span>
         )}
@@ -113,7 +113,7 @@ export function GroupHeader({
         <Tooltip content={t(folded ? 'groups.header.expand' : 'groups.header.collapse', { name })}>
           <button
             type="button"
-            className="nodrag grid size-7 shrink-0 place-items-center rounded-[7px] text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
+            className="nodrag grid size-7 shrink-0 place-items-center rounded-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
             aria-expanded={!folded}
             aria-label={t(folded ? 'groups.header.expand' : 'groups.header.collapse', { name })}
             onClick={(e) => {

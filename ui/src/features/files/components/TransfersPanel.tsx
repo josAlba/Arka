@@ -75,7 +75,7 @@ function TransferRow({ transfer: x }: { transfer: TransferDto }) {
             {x.label}
           </p>
           <p className={`num truncate text-xs ${tone}`}>{status}</p>
-          {x.to && <p className="num truncate text-[11px] text-fg-3" title={x.to}>{t('transfers.to', { to: `${x.serverName}:${x.to}` })}</p>}
+          {x.to && <p className="num truncate text-2xs text-fg-3" title={x.to}>{t('transfers.to', { to: `${x.serverName}:${x.to}` })}</p>}
         </div>
         {(x.state === 'running' || x.state === 'queued') && (
           <IconButton size="sm" label={t('transfers.cancel', { label: x.label })} icon={<X size={13} />} onClick={() => void actions.cancel(x.id)} />

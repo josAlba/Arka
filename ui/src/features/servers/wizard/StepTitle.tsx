@@ -15,7 +15,7 @@ export function StepTitle({ title, body, aside, focus = true }: { title: string;
   return (
     <div className="mb-6 flex items-end justify-between gap-4">
       <div className="min-w-0">
-        <h2 ref={ref} tabIndex={-1} className="text-xl font-semibold tracking-[-0.02em] text-fg-1 outline-none" data-step-title>
+        <h2 ref={ref} tabIndex={-1} className="text-xl font-semibold text-fg-1 outline-none" data-step-title>
           {title}
         </h2>
         {body && <p className="mt-1 max-w-[620px] text-sm leading-relaxed text-fg-2">{body}</p>}

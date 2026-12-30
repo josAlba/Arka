@@ -5,7 +5,7 @@ import { cx } from '@/design-system/cx';
 export function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <section id={`settings-${id}`} data-section={id} aria-labelledby={`settings-${id}-title`} className="scroll-mt-6 pb-10">
-      <h2 id={`settings-${id}-title`} className="mb-3 text-lg font-semibold tracking-[-0.01em] text-fg-1">
+      <h2 id={`settings-${id}-title`} className="mb-3 text-lg font-semibold text-fg-1">
         {title}
       </h2>
       <div className="divide-y divide-border-1 rounded-md border border-border-1 bg-bg-2 shadow-node">{children}</div>

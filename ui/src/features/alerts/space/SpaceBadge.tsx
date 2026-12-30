@@ -45,7 +45,7 @@ export function SpaceBadge({ serverId }: { serverId: string }) {
         data-testid={`space-badge-${serverId}`}
         data-level={badge.level}
         className={cx(
-          'nodrag inline-flex h-5 shrink-0 items-center gap-1 rounded-[6px] border px-1.5 text-[11px] font-medium transition-colors hover:bg-hover',
+          'nodrag inline-flex h-5 shrink-0 items-center gap-1 rounded-xs border px-1.5 text-2xs font-medium transition-colors hover:bg-hover',
           critical ? 'border-err/40 bg-tint-err text-err' : 'border-warn/40 bg-tint-warn text-warn',
         )}
         onClick={(e) => {

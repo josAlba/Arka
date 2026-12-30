@@ -156,7 +156,7 @@ function ReadOnlyResource({ draft, onDuplicate }: { draft: WizardDraft; onDuplic
           <Icon size={20} aria-hidden />
         </span>
         <div className="min-w-0">
-          <p className={draft.kind === 'files' || draft.sqlite ? 'num text-lg font-semibold' : 'text-xl font-semibold tracking-[-0.02em]'}>
+          <p className={draft.kind === 'files' || draft.sqlite ? 'num text-lg font-semibold' : 'text-xl font-semibold'}>
             {draft.kind === 'database' ? (draft.sqlite ? draft.sqlitePath : draft.database) : (draft.dockerVolume?.name ?? draft.root)}
           </p>
           <p className="mt-0.5 text-sm text-fg-3">

@@ -34,7 +34,7 @@ export function Screen({ title, summary, actions, toolbar, children, fixedBody, 
       <header className={cx('mx-auto flex w-full max-w-[1320px] shrink-0 items-end gap-6 px-8 pb-4', back ? 'pt-5' : 'pt-7')}>
         <div className="min-w-0 flex-1">
           {back && <BackButton fallback={back} className="mb-3 -ml-1" />}
-          <h1 className="text-[28px] leading-none font-semibold tracking-[-0.03em] text-fg-1">{title}</h1>
+          <h1 className="text-2xl leading-none font-semibold text-fg-1">{title}</h1>
           {summary && <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-2">{summary}</div>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}

@@ -75,7 +75,7 @@ export function ServersMenu() {
               aria-current={active ? 'page' : undefined}
               data-testid="nav-servers"
               className={cx(
-                'relative flex h-8 items-center gap-1 rounded-sm pr-2 pl-3 text-sm font-medium transition-colors duration-150 outline-none focus-visible:outline-2 focus-visible:outline-accent',
+                'relative flex h-8 items-center gap-1 rounded-sm pr-2 pl-3 text-sm font-medium transition-colors outline-none',
                 active || open ? 'text-fg-1' : 'text-fg-2 hover:text-fg-1',
               )}
             >

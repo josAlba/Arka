@@ -84,7 +84,7 @@ function Facts({ detail }: { detail: RestoreDetailDto }) {
       <dl className="grid flex-1 grid-cols-5 gap-x-5">
         {items.map(([k, v]) => (
           <div key={k} className="min-w-0">
-            <dt className="text-[11px] text-fg-3">{k}</dt>
+            <dt className="text-2xs text-fg-3">{k}</dt>
             <dd className="num mt-1 truncate text-sm text-fg-1">{v}</dd>
           </div>
         ))}
@@ -157,7 +157,7 @@ function ItemGantt({
     <div className="rounded-md border border-border-1 bg-bg-2/60 px-4 pt-3 pb-2" data-gantt-item={item.id}>
       <div className="mb-2 flex items-center gap-2.5">
         <Icon size={14} className="text-fg-3" aria-hidden />
-        <span className={cx('truncate text-sm font-semibold text-fg-1', item.kind === 'files' && 'num text-[12.5px]')}>{itemTitle(item)}</span>
+        <span className={cx('truncate text-sm font-semibold text-fg-1', item.kind === 'files' && 'num text-xs')}>{itemTitle(item)}</span>
         <span className="num truncate text-xs text-fg-3">{targetText(t, item.target)}</span>
         <span className="ml-auto">
           <Badge tone={item.state === 'succeeded' ? 'ok' : item.state === 'failed' ? 'err' : item.state === 'running' ? 'info' : 'off'} className="h-[22px]">
@@ -169,7 +169,7 @@ function ItemGantt({
         {index === 0 && (
           <>
             <div />
-            <div className="relative h-5 text-[10px] text-fg-3" aria-hidden>
+            <div className="relative h-5 text-2xs text-fg-3" aria-hidden>
               {ticks.map((tick) => (
                 <span key={tick} className="num absolute -translate-x-1/2" style={{ left: `${(tick / total) * 100}%` }}>
                   {formatTick(tick)}
@@ -213,7 +213,7 @@ function Row({ bar, ticks, total, delay, reduced, locale }: { bar: RestoreGanttB
         ) : (
           <motion.span
             aria-hidden
-            className="absolute top-1.5 bottom-1.5 flex items-center justify-end overflow-hidden rounded-[5px]"
+            className="absolute top-1.5 bottom-1.5 flex items-center justify-end overflow-hidden rounded-2xs"
             style={{ left: `${bar.offset * 100}%`, width: `max(4px, ${bar.width * 100}%)`, background: color, originX: 0 }}
             initial={reduced ? { opacity: 0 } : { scaleX: 0, opacity: 0.6 }}
             animate={{ scaleX: 1, opacity: 1 }}

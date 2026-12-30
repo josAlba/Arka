@@ -98,7 +98,7 @@ function PathRow({ label, value }: { label: string; value: string }) {
   return (
     <li className="grid grid-cols-[140px_1fr_auto] items-center gap-3">
       <span className="text-xs text-fg-3">{label}</span>
-      <span className="num truncate text-[13px] text-fg-1" title={value}>
+      <span className="num truncate text-sm text-fg-1" title={value}>
         {value}
       </span>
       <IconButton

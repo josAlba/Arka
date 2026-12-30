@@ -176,7 +176,7 @@ function TabButton({ tab, selected }: { tab: TerminalTab; selected: boolean }) {
   return (
     <div
       className={cx(
-        'group flex h-7 shrink-0 items-center gap-1.5 rounded-sm border pr-1 pl-1.5 text-xs transition-colors duration-150',
+        'group flex h-7 shrink-0 items-center gap-1.5 rounded-sm border pr-1 pl-1.5 text-xs transition-colors',
         selected ? 'border-border-2 bg-bg-2 text-fg-1' : 'border-transparent text-fg-2 hover:bg-hover hover:text-fg-1',
       )}
     >
@@ -198,7 +198,7 @@ function TabButton({ tab, selected }: { tab: TerminalTab; selected: boolean }) {
           type="button"
           aria-label={t('panel.closeTab', { name })}
           onClick={() => closeTab(tab.key)}
-          className="flex size-5 items-center justify-center rounded-[4px] text-fg-3 opacity-70 hover:bg-hover hover:text-fg-1 group-hover:opacity-100"
+          className="flex size-5 items-center justify-center rounded-2xs text-fg-3 opacity-70 hover:bg-hover hover:text-fg-1 group-hover:opacity-100"
         >
           <X size={12} aria-hidden />
         </button>
@@ -211,7 +211,7 @@ function TabStatusIcon({ tab }: { tab: TerminalTab }) {
   const { reduced } = useMotionPreference();
   switch (tab.status) {
     case 'connecting':
-      return <LoaderCircle size={12} className={cx('text-fg-3', !reduced && 'animate-spin')} aria-hidden />;
+      return <LoaderCircle size={12} className={cx('text-fg-3', !reduced && 'loop-spin')} aria-hidden />;
     case 'lost':
       return <Unplug size={12} className="text-warn" aria-hidden />;
     case 'failed':
@@ -276,7 +276,7 @@ function StatusBar({ tab }: { tab: TerminalTab }) {
         tone === 'err' ? 'border-[color-mix(in_oklab,var(--line-err)_45%,transparent)]' : tone === 'warn' ? 'border-[color-mix(in_oklab,var(--line-warn)_45%,transparent)]' : 'border-border-2',
       )}
     >
-      {tab.status === 'connecting' && <LoaderCircle size={15} className={cx('text-fg-3', !reduced && 'animate-spin')} aria-hidden />}
+      {tab.status === 'connecting' && <LoaderCircle size={15} className={cx('text-fg-3', !reduced && 'loop-spin')} aria-hidden />}
       {tab.status === 'lost' && <Unplug size={15} className="text-warn" aria-hidden />}
       {tab.status === 'failed' && <TriangleAlert size={15} className="text-err" aria-hidden />}
       {tab.status === 'exited' && <SquareTerminal size={15} className="text-fg-3" aria-hidden />}

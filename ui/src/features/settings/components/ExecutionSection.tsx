@@ -42,7 +42,7 @@ export function ExecutionSection({ settings, saver }: { settings: SettingsDto; s
               saver.saveLater('global', { maxConcurrentRuns: v });
             }}
           />
-          <span className="num w-24 shrink-0 text-right text-md text-fg-1">{t('settings.execution.globalValue', { count: global })}</span>
+          <span className="tnum w-24 shrink-0 text-right text-md text-fg-1">{t('settings.execution.globalValue', { count: global })}</span>
         </div>
       </Row>
       <Row
@@ -88,7 +88,7 @@ export function ExecutionSection({ settings, saver }: { settings: SettingsDto; s
                   <span className="min-w-0 flex-1 truncate text-sm text-fg-1">{s.name}</span>
                   {custom && (
                     <>
-                      <Badge tone="info" className="h-5 px-2 text-[11px]">
+                      <Badge tone="info" className="h-5 px-2 text-2xs">
                         {t('settings.execution.custom')}
                       </Badge>
                       <IconButton size="sm" label={t('settings.execution.reset')} icon={<RotateCcw size={13} />} onClick={() => set(perServer)} />

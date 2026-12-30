@@ -67,7 +67,7 @@ export function GroupChips({ dto }: { dto: SchematicDto }) {
             aria-label={t(on ? 'groups.filter.hide' : 'groups.filter.show', { name: c.name })}
             onClick={() => toggle(c.key)}
             className={cx(
-              'flex h-7 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-[background-color,color,border-color,opacity] duration-150',
+              'flex h-7 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-[background-color,color,border-color,opacity]',
               on ? 'text-fg-1' : 'border-transparent text-fg-3 opacity-70 hover:opacity-100',
             )}
             style={on ? (c.identity ? chipColors(c.identity, theme, 'soft') : { borderColor: 'var(--border-2)', background: 'var(--surface-hover)' }) : undefined}

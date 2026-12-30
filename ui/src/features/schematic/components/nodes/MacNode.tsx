@@ -38,7 +38,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
   return (
     <div
       style={{ width: NODE_SIZE.mac.width, height: NODE_SIZE.mac.height, opacity: lit ? 1 : 0.3 }}
-      className="transition-opacity duration-150"
+      className="transition-opacity"
     >
       <Handle type="target" position={Position.Left} isConnectable={false} />
       {/* Lines towards the destinations of the fourth column (SDD §14.3 "Destinos"). */}
@@ -64,7 +64,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
         initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.94, x: 24 }}
         animate={{ opacity: 1, scale: 1, x: 0 }}
         transition={reduced ? reducedPreset : spring.soft}
-        className="node-card relative flex h-full w-full flex-col rounded-[20px] border border-border-2 bg-bg-2 shadow-float"
+        className="node-card relative flex h-full w-full flex-col rounded-lg border border-border-2 bg-bg-2 shadow-float"
       >
         {/* Celebrate: a brief green halo on the whole card. */}
         <AnimatePresence>
@@ -72,7 +72,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
             <motion.span
               key={celebration}
               aria-hidden
-              className="pointer-events-none absolute -inset-px rounded-[20px]"
+              className="pointer-events-none absolute -inset-px rounded-lg"
               style={{ boxShadow: '0 0 0 1.5px var(--line-active), 0 0 36px -4px var(--halo-ok)' }}
               initial={{ opacity: 0 }}
               animate={{ opacity: [0, 1, 0] }}
@@ -99,7 +99,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
             <h2 className="truncate text-[17px] font-semibold tracking-[-0.01em] text-fg-1" title={local.hostName}>
               {local.hostName}
             </h2>
-            <p className="num truncate text-[11px] text-fg-3" title={local.repositoryPath}>
+            <p className="num truncate text-2xs text-fg-3" title={local.repositoryPath}>
               {local.repositoryPath}
             </p>
           </div>
@@ -137,7 +137,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
           </div>
         </div>
 
-        <ul className="mt-3 flex justify-center gap-4 text-[11px] text-fg-3">
+        <ul className="mt-3 flex justify-center gap-4 text-2xs text-fg-3">
           <Legend color="var(--accent)" label={t('schematic.mac.arka')} value={formatBytes(local.usedByArkaBytes, locale)} />
           <Legend color="var(--ring-other)" label={t('schematic.mac.other')} value={formatBytes(otherBytes, locale)} />
           <Legend color="var(--ring-track)" label={t('schematic.mac.freeLegend')} outline />
@@ -149,12 +149,12 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
               value={local.versionCount}
               format={(n) => formatNumber(n, locale)}
               fromZero
-              className="num text-xl font-semibold tracking-[-0.02em] text-fg-1"
+              className="num text-xl font-semibold text-fg-1"
             />
             <span className="text-xs text-fg-3">{t('schematic.mac.versions', { count: local.versionCount })}</span>
           </div>
           <div className="flex flex-col border-l border-border-1 pl-4">
-            <span className="num flex items-center gap-2 text-xl font-semibold tracking-[-0.02em]">
+            <span className="num flex items-center gap-2 text-xl font-semibold">
               <span className={active ? 'text-ok' : 'text-fg-1'}>{local.activeRuns}</span>
             </span>
             <span className="text-xs text-fg-3">

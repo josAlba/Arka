@@ -27,17 +27,17 @@ import { isCatchAll, parseIgnore } from '@/lib/ignore';
 import type { EditorLanguage } from '../model/languages';
 
 const highlight = HighlightStyle.define([
-  { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword], color: 'var(--info)', fontWeight: '600' },
-  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: 'var(--line-active)' },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'var(--line-warn)' },
+  { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword], color: 'var(--fg-info)', fontWeight: '600' },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: 'var(--fg-ok)' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'var(--fg-warn)' },
   { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.meta], color: 'var(--fg-3)', fontStyle: 'italic' },
   { tag: [tags.operator, tags.punctuation, tags.bracket], color: 'var(--fg-2)' },
   { tag: [tags.typeName, tags.className, tags.tagName], color: 'var(--phase-compressing)' },
   { tag: [tags.propertyName, tags.attributeName, tags.variableName, tags.definition(tags.variableName)], color: 'var(--fg-1)' },
-  { tag: tags.heading, color: 'var(--info)', fontWeight: '700' },
+  { tag: tags.heading, color: 'var(--fg-info)', fontWeight: '700' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strong, fontWeight: '700' },
-  { tag: tags.link, color: 'var(--info)', textDecoration: 'underline' },
+  { tag: tags.link, color: 'var(--fg-info)', textDecoration: 'underline' },
 ]);
 
 const theme = EditorView.theme({

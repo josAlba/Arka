@@ -21,7 +21,7 @@ import {
   GitBranch,
   Container,
 } from 'lucide-react';
-import { TONE_COLOR, TONE_TINT } from '@/design-system/tone';
+import { TONE_TEXT, TONE_TINT } from '@/design-system/tone';
 import type { ActivityCategory, ActivityLevel, LogLevel, VersionStatusFilter } from '@/lib/contracts';
 import { CATEGORY_TONE, LEVEL_TONE, LOG_TONE, STATUS_TONE } from '../model/labels';
 
@@ -35,7 +35,7 @@ const STATUS_ICON: Record<VersionStatusFilter, typeof Pin> = {
 
 export function StatusIcon({ status, size = 12 }: { status: VersionStatusFilter; size?: number }) {
   const Icon = STATUS_ICON[status];
-  return <Icon size={size} aria-hidden style={{ color: TONE_COLOR[STATUS_TONE[status]] }} />;
+  return <Icon size={size} aria-hidden style={{ color: TONE_TEXT[STATUS_TONE[status]] }} />;
 }
 
 const CATEGORY_ICON: Record<ActivityCategory, typeof Pin> = {
@@ -56,7 +56,7 @@ export function CategoryIcon({ category, level }: { category: ActivityCategory; 
   const Icon = level === 'error' && category === 'run' ? CircleX : CATEGORY_ICON[category];
   const tone = level === 'info' ? CATEGORY_TONE[category] : LEVEL_TONE[level];
   return (
-    <span className="grid size-7 shrink-0 place-items-center rounded-full" style={{ background: TONE_TINT[tone], color: TONE_COLOR[tone] }}>
+    <span className="grid size-7 shrink-0 place-items-center rounded-full" style={{ background: TONE_TINT[tone], color: TONE_TEXT[tone] }}>
       <Icon size={13} strokeWidth={2.2} aria-hidden />
     </span>
   );
@@ -66,12 +66,12 @@ const LEVEL_ICON: Record<ActivityLevel, typeof Pin> = { info: Info, warn: Triang
 
 export function LevelIcon({ level, size = 12 }: { level: ActivityLevel; size?: number }) {
   const Icon = LEVEL_ICON[level];
-  return <Icon size={size} aria-hidden style={{ color: TONE_COLOR[LEVEL_TONE[level]] }} />;
+  return <Icon size={size} aria-hidden style={{ color: TONE_TEXT[LEVEL_TONE[level]] }} />;
 }
 
 const LOG_ICON: Record<LogLevel, typeof Pin> = { debug: Bug, info: Activity, warn: TriangleAlert, error: CircleX };
 
 export function LogLevelIcon({ level, size = 11 }: { level: LogLevel; size?: number }) {
   const Icon = LOG_ICON[level];
-  return <Icon size={size} aria-hidden style={{ color: TONE_COLOR[LOG_TONE[level]] }} />;
+  return <Icon size={size} aria-hidden style={{ color: TONE_TEXT[LOG_TONE[level]] }} />;
 }

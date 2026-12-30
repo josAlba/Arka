@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, smooth, stateCrossfade } from '@/design-system/motion';
 import { Button } from '@/design-system/primitives';
-import { TONE_COLOR, type Tone } from '@/design-system/tone';
+import { TONE_COLOR, TONE_TEXT, type Tone } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { ServerPanelSection, type ServerPanelSlotProps } from '@/features/schematic/components/panel/server/slotKit';
 import type { LowSpacePolicyDto, SpaceLevel, SpacePathDto } from '@/lib/contracts-alerts';
@@ -56,7 +56,7 @@ export function SpacePathBar({ path, policy }: { path: SpacePathDto; policy: Low
         <span className="num min-w-0 truncate text-sm text-fg-1" title={path.path}>
           {shown}
         </span>
-        <span className="flex shrink-0 items-center gap-1 text-xs" style={{ color: TONE_COLOR[tone] }}>
+        <span className="flex shrink-0 items-center gap-1 text-xs" style={{ color: TONE_TEXT[tone] }}>
           <Icon size={12} aria-hidden />
           {path.freePermille !== undefined ? t('space.percentFree', { percent: permilleText(path.freePermille, locale) }) : levelText}
         </span>
@@ -94,9 +94,9 @@ export function SpacePathBar({ path, policy }: { path: SpacePathDto; policy: Low
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={reduced ? reducedPreset : stateCrossfade}
-        className="flex flex-col gap-0.5 text-[11px] text-fg-3"
+        className="flex flex-col gap-0.5 text-2xs text-fg-3"
       >
-        {sizes && <span className="num">{sizes}</span>}
+        {sizes && <span className="tnum">{sizes}</span>}
         {path.shortfall && (
           <span className="text-warn">
             {t('space.shortfall', { plan: path.shortfall.planName, needed: formatBytes(path.shortfall.needed, locale) })}

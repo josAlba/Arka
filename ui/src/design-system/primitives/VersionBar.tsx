@@ -30,7 +30,7 @@ export function VersionBar({ kept, max, label, className }: VersionBarProps) {
       </div>
       <span className="num text-xs text-fg-3">
         {kept}
-        {max !== undefined && <span className="text-fg-3/70">/{max}</span>}
+        {max !== undefined && <span className="text-fg-3">/{max}</span>}
       </span>
     </div>
   );

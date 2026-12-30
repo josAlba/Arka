@@ -37,7 +37,7 @@ import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { quick, reduced as reducedPreset, smooth } from '@/design-system/motion';
 import { Badge, Button, IconButton, Menu, Skeleton, Tooltip } from '@/design-system/primitives';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { VersionDto, VersionTrigger } from '@/lib/contracts';
 import { errorText } from '@/lib/errors';
@@ -76,7 +76,7 @@ import { StatusIcon } from './icons';
 
 const ROW_H = 56;
 export const VERSION_GRID =
-  'grid grid-cols-[48px_minmax(180px,1.4fr)_188px_76px_minmax(110px,1fr)_112px_102px_minmax(140px,170px)_92px] items-center gap-x-4';
+  'grid grid-cols-[44px_minmax(148px,1.4fr)_minmax(150px,188px)_72px_minmax(92px,1fr)_minmax(104px,112px)_minmax(98px,102px)_minmax(124px,170px)_minmax(76px,92px)] items-center gap-x-4';
 
 const TRIGGER_ICON: Record<VersionTrigger, typeof Hand> = { scheduled: CalendarClock, manual: Hand, retry: RotateCcw };
 
@@ -127,7 +127,7 @@ export function VersionsList() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div
         role="row"
-        className={cx(VERSION_GRID, 'h-8 shrink-0 border-b border-border-1 px-4 text-[11px] font-medium text-fg-3')}
+        className={cx(VERSION_GRID, 'h-8 shrink-0 border-b border-border-1 px-4 text-2xs font-medium text-fg-3')}
       >
         <span>{t('catalog.columns.time')}</span>
         <span>{t('catalog.columns.task')}</span>
@@ -239,7 +239,7 @@ function VersionRow({
         onKeyDown={onKey}
         className={cx(
           VERSION_GRID,
-          'group relative min-h-14 rounded-md px-4 py-2 transition-colors duration-150 hover:bg-hover',
+          'group relative min-h-14 rounded-md px-4 py-2 transition-colors hover:bg-hover',
           expanded && 'bg-hover',
         )}
       >
@@ -276,7 +276,7 @@ function VersionRow({
                   transition={reduced ? reducedPreset : smooth}
                 />
               </span>
-              <span className="num text-[11px] text-fg-3">{t('catalog.version.saving', { percent: formatPercent(save, locale) })}</span>
+              <span className="tnum text-2xs text-fg-3">{t('catalog.version.saving', { percent: formatPercent(save, locale) })}</span>
             </span>
           </span>
         )}
@@ -299,7 +299,7 @@ function VersionRow({
             {t(`catalog.filters.statuses.${status}`)}
           </Badge>
           {ghost && v.deletedReason && (
-            <span className="max-w-full truncate text-[11px] text-fg-3" title={v.deletedReason}>
+            <span className="max-w-full truncate text-2xs text-fg-3" title={v.deletedReason}>
               {v.deletedReason}
             </span>
           )}
@@ -466,7 +466,7 @@ function IncrementalSize({ version: v, stats, ghost }: { version: VersionDto; st
         <span className="h-1 w-14 overflow-hidden rounded-full bg-[var(--ring-track)]" aria-hidden>
           <motion.span className="block h-full origin-left rounded-full bg-info" initial={false} animate={{ scaleX: share }} transition={reduced ? reducedPreset : smooth} />
         </span>
-        <span className="num text-[11px] text-fg-3">{stats.fullRead ? t('badge.fullRead') : t('badge.versionUnchanged', { percent: unchanged })}</span>
+        <span className="tnum text-2xs text-fg-3">{stats.fullRead ? t('badge.fullRead') : t('badge.versionUnchanged', { percent: unchanged })}</span>
       </span>
     </span>
   );
@@ -523,7 +523,7 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
     <div className="mx-4 mb-3 grid grid-cols-[1fr_auto] gap-x-8 gap-y-4 rounded-md border border-border-1 bg-bg-1 px-5 py-4" onClick={(e) => e.stopPropagation()}>
       <div className="flex min-w-0 flex-col gap-4">
         {(ghost || status === 'corrupt' || status === 'missing') && (
-          <p className="flex items-center gap-2 text-xs" style={{ color: TONE_COLOR[STATUS_TONE[status]] }}>
+          <p className="flex items-center gap-2 text-xs" style={{ color: TONE_TEXT[STATUS_TONE[status]] }}>
             <StatusIcon status={status} />
             <span className="text-fg-2">
               {ghost ? t('catalog.version.ghost') : status === 'missing' ? t('ops.verify.missing', { file: v.file }) : t('catalog.version.corrupt')}
@@ -532,7 +532,7 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
           </p>
         )}
         <div className="min-w-0">
-          <p className="text-[11px] text-fg-3">{t('catalog.version.location')}</p>
+          <p className="text-2xs text-fg-3">{t('catalog.version.location')}</p>
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <code className={cx('num min-w-0 truncate text-xs text-fg-1', ghost && 'text-fg-3 line-through')} title={v.absolutePath}>
               {v.absolutePath}
@@ -547,9 +547,9 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
         </div>
         {showsCopies(v.copies) && <CopiesList copies={v.copies} />}
         <div className="min-w-0">
-          <p className="text-[11px] text-fg-3">{t('catalog.columns.sha')}</p>
+          <p className="text-2xs text-fg-3">{t('catalog.columns.sha')}</p>
           <div className="mt-1 flex min-w-0 items-center gap-2">
-            <code className="num min-w-0 text-[11px] break-all text-fg-2">{v.sha256}</code>
+            <code className="num min-w-0 text-2xs break-all text-fg-2">{v.sha256}</code>
             <IconButton
               size="sm"
               label={hash.copied ? t('common.copied') : t('catalog.version.copyHash')}
@@ -561,7 +561,7 @@ function VersionDetails({ version: v, onDelete, pin }: { version: VersionDto; on
         <dl className="grid grid-cols-3 gap-x-6 gap-y-3 xl:grid-cols-6">
           {facts.map(([k, val]) => (
             <div key={k} className="min-w-0">
-              <dt className="text-[11px] text-fg-3">{k}</dt>
+              <dt className="text-2xs text-fg-3">{k}</dt>
               <dd className="num mt-0.5 truncate text-xs text-fg-1">{val}</dd>
             </div>
           ))}
@@ -659,7 +659,7 @@ export function ListSkeleton() {
 /** The server of a version, with its identity (icon in its colour). */
 function ServerChip({ serverId, name }: { serverId: string; name: string }) {
   const server = useServerIdentity(serverId);
-  return <ServerName name={name} identity={server?.identity} {...(server ? { accesses: server.accesses } : {})} size={13} className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] text-fg-3" />;
+  return <ServerName name={name} identity={server?.identity} {...(server ? { accesses: server.accesses } : {})} size={13} className="inline-flex min-w-0 items-center gap-1 truncate text-2xs text-fg-3" />;
 }
 
 /** Version index (SDD §12.3): the report, a comparison and the search across versions. */

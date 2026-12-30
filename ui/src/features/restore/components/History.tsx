@@ -30,7 +30,7 @@ export function History() {
   return (
     <section aria-label={t('restore.history.title')} className="mt-10">
       <div className="mb-3 flex items-baseline gap-3">
-        <h2 className="text-lg font-semibold tracking-[-0.02em] text-fg-1">{t('restore.history.title')}</h2>
+        <h2 className="text-lg font-semibold text-fg-1">{t('restore.history.title')}</h2>
         {q.data && <span className="num text-xs text-fg-3">{q.data.pages[0]?.total ?? 0}</span>}
       </div>
       {!q.data ? (
@@ -46,7 +46,7 @@ export function History() {
         </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-border-1 bg-bg-2/50">
-          <div className={cx(GRID, 'h-9 border-b border-border-1 px-4 text-[11px] font-medium text-fg-3')}>
+          <div className={cx(GRID, 'h-9 border-b border-border-1 px-4 text-2xs font-medium text-fg-3')}>
             <span>{t('restore.history.columns.date')}</span>
             <span>{t('restore.history.columns.server')}</span>
             <span>{t('restore.history.columns.what')}</span>
@@ -91,12 +91,12 @@ function Row({ row: r, index, servers }: { row: RestoreSummaryDto; index: number
         type="button"
         onClick={() => openDetail(r.id)}
         aria-label={t('restore.history.open', { date })}
-        className={cx(GRID, 'group min-h-14 w-full px-4 py-2 text-left transition-colors duration-150 hover:bg-hover')}
+        className={cx(GRID, 'group min-h-14 w-full px-4 py-2 text-left transition-colors hover:bg-hover')}
         data-restore={r.id}
       >
         <span className="flex min-w-0 flex-col">
           <span className="num truncate text-sm text-fg-1">{date}</span>
-          <span className="truncate text-[11px] text-fg-3">{formatRelative(r.createdAt, now, locale)}</span>
+          <span className="truncate text-2xs text-fg-3">{formatRelative(r.createdAt, now, locale)}</span>
         </span>
         <span className="flex min-w-0 flex-col gap-1">
           {r.servers.length === 0 ? (
@@ -122,8 +122,8 @@ function Row({ row: r, index, servers }: { row: RestoreSummaryDto; index: number
             <span className="truncate text-sm text-fg-1" title={r.title}>
               {r.title}
             </span>
-            <span className="flex items-center gap-2 truncate text-[11px] text-fg-3">
-              {r.pointInTime && <span className="num">{t('restore.history.pointInTime', { date: formatMoment(r.pointInTime, locale, now) })}</span>}
+            <span className="flex items-center gap-2 truncate text-2xs text-fg-3">
+              {r.pointInTime && <span className="tnum">{t('restore.history.pointInTime', { date: formatMoment(r.pointInTime, locale, now) })}</span>}
               {r.safetyVersionIds.length > 0 && (
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck size={11} className="text-ok" aria-hidden />
@@ -137,7 +137,7 @@ function Row({ row: r, index, servers }: { row: RestoreSummaryDto; index: number
           <Badge tone={RESTORE_STATE_TONE[r.state]} icon={live ? <LoaderCircle size={12} className="loop-spin" aria-hidden /> : undefined} className="h-[22px] whitespace-nowrap">
             {t(`restore.state.${r.state}`)}
           </Badge>
-          {r.items > 1 && <span className="num text-[11px] text-fg-3">{t('restore.history.items', { ok: r.succeeded, total: r.items })}</span>}
+          {r.items > 1 && <span className="tnum text-2xs text-fg-3">{t('restore.history.items', { ok: r.succeeded, total: r.items })}</span>}
         </span>
         <span className="num text-right text-xs text-fg-2">{r.durationMs !== undefined && !live ? formatDuration(r.durationMs, locale) : '—'}</span>
         <ChevronRight size={15} className="text-fg-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />

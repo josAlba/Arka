@@ -74,7 +74,7 @@ export function DeleteVersionDialog({ version, onClose }: { version: VersionDto 
       {v && (
         <>
           <p>{t('catalog.confirmDelete.body', { size: formatBytes(v.storedSize, locale) })}</p>
-          <p className="num mt-3 rounded-sm bg-hover px-3 py-2 text-xs text-fg-2">
+          <p className="tnum mt-3 rounded-sm bg-hover px-3 py-2 text-xs text-fg-2">
             {t('catalog.confirmDelete.task', { task: `${v.serverName} · ${v.planName}`, date: formatDateTime(v.createdAt, locale) })}
           </p>
         </>

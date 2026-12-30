@@ -22,7 +22,7 @@ export function AccessChips({ accesses }: { accesses: AccessKind[] }) {
         return (
           <li
             key={a}
-            className="inline-flex h-5 items-center gap-1 rounded-[6px] border border-border-1 px-1.5 text-[11px] font-medium text-fg-2"
+            className="inline-flex h-5 items-center gap-1 rounded-xs border border-border-1 px-1.5 text-2xs font-medium text-fg-2"
           >
             <Icon size={11} aria-hidden className="text-fg-3" />
             {t(`access.${a}`)}

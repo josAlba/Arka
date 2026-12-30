@@ -40,7 +40,7 @@ const H = 112;
 const PAD = { left: 66, right: 8, top: 8, bottom: 18 };
 
 function token(el: Element, name: string): string {
-  return getComputedStyle(el).getPropertyValue(name).trim() || '#888';
+  return getComputedStyle(el).getPropertyValue(name).trim() || 'currentColor';
 }
 
 function timeLabel(range: MetricsHistoryRange, t: number, locale: string): string {
@@ -231,7 +231,7 @@ export function HistoryChart({ title, range, now, times, lines, format, max, lim
     <figure className="flex flex-col gap-1" data-testid={testId}>
       <figcaption className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <span className="text-xs font-medium text-fg-1">{title}</span>
-        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-fg-3">
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-fg-3">
           {lines.map((l) => (
             <span key={l.label} className="inline-flex items-center gap-1">
               <span
@@ -262,7 +262,7 @@ export function HistoryChart({ title, range, now, times, lines, format, max, lim
         />
         {hover !== null && hoverAt !== undefined && (
           <div
-            className="pointer-events-none absolute top-1 z-10 flex min-w-36 flex-col gap-0.5 rounded-sm border border-border-2 bg-bg-1/95 px-2.5 py-1.5 text-[11px] shadow-float backdrop-blur"
+            className="pointer-events-none absolute top-1 z-10 flex min-w-36 flex-col gap-0.5 rounded-sm border border-border-2 bg-bg-1/95 px-2.5 py-1.5 text-2xs shadow-float backdrop-blur"
             style={{ left: Math.min(Math.max(hoverX + 10, PAD.left), Math.max(PAD.left, width - 160)) }}
             data-testid="history-tooltip"
           >

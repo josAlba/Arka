@@ -25,7 +25,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { cx } from '@/design-system/cx';
 import { progressSpring, quick, reduced as reducedPreset, stagger } from '@/design-system/motion';
 import { Button, IconButton, IndeterminateBar, Menu, Skeleton } from '@/design-system/primitives';
-import { TONE_COLOR, type Tone } from '@/design-system/tone';
+import { TONE_TEXT, type Tone } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { alertTexts, severityTone } from '@/features/alerts/model/text';
 import type { AlertDto } from '@/lib/contracts-alerts';
@@ -146,14 +146,14 @@ function PanelBody({ status }: { status: TrayStatusDto }) {
   return (
     <div className="flex flex-col">
       <header className="flex items-start gap-3 px-4 pt-4 pb-3">
-        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-hover" style={{ color: TONE_COLOR[tone] }} data-tone={h.tone}>
+        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-hover" style={{ color: TONE_TEXT[tone] }} data-tone={h.tone}>
           <HeadlineIcon tone={h.tone} reduced={reduced} />
         </span>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[15px] font-semibold" data-testid="tray-headline">
+          <h1 className="truncate text-lg font-semibold" data-testid="tray-headline">
             {headlineText(t, h, untilText)}
           </h1>
-          <p className="num mt-0.5 truncate text-xs text-fg-2" data-testid="tray-disk">
+          <p className="tnum mt-0.5 truncate text-xs text-fg-2" data-testid="tray-disk">
             {status.disk.mounted ? t('panel.disk.free', { free: formatBytes(status.disk.freeBytes, locale) }) : t('panel.disk.unmounted')}
           </p>
           {pausedLine && (
@@ -219,7 +219,7 @@ function Group({ title, action, testId, children }: { title: string; action?: Re
   return (
     <section className="border-t border-border-1 py-2" data-testid={testId} aria-label={title}>
       <div className="flex h-7 items-center justify-between px-4">
-        <h2 className="text-[11px] font-semibold tracking-wide text-fg-3 uppercase">{title}</h2>
+        <h2 className="text-2xs font-semibold tracking-wide text-fg-3 uppercase">{title}</h2>
         {action}
       </div>
       <div className="flex flex-col">{children}</div>
@@ -290,7 +290,7 @@ function RunRow({ run }: { run: TrayRunDto }) {
           {!preparing && <span className="num shrink-0 text-xs font-medium">{pct} %</span>}
         </div>
         {preparing ? <IndeterminateBar label={`${run.planName}: ${detail}`} /> : <Bar fraction={fraction} label={`${run.planName} ${pct} %`} />}
-        <p className="num mt-1 truncate text-[11px] text-fg-3">{cancelling ? t('panel.active.cancelling') : detail}</p>
+        <p className="tnum mt-1 truncate text-2xs text-fg-3">{cancelling ? t('panel.active.cancelling') : detail}</p>
       </div>
       <IconButton size="sm" tooltip={false} label={t('panel.active.cancel', { name: run.planName })} icon={<X size={14} />} disabled={cancelling} onClick={() => cancel.mutate(run.runId)} />
     </div>
@@ -317,7 +317,7 @@ function RestoreRow({ restore }: { restore: TrayRestoreDto }) {
           <span className="num shrink-0 text-xs font-medium">{Math.round(fraction * 100)} %</span>
         </div>
         <Bar fraction={fraction} label={`${t('panel.active.restore')} ${title}`} />
-        <p className="mt-1 truncate text-[11px] text-fg-3">
+        <p className="mt-1 truncate text-2xs text-fg-3">
           {cancelling ? t('panel.active.cancelling') : t('panel.active.restoreItems', { count: restore.items })}
         </p>
       </div>
@@ -335,10 +335,10 @@ function AlertRow({ alert }: { alert: AlertDto }) {
   const Icon = tone === 'err' ? XCircle : tone === 'warn' ? AlertTriangle : Info;
   return (
     <div className="flex items-center gap-3 px-4 py-1.5" data-testid={`tray-alert-${alert.id}`}>
-      <Icon size={16} style={{ color: TONE_COLOR[tone] }} aria-label={ta(`severity.${alert.severity}`)} className="shrink-0" />
+      <Icon size={16} style={{ color: TONE_TEXT[tone] }} aria-label={ta(`severity.${alert.severity}`)} className="shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm">{title}</p>
-        {reason && <p className="truncate text-[11px] text-fg-3">{reason}</p>}
+        {reason && <p className="truncate text-2xs text-fg-3">{reason}</p>}
       </div>
       <Button size="sm" variant="ghost" aria-label={t('panel.alerts.viewAria', { title })} onClick={() => openMain({ kind: 'alert', alertId: alert.id })}>
         {t('panel.alerts.view')}
@@ -358,7 +358,7 @@ function NextRow({ next, now }: { next: TrayNextRunDto; now: number }) {
       <span className="min-w-0 flex-1 truncate text-sm">
         {next.planName} <span className="text-fg-3">· {next.serverName}</span>
       </span>
-      <span className="num shrink-0 text-xs text-fg-2">{when}</span>
+      <span className="tnum shrink-0 text-xs text-fg-2">{when}</span>
     </div>
   );
 }

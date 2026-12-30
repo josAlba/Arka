@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, spring } from '@/design-system/motion';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { SchematicDto } from '@/lib/contracts';
 import { queryKeys } from '@/lib/ipc';
@@ -41,7 +41,7 @@ export function Toaster() {
               transition={reduced ? reducedPreset : spring.snappy}
               className="pointer-events-auto flex items-start gap-2.5 rounded-md border border-border-2 bg-bg-1 px-3 py-2.5 text-sm shadow-float"
             >
-              <Icon size={16} className="mt-0.5 shrink-0" style={{ color: TONE_COLOR[toast.tone] }} aria-hidden />
+              <Icon size={16} className="mt-0.5 shrink-0" style={{ color: TONE_TEXT[toast.tone] }} aria-hidden />
               <span className="flex-1 text-fg-1">{toast.text}</span>
               {toast.action && (
                 <button

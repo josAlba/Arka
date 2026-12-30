@@ -10,7 +10,7 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/design-system/primitives';
 import { ambient, progressSpring, reduced as reducedPreset } from '@/design-system/motion';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { VersionDto } from '@/lib/contracts';
 import type { ActiveDrillDto } from '@/lib/contracts-drill';
@@ -70,10 +70,10 @@ export function DrillPanel({ version: v }: { version: VersionDto }) {
         <RunningDrill active={active} />
       ) : last ? (
         <div className="flex min-w-0 flex-col gap-1.5">
-          <p className="text-xs" style={{ color: TONE_COLOR[drillTone(last)] }} data-testid="drill-result">
+          <p className="text-xs" style={{ color: TONE_TEXT[drillTone(last)] }} data-testid="drill-result">
             {v.drill ? drillSentence(t, v.drill, now, locale) : <DrillBadge version={v} />}
           </p>
-          <dl className="grid grid-cols-3 gap-x-6 gap-y-1 text-[11px]">
+          <dl className="grid grid-cols-3 gap-x-6 gap-y-1 text-2xs">
             <div>
               <dt className="text-fg-3">{t('panel.method')}</dt>
               <dd className="text-fg-1">{t(`method.${last.method}`)}</dd>
@@ -89,24 +89,24 @@ export function DrillPanel({ version: v }: { version: VersionDto }) {
               <dd className="num text-fg-1">{formatDuration(last.durationMs, locale)}</dd>
             </div>
           </dl>
-          {last.outcome !== 'skipped' && <p className="text-[11px] text-fg-3">{checkedText(t, last, locale)}</p>}
+          {last.outcome !== 'skipped' && <p className="text-2xs text-fg-3">{checkedText(t, last, locale)}</p>}
           {last.outcome === 'failed' && last.findings.length > 0 && (
             <div>
-              <p className="text-[11px] text-fg-3">{t('panel.findings')}</p>
-              <ul className="mt-0.5 list-disc pl-4 text-[11px] text-err">
+              <p className="text-2xs text-fg-3">{t('panel.findings')}</p>
+              <ul className="mt-0.5 list-disc pl-4 text-2xs text-err">
                 {last.findings.map((f) => (
                   <li key={f}>{f}</li>
                 ))}
               </ul>
             </div>
           )}
-          {last.outcome === 'skipped' && <p className="text-[11px] text-fg-2">{reasonText(t, last)}</p>}
+          {last.outcome === 'skipped' && <p className="text-2xs text-fg-2">{reasonText(t, last)}</p>}
           {older.length > 0 && (
             <div>
-              <p className="text-[11px] text-fg-3">{t('panel.history')}</p>
+              <p className="text-2xs text-fg-3">{t('panel.history')}</p>
               <ul className="mt-0.5 flex flex-col gap-0.5">
                 {older.map((d) => (
-                  <li key={d.id} className="num flex items-center gap-2 text-[11px]" style={{ color: TONE_COLOR[drillTone(d)] }}>
+                  <li key={d.id} className="num flex items-center gap-2 text-2xs" style={{ color: TONE_TEXT[drillTone(d)] }}>
                     <span className="text-fg-2">{formatDateTime(d.finishedAt, locale)}</span>
                     <span>{t(`badge.${d.outcome}`)}</span>
                   </li>
@@ -116,7 +116,7 @@ export function DrillPanel({ version: v }: { version: VersionDto }) {
           )}
         </div>
       ) : (
-        <p className="text-[11px] text-fg-3">
+        <p className="text-2xs text-fg-3">
           {t('panel.never')} {t('panel.hint')}
         </p>
       )}

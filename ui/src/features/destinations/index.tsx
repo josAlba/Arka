@@ -34,7 +34,7 @@ export default function DestinationsScreen() {
       summary={
         <>
           <span>{t('screen.subtitle')}</span>
-          <span className="num">{t('screen.count', { count: list.length })}</span>
+          <span className="tnum">{t('screen.count', { count: list.length })}</span>
           {pending > 0 && <Badge tone="warn">{t('card.pending', { count: pending })}</Badge>}
         </>
       }

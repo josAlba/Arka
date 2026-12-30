@@ -4,6 +4,8 @@ Guía operativa para **agentes de IA y personas** que trabajen en este repositor
 
 > **Fuente de verdad del diseño:** [`docs/SDD.md`](docs/SDD.md).
 > Si un cambio contradice el SDD, primero se actualiza el SDD (o se crea un ADR en `docs/adr/`) y después se programa. Nunca al revés.
+>
+> **Interfaz:** antes de crear, cambiar o revisar cualquier cosa en `ui/`, lee la skill del tema, [`.claude/skills/arka-theme/SKILL.md`](.claude/skills/arka-theme/SKILL.md) (§5.2). Vale para cualquier agente, tenga o no soporte de skills.
 
 ---
 
@@ -29,6 +31,7 @@ crates/platform/        FFI con el sistema (energía, red, despertar, VSS): el �
 crates/time/            `arka-time`: tipos de fecha y hora sobre `jiff` y los formatos RFC 3339 que se guardan. Puro, sin I/O.
 ui/                     Frontend React. ui/src/bindings.ts está GENERADO: no se edita a mano.
 docs/                   SDD.md, adr/ y ui/ (tokens y catálogo de animaciones).
+.claude/skills/         Skills del proyecto: `arka-theme` (tema visual y animación de la interfaz).
 ```
 
 ---
@@ -128,7 +131,9 @@ app ──► infrastructure ──► application ──► domain
 - **Datos del backend**: solo a través de `ui/src/lib/ipc.ts`, con consultas en react-query (`useXxxQuery`) y comandos como mutaciones (`useXxxMutation`). No se invoca `invoke()` directamente desde componentes.
 - **Estado efímero** (progreso en vivo, selección o paneles) en zustand; el estado de servidor en react-query; nunca se duplica.
 - Todo texto visible pasa por i18n (`t('plans.create.title')`), sin literales en JSX.
-- Estilos: Tailwind v4 con **tokens CSS** de `design-system/tokens.css`. No se escriben colores hex en componentes; se usan `var(--state-ok)` y similares.
+- **Arka es multiplataforma**: ningún texto da por hecho macOS. Se escriben en la forma de macOS («este Mac», «llavero», `⌘K`) y `ui/src/lib/platform.ts` los adapta a Windows y Linux; los literales pasan por `platformWording()` y los textos de Rust usan `format::THIS_COMPUTER` y `format::SECRET_STORE` (skill `arka-theme`, «Textos en cada sistema»).
+- **Tema**: la skill [`arka-theme`](.claude/skills/arka-theme/SKILL.md) es de lectura obligatoria antes de tocar la interfaz: qué token, tamaño, radio, superficie, primitiva y preset se usa en cada caso. `design-system/theme.test.ts` hace fallar `pnpm test` si una vista se sale de ella.
+- Estilos: Tailwind v4 con **tokens CSS** de `design-system/tokens.css`. No se escriben colores hex, tamaños de letra ni duraciones en componentes; se usan los alias (`bg-ok`, `text-ok`, `text-sm`, `duration-smooth`) o, en `style`, `var(--line-active)` y similares.
 
 ### 5.3 Animación (parte central del producto)
 
@@ -139,7 +144,7 @@ app ──► infrastructure ──► application ──► domain
 - **Toda animación comunica algo** (estado, progreso, causa o efecto). Si no responde a una pregunta del usuario, sobra.
 - `prefers-reduced-motion` y el ajuste "Movimiento reducido" se respetan siempre mediante el hook `useMotionPreference()`. Con movimiento reducido no hay bucles, ni partículas, ni *shake*; solo *fades* cortos.
 - El estado nunca se transmite **solo** con color ni **solo** con movimiento: siempre lleva icono y texto (o `aria-label`).
-- Los bucles se pausan cuando el componente no es visible (`IntersectionObserver` o `visibilitychange`).
+- Los bucles son clases de `design-system/loops.css` (nunca `animate-spin` ni `repeat: Infinity`) y se pausan cuando el componente no es visible (`IntersectionObserver` o `visibilitychange`).
 - El progreso se interpola con `useSpring` entre muestras; no se pinta el valor crudo.
 - Presupuesto: 60 fps con 50 nodos y 5 ejecuciones. Si añades algo al mapa de topología, mídelo.
 
@@ -181,7 +186,7 @@ app ──► infrastructure ──► application ──► domain
 ### 6.4 Añadir una animación o un estado visual
 
 1. Comprobar si cubre una pregunta del usuario (§5.3). Si no, no se añade.
-2. Usar o crear un preset en `motion.ts`.
+2. Usar o crear un preset en `motion.ts` (o un bucle en `loops.css`), según la skill `arka-theme`.
 3. Implementar también la variante de movimiento reducido.
 4. Hacer un snapshot visual en Playwright del *frame* final y comprobar que no baja de 60 fps en el panel.
 5. Documentarla en el catálogo del SDD §14.6.
@@ -199,6 +204,7 @@ Una tarea está **hecha** cuando:
 - [ ] Los textos nuevos están en i18n en `es` (y la clave existe en `en`, aunque sea pendiente de traducir).
 - [ ] Si cambia el diseño, el SDD o el ADR está actualizado en el mismo cambio.
 - [ ] La animación nueva tiene la variante de movimiento reducido.
+- [ ] Si toca la interfaz, sigue la skill `arka-theme` y se ha visto en los dos temas y a 1100 × 720.
 
 ---
 

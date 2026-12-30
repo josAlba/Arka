@@ -9,7 +9,7 @@ import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
 import { Badge, IconButton } from '@/design-system/primitives';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_COLOR, TONE_TEXT } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { DestinationDto } from '@/lib/contracts-destinations';
 import { formatBytes, formatRelative } from '@/lib/format';
@@ -28,7 +28,7 @@ export function StatusLabel({ destination: d }: { destination: DestinationDto })
   const Icon = tone === 'ok' ? CheckCircle2 : tone === 'err' ? AlertTriangle : tone === 'warn' ? PlugZap : CircleSlash;
   const status = d.mounted || d.status !== 'connected' ? d.status : 'disconnected';
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: TONE_COLOR[tone] }}>
+    <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: TONE_TEXT[tone] }}>
       <Icon size={13} aria-hidden />
       {t(`status.${status}`)}
     </span>
@@ -65,7 +65,7 @@ export function DestinationCard({
       initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
       animate={{ opacity: d.enabled ? 1 : 0.55, y: 0 }}
       transition={reduced ? reducedPreset : { ...spring.soft, delay: Math.min(index, stagger.listMax) * stagger.list }}
-      className="relative flex h-full w-full flex-col gap-3 overflow-hidden rounded-node border border-border-1 bg-bg-2 p-4 pl-5 text-left shadow-node transition-colors hover:border-border-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-info"
+      className="relative flex h-full w-full flex-col gap-3 overflow-hidden rounded-node border border-border-1 bg-bg-2 p-4 pl-5 text-left shadow-node transition-colors hover:border-border-2"
     >
       <span aria-hidden className="absolute inset-y-0 left-0 w-[3px]" style={{ background: TONE_COLOR[tone], opacity: tone === 'ok' ? 0.5 : 1 }} />
       <div className="flex items-start gap-3">
@@ -90,9 +90,9 @@ export function DestinationCard({
         <SpaceRing destination={d} label={spaceTitle(d, t, bytes)} />
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-2">
-        <span className="num">{t('card.versions', { count: d.versions })}</span>
-        <span className="num">{t('card.usedByArka', { size: formatBytes(d.usedByArka, locale) })}</span>
-        <span className="num text-fg-3" title={spaceTitle(d, t, bytes)}>
+        <span className="tnum">{t('card.versions', { count: d.versions })}</span>
+        <span className="tnum">{t('card.usedByArka', { size: formatBytes(d.usedByArka, locale) })}</span>
+        <span className="tnum text-fg-3" title={spaceTitle(d, t, bytes)}>
           {space}
         </span>
       </div>

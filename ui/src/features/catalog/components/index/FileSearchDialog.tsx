@@ -113,7 +113,7 @@ function Results({ res, stale }: { res: SearchFilesDto; stale: boolean }) {
   const axis = useMemo(() => timelineAxis(res.timelines), [res.timelines]);
   const pick = (versionId: string) => openReport(versionId, 'files');
   return (
-    <div className={cx('flex flex-col gap-6 transition-opacity duration-150', stale && 'opacity-60')} data-testid="search-results">
+    <div className={cx('flex flex-col gap-6 transition-opacity', stale && 'opacity-60')} data-testid="search-results">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <span className="font-medium text-fg-1">
           {t('catalog.index.search.matches', { count: res.totalMatches })}{' '}
@@ -173,7 +173,7 @@ function Results({ res, stale }: { res: SearchFilesDto; stale: boolean }) {
                     );
                   })}
                 </ul>
-                <div className="num mt-1 grid grid-cols-[minmax(0,300px)_1fr_88px] gap-4 text-[10px] text-fg-3" aria-hidden>
+                <div className="num mt-1 grid grid-cols-[minmax(0,300px)_1fr_88px] gap-4 text-2xs text-fg-3" aria-hidden>
                   <span />
                   <span className="mx-2 flex justify-between">
                     <span>{axis.from ? formatShortDate(new Date(axis.from).toISOString(), locale) : ''}</span>
@@ -215,7 +215,7 @@ function Group({ group: g, index, onOpen }: { group: SearchGroupDto; index: numb
         <span className="min-w-0 truncate text-xs text-fg-2">
           {g.planName} <span className="text-fg-3">· {g.serverName}</span>
         </span>
-        <span className="ml-auto text-[11px] text-fg-3">{t('catalog.index.search.matches', { count: g.matches.length })}</span>
+        <span className="ml-auto text-2xs text-fg-3">{t('catalog.index.search.matches', { count: g.matches.length })}</span>
         <IconButton size="sm" label={t('catalog.index.search.openReport')} icon={<FileText size={13} />} onClick={onOpen} />
       </div>
       <ul>
@@ -224,12 +224,12 @@ function Group({ group: g, index, onOpen }: { group: SearchGroupDto; index: numb
             <span className="num truncate text-xs text-fg-1" title={m.path}>
               {m.path}
             </span>
-            <span className="num text-right text-[11px] text-fg-2">{formatBytes(m.size, locale)}</span>
+            <span className="num text-right text-2xs text-fg-2">{formatBytes(m.size, locale)}</span>
             <HashChip sha={m.sha256} label={t('catalog.index.files.copySha', { name: m.path })} />
-            <span className="num truncate text-[11px] text-fg-3">{m.mtime ? formatDateTime(m.mtime, locale) : '—'}</span>
+            <span className="num truncate text-2xs text-fg-3">{m.mtime ? formatDateTime(m.mtime, locale) : '—'}</span>
             <FileStatusBadge status={m.status} compact />
             <span
-              className={cx('inline-flex items-center gap-1 text-[11px] font-medium', m.changed ? 'text-info' : 'text-fg-3')}
+              className={cx('inline-flex items-center gap-1 text-2xs font-medium', m.changed ? 'text-info' : 'text-fg-3')}
               data-match-changed={m.changed}
             >
               {m.changed ? <FileDiff size={12} aria-hidden /> : <Equal size={12} aria-hidden />}

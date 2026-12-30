@@ -11,9 +11,9 @@ import { kpis } from '../model/graph';
 
 function Kpi({ icon, value, extra, label, muted }: { icon: ReactNode; value: ReactNode; extra?: ReactNode; label: string; muted?: boolean }) {
   return (
-    <div className={cx('flex items-center gap-2.5 whitespace-nowrap transition-opacity duration-300', muted && 'opacity-60')}>
+    <div className={cx('flex items-center gap-2.5 whitespace-nowrap transition-opacity duration-smooth', muted && 'opacity-60')}>
       {icon}
-      <span className="num text-xl font-semibold tracking-[-0.03em] text-fg-1">{value}</span>
+      <span className="num text-xl font-semibold text-fg-1">{value}</span>
       {extra && <span className="text-sm">{extra}</span>}
       <span className="text-sm text-fg-2">{label}</span>
     </div>

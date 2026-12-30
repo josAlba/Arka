@@ -32,7 +32,7 @@ export function GroupPicker({
             aria-checked={selected}
             onClick={() => onChange(o.id)}
             className={cx(
-              'flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-[background-color,border-color,color] duration-150',
+              'flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-[background-color,border-color,color]',
               selected ? 'text-fg-1' : 'border-border-2 text-fg-2 hover:bg-hover hover:text-fg-1',
             )}
             style={selected ? chipColors(o.identity, theme) : undefined}

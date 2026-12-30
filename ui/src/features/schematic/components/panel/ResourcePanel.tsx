@@ -49,11 +49,11 @@ export function ResourcePanel({
           <Icon size={18} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className={r.kind === 'files' ? 'num truncate text-lg font-semibold' : 'truncate text-xl font-semibold tracking-[-0.02em]'}>
+          <h2 className={r.kind === 'files' ? 'num truncate text-lg font-semibold' : 'truncate text-xl font-semibold'}>
             {r.title}
           </h2>
           <p className="truncate text-xs text-fg-3">
-            {engineLabel(r, t(`access.${r.access}`))} · {server?.name ?? ''} <span className="num">{server?.host ?? ''}</span>
+            {engineLabel(r, t(`access.${r.access}`))} · {server?.name ?? ''} · <span className="num">{server?.host ?? ''}</span>
           </p>
         </div>
         <IconButton label={t('panel.close')} icon={<X size={16} />} onClick={onClose} tooltip={false} />
@@ -147,7 +147,7 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-fg-3">{label}</dt>
-      <dd className="num mt-0.5 truncate text-sm text-fg-1">{value}</dd>
+      <dd className="tnum mt-0.5 truncate text-sm text-fg-1">{value}</dd>
     </div>
   );
 }

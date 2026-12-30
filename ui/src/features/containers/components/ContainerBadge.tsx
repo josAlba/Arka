@@ -34,7 +34,7 @@ export function ContainerBadge({ serverId }: { serverId: string }) {
         type="button"
         aria-label={`${label}. ${t('badge.open')}`}
         data-testid={`container-badge-${server.name}`}
-        className={cx('nodrag inline-flex h-5 shrink-0 items-center gap-1 rounded-[6px] border px-1.5 text-[11px] font-medium transition-colors hover:bg-hover', tone)}
+        className={cx('nodrag inline-flex h-5 shrink-0 items-center gap-1 rounded-xs border px-1.5 text-2xs font-medium transition-colors hover:bg-hover', tone)}
         onClick={(e) => {
           e.stopPropagation();
           focus(serverId);

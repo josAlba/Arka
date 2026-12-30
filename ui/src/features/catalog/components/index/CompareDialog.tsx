@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
 import { CountUp, Dialog, IconButton, INPUT_CLASS, Segmented, Skeleton } from '@/design-system/primitives';
-import { TONE_COLOR, TONE_TINT, type Tone } from '@/design-system/tone';
+import { TONE_COLOR, TONE_TEXT, TONE_TINT, type Tone } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { CompareRequestDto, CompareSideDto, FileChange, VersionComparisonDto, VersionDto, VersionFilterDto } from '@/lib/contracts';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
@@ -150,9 +150,9 @@ function Side({ side, label, isThis, onOpen }: { side: CompareSideDto; label: st
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-border-1 bg-bg-2 px-4 py-3" data-side={side.versionId}>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] text-fg-3">
+        <p className="text-2xs text-fg-3">
           {label}
-          {isThis && <span className="ml-1.5 rounded-full bg-hover px-1.5 py-px text-[10px] text-fg-2">{t('catalog.index.compare.this')}</span>}
+          {isThis && <span className="ml-1.5 rounded-full bg-hover px-1.5 py-px text-2xs text-fg-2">{t('catalog.index.compare.this')}</span>}
         </p>
         <p className="num mt-0.5 truncate text-sm font-medium text-fg-1">{formatDateTime(side.createdAt, locale)}</p>
         <p className="truncate text-xs text-fg-3">{side.planName}</p>
@@ -180,7 +180,7 @@ function Comparison({ res, fromId, kind, change, onChange, offset, onPage, stale
   const db = kind === 'database';
   const counts: ChangeCounts = db ? tableCounts(res.tables) : { added: res.added, modified: res.modified, removed: res.removed, unchanged: res.unchanged };
   return (
-    <div className={cx('flex flex-col gap-6 transition-opacity duration-150', stale && 'opacity-60')} data-testid="comparison">
+    <div className={cx('flex flex-col gap-6 transition-opacity', stale && 'opacity-60')} data-testid="comparison">
       <div className="flex items-center gap-3">
         <Side side={res.a} label={t('catalog.index.compare.older')} isThis={res.a.versionId === fromId} onOpen={() => onOpen(res.a.versionId)} />
         <ArrowRight size={16} aria-hidden className="shrink-0 text-fg-3" />
@@ -216,15 +216,15 @@ function Counters({ counts, db, addedBytes, removedBytes }: { counts: ChangeCoun
         {COUNTERS.map(({ key, tone, icon: Icon }) => (
           <div key={key} className="rounded-md border border-border-1 bg-bg-2 px-4 py-3" data-counter={key} data-value={counts[key]}>
             <p className="flex items-center gap-1.5 text-xs text-fg-2">
-              <span className="grid size-5 place-items-center rounded-full" style={{ background: TONE_TINT[tone], color: TONE_COLOR[tone] }}>
+              <span className="grid size-5 place-items-center rounded-full" style={{ background: TONE_TINT[tone], color: TONE_TEXT[tone] }}>
                 <Icon size={11} strokeWidth={2.5} aria-hidden />
               </span>
               {db ? t(`catalog.index.compare.tableCounters.${key}`) : t(`catalog.index.compare.counters.${key}`)}
             </p>
-            <p className="num mt-2 text-[26px] leading-none font-semibold tracking-[-0.02em]" style={{ color: key === 'unchanged' ? 'var(--fg-1)' : TONE_COLOR[tone] }}>
+            <p className="num mt-2 text-2xl leading-none font-semibold" style={{ color: key === 'unchanged' ? 'var(--fg-1)' : TONE_TEXT[tone] }}>
               <CountUp value={counts[key]} fromZero format={(n) => formatNumber(Math.round(n), locale)} />
             </p>
-            <p className="num mt-1.5 h-4 text-[11px] text-fg-3">{bytes[key]}</p>
+            <p className="num mt-1.5 h-4 text-2xs text-fg-3">{bytes[key]}</p>
           </div>
         ))}
       </div>
@@ -282,7 +282,7 @@ function FileList({ res, change, onChange, offset, onPage }: Pick<ComparisonProp
             disabled: f !== 'all' && total[f] === 0,
           }))}
         />
-        <span className="num ml-auto text-xs text-fg-3">{t('catalog.index.compare.page', { from: win.from, to: win.to, total: res.files.total })}</span>
+        <span className="tnum ml-auto text-xs text-fg-3">{t('catalog.index.compare.page', { from: win.from, to: win.to, total: res.files.total })}</span>
         <IconButton size="sm" label={t('catalog.index.compare.prev')} icon={<ArrowRight size={13} className="rotate-180" />} disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - PAGE))} />
         <IconButton size="sm" label={t('catalog.index.compare.next')} icon={<ArrowRight size={13} />} disabled={offset + PAGE >= res.files.total} onClick={() => onPage(offset + PAGE)} />
       </div>
@@ -300,7 +300,7 @@ function FileList({ res, change, onChange, offset, onPage }: Pick<ComparisonProp
               <span className="num truncate text-xs text-fg-1" title={d.path}>
                 {d.path}
               </span>
-              <span className="num text-right text-[11px] text-fg-2">
+              <span className="num text-right text-2xs text-fg-2">
                 {d.change === 'modified' ? (
                   <>
                     {size(d.sizeA)} <span className="text-fg-3">→</span> {size(d.sizeB)}
@@ -309,12 +309,12 @@ function FileList({ res, change, onChange, offset, onPage }: Pick<ComparisonProp
                   size(d.sizeB ?? d.sizeA)
                 )}
               </span>
-              <span className="num truncate text-[11px] text-fg-3">
+              <span className="num truncate text-2xs text-fg-3">
                 {d.change === 'modified'
                   ? `${d.sha256A ? shortHash(d.sha256A) : '—'} → ${d.sha256B ? shortHash(d.sha256B) : '—'}`
                   : shortHash(d.sha256B ?? d.sha256A ?? '—')}
               </span>
-              <span className="num truncate text-[11px] text-fg-3">{d.mtimeB ?? d.mtimeA ? formatDateTime(d.mtimeB ?? d.mtimeA ?? '', locale) : '—'}</span>
+              <span className="num truncate text-2xs text-fg-3">{d.mtimeB ?? d.mtimeA ? formatDateTime(d.mtimeB ?? d.mtimeA ?? '', locale) : '—'}</span>
             </li>
           ))}
         </ul>
@@ -340,7 +340,7 @@ function TableList({ res }: { res: VersionComparisonDto }) {
               <li key={tb.name} data-table-diff={tb.name} className="grid grid-cols-[112px_minmax(0,1fr)_260px_160px] items-center gap-3 border-b border-border-1/60 px-3 py-1.5 last:border-b-0">
                 {tb.change && <ChangeBadge change={tb.change} />}
                 <span className="num truncate text-xs text-fg-1">{tb.name}</span>
-                <span className="num text-right text-[11px] text-fg-2">
+                <span className="num text-right text-2xs text-fg-2">
                   {tb.rowsA === undefined ? '—' : formatNumber(tb.rowsA, locale)} <span className="text-fg-3">→</span>{' '}
                   {tb.rowsB === undefined ? '—' : formatNumber(tb.rowsB, locale)}
                   {delta.sign !== 'same' && (
@@ -350,7 +350,7 @@ function TableList({ res }: { res: VersionComparisonDto }) {
                     </span>
                   )}
                 </span>
-                <span className={cx('inline-flex items-center gap-1 text-[11px]', tb.contentChanged ? 'text-info' : 'text-fg-3')}>
+                <span className={cx('inline-flex items-center gap-1 text-2xs', tb.contentChanged ? 'text-info' : 'text-fg-3')}>
                   {tb.contentChanged ? <CircleDot size={11} aria-hidden /> : <Equal size={11} aria-hidden />}
                   {tb.contentChanged ? t('catalog.index.compare.contentChanged') : t('catalog.index.compare.contentSame')}
                 </span>

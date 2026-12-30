@@ -111,7 +111,7 @@ export function RetentionTimeline({ preview, policy, loading }: { preview: Reten
           tick.kind === 'month' ? (
             <g key={tick.at}>
               <line x1={x(tick.at)} x2={x(tick.at)} y1={TOP - 14} y2={height - BOTTOM + 4} stroke="var(--border-2)" />
-              <text x={x(tick.at) + 5} y={TOP - 5} className="fill-[var(--fg-3)] text-[11px] capitalize">
+              <text x={x(tick.at) + 5} y={TOP - 5} className="fill-[var(--fg-3)] text-2xs capitalize">
                 {month.format(tick.at)}
               </text>
             </g>
@@ -137,7 +137,7 @@ export function RetentionTimeline({ preview, policy, loading }: { preview: Reten
 
         {/* Main track. */}
         <rect x={x0 - 8} y={trackTop} width={x1 - x0 + 16} height={TRACK_H} rx={10} fill="var(--surface-hover)" />
-        <text x={0} y={cy + 4} className="fill-[var(--fg-1)] text-[12px] font-semibold">
+        <text x={0} y={cy + 4} className="fill-[var(--fg-1)] text-xs font-semibold">
           {t('tasks.wizard.retention.track')}
         </text>
 
@@ -183,7 +183,7 @@ export function RetentionTimeline({ preview, policy, loading }: { preview: Reten
           return (
             <g key={lane}>
               <circle cx={6} cy={y} r={3.5} fill={color} />
-              <text x={16} y={y + 4} className="fill-[var(--fg-2)] text-[11.5px]">
+              <text x={16} y={y + 4} className="fill-[var(--fg-2)] text-2xs">
                 {laneLabel(lane)}
               </text>
               <line x1={x0} x2={x1} y1={y} y2={y} stroke="var(--border-1)" strokeDasharray="2 4" />
@@ -221,10 +221,10 @@ export function RetentionTimeline({ preview, policy, loading }: { preview: Reten
           </g>
         )}
 
-        <text x={x0} y={height - 6} className="fill-[var(--fg-3)] text-[11px]">
+        <text x={x0} y={height - 6} className="fill-[var(--fg-3)] text-2xs">
           {t('tasks.wizard.retention.daysAgo', { n: days })}
         </text>
-        <text x={x1} y={height - 6} textAnchor="end" className="fill-[var(--fg-3)] text-[11px]">
+        <text x={x1} y={height - 6} textAnchor="end" className="fill-[var(--fg-3)] text-2xs">
           {t('tasks.wizard.retention.now')}
         </text>
       </svg>
@@ -287,14 +287,14 @@ function MarkTooltip({
         </p>
       ) : (
         <p className="mt-0.5 text-fg-2">
-          <span className="num">{t('tasks.wizard.retention.dayMarks', { count: mark.total })}</span> ·{' '}
+          <span className="tnum">{t('tasks.wizard.retention.dayMarks', { count: mark.total })}</span> ·{' '}
           <span className={mark.kept > 0 ? 'text-ok' : 'text-fg-3'}>{t('tasks.wizard.retention.dayKept', { kept: mark.kept, total: mark.total })}</span>
         </p>
       )}
       {reasons.length > 0 && (
         <ul className="mt-1.5 flex flex-wrap gap-1">
           {reasons.map((r) => (
-            <li key={r} className="inline-flex items-center gap-1 rounded-full bg-hover px-1.5 py-0.5 text-[11px] text-fg-2">
+            <li key={r} className="inline-flex items-center gap-1 rounded-full bg-hover px-1.5 py-0.5 text-2xs text-fg-2">
               <span className="size-1.5 rounded-full" style={{ background: REASON_COLOR[r] }} />
               {t(`tasks.wizard.retention.reasons.${r}`)}
             </li>

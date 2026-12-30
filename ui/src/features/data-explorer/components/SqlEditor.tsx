@@ -13,9 +13,9 @@ import { tags } from '@lezer/highlight';
 import { useEffect, useRef } from 'react';
 
 const highlight = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--info)', fontWeight: '600' },
-  { tag: [tags.string, tags.special(tags.string)], color: 'var(--line-active)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--line-warn)' },
+  { tag: tags.keyword, color: 'var(--fg-info)', fontWeight: '600' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--fg-ok)' },
+  { tag: [tags.number, tags.bool, tags.null], color: 'var(--fg-warn)' },
   { tag: [tags.comment, tags.lineComment, tags.blockComment], color: 'var(--fg-3)', fontStyle: 'italic' },
   { tag: [tags.operator, tags.punctuation], color: 'var(--fg-2)' },
   { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--phase-compressing)' },

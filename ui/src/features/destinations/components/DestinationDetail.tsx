@@ -252,7 +252,7 @@ export function DestinationDetail() {
                       {p.serverName && <span className="text-fg-3"> · {p.serverName}</span>}
                     </span>
                     <Badge tone={p.role === 'primary' ? 'info' : 'neutral'}>{t(p.role === 'primary' ? 'detail.role.primary' : 'detail.role.copy')}</Badge>
-                    <span className="num shrink-0 text-right whitespace-nowrap text-fg-2">{t('card.versions', { count: p.versions })}</span>
+                    <span className="tnum shrink-0 text-right whitespace-nowrap text-fg-2">{t('card.versions', { count: p.versions })}</span>
                     <span className="num w-20 text-right text-fg-3">{formatBytes(p.bytes, locale)}</span>
                     {p.retentionLabel && <span className="hidden w-40 truncate text-xs text-fg-3 lg:inline">{t('detail.retention', { label: p.retentionLabel })}</span>}
                   </li>

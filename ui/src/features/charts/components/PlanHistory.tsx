@@ -72,7 +72,7 @@ function Figures({ stats }: { stats: PlanStatsDto }) {
     <dl className="grid grid-cols-3 gap-x-4 gap-y-2">
       {items.map(([k, v]) => (
         <div key={k} className="min-w-0">
-          <dt className="truncate text-[11px] text-fg-3">{k}</dt>
+          <dt className="truncate text-2xs text-fg-3">{k}</dt>
           <dd className="num mt-0.5 truncate text-sm text-fg-1">{v}</dd>
         </div>
       ))}
@@ -138,7 +138,7 @@ function SizeChart({ stats }: { stats: PlanStatsDto }) {
       chart={
         <svg viewBox={`0 0 ${W} ${H}`} className="block w-full" aria-hidden>
           <line x1={PAD} x2={W - PAD} y1={H - PAD} y2={H - PAD} stroke="var(--border-1)" />
-          <text x={W - PAD} y={PAD + 8} textAnchor="end" className="fill-fg-3 text-[9px]">
+          <text x={W - PAD} y={PAD + 8} textAnchor="end" className="fill-fg-3 text-2xs">
             {formatBytes(yMax, locale)}
           </text>
           {line(original, 'var(--fg-3)', true)}
@@ -175,7 +175,7 @@ function DurationChart({ stats }: { stats: PlanStatsDto }) {
       title={t('plan.duration.title')}
       summary={summary}
       legend={
-        <div className="flex flex-wrap gap-3 text-[11px] text-fg-3">
+        <div className="flex flex-wrap gap-3 text-2xs text-fg-3">
           <span className="inline-flex items-center gap-1">
             <span className="inline-block size-2 rounded-[2px] bg-ok" aria-hidden />
             {t('outcome.succeeded')}
@@ -193,7 +193,7 @@ function DurationChart({ stats }: { stats: PlanStatsDto }) {
       chart={
         <svg viewBox={`0 0 ${W} ${H}`} className="block w-full" aria-hidden>
           <line x1={PAD} x2={W - PAD} y1={H - PAD} y2={H - PAD} stroke="var(--border-1)" />
-          <text x={W - PAD} y={PAD + 8} textAnchor="end" className="fill-fg-3 text-[9px]">
+          <text x={W - PAD} y={PAD + 8} textAnchor="end" className="fill-fg-3 text-2xs">
             {formatDuration(max, locale)}
           </text>
           {bars.map((b, i) => {
@@ -222,7 +222,7 @@ function DurationChart({ stats }: { stats: PlanStatsDto }) {
                   transition={reduced ? reducedPreset : { ...spring.soft, delay: Math.min(i, stagger.listMax) * stagger.list }}
                 />
                 {mark && (
-                  <text x={cx} y={H - PAD - h - 2} textAnchor="middle" className="fill-fg-2 text-[9px] font-semibold">
+                  <text x={cx} y={H - PAD - h - 2} textAnchor="middle" className="fill-fg-2 text-2xs font-semibold">
                     {mark}
                   </text>
                 )}
@@ -259,7 +259,7 @@ function PhaseChart({ stats }: { stats: PlanStatsDto }) {
       legend={
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {segments.map((s) => (
-            <span key={s.phase} className="inline-flex items-center gap-1 text-[11px] text-fg-3">
+            <span key={s.phase} className="inline-flex items-center gap-1 text-2xs text-fg-3">
               <span className="inline-block size-2 rounded-[2px]" style={{ background: `var(--phase-${isKnownPhase(s.phase) ? s.phase : 'cleanup'})` }} aria-hidden />
               {name(s.phase)} <span className="num">{formatDuration(s.ms, locale)}</span>
             </span>
