@@ -404,14 +404,14 @@ pub async fn copy_files_to_zip(
         match entry.kind {
             EntryKind::Dir => match sender.add_directory(&name, meta).await {
                 Ok(_) => stats.dirs += 1,
-                Err(EngineError::InvalidInput(m)) => warn(&mut stats, m),
+                // A name the zip cannot represent is a failed copy, not a silent warning:
+                // the version would not be what the source holds.
                 Err(e) => return Err(e),
             },
             EntryKind::Symlink => {
                 let target = entry.link_target.clone().unwrap_or_default();
                 match sender.add_symlink(&name, &target, meta).await {
                     Ok(_) => stats.symlinks += 1,
-                    Err(EngineError::InvalidInput(m)) => warn(&mut stats, m),
                     Err(e) => return Err(e),
                 }
             }
@@ -431,10 +431,6 @@ pub async fn copy_files_to_zip(
                 };
                 match sender.start_entry(&name, meta).await {
                     Ok(()) => {}
-                    Err(EngineError::InvalidInput(m)) => {
-                        warn(&mut stats, m);
-                        continue;
-                    }
                     Err(e) => return Err(e),
                 }
                 let mut copied: u64 = 0;

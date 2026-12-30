@@ -96,7 +96,15 @@ pub fn relative_href(base: &str, href: &str) -> Option<String> {
         None => href,
     };
     let decoded = percent_decode(path);
+    // A server (or something in the middle) must not be able to name a file outside the
+    // collection: `%2e%2e` decodes to `..` and would be used by delete/move/stat.
     let clean: Vec<&str> = decoded.split('/').filter(|s| !s.is_empty()).collect();
+    if clean
+        .iter()
+        .any(|s| *s == "." || *s == ".." || s.contains('\0'))
+    {
+        return None;
+    }
     let base: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
     if clean.len() < base.len() || clean.get(..base.len())? != base.as_slice() {
         return None;
@@ -525,6 +533,13 @@ mod tests {
         );
         assert_eq!(relative_href("/dav", "/dav/"), Some(String::new()));
         assert_eq!(relative_href("/dav", "/other/x"), None);
+        // A hostile href cannot climb out of the collection (delete/move would use it).
+        assert_eq!(relative_href("/dav/arka", "/dav/arka/../otra-app/x"), None);
+        assert_eq!(
+            relative_href("/dav/arka", "/dav/arka/%2e%2e/otra-app/x"),
+            None
+        );
+        assert_eq!(relative_href("/dav/arka", "/dav/arka/./x"), None);
     }
 
     #[test]
