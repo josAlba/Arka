@@ -58,7 +58,7 @@ export default function CatalogScreen() {
         <div className="flex items-end gap-8 border-b border-border-1">
           <div className="flex min-w-0 flex-1 flex-col justify-between self-stretch">
             <div>
-              <h1 className="text-[28px] leading-none font-semibold tracking-[-0.03em] text-fg-1">{t('catalog.title')}</h1>
+              <h1 className="text-2xl leading-none font-semibold text-fg-1">{t('catalog.title')}</h1>
               <dl className="mt-5 flex flex-wrap items-end gap-x-8 gap-y-2">
                 <Stat
                   value={local ? <CountUp value={local.versionCount} format={(n) => formatNumber(n, locale)} /> : '—'}
@@ -124,7 +124,7 @@ function Stat({ value, label, tone }: { value: ReactNode; label: string; tone?: 
   return (
     <div className="flex flex-col-reverse">
       <dt className="mt-1 text-xs text-fg-3">{label}</dt>
-      <dd className={cx('num text-xl leading-none font-semibold tracking-[-0.02em]', tone === 'err' ? 'text-err' : 'text-fg-1')}>{value}</dd>
+      <dd className={cx('num text-xl leading-none font-semibold', tone === 'err' ? 'text-err' : 'text-fg-1')}>{value}</dd>
     </div>
   );
 }

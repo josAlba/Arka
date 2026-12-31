@@ -7,7 +7,7 @@ import { instant, reduced as reducedPreset } from '@/design-system/motion';
 import { Kbd } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { NAV_ROUTES, navigate, useRoute } from '@/app/router';
-import { TOP_BAR_HEIGHT, titleBarInset } from '@/lib/platform';
+import { TOP_BAR_HEIGHT, platformWording, titleBarInset } from '@/lib/platform';
 import { ArkaMark } from './ArkaMark';
 import { NavIndicator } from './NavIndicator';
 import { useCommandPalette } from './commandPaletteStore';
@@ -38,10 +38,10 @@ export function TopBar() {
         whileHover={reduced ? {} : { scale: 1.03 }}
         whileTap={reduced ? {} : { scale: 0.98 }}
         transition={reduced ? reducedPreset : instant}
-        className="-mx-1.5 flex items-center gap-2 rounded-sm px-1.5 py-1 transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+        className="-mx-1.5 flex items-center gap-2 rounded-sm px-1.5 py-1 transition-colors hover:bg-hover"
       >
         <ArkaMark />
-        <span className="text-[15px] font-semibold tracking-[-0.02em]">{t('app.name')}</span>
+        <span className="text-lg font-semibold">{t('app.name')}</span>
       </motion.button>
       <nav aria-label={t('nav.label')}>
         <ul className="flex items-center gap-0.5">
@@ -57,7 +57,7 @@ export function TopBar() {
                   aria-current={active ? 'page' : undefined}
                   onClick={() => navigate(r)}
                   className={cx(
-                    'relative h-8 rounded-sm px-3 text-sm font-medium transition-colors duration-150',
+                    'relative h-8 rounded-sm px-3 text-sm font-medium transition-colors',
                     active ? 'text-fg-1' : 'text-fg-2 hover:text-fg-1',
                   )}
                 >
@@ -76,7 +76,7 @@ export function TopBar() {
         >
           <Search size={14} aria-hidden />
           <span className="flex-1 text-left">{t('nav.search')}</span>
-          <Kbd>⌘K</Kbd>
+          <Kbd>{platformWording('⌘K')}</Kbd>
         </button>
         <Bell />
         <SettingsMenu />

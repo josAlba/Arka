@@ -33,7 +33,7 @@ export function Breakdown({ items }: { items: BreakdownItemDto[] }) {
             initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={reduced ? reducedPreset : { ...spring.soft, delay: 0.2 + i * stagger.list }}
-            className="absolute flex flex-col justify-end overflow-hidden rounded-[6px] p-2"
+            className="absolute flex flex-col justify-end overflow-hidden rounded-xs p-2"
             style={{
               left: `${(r.x / W) * 100}%`,
               top: `${(r.y / H) * 100}%`,
@@ -46,7 +46,7 @@ export function Breakdown({ items }: { items: BreakdownItemDto[] }) {
             {big && (
               <>
                 <span className="truncate text-xs font-medium text-fg-1">{r.item.label}</span>
-                <span className="num truncate text-[11px] text-fg-2">{formatBytes(r.item.bytes, locale)}</span>
+                <span className="num truncate text-2xs text-fg-2">{formatBytes(r.item.bytes, locale)}</span>
               </>
             )}
           </motion.div>

@@ -40,8 +40,12 @@ pub const MONGODUMP: ToolSpec = ToolSpec {
     env_dir: "ARKA_MONGO_BIN_DIR",
     formulas: &["mongodb-database-tools"],
     windows_roots: &[r"C:\Program Files\MongoDB\Tools"],
-    install_hint: "Install the MongoDB Database Tools (Homebrew: `brew install \
-                   mongodb/brew/mongodb-database-tools`)",
+    install_hint: if cfg!(target_os = "macos") {
+        "Install the MongoDB Database Tools (Homebrew: `brew install \
+         mongodb/brew/mongodb-database-tools`)"
+    } else {
+        "Install the MongoDB Database Tools (mongodb.com/try/download/database-tools)"
+    },
 };
 
 pub const MONGORESTORE: ToolSpec = ToolSpec {
@@ -54,7 +58,13 @@ pub const REDIS_CLI: ToolSpec = ToolSpec {
     env_dir: "ARKA_REDIS_BIN_DIR",
     formulas: &["redis", "valkey"],
     windows_roots: &[r"C:\Program Files\Redis", r"C:\Program Files\Memurai"],
-    install_hint: "Install the Redis client (Homebrew: `brew install redis`)",
+    install_hint: if cfg!(target_os = "macos") {
+        "Install the Redis client (Homebrew: `brew install redis`)"
+    } else if cfg!(windows) {
+        "Install Redis or Memurai"
+    } else {
+        "Install the Redis client (for example, `sudo apt install redis-tools`)"
+    },
 };
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -168,8 +178,17 @@ pub async fn find(spec: &ToolSpec) -> Result<CliTool> {
     tool.ok_or_else(|| {
         EngineError::NotFound(format!(
             "{} is not installed on this computer. {} and try again; Arka looks in PATH, \
-             Homebrew and {}",
-            spec.name, spec.install_hint, spec.env_dir
+             {} and {}",
+            spec.name,
+            spec.install_hint,
+            if cfg!(windows) {
+                "Program Files"
+            } else if cfg!(target_os = "macos") {
+                "Homebrew"
+            } else {
+                "/usr/bin"
+            },
+            spec.env_dir
         ))
     })
 }
@@ -269,7 +288,7 @@ mod tests {
         };
         let err = find(&spec).await.unwrap_err();
         assert!(
-            matches!(err, EngineError::NotFound(ref m) if m.contains("mongodb-database-tools") && m.contains("ARKA_MONGO_BIN_DIR"))
+            matches!(err, EngineError::NotFound(ref m) if m.contains(MONGODUMP.install_hint) && m.contains("ARKA_MONGO_BIN_DIR"))
         );
     }
 

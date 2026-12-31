@@ -74,7 +74,7 @@ export function ServerPickerDialog({ onDismiss }: { onDismiss: () => void }) {
                   onClick={() => pick(server.id, server.name)}
                   {...(i === candidates.findIndex((c) => c.reason === null) ? { 'data-autofocus': true } : {})}
                   className={cx(
-                    'group flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-150 outline-none focus-visible:outline-2 focus-visible:outline-accent',
+                    'group flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors outline-none',
                     disabled ? 'cursor-not-allowed' : 'hover:bg-hover',
                   )}
                 >
@@ -89,7 +89,7 @@ export function ServerPickerDialog({ onDismiss }: { onDismiss: () => void }) {
                       <span className="num block truncate text-xs text-fg-3">{server.host}</span>
                     )}
                   </span>
-                  {!disabled && <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" />}
+                  {!disabled && <ChevronRight size={15} aria-hidden className="shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />}
                 </button>
               </li>
             );

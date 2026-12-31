@@ -77,42 +77,42 @@ export function RunDock() {
           className="glass fixed left-1/2 z-40 flex w-[min(980px,calc(100vw-48px))] -translate-x-1/2 items-stretch rounded-lg border border-border-2 shadow-float"
         >
           <ul className="flex min-w-0 flex-1 flex-col py-1.5">
-            <AnimatePresence initial={false}>
+            <AnimatePresence initial={false} mode="popLayout">
               {restores.map((job) => (
                 <motion.li
                   key={job.restoreId}
-                  layout={!reduced}
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
+                  layout={reduced ? false : 'position'}
+                  initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
                   transition={reduced ? reducedPreset : smooth}
                 >
                   <RestoreDockRow job={job} />
                 </motion.li>
               ))}
             </AnimatePresence>
-            <AnimatePresence initial={false}>
+            <AnimatePresence initial={false} mode="popLayout">
               {transfers.map((tr) => (
                 <motion.li
                   key={tr.id}
-                  layout={!reduced}
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
+                  layout={reduced ? false : 'position'}
+                  initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
                   transition={reduced ? reducedPreset : smooth}
                 >
                   <TransferRow transfer={tr} compact />
                 </motion.li>
               ))}
             </AnimatePresence>
-            <AnimatePresence initial={false}>
+            <AnimatePresence initial={false} mode="popLayout">
               {runs.slice(0, MAX_ROWS).map((p) => (
                 <motion.li
                   key={p.runId}
-                  layout={!reduced}
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
+                  layout={reduced ? false : 'position'}
+                  initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
                   transition={reduced ? reducedPreset : smooth}
                 >
                   <RunRow progress={p} dto={data} />
@@ -180,7 +180,7 @@ function RunRow({ progress: p, dto }: { progress: RunProgressDto; dto: Schematic
     >
       <span className="flex min-w-0 items-center gap-2 text-sm">
         <LoaderCircle size={14} className={cx('shrink-0 text-ok', !cancelling && 'loop-spin')} aria-hidden />
-        <span className={cx('truncate font-medium text-fg-1', resource?.kind === 'files' && 'num text-[13px]')}>{title}</span>
+        <span className={cx('truncate font-medium text-fg-1', resource?.kind === 'files' && 'num text-sm')}>{title}</span>
         <span className="truncate text-fg-3">{server?.name}</span>
         {p.retryAttempt && <span className="shrink-0 text-xs text-fg-2">{t('panel.retryAttempt', { attempt: p.retryAttempt })}</span>}
       </span>

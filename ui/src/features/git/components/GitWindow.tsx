@@ -134,7 +134,7 @@ function Workspace({ repoId, onClose }: { repoId: string; onClose(): void }) {
           <GitBranch size={18} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <RadixDialog.Title className="flex items-center gap-2 text-lg font-semibold tracking-[-0.01em] text-fg-1">
+          <RadixDialog.Title className="flex items-center gap-2 text-lg font-semibold text-fg-1">
             {t('window.title', { name: repo?.name ?? '…' })}
             {repo?.mode === 'readOnly' && (
               <Tooltip content={t('mode.readOnlyWhy')}>

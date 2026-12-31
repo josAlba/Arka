@@ -55,7 +55,7 @@ export function AppearanceSection({
           variant="ghost"
           aria-expanded={open}
           aria-controls="server-appearance-editor"
-          icon={<ChevronDown size={13} aria-hidden style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 160ms' }} />}
+          icon={<ChevronDown size={13} aria-hidden style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform var(--motion-quick) var(--ease-standard)' }} />}
           onClick={onToggle}
         >
           {open ? t('appearance.hide') : t('appearance.customize')}

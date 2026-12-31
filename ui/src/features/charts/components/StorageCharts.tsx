@@ -133,10 +133,10 @@ function Sunburst({ growth, dto }: { growth: StorageGrowthDto; dto: SchematicDto
           <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="block w-44 shrink-0" role="list" aria-label={summary}>
             {ring(layout.servers, 38, 62, 'base', 0)}
             {ring(layout.plans, 64, 96, 'muted', layout.servers.length)}
-            <text x={C} y={C - 4} textAnchor="middle" className="fill-fg-3 text-[10px]">
+            <text x={C} y={C - 4} textAnchor="middle" className="fill-fg-3 text-2xs">
               {active ? (active.planId ? taskName(active.planId) : serverName(active.serverId)) : t('storage.total')}
             </text>
-            <text x={C} y={C + 12} textAnchor="middle" className="num fill-fg-1 text-[13px] font-semibold">
+            <text x={C} y={C + 12} textAnchor="middle" className="num fill-fg-1 text-sm font-semibold">
               {formatBytes(active?.bytes ?? layout.total, locale)}
             </text>
           </svg>
@@ -211,7 +211,7 @@ function Growth({ growth, isThisMac }: { growth: StorageGrowthDto; isThisMac: bo
         chart={
           <svg viewBox={`0 0 ${W} ${H}`} className="block w-full" aria-hidden>
             <line x1={PAD} x2={W - PAD} y1={H - PAD} y2={H - PAD} stroke="var(--border-1)" />
-            <text x={W - PAD} y={PAD + 8} textAnchor="end" className="fill-fg-3 text-[9px]">
+            <text x={W - PAD} y={PAD + 8} textAnchor="end" className="fill-fg-3 text-2xs">
               {formatBytes(g.yMax, locale)}
             </text>
             {points.length > 1 && (

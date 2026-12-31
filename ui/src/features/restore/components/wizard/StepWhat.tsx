@@ -63,14 +63,14 @@ export function StepWhat({
                 animate={{ opacity: 1, y: 0 }}
                 transition={reduced ? reducedPreset : { ...smooth, delay: Math.min(i, stagger.listMax) * stagger.list }}
                 className={cx(
-                  'flex h-11 items-center gap-2.5 rounded-md border bg-bg-2 pr-3.5 pl-2 text-left transition-[border-color,background-color] duration-150',
+                  'flex h-11 items-center gap-2.5 rounded-md border bg-bg-2 pr-3.5 pl-2 text-left transition-[border-color,background-color]',
                   active ? 'border-accent ring-1 ring-accent/40' : 'border-border-1 hover:border-border-2',
                 )}
               >
                 <IdentityMark identity={s.identity} accesses={s.accesses} size={26} state={s.health === 'offline' ? 'offline' : undefined} badge />
                 <span className="flex flex-col leading-tight">
                   <span className="text-sm font-semibold text-fg-1">{s.name}</span>
-                  <span className="num flex items-center gap-1.5 text-[11px] text-fg-3">
+                  <span className="num flex items-center gap-1.5 text-2xs text-fg-3">
                     <HealthDot health={s.health} label={t(`health.${s.health}`)} />
                     {s.host}
                   </span>
@@ -218,7 +218,7 @@ function ChoiceCard({
         aria-checked={active}
         onClick={onSelect}
         className={cx(
-          'flex h-full min-h-[148px] w-full flex-col gap-3 rounded-node border bg-bg-2 p-4 text-left shadow-node transition-[border-color,box-shadow] duration-150',
+          'flex h-full min-h-[148px] w-full flex-col gap-3 rounded-node border bg-bg-2 p-4 text-left shadow-node transition-[border-color,box-shadow]',
           active ? 'border-transparent' : partial ? 'border-border-2' : 'border-border-1 hover:border-border-2',
         )}
         style={active ? { boxShadow: `0 0 0 1.5px ${tones.base}, 0 0 28px -8px ${tones.halo}, var(--shadow-node)` } : undefined}
@@ -228,7 +228,7 @@ function ChoiceCard({
         </span>
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="text-md font-semibold text-fg-1">{title}</span>
-          <span className={cx('truncate text-sm text-fg-2', mono && 'num text-[13px]')}>{subtitle}</span>
+          <span className={cx('truncate text-sm text-fg-2', mono && 'num text-sm')}>{subtitle}</span>
         </span>
         <span className="mt-auto text-xs text-fg-3">{meta}</span>
       </button>

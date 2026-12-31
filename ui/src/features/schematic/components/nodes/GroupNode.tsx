@@ -42,7 +42,7 @@ function GroupNodeImpl({ data, width, height }: NodeProps<GroupFlowNode>) {
       <div
         aria-hidden
         title={t('groups.header.move', { name: group?.name ?? t('groups.ungrouped') })}
-        className="absolute inset-0 cursor-grab rounded-[22px] transition-[background-color,border-color,opacity] duration-200 active:cursor-grabbing"
+        className="absolute inset-0 cursor-grab rounded-group transition-[background-color,border-color,opacity] active:cursor-grabbing"
         style={{
           border: group
             ? `1px solid ${target ? color : `${color}61`}`
@@ -54,7 +54,7 @@ function GroupNodeImpl({ data, width, height }: NodeProps<GroupFlowNode>) {
       {target && !reduced && (
         <motion.div
           aria-hidden
-          className="absolute inset-0 rounded-[22px]"
+          className="absolute inset-0 rounded-group"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={quick}
@@ -73,7 +73,7 @@ function GroupNodeImpl({ data, width, height }: NodeProps<GroupFlowNode>) {
       </div>
       {servers.length === 0 && (
         <div
-          className="absolute grid place-items-center rounded-[14px] border border-dashed border-border-2 px-4 text-center text-xs text-fg-3"
+          className="absolute grid place-items-center rounded-node border border-dashed border-border-2 px-4 text-center text-xs text-fg-3"
           style={{ left: GROUP_PADDING.left, right: GROUP_PADDING.right, top: GROUP_PADDING.top, height: EMPTY_GROUP_BODY }}
         >
           {group ? t('groups.header.empty') : t('groups.header.emptyDrop')}
@@ -86,7 +86,7 @@ function GroupNodeImpl({ data, width, height }: NodeProps<GroupFlowNode>) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             transition={reduced ? reducedPreset : quick}
-            className="absolute right-4 bottom-3 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+            className="absolute right-4 bottom-3 rounded-full border px-2.5 py-0.5 text-2xs font-medium"
             style={{ borderColor: color, color, background: 'var(--bg-1)' }}
           >
             {t('groups.header.dropHere')}

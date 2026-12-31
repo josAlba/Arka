@@ -12,7 +12,7 @@ import { navigate } from '@/app/router';
 import { cx } from '@/design-system/cx';
 import { draw, reduced as reducedPreset, stagger } from '@/design-system/motion';
 import { Badge, IconButton, Skeleton, TextInput } from '@/design-system/primitives';
-import { TONE_COLOR, TONE_TINT } from '@/design-system/tone';
+import { TONE_TEXT, TONE_TINT } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { LogLevel, RunDetailDto, RunState } from '@/lib/contracts';
 import { formatDateTime, formatDuration } from '@/lib/format';
@@ -127,7 +127,7 @@ function Facts({ run }: { run: RunDetailDto }) {
     <dl className="grid grid-cols-6 gap-x-5 rounded-md border border-border-1 bg-bg-2 px-4 py-3">
       {items.map(([k, v]) => (
         <div key={k} className="min-w-0">
-          <dt className="text-[11px] text-fg-3">{k}</dt>
+          <dt className="text-2xs text-fg-3">{k}</dt>
           <dd className="num mt-1 truncate text-sm text-fg-1">{v}</dd>
         </div>
       ))}
@@ -150,7 +150,7 @@ function Gantt({ run }: { run: RunDetailDto }) {
       </div>
       <div className="grid grid-cols-[132px_1fr_88px] gap-x-3">
         <div />
-        <div className="relative h-5 text-[10px] text-fg-3" aria-hidden>
+        <div className="relative h-5 text-2xs text-fg-3" aria-hidden>
           {ticks.map((tick) => (
             <span key={tick} className="num absolute -translate-x-1/2" style={{ left: `${(tick / total) * 100}%` }}>
               {formatTick(tick)}
@@ -195,7 +195,7 @@ function GanttRow({ bar, index, reduced, ticks, total }: { bar: GanttBar; index:
         ) : (
           <motion.span
             aria-hidden
-            className="absolute top-1.5 bottom-1.5 flex items-center justify-end overflow-hidden rounded-[5px]"
+            className="absolute top-1.5 bottom-1.5 flex items-center justify-end overflow-hidden rounded-2xs"
             style={{ left: `${bar.offset * 100}%`, width: `max(4px, ${bar.width * 100}%)`, background: color, originX: 0 }}
             initial={reduced ? { opacity: 0 } : { scaleX: 0, opacity: 0.6 }}
             animate={{ scaleX: 1, opacity: 1 }}
@@ -261,10 +261,10 @@ export function RunLog({ run }: { run: Pick<RunDetailDto, 'log' | 'logPath'> }) 
                 disabled={counts[level] === 0}
                 onClick={() => setLevels((cur) => toggle(cur, level))}
                 className={cx(
-                  'inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors duration-150 disabled:opacity-35',
+                  'inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-2xs font-medium transition-colors disabled:opacity-35',
                   on ? 'border-transparent text-fg-1' : 'border-border-1 text-fg-2 hover:border-border-2',
                 )}
-                style={on ? { background: TONE_TINT[tone], color: TONE_COLOR[tone] } : undefined}
+                style={on ? { background: TONE_TINT[tone], color: TONE_TEXT[tone] } : undefined}
               >
                 <LogLevelIcon level={level} />
                 {t(`catalog.run.levels.${level}`)}
@@ -285,7 +285,7 @@ export function RunLog({ run }: { run: Pick<RunDetailDto, 'log' | 'logPath'> }) 
       </div>
       <div className="overflow-hidden rounded-md border border-border-1 bg-bg-0/70">
         <div className="flex items-center gap-2 border-b border-border-1 px-3 py-1.5">
-          <code className="num min-w-0 flex-1 truncate text-[11px] text-fg-3">{run.logPath}</code>
+          <code className="num min-w-0 flex-1 truncate text-2xs text-fg-3">{run.logPath}</code>
           <IconButton
             size="sm"
             label={pathCopy.copied ? t('common.copied') : t('catalog.run.copyPath')}
@@ -305,7 +305,7 @@ export function RunLog({ run }: { run: Pick<RunDetailDto, 'log' | 'logPath'> }) 
                 return (
                   <li
                     key={vi.key}
-                    className={cx('num absolute inset-x-0 top-0 flex items-center gap-3 px-3 text-[11.5px]')}
+                    className={cx('num absolute inset-x-0 top-0 flex items-center gap-3 px-3 text-2xs')}
                     style={{
                       height: LINE_H,
                       transform: `translateY(${vi.start}px)`,
@@ -313,7 +313,7 @@ export function RunLog({ run }: { run: Pick<RunDetailDto, 'log' | 'logPath'> }) 
                     }}
                   >
                     <span className="shrink-0 text-fg-3">{time.format(Date.parse(line.ts))}</span>
-                    <span className="flex w-[84px] shrink-0 items-center gap-1 font-sans text-[11px]" style={{ color: TONE_COLOR[tone] }}>
+                    <span className="flex w-[84px] shrink-0 items-center gap-1 font-sans text-2xs" style={{ color: TONE_TEXT[tone] }}>
                       <LogLevelIcon level={line.level} />
                       {t(`catalog.run.levels.${line.level}`)}
                     </span>

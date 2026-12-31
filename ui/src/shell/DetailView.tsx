@@ -28,7 +28,7 @@ export function BackButton({ fallback = 'schematic', label, className }: { fallb
       whileHover={reduced ? {} : { x: -2 }}
       transition={reduced ? reducedPreset : quick}
       className={cx(
-        'inline-flex h-7 items-center gap-1.5 rounded-sm pr-2 pl-1 text-sm font-medium text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-fg-1 focus-visible:outline-2 focus-visible:outline-accent',
+        'inline-flex h-7 items-center gap-1.5 rounded-sm pr-2 pl-1 text-sm font-medium text-fg-2 transition-colors hover:bg-hover hover:text-fg-1',
         className,
       )}
       data-testid="back-button"
@@ -67,7 +67,7 @@ export function DetailView({ fallback, backLabel, leading, title, subtitle, stat
               {leading}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <h1 className="min-w-0 truncate text-[28px] leading-tight font-semibold tracking-[-0.03em] text-fg-1">{title}</h1>
+                  <h1 className="min-w-0 truncate text-2xl leading-tight font-semibold text-fg-1">{title}</h1>
                   {status}
                 </div>
                 {subtitle && <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-2">{subtitle}</div>}
@@ -136,7 +136,7 @@ export function DetailRow({ onOpen, label, children, testId, action }: { onOpen:
         onClick={onOpen}
         aria-label={label}
         data-testid={testId}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-sm px-2 py-1.5 text-left text-sm transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-hover"
       >
         {children}
       </button>

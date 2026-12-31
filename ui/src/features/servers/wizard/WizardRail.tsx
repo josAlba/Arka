@@ -61,7 +61,7 @@ export function WizardRail({ items, current, done, reachable, onSelect }: Wizard
                 disabled={!can && !active}
                 aria-current={active ? 'step' : undefined}
                 className={cx(
-                  'group flex w-full items-center gap-3 rounded-md py-1.5 pr-2 text-left transition-colors duration-150',
+                  'group flex w-full items-center gap-3 rounded-md py-1.5 pr-2 text-left transition-colors',
                   can && 'hover:bg-hover',
                   !can && 'cursor-default',
                 )}
@@ -69,8 +69,8 @@ export function WizardRail({ items, current, done, reachable, onSelect }: Wizard
                 <span className={cx('relative z-10 grid shrink-0 place-items-center', item.nested ? 'w-[31px]' : '')}>
                   <span
                     className={cx(
-                      'grid place-items-center rounded-full border font-semibold transition-colors duration-200',
-                      item.nested ? 'size-[21px] text-[10px]' : 'size-[31px] text-xs',
+                      'grid place-items-center rounded-full border font-semibold transition-colors',
+                      item.nested ? 'size-[21px] text-2xs' : 'size-[31px] text-xs',
                       active ? 'border-accent bg-accent text-accent-fg' : isDone ? 'border-accent/60 bg-bg-1 text-ok' : 'border-border-2 bg-bg-1 text-fg-3',
                     )}
                   >

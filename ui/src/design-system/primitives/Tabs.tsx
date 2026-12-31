@@ -49,7 +49,7 @@ export function Tabs<T extends string>({ value, onChange, items, label, idPrefix
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.value)}
             className={cx(
-              'relative flex h-10 items-center gap-2 px-3 text-md font-medium transition-colors duration-150',
+              'relative flex h-10 items-center gap-2 px-3 text-md font-medium transition-colors',
               active ? 'text-fg-1' : 'text-fg-3 hover:text-fg-1',
             )}
           >

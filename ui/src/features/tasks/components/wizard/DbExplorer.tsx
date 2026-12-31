@@ -107,7 +107,7 @@ function DbRow({
   return (
     <li
       className={cx(
-        'relative flex items-center gap-2.5 rounded-md px-2.5 py-2 transition-colors duration-150',
+        'relative flex items-center gap-2.5 rounded-md px-2.5 py-2 transition-colors',
         focused ? 'bg-hover' : 'hover:bg-hover/60',
       )}
     >
@@ -116,7 +116,7 @@ function DbRow({
         <Database size={15} className={chosen ? 'text-ok' : 'text-fg-3'} aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold text-fg-1">{label}</span>
-          <span className="num block text-[11px] text-fg-3">
+          <span className="num block text-2xs text-fg-3">
             {[
               db.tableCount !== undefined ? t('tasks.row.tables', { count: db.tableCount }) : null,
               db.sizeBytes !== undefined ? formatBytes(db.sizeBytes, locale) : null,
@@ -180,7 +180,7 @@ export function Tables({
             {t('tasks.wizard.resource.oneDbHint')}
           </p>
         )}
-        <div className="grid grid-cols-[24px_minmax(0,1fr)_120px_76px_92px_112px] gap-x-3 px-4 pt-2 pb-1 text-[11px] text-fg-3" aria-hidden>
+        <div className="grid grid-cols-[24px_minmax(0,1fr)_120px_76px_92px_112px] gap-x-3 px-4 pt-2 pb-1 text-2xs text-fg-3" aria-hidden>
           <span />
           <span>{t('tasks.wizard.resource.tablesHeader')}</span>
           <span />
@@ -242,10 +242,10 @@ function TableRow({
         onChange={(v) => dispatch(toggleTable(draft, db, table.name, v, names, names.length))}
         label={t('tasks.wizard.resource.selectTable', { table: table.name })}
       />
-      <span className={cx('num truncate text-[13px]', included ? 'text-fg-1' : 'text-fg-3 line-through decoration-fg-3/40')}>{table.name}</span>
+      <span className={cx('num truncate text-sm', included ? 'text-fg-1' : 'text-fg-3 line-through decoration-fg-3/40')}>{table.name}</span>
       <span className="relative h-1.5 overflow-hidden rounded-full bg-hover" aria-hidden>
         <span
-          className="motion-css absolute inset-0 origin-left rounded-full transition-[transform,background-color,opacity] duration-300"
+          className="absolute inset-0 origin-left rounded-full transition-[transform,background-color,opacity] duration-smooth"
           style={{
             transform: `scaleX(${Math.max(0.02, table.sizeBytes / max)})`,
             background: !included ? 'var(--fg-3)' : structure ? 'var(--rule-weekly)' : 'var(--accent)',
@@ -264,7 +264,7 @@ function TableRow({
           aria-label={t('tasks.wizard.resource.structureToggle', { table: table.name })}
           onClick={() => dispatch({ type: 'structureOnly', table: table.name, on: !structure })}
           className={cx(
-            'grid h-6 w-10 place-items-center rounded-full border transition-[background-color,border-color,color,opacity] duration-150 disabled:opacity-0',
+            'grid h-6 w-10 place-items-center rounded-full border transition-[background-color,border-color,color,opacity] disabled:opacity-0',
             structure
               ? 'border-transparent bg-tint-info text-info'
               : 'border-border-1 text-fg-3 opacity-0 group-hover:opacity-100 hover:text-fg-1 focus-visible:opacity-100',
@@ -293,7 +293,7 @@ function SelectionFooter({ serverId, access, draft }: { serverId: string; access
         <Database size={14} className="text-ok" aria-hidden />
         <span className="font-semibold">{draft.database}</span>
         {draft.structureOnly.length > 0 && (
-          <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-tint-info px-2 py-0.5 text-[11px] text-info">
+          <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-tint-info px-2 py-0.5 text-2xs text-info">
             <Layers size={11} aria-hidden />
             {t('tasks.wizard.summary.structureOnly', { count: draft.structureOnly.length })}
           </span>

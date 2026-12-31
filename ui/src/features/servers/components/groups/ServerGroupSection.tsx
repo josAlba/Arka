@@ -48,7 +48,7 @@ export function ServerGroupSection({ group, groupKey, over, serverCount, taskCou
     <section
       aria-labelledby={headingId}
       data-drop-group={groupKey}
-      className={cx('relative rounded-[22px] border p-3 pt-2 transition-[background-color,border-color,box-shadow] duration-200', !group && 'border-dashed')}
+      className={cx('relative rounded-group border p-3 pt-2 transition-[background-color,border-color,box-shadow]', !group && 'border-dashed')}
       style={{
         borderColor: group ? (over ? color : `${color}52`) : `color-mix(in oklab, var(--fg-3) ${over ? 90 : 40}%, transparent)`,
         background: group ? (over ? tones.halo : tones.tint) : over ? 'var(--surface-hover)' : 'transparent',
@@ -61,17 +61,17 @@ export function ServerGroupSection({ group, groupKey, over, serverCount, taskCou
           onClick={onToggle}
           aria-expanded={!collapsed}
           aria-label={t(collapsed ? 'groups.header.expand' : 'groups.header.collapse', { name })}
-          className="grid size-7 place-items-center rounded-[7px] text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
+          className="grid size-7 place-items-center rounded-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
         >
           <motion.span animate={{ rotate: collapsed ? -90 : 0 }} transition={reduced ? reducedPreset : spring.snappy} className="grid place-items-center">
             <ChevronDown size={15} aria-hidden />
           </motion.span>
         </button>
         <GroupDot identity={group?.identity ?? null} size={group ? 26 : 10} icon />
-        <h2 id={headingId} className="text-lg font-semibold tracking-[-0.01em] text-fg-1">
+        <h2 id={headingId} className="text-lg font-semibold text-fg-1">
           {name}
         </h2>
-        <span className="num text-xs text-fg-3">
+        <span className="tnum text-xs text-fg-3">
           {t('groups.servers', { count: serverCount })} · {t('groups.tasks', { count: taskCount })}
         </span>
         {group && group.planCount > 0 && (
@@ -87,7 +87,7 @@ export function ServerGroupSection({ group, groupKey, over, serverCount, taskCou
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={reduced ? reducedPreset : quick}
-              className="ml-2 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+              className="ml-2 rounded-full border px-2.5 py-0.5 text-2xs font-medium"
               style={{ borderColor: color, color }}
             >
               {t('groups.header.dropHere')}
@@ -120,7 +120,7 @@ export function ServerGroupSection({ group, groupKey, over, serverCount, taskCou
       </header>
       {!collapsed &&
         (serverCount === 0 ? (
-          <p className="mx-2 mt-1 mb-1 grid h-20 place-items-center rounded-[14px] border border-dashed border-border-2 text-xs text-fg-3">
+          <p className="mx-2 mt-1 mb-1 grid h-20 place-items-center rounded-node border border-dashed border-border-2 text-xs text-fg-3">
             {group ? t('groups.header.empty') : t('groups.header.emptyDrop')}
           </p>
         ) : (

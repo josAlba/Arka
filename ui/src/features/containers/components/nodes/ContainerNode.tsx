@@ -94,7 +94,7 @@ function ContainerNodeImpl({ data }: NodeProps<ContainerFlowNode>) {
         <div className="flex shrink-0 items-center gap-2">
           <LiveDot status={live ? status : 'noData'} />
           <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-fg-1">{c.name}</h3>
-          {serverName && <span className="max-w-[92px] shrink-0 truncate rounded-[5px] bg-hover px-1.5 text-[11px] text-fg-2">{serverName}</span>}
+          {serverName && <span className="max-w-[92px] shrink-0 truncate rounded-2xs bg-hover px-1.5 text-2xs text-fg-2">{serverName}</span>}
           {group && !serverName && (
             <span className="size-2 shrink-0 rounded-full" style={{ background: tones.base }} title={group.name} aria-label={group.name} />
           )}
@@ -102,7 +102,7 @@ function ContainerNodeImpl({ data }: NodeProps<ContainerFlowNode>) {
             <span className="nodrag" onClick={(e) => e.stopPropagation()}>
               <Menu
                 trigger={
-                  <button type="button" aria-label={t('container.menu', { name: c.name })} className="grid size-6 place-items-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg-1">
+                  <button type="button" aria-label={t('container.menu', { name: c.name })} className="grid size-6 place-items-center rounded-xs text-fg-3 hover:bg-hover hover:text-fg-1">
                     <MoreHorizontal size={14} aria-hidden />
                   </button>
                 }
@@ -111,7 +111,7 @@ function ContainerNodeImpl({ data }: NodeProps<ContainerFlowNode>) {
             </span>
           )}
         </div>
-        <p className="shrink-0 truncate font-mono text-[11px] text-fg-3" title={c.image}>
+        <p className="shrink-0 truncate font-mono text-2xs text-fg-3" title={c.image}>
           {c.image}
         </p>
         <div className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs">
@@ -127,7 +127,7 @@ function ContainerNodeImpl({ data }: NodeProps<ContainerFlowNode>) {
           )}
         </div>
         {live && sample ? (
-          <div className="mt-auto grid shrink-0 grid-cols-[28px_1fr_auto] items-center gap-x-2 gap-y-1 text-[11px]">
+          <div className="mt-auto grid shrink-0 grid-cols-[28px_1fr_auto] items-center gap-x-2 gap-y-1 text-2xs">
             <span className="text-fg-3">{t('container.cpu')}</span>
             <div className="flex items-center gap-2">
               <MetricBar fraction={sample.cpuPercent / 100} tone={sample.cpuPercent > 90 ? 'warn' : 'ok'} label={`${t('container.cpu')} ${percent(sample.cpuPercent, locale)}`} />
@@ -149,7 +149,7 @@ function ContainerNodeImpl({ data }: NodeProps<ContainerFlowNode>) {
             </span>
           </div>
         ) : (
-          <p className="mt-auto shrink-0 truncate text-[11px] text-fg-3">
+          <p className="mt-auto shrink-0 truncate text-2xs text-fg-3">
             {live ? (c.ports.length ? c.ports.join(' ') : '') : `${t('container.noLive')} · ${formatRelative(c.changedAt, now, locale)}`}
           </p>
         )}

@@ -79,7 +79,7 @@ export function StepOptions({
             <section className="rounded-lg border border-border-1 bg-bg-2/60 p-5">
               <div className="flex items-baseline justify-between">
                 <h3 className="text-sm font-semibold">{t('tasks.wizard.options.compression')}</h3>
-                <span className="num text-sm text-ok">{t('tasks.wizard.options.compressionValue', { level: o.compressionLevel })}</span>
+                <span className="tnum text-sm text-ok">{t('tasks.wizard.options.compressionValue', { level: o.compressionLevel })}</span>
               </div>
               <Slider
                 className="mt-3"
@@ -213,7 +213,7 @@ function Estimate({ kind, level, method, sourceBytes }: { kind: ResourceKind; le
         <div key={r.label} className="grid grid-cols-[120px_1fr_88px] items-center gap-3">
           <dt className="text-xs text-fg-3">{r.label}</dt>
           <div className="h-2 overflow-hidden rounded-full bg-hover" aria-hidden>
-            <div className="motion-css h-full origin-left rounded-full transition-transform duration-300" style={{ transform: `scaleX(${Math.min(1, r.f)})`, background: r.color }} />
+            <div className="h-full origin-left rounded-full transition-transform duration-smooth" style={{ transform: `scaleX(${Math.min(1, r.f)})`, background: r.color }} />
           </div>
           <dd className="num text-right text-sm text-fg-1">{r.value}</dd>
         </div>

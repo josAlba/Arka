@@ -174,7 +174,7 @@ function Explorer({
                 <button
                   type="button"
                   onClick={() => setCwd(path)}
-                  className={cx('truncate rounded px-1 py-0.5 hover:bg-hover', i === crumbs.length - 1 ? 'text-fg-1' : 'text-fg-2')}
+                  className={cx('truncate rounded-2xs px-1 py-0.5 hover:bg-hover', i === crumbs.length - 1 ? 'text-fg-1' : 'text-fg-2')}
                 >
                   {c}
                 </button>
@@ -227,8 +227,8 @@ function Explorer({
                 )}
               >
                 <Folder size={15} className="shrink-0 text-info" aria-hidden />
-                <span className="num min-w-0 flex-1 truncate text-[13px] text-fg-1">{e.name}</span>
-                <span className="num text-[11px] text-fg-3">{t('tasks.wizard.resource.folders', { count: e.fileCount ?? 0 })}</span>
+                <span className="num min-w-0 flex-1 truncate text-sm text-fg-1">{e.name}</span>
+                <span className="tnum text-2xs text-fg-3">{t('tasks.wizard.resource.folders', { count: e.fileCount ?? 0 })}</span>
                 <span className="num w-16 text-right text-xs text-fg-2">{formatBytes(e.sizeBytes, locale)}</span>
               </button>
             ) : e.name === ARKAIGNORE && onIgnore ? (
@@ -239,13 +239,13 @@ function Explorer({
                 className="flex h-8 w-full items-center gap-2.5 px-3 text-left text-fg-2 hover:bg-hover hover:text-fg-1"
               >
                 <ListPlus size={14} className="shrink-0 text-accent" aria-hidden />
-                <span className="num min-w-0 flex-1 truncate text-[12.5px]">{e.name}</span>
+                <span className="num min-w-0 flex-1 truncate text-xs">{e.name}</span>
                 <span className="num w-16 text-right text-xs">{formatBytes(e.sizeBytes, locale)}</span>
               </button>
             ) : (
               <div className="flex h-8 items-center gap-2.5 px-3 text-fg-3">
                 <File size={14} className="shrink-0" aria-hidden />
-                <span className="num min-w-0 flex-1 truncate text-[12.5px]">{e.name}</span>
+                <span className="num min-w-0 flex-1 truncate text-xs">{e.name}</span>
                 <span className="num w-16 text-right text-xs">{formatBytes(e.sizeBytes, locale)}</span>
               </div>
             )}
@@ -293,7 +293,7 @@ function GlobEditor({ label, hint, globs, onChange }: { label: string; hint: str
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: reduced ? 1 : 0.85 }}
                 transition={reduced ? reducedPreset : quick}
-                className="num inline-flex h-6 items-center gap-1 rounded-[6px] border border-border-2 bg-raised pr-0.5 pl-2 text-xs text-fg-1"
+                className="num inline-flex h-6 items-center gap-1 rounded-xs border border-border-2 bg-raised pr-0.5 pl-2 text-xs text-fg-1"
               >
                 {g}
                 <button
@@ -344,7 +344,7 @@ function Preview({
     <section className="rounded-md border border-border-1 bg-bg-2 p-4" aria-live="polite">
       <p className="text-xs text-fg-3">{t('tasks.wizard.resource.preview')}</p>
       <p className="mt-1 flex items-baseline gap-2">
-        <CountUp value={preview?.files ?? 0} format={(n) => formatNumber(Math.round(n), locale)} className="num text-[28px] font-semibold tracking-[-0.03em] text-fg-1" />
+        <CountUp value={preview?.files ?? 0} format={(n) => formatNumber(Math.round(n), locale)} className="num text-2xl font-semibold text-fg-1" />
         <span className="text-sm text-fg-2">{t('tasks.wizard.resource.filesUnit', { count: preview?.files ?? 0 })}</span>
         <span className="num ml-auto text-lg font-semibold text-ok">{formatBytes(preview?.bytes ?? 0, locale)}</span>
       </p>
@@ -352,14 +352,14 @@ function Preview({
         {t('tasks.wizard.resource.previewOf', { files: formatNumber(preview?.totalFiles ?? 0, locale), size: formatBytes(preview?.totalBytes ?? 0, locale) })}
       </p>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-hover" aria-hidden>
-        <div className="motion-css h-full origin-left rounded-full bg-accent transition-transform duration-500" style={{ transform: `scaleX(${share})` }} />
+        <div className="h-full origin-left rounded-full bg-accent transition-transform duration-draw" style={{ transform: `scaleX(${share})` }} />
       </div>
       {preview && preview.sample.length > 0 && (
         <>
           <p className="mt-3 text-xs text-fg-3">{t('tasks.wizard.resource.sample')}</p>
           <ul className="mt-1.5 flex flex-col gap-0.5">
             {preview.sample.slice(0, 4).map((s) => (
-              <li key={s} className="num truncate text-[11.5px] text-fg-2">
+              <li key={s} className="num truncate text-2xs text-fg-2">
                 {s}
               </li>
             ))}
@@ -395,7 +395,7 @@ function IgnoreSummary({ root, preview, onEdit }: { root: string; preview: FileS
         <p className="text-fg-3">{t('tasks.wizard.resource.ignore.excluded')}</p>
         <p className="mt-0.5 text-fg-1" data-testid="ignore-excluded">
           {(preview.ignoredFiles ?? 0) > 0 || dirs === 0 ? (
-            <span className="num font-medium">
+            <span className="tnum font-medium">
               {t('tasks.wizard.resource.ignore.summary', {
                 files: `${formatNumber(preview.ignoredFiles ?? 0, locale)} ${t('tasks.wizard.resource.filesUnit', { count: preview.ignoredFiles ?? 0 })}`,
                 size: formatBytes(preview.ignoredBytes ?? 0, locale),
@@ -429,7 +429,7 @@ function IgnoreSummary({ root, preview, onEdit }: { root: string; preview: FileS
           <p className="text-fg-3">{t('tasks.wizard.resource.ignore.why')}</p>
           <ul className="mt-1 flex flex-col gap-0.5" data-testid="ignore-why">
             {ignored.slice(0, EXPLAINED).map((e) => (
-              <li key={e.path} className="num grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 text-[11.5px]">
+              <li key={e.path} className="num grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 text-2xs">
                 <span className="flex min-w-0 items-center gap-1.5 text-fg-2">
                   {e.isDir ? <Folder size={12} aria-hidden className="shrink-0 text-fg-3" /> : <FileX2 size={12} aria-hidden className="shrink-0 text-fg-3" />}
                   <span className="truncate">{e.isDir ? `${e.path}/` : e.path}</span>

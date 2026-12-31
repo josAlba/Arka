@@ -105,7 +105,7 @@ export function NodeCard({
           // Offline: the node keeps its colour, very attenuated (only "disabled" is grey).
           filter: desaturate ? 'saturate(0.4)' : undefined,
           boxShadow: halo ? `0 0 0 1px ${color}, 0 0 30px -6px ${moving ? tones.glow : tones.halo}, var(--shadow-node)` : undefined,
-          transition: 'box-shadow 400ms ease-in-out',
+          transition: 'box-shadow var(--motion-crossfade) ease-in-out',
           ...style,
         }}
       >
@@ -113,7 +113,7 @@ export function NodeCard({
           <span
             aria-hidden
             className="absolute top-3.5 bottom-3.5 left-0 w-[3px] rounded-r-full"
-            style={{ background: color, opacity: edgeStrength === 'strong' ? 1 : 0.6, transition: 'background-color 400ms ease-in-out' }}
+            style={{ background: color, opacity: edgeStrength === 'strong' ? 1 : 0.6, transition: 'background-color var(--motion-crossfade) ease-in-out' }}
           />
         )}
         {children}

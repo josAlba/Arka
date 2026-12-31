@@ -7,7 +7,7 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { IndeterminateBar } from '@/design-system/primitives';
-import { progressSpring, reduced as reducedPreset, spring } from '@/design-system/motion';
+import { progressSpring, quick, reduced as reducedPreset } from '@/design-system/motion';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { RunProgressDto } from '@/lib/contracts';
 import { formatBytes, formatEta, formatPercent, formatThroughput } from '@/lib/format';
@@ -40,7 +40,7 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
             {preparingLabel(t, progress)}
           </span>
         ) : (
-          <span className="num text-2xl font-semibold tracking-[-0.03em] text-fg-1">{formatPercent(fraction, locale)}</span>
+          <span className="num text-2xl font-semibold text-fg-1">{formatPercent(fraction, locale)}</span>
         )}
       </div>
       {preparing ? (
@@ -56,11 +56,10 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
             <span className="sr-only">{t(`phase.${phase}`)}</span>
             <motion.span
               aria-hidden
-              className={cx('block h-1 rounded-full', i <= current ? 'bg-ok' : 'bg-border-2')}
-              animate={{ opacity: i === current && !reduced ? [1, 0.45, 1] : i < current ? 0.55 : 1 }}
-              transition={
-                reduced ? reducedPreset : i === current ? { duration: 1.2, repeat: Infinity, ease: 'easeInOut' } : spring.snappy
-              }
+              className={cx('block h-1 rounded-full', i <= current ? 'bg-ok' : 'bg-border-2', i === current && 'loop-warn')}
+              initial={false}
+              animate={{ opacity: i < current ? 0.55 : 1 }}
+              transition={reduced ? reducedPreset : quick}
             />
           </li>
         ))}
@@ -94,13 +93,13 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
       </dl>
       )}
       {folder && (
-        <p className="num truncate text-[11px] text-fg-3" title={progress.currentItem}>
+        <p className="num truncate text-2xs text-fg-3" title={progress.currentItem}>
           {folder}
         </p>
       )}
       {progress.retryAttempt && <p className="text-xs text-fg-2">{t('panel.retryAttempt', { attempt: progress.retryAttempt })}</p>}
       {progress.phase === 'extracting' && progress.itemsTotal !== undefined && (
-        <p className="num text-xs text-fg-2">
+        <p className="tnum text-xs text-fg-2">
           {t('panel.fileProgress', { done: progress.itemsDone.toLocaleString(locale), total: progress.itemsTotal.toLocaleString(locale) })}
           {progress.filesPerSecond !== undefined && ` · ${t('panel.fileRate', { rate: progress.filesPerSecond.toLocaleString(locale) })}`}
         </p>

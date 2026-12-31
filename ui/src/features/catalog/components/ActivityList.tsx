@@ -111,7 +111,7 @@ function ActivityRow({ entry: a, names }: { entry: ActivityDto; names: Map<strin
       <CategoryIcon category={a.category} level={a.level} />
       <span className="flex min-w-0 flex-1 flex-col gap-1 pt-1">
         <span className={cx('line-clamp-2 text-sm leading-snug', a.level === 'error' ? 'text-fg-1' : 'text-fg-1/90')}>{a.message}</span>
-        <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-3">
+        <span className="flex flex-wrap items-center gap-1.5 text-2xs text-fg-3">
           <span>{t(`catalog.categories.${a.category}`)}</span>
           {server && a.serverId && <ServerChip serverId={a.serverId} name={server} />}
           {plan && <Chip>{plan}</Chip>}
@@ -123,7 +123,7 @@ function ActivityRow({ entry: a, names }: { entry: ActivityDto; names: Map<strin
         </Badge>
       )}
       <span className="grid w-6 shrink-0 place-items-center pt-1.5 text-fg-3" aria-hidden>
-        {clickable && <ChevronRight size={15} className="transition-transform duration-150 group-hover:translate-x-0.5" />}
+        {clickable && <ChevronRight size={15} className="transition-transform full-motion:group-hover:translate-x-0.5" />}
       </span>
     </>
   );
@@ -134,7 +134,7 @@ function ActivityRow({ entry: a, names }: { entry: ActivityDto; names: Map<strin
       onClick={() => a.runId && openRun(a.runId)}
       aria-label={`${a.message} — ${t('catalog.activity.openRun')}`}
       data-activity={a.id}
-      className={cx(cls, 'transition-colors duration-150 hover:bg-hover')}
+      className={cx(cls, 'transition-colors hover:bg-hover')}
     >
       {body}
     </button>
@@ -149,7 +149,7 @@ function ActivityRow({ entry: a, names }: { entry: ActivityDto; names: Map<strin
 function ServerChip({ serverId, name }: { serverId: string; name: string }) {
   const server = useServerIdentity(serverId);
   return (
-    <span className="inline-flex max-w-48 items-center gap-1 rounded-[5px] border border-border-1 py-px pr-1.5 pl-0.5 text-fg-2">
+    <span className="inline-flex max-w-48 items-center gap-1 rounded-2xs border border-border-1 py-px pr-1.5 pl-0.5 text-fg-2">
       <IdentityMark identity={server?.identity} {...(server ? { accesses: server.accesses } : {})} size={13} />
       <span className="truncate">{name}</span>
     </span>
@@ -157,5 +157,5 @@ function ServerChip({ serverId, name }: { serverId: string; name: string }) {
 }
 
 function Chip({ children }: { children: string }) {
-  return <span className="max-w-48 truncate rounded-[5px] border border-border-1 px-1.5 py-px text-fg-2">{children}</span>;
+  return <span className="max-w-48 truncate rounded-2xs border border-border-1 px-1.5 py-px text-fg-2">{children}</span>;
 }

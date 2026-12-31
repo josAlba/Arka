@@ -22,7 +22,7 @@ export function DiffView({ before, after, beforeLabel, afterLabel }: { before: s
           <span aria-hidden className="num font-semibold text-ok">+</span>
           {afterLabel}
         </span>
-        <span className="num ml-auto">{t('diff.summary', { added: result.added, removed: result.removed })}</span>
+        <span className="tnum ml-auto">{t('diff.summary', { added: result.added, removed: result.removed })}</span>
       </div>
       {result.truncated ? (
         <p className="rounded-sm bg-hover px-3 py-2 text-sm text-fg-2">{t('diff.tooDifferent', { added: result.added, removed: result.removed })}</p>

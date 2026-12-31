@@ -60,7 +60,7 @@ const Pills = memo(function Pills({ refs, headBranch, onCheckout }: { refs: GitR
             onKeyDown={target && onCheckout ? (e) => e.key === 'Enter' && onCheckout(target) : undefined}
             data-ref={r.name}
             data-kind={r.kind}
-            className={`inline-flex max-w-[92px] shrink-0 items-center gap-1 truncate rounded-full border px-2 py-px text-[11px] font-medium ${
+            className={`inline-flex max-w-[92px] shrink-0 items-center gap-1 truncate rounded-full border px-2 py-px text-2xs font-medium ${
               current ? 'border-transparent bg-accent text-accent-fg' : r.kind === 'tag' ? 'border-border-2 text-fg-2' : r.kind === 'remote' ? 'border-dashed border-border-2 text-fg-2' : 'border-border-2 bg-bg-2 text-fg-1'
             }`}
           >
@@ -70,7 +70,7 @@ const Pills = memo(function Pills({ refs, headBranch, onCheckout }: { refs: GitR
         );
       })}
       {refs.length > 2 && (
-        <span className="shrink-0 text-[11px] text-fg-3" title={refs.slice(2).map((r) => r.name).join(', ')}>
+        <span className="shrink-0 text-2xs text-fg-3" title={refs.slice(2).map((r) => r.name).join(', ')}>
           +{refs.length - 2}
         </span>
       )}

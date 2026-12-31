@@ -107,7 +107,8 @@ export default function ServersScreen() {
     >
       {servers.isError && !servers.data ? (
         <LoadError error={servers.error} onRetry={() => void servers.refetch()} />
-      ) : servers.isPending ? (
+      ) : servers.isPending || groups.isPending ? (
+        // Both at once: painting the cards before their groups made them fly between sections.
         <div className="grid grid-cols-[repeat(auto-fill,minmax(360px,1fr))] gap-4">
           {Array.from({ length: 6 }, (_, i) => (
             <Skeleton key={i} className="h-[248px] rounded-node" />
@@ -118,7 +119,7 @@ export default function ServersScreen() {
           <span className="grid size-12 place-items-center rounded-lg bg-tint-ok text-ok">
             <ServerCog size={22} aria-hidden />
           </span>
-          <h2 className="mt-5 text-xl font-semibold tracking-[-0.02em]">{t('servers.empty.title')}</h2>
+          <h2 className="mt-5 text-xl font-semibold">{t('servers.empty.title')}</h2>
           <p className="mt-2 text-md leading-relaxed text-fg-2">{t('servers.empty.body')}</p>
           <Button variant="primary" className="mt-6" icon={<Plus size={15} aria-hidden />} onClick={() => openCreate()}>
             {t('servers.empty.cta')}

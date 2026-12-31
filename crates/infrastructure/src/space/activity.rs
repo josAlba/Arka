@@ -21,7 +21,7 @@ pub(crate) struct SpaceEntry {
 /// `name`: the name of the server (`None` for this computer).
 pub(crate) fn describe(event: &SpaceEvent, name: Option<&str>) -> Option<SpaceEntry> {
     let subject = event.subject();
-    let who = name.unwrap_or("Este Mac").to_owned();
+    let who = name.unwrap_or(format::THIS_COMPUTER).to_owned();
     let category = match subject {
         SpaceSubject::Server(_) => ActivityCategory::Health,
         _ => ActivityCategory::System,
@@ -163,7 +163,10 @@ mod tests {
         let e = describe(&back, None).unwrap();
         assert_eq!(
             e.message,
-            "Este Mac vuelve a tener espacio en /Volumes/Backup"
+            format!(
+                "{} vuelve a tener espacio en /Volumes/Backup",
+                format::THIS_COMPUTER
+            )
         );
         assert_eq!(e.category, ActivityCategory::System);
     }

@@ -60,7 +60,7 @@ export function Field({ label, hint, error, children, className, aside }: FieldP
 }
 
 export const INPUT_CLASS =
-  'h-8 w-full min-w-0 rounded-sm border border-border-2 bg-bg-0/60 px-2.5 text-sm text-fg-1 outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-fg-3 hover:border-fg-3/60 focus-visible:border-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info/30 aria-[invalid=true]:border-err/70 disabled:opacity-50';
+  'h-8 w-full min-w-0 rounded-sm border border-border-2 bg-bg-0/60 px-2.5 text-sm text-fg-1 outline-none transition-[border-color,box-shadow] placeholder:text-fg-3 hover:border-fg-3/60 focus-visible:border-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info/30 aria-[invalid=true]:border-err/70 disabled:opacity-50';
 
 export interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   mono?: boolean;

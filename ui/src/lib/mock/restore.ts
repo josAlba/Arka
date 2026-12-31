@@ -7,6 +7,7 @@
  *
  * Pure with respect to time: `tick(now)` is driven from outside, like the engine.
  */
+import { platformWording } from '@/lib/platform';
 import type {
   ConflictPolicy,
   PageDto,
@@ -480,7 +481,7 @@ export class MockRestores {
       busy.add(key);
       item.dto.state = 'running';
       this.openPhase(item, 'fetching', now);
-      this.line(job, now, 'info', `${this.itemLabel(item)}: leyendo ${item.dto.versionFile} de Este Mac`);
+      this.line(job, now, 'info', `${this.itemLabel(item)}: leyendo ${item.dto.versionFile} de ${platformWording('Este Mac')}`);
       this.emitItem(job, item);
       this.invalidate(job);
     }

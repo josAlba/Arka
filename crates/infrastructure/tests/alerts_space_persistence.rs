@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use arka_application::format::THIS_COMPUTER;
 use arka_application::ops::alerts::ports::{AlertFilter, AlertReader, AlertRepository};
 use arka_application::ports::{
     ActivityFilter, ActivityPageRequest, ActivityReader, OutboxWriter, PageRequest,
@@ -83,9 +84,12 @@ async fn the_space_watch_round_trips_and_feeds_rm_space_and_the_activity() {
         .await
         .unwrap();
     assert!(
-        activity.items.iter().any(|a| a
-            .message
-            .starts_with("Este Mac: queda un 4 % libre en /Volumes/Backup")),
+        activity
+            .items
+            .iter()
+            .any(|a| a.message.starts_with(&format!(
+                "{THIS_COMPUTER}: queda un 4 % libre en /Volumes/Backup"
+            ))),
         "{:?}",
         activity.items
     );

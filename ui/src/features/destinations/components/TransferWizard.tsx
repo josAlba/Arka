@@ -300,7 +300,7 @@ function TargetOption({ destination: d, selected, onSelect }: { destination: Des
         <span className="block truncate text-sm font-medium text-fg-1">{d.name}</span>
         <span className="flex items-center gap-2">
           <StatusLabel destination={d} />
-          {d.freeBytes !== undefined && <span className="num text-xs text-fg-3">{t('transfer.free', { size: formatBytes(d.freeBytes, locale) })}</span>}
+          {d.freeBytes !== undefined && <span className="tnum text-xs text-fg-3">{t('transfer.free', { size: formatBytes(d.freeBytes, locale) })}</span>}
         </span>
       </span>
     </button>
@@ -334,13 +334,13 @@ function Summary({
       </div>
       <dl className="grid grid-cols-[200px_1fr] gap-x-4 gap-y-2 text-sm">
         <dt className="text-fg-3">{t('transfer.summary.versions')}</dt>
-        <dd className="num font-medium" data-testid="transfer-summary-versions">
+        <dd className="tnum font-medium" data-testid="transfer-summary-versions">
           {t('transfer.summary.versionsValue', { count: p.versions, size: bytes(p.bytes) })}
         </dd>
         {p.alreadyPresent > 0 && (
           <>
             <dt className="text-fg-3">{t('transfer.summary.present')}</dt>
-            <dd className="num">{t('transfer.summary.presentValue', { count: p.alreadyPresent, size: bytes(p.alreadyPresentBytes) })}</dd>
+            <dd className="tnum">{t('transfer.summary.presentValue', { count: p.alreadyPresent, size: bytes(p.alreadyPresentBytes) })}</dd>
           </>
         )}
         <dt className="text-fg-3">{t('transfer.summary.time')}</dt>

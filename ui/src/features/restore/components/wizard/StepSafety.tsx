@@ -54,12 +54,12 @@ export function StepSafety({
       <StepTitle title={t('restore.wizard.safety.title')} body={t('restore.wizard.safety.body')} />
       <section
         className={cx(
-          'relative overflow-hidden rounded-lg border px-5 py-5 transition-colors duration-300',
+          'relative overflow-hidden rounded-lg border px-5 py-5 transition-colors duration-smooth',
           on ? 'border-accent/45 bg-tint-ok' : needed ? 'border-warn/40 bg-tint-warn' : 'border-border-1 bg-bg-2/70',
         )}
       >
         <div className="flex items-start gap-4">
-          <span className={cx('grid size-12 shrink-0 place-items-center rounded-full transition-colors duration-300', on ? 'bg-accent text-accent-fg' : 'bg-hover text-fg-2')}>
+          <span className={cx('grid size-12 shrink-0 place-items-center rounded-full transition-colors duration-smooth', on ? 'bg-accent text-accent-fg' : 'bg-hover text-fg-2')}>
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
                 key={on ? 'on' : 'off'}
@@ -163,7 +163,7 @@ function ConfirmField({
   const wrong = !ok && (value.length >= db.length || (showIssues && value.length > 0));
   const missing = showIssues && value.length === 0;
   return (
-    <div className={cx('rounded-lg border px-5 py-4 transition-colors duration-200', ok ? 'border-border-1 bg-bg-2/70' : 'border-err/40 bg-tint-err')}>
+    <div className={cx('rounded-lg border px-5 py-4 transition-colors', ok ? 'border-border-1 bg-bg-2/70' : 'border-err/40 bg-tint-err')}>
       <p className="flex items-start gap-2 text-sm text-fg-1">
         <TriangleAlert size={15} className="mt-0.5 shrink-0 text-err" aria-hidden />
         <span>{body}</span>
@@ -180,7 +180,7 @@ function ConfirmField({
           aria-label={t('restore.wizard.safety.confirmLabel', { db })}
           aria-invalid={wrong || missing || undefined}
           className={cx(
-            'num h-10 w-80 rounded-sm border bg-bg-0/70 px-3 text-md text-fg-1 outline-none placeholder:text-fg-3/60 focus-visible:ring-2',
+            'num h-10 w-80 rounded-sm border bg-bg-0/70 px-3 text-md text-fg-1 outline-none placeholder:text-fg-3 focus-visible:ring-2',
             ok ? 'border-accent/70 focus-visible:ring-accent/30' : wrong || missing ? 'border-err/70 focus-visible:ring-err/30' : 'border-border-2 focus-visible:ring-info/30',
           )}
         />

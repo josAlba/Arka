@@ -230,6 +230,12 @@ pub trait FileWriter: Send + Sync {
         data: Box<dyn AsyncRead + Unpin + Send>,
         ctx: &TransferContext,
     ) -> Result<u64, ConnectorError>;
+    /// The relative path to write instead of `relative`, when where this writes cannot hold
+    /// that name (Windows and `a:b`). `None`: it is written as it is. Two different paths
+    /// never get the same one.
+    fn renamed(&self, _conn: &ResolvedAccess, _relative: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Resolves the restorer or writer of an access kind (OCP, like `ConnectorRegistry`).

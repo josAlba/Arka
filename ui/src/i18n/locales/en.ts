@@ -108,14 +108,16 @@ export const en: Translation = {
   },
   platform: {
     windows: {
-      tagline: 'Backups of your servers on this PC',
-      thisComputer: 'This PC',
-      thisComputerAria: 'This PC, {{name}}: {{free}} free, {{versions}} versions, {{active}} active copies',
-      showInFileManager: 'Show in File Explorer',
-      secretStore: 'Windows Credential Manager',
-      serverEditorDescription:
-        'Where it is and how to get in. Passwords and passphrases are stored in the Windows Credential Manager, never in Arka.',
-      passwordKept: 'Stored in the Credential Manager. Type another one to replace it.',
+      pgDumpHint: 'Copies use pg_dump on this PC (it comes with the PostgreSQL installer for Windows); “Test access” tells which one.',
+      logsHint: 'The detailed log of each copy, in %LOCALAPPDATA%\\Arka\\logs\\runs.',
+      redisNetworkHint:
+        'redis-cli --rdb from this PC (it comes with Memurai or Redis for Windows). Redis must accept connections from this PC; the data travel unencrypted.',
+    },
+    linux: {
+      pgDumpHint: 'Copies use pg_dump on this computer (for example, sudo apt install postgresql-client); “Test access” tells which one.',
+      logsHint: 'The detailed log of each copy, in ~/.local/share/Arka/logs/runs.',
+      redisNetworkHint:
+        'redis-cli --rdb from this computer (for example, sudo apt install redis-tools). Redis must accept connections from this computer; the data travel unencrypted.',
     },
   },
   model: {

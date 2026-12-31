@@ -137,7 +137,7 @@ function PickCard({
         <Icon size={15} aria-hidden />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className={cx('truncate text-sm font-semibold text-fg-1', lane.kind === 'files' && 'num text-[12.5px]')}>{lane.title}</span>
+        <span className={cx('truncate text-sm font-semibold text-fg-1', lane.kind === 'files' && 'num text-xs')}>{lane.title}</span>
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.span
             key={v?.id ?? 'none'}
@@ -148,7 +148,7 @@ function PickCard({
             className={cx('num truncate text-xs', v ? 'text-fg-2' : 'text-warn')}
           >
             {v ? formatMoment(v.createdAt, locale, now) : t('restore.wizard.when.noneBefore')}
-            {v && <span className="block truncate font-sans text-[11px] text-fg-3">{`${formatBytes(v.originalSize, locale)} · ${v.contents}`}</span>}
+            {v && <span className="block truncate font-sans text-2xs text-fg-3">{`${formatBytes(v.originalSize, locale)} · ${v.contents}`}</span>}
           </motion.span>
         </AnimatePresence>
       </span>
@@ -165,7 +165,7 @@ function PickCard({
         </Tooltip>
       )}
       {pinned && (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: tones.tint, color: tones.vivid }}>
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium" style={{ background: tones.tint, color: tones.vivid }}>
           <Crosshair size={10} aria-hidden />
           {t('restore.wizard.when.pinned')}
         </span>

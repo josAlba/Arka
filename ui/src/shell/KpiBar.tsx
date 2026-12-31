@@ -140,12 +140,12 @@ function Kpi({
       whileTap={reduced ? {} : { y: 0 }}
       transition={reduced ? reducedPreset : instant}
       className={cx(
-        '-mx-2 flex items-center gap-2.5 rounded-md px-2 py-1 whitespace-nowrap transition-[opacity,background-color] duration-300 hover:bg-hover hover:opacity-100 focus-visible:outline-2 focus-visible:outline-accent',
+        '-mx-2 flex items-center gap-2.5 rounded-md px-2 py-1 whitespace-nowrap transition-[opacity,background-color] duration-smooth hover:bg-hover hover:opacity-100',
         muted && 'opacity-60',
       )}
     >
       {icon}
-      <span className="num text-xl font-semibold tracking-[-0.03em] text-fg-1">{value}</span>
+      <span className="num text-xl font-semibold text-fg-1">{value}</span>
       {extra && <span className="text-sm">{extra}</span>}
       <span className="text-sm text-fg-2">{label}</span>
       {/* The figure and its label stay in the accessible name; this says where it leads. */}

@@ -68,7 +68,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, s
             disabled={o.disabled}
             onClick={() => onChange(o.value)}
             className={cx(
-              'relative inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium whitespace-nowrap transition-colors duration-150 disabled:opacity-40',
+              'relative inline-flex items-center justify-center gap-1.5 rounded-xs font-medium whitespace-nowrap transition-colors disabled:opacity-40',
               size === 'sm' ? 'h-6 px-2.5 text-xs' : 'h-7 px-3 text-sm',
               stretch && 'flex-1',
               active ? 'text-fg-1' : 'text-fg-3 hover:text-fg-1',
@@ -77,7 +77,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, s
             {active && (
               <motion.span
                 layoutId={`seg-${id}`}
-                className="absolute inset-0 rounded-[6px] border border-border-2 bg-raised shadow-node"
+                className="absolute inset-0 rounded-xs border border-border-2 bg-raised shadow-node"
                 transition={reduced ? reducedPreset : spring.snappy}
               />
             )}

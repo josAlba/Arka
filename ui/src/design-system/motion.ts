@@ -95,18 +95,23 @@ export function pick<T extends Transition>(full: T, isReduced: boolean): Transit
   return isReduced ? reduced : full;
 }
 
-/** Writes loop timings as CSS custom properties (single source of truth). */
-export function applyMotionTokens(root: HTMLElement = document.documentElement): void {
+/**
+ * Writes the presets as CSS custom properties (single source of truth). With reduced motion the
+ * durations of the CSS transitions collapse to the short fade, as `pick()` does for Motion.
+ */
+export function applyMotionTokens(isReduced = false, root: HTMLElement = document.documentElement): void {
   const s = (v: number) => `${v}s`;
-  root.style.setProperty('--motion-instant', s(instant.duration));
-  root.style.setProperty('--motion-quick', s(quick.duration));
-  root.style.setProperty('--motion-smooth', s(smooth.duration));
+  const transition = (v: number) => s(isReduced ? Math.min(v, reduced.duration) : v);
+  root.style.setProperty('--motion-instant', transition(instant.duration));
+  root.style.setProperty('--motion-quick', transition(quick.duration));
+  root.style.setProperty('--motion-smooth', transition(smooth.duration));
+  root.style.setProperty('--motion-draw', transition(draw.duration));
   root.style.setProperty('--motion-reduced', s(reduced.duration));
   root.style.setProperty('--motion-heartbeat', s(heartbeat.periodS));
   root.style.setProperty('--motion-warn', s(warnBlink.periodS));
   root.style.setProperty('--motion-warn-min', String(warnBlink.min));
   root.style.setProperty('--motion-pending', s(pendingDrift.periodS));
   root.style.setProperty('--motion-ambient', s(ambient.duration));
-  root.style.setProperty('--motion-crossfade', s(stateCrossfade.duration));
+  root.style.setProperty('--motion-crossfade', transition(stateCrossfade.duration));
   root.style.setProperty('--ease-standard', `cubic-bezier(${EASE_STANDARD.join(',')})`);
 }

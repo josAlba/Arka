@@ -4,6 +4,7 @@
  * pause / verification bands), the scripts "Probar", the run conditions (`?battery=1`
  * simulates a laptop on battery: copies wait and "Copiar ahora" asks) and `~/.ssh/config`.
  */
+import { platformWording } from '@/lib/platform';
 import type { PlanDto } from '../contracts';
 import type {
   CalendarBandDto,
@@ -268,7 +269,7 @@ export class MockDaily {
       runs,
       failures: [...failures.values()].sort((a, b) => b.failures - a.failures),
       stale,
-      storage: [{ name: 'Este Mac', usedBytes: used, growthBytes: Math.round(used * 0.06), freeBytes: 1_210_000_000_000, totalBytes: 2_000_000_000_000, level: 'ok' }],
+      storage: [{ name: platformWording('Este Mac'), usedBytes: used, growthBytes: Math.round(used * 0.06), freeBytes: 1_210_000_000_000, totalBytes: 2_000_000_000_000, level: 'ok' }],
       lowSpace: [{ subject: 'web-01', path: '/var/www', freeBytes: 3_100_000_000, totalBytes: 80_000_000_000, level: 'low' }],
       alerts: runs.failed > 0 ? [{ title: `Copia fallida · ${[...failures.values()][0]?.planName ?? ''}`, severity: 'critical', count: runs.failed }] : [],
       verification: { passes: 1, damaged: 0, damagedNow: 0 },

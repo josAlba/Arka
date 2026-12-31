@@ -283,8 +283,8 @@ export function TaskWizard({ initial, initialStep, servers, plans, plan, onClose
               transition={reduced ? reducedPreset : spring.soft}
             >
               <aside className="flex w-[248px] shrink-0 flex-col border-r border-border-1 bg-bg-0/40 px-5 py-6">
-                <RadixDialog.Title className="text-lg font-semibold tracking-[-0.02em]">{title}</RadixDialog.Title>
-                <p className="num mt-1 text-xs text-fg-3" aria-hidden>
+                <RadixDialog.Title className="text-lg font-semibold">{title}</RadixDialog.Title>
+                <p className="tnum mt-1 text-xs text-fg-3" aria-hidden>
                   {t('tasks.wizard.stepOf', { n: index + 1, total: STEPS.length })}
                 </p>
                 <p className="sr-only" aria-live="polite">

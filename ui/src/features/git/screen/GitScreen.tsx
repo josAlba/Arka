@@ -28,7 +28,7 @@ import { useToasts } from '@/shell/toasts';
 import { openGitRepository } from '../entry';
 import { NO_FILTERS, REPO_ACCESSES, filterRows, sortRows, statusWindow, treeState, type GitFilters, type GitRow, type GitSort, type GitSortKey, type RowStatus } from '../model/table';
 
-const GRID = 'grid grid-cols-[minmax(140px,0.9fr)_minmax(200px,1.4fr)_minmax(110px,0.8fr)_minmax(200px,1.4fr)_minmax(130px,0.9fr)_96px_minmax(120px,0.8fr)_96px] items-center gap-x-4';
+const GRID = 'grid grid-cols-[minmax(116px,0.9fr)_minmax(150px,1.4fr)_minmax(92px,0.8fr)_minmax(156px,1.4fr)_minmax(112px,0.9fr)_minmax(72px,96px)_minmax(100px,0.8fr)_minmax(76px,96px)] items-center gap-x-4';
 const COLUMNS: GitSortKey[] = ['server', 'path', 'branch', 'commit', 'tree', 'sync', 'mode', 'detected'];
 
 export default function GitScreen() {
@@ -181,7 +181,7 @@ function GitTable({ rows, sort, onSort }: { rows: GitRow[]; sort: GitSort; onSor
                 type="button"
                 onClick={() => onSort(c)}
                 aria-label={t('tab.sortBy', { column: t(`tab.columns.${c}`) })}
-                className={cx('inline-flex items-center gap-1 rounded-sm hover:text-fg-1 focus-visible:outline-2 focus-visible:outline-accent', active && 'text-fg-1')}
+                className={cx('inline-flex items-center gap-1 rounded-sm hover:text-fg-1', active && 'text-fg-1')}
               >
                 {t(`tab.columns.${c}`)}
                 <Icon size={11} aria-hidden className={active ? 'opacity-100' : 'opacity-40'} />
@@ -231,7 +231,7 @@ function GitTableRow({ row, index }: { row: GitRow; index: number }) {
       transition={reduced ? reducedPreset : { ...smooth, delay: Math.min(index, stagger.listMax) * stagger.list }}
       className={cx(
         GRID,
-        'relative min-h-[60px] cursor-pointer border-b border-border-1 px-5 py-2.5 text-sm transition-colors last:border-b-0 hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+        'relative min-h-[60px] cursor-pointer border-b border-border-1 px-5 py-2.5 text-sm transition-colors last:border-b-0 hover:bg-hover focus-visible:bg-hover focus-visible:-outline-offset-2',
       )}
     >
       <span role="cell" className="min-w-0">
@@ -356,7 +356,7 @@ function EmptyGit({ servers, onAdd }: { servers: { id: string; name: string }[];
       <span className="grid size-12 place-items-center rounded-lg border border-dashed border-border-2 text-fg-3">
         <FolderGit2 size={20} aria-hidden />
       </span>
-      <h2 className="mt-5 text-xl font-semibold tracking-[-0.02em]">{t('tab.empty.title')}</h2>
+      <h2 className="mt-5 text-xl font-semibold">{t('tab.empty.title')}</h2>
       <p className="mt-2 text-sm leading-relaxed text-fg-2">{t('tab.empty.body')}</p>
       <div className="mt-6 flex gap-2">
         <DetectButton servers={servers} />
@@ -411,7 +411,7 @@ function AddPathDialog({ servers, onClose }: { servers: { id: string; name: stri
               id={id}
               value={serverId}
               onChange={(e) => setServerId(e.target.value)}
-              className="h-9 rounded-sm border border-border-2 bg-bg-0 px-2.5 text-sm text-fg-1 focus-visible:outline-2 focus-visible:outline-accent"
+              className="h-9 rounded-sm border border-border-2 bg-bg-0 px-2.5 text-sm text-fg-1"
             >
               {servers.map((s) => (
                 <option key={s.id} value={s.id}>

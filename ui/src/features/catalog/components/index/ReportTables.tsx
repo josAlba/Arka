@@ -45,7 +45,7 @@ export function ReportTables({ report }: { report: VersionReportDto }) {
       <section aria-label={t('catalog.index.tables.label')}>
         <SectionTitle aside={t('catalog.index.tables.count', { count: report.tables.length })}>{t('catalog.index.report.tabs.tables')}</SectionTitle>
         <div role="table" aria-label={t('catalog.index.tables.label')} className="overflow-hidden rounded-md border border-border-1">
-          <div role="row" className={cx(GRID, 'h-9 border-b border-border-1 bg-bg-2 px-3 text-[11px] font-medium text-fg-3')}>
+          <div role="row" className={cx(GRID, 'h-9 border-b border-border-1 bg-bg-2 px-3 text-2xs font-medium text-fg-3')}>
             {COLUMNS.map((c) => {
               const active = sort.key === c.key;
               const Icon = active ? (sort.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown;
@@ -79,10 +79,10 @@ export function ReportTables({ report }: { report: VersionReportDto }) {
               const kind = asObjectKind(o.kind);
               return (
                 <li key={`${o.kind}:${o.name}`} className="flex min-w-0 items-center gap-3 rounded-md border border-border-1 bg-bg-2 px-3 py-2">
-                  <span className="w-28 shrink-0 text-[11px] text-fg-3">{kind ? t(`catalog.index.tables.objectKinds.${kind}`) : o.kind}</span>
+                  <span className="w-28 shrink-0 text-2xs text-fg-3">{kind ? t(`catalog.index.tables.objectKinds.${kind}`) : o.kind}</span>
                   <span className="num min-w-0 flex-1 truncate text-xs text-fg-1">{o.name}</span>
                   {o.definer && (
-                    <span className="num hidden truncate text-[11px] text-fg-3 xl:inline" title={`${t('catalog.index.tables.definer')}: ${o.definer}`}>
+                    <span className="num hidden truncate text-2xs text-fg-3 xl:inline" title={`${t('catalog.index.tables.definer')}: ${o.definer}`}>
                       {o.definer}
                     </span>
                   )}
@@ -105,7 +105,7 @@ function TableRow({ table, open, onToggle }: { table: ReportTableDto; open: bool
   const bytes = (n: number | undefined) => (n === undefined ? '—' : formatBytes(n, locale));
   return (
     <div role="rowgroup" className="border-b border-border-1 last:border-b-0" data-table={table.name}>
-      <div role="row" className={cx(GRID, 'min-h-10 px-3 py-1.5 transition-colors duration-150 hover:bg-hover', open && 'bg-hover')}>
+      <div role="row" className={cx(GRID, 'min-h-10 px-3 py-1.5 transition-colors hover:bg-hover', open && 'bg-hover')}>
         <span role="cell" className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
@@ -114,11 +114,11 @@ function TableRow({ table, open, onToggle }: { table: ReportTableDto; open: bool
             aria-label={open ? t('catalog.index.tables.hideSql', { table: table.name }) : t('catalog.index.tables.showSql', { table: table.name })}
             className="grid size-6 shrink-0 place-items-center rounded-sm text-fg-3 hover:bg-hover hover:text-fg-1"
           >
-            <ChevronRight size={13} aria-hidden className={cx('transition-transform duration-150', open && 'rotate-90')} />
+            <ChevronRight size={13} aria-hidden className={cx('transition-transform', open && 'rotate-90')} />
           </button>
           <span className="num truncate text-xs text-fg-1">{table.name}</span>
           {table.kind === 'view' && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-fg-3">
+            <span className="inline-flex items-center gap-1 text-2xs text-fg-3">
               <Eye size={11} aria-hidden />
               {t('catalog.index.tables.view')}
             </span>
@@ -150,11 +150,11 @@ function TableRow({ table, open, onToggle }: { table: ReportTableDto; open: bool
                   onClick={() => sql.copy(table.createSql ?? '')}
                   className="absolute top-1.5 right-1.5"
                 />
-                <pre className="num overflow-x-auto px-3 py-2.5 text-[11.5px] leading-relaxed text-fg-2" data-testid="create-sql">
+                <pre className="num overflow-x-auto px-3 py-2.5 text-2xs leading-relaxed text-fg-2" data-testid="create-sql">
                   {table.createSql}
                 </pre>
                 {(table.engine || table.collation) && (
-                  <p className="num border-t border-border-1 px-3 py-1.5 text-[11px] text-fg-3">{[table.engine, table.collation].filter(Boolean).join(' · ')}</p>
+                  <p className="num border-t border-border-1 px-3 py-1.5 text-2xs text-fg-3">{[table.engine, table.collation].filter(Boolean).join(' · ')}</p>
                 )}
               </div>
             ) : (

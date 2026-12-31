@@ -26,7 +26,7 @@ function Chip({ active, onClick, children, color }: { active: boolean; onClick: 
       aria-pressed={active}
       onClick={onClick}
       className={cx(
-        'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-150',
+        'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
         active ? 'border-accent/60 bg-tint-ok text-fg-1' : 'border-border-1 text-fg-2 hover:border-border-2 hover:text-fg-1',
       )}
     >
@@ -82,7 +82,7 @@ export function Toolbar({ map, paused, onPause }: { map: ContainerMapDto; paused
           </Button>
         </div>
       </div>
-      <div className="flex min-h-7 items-center gap-1.5 overflow-x-auto" role="toolbar" aria-label={t('toolbar.filters')}>
+      <div className="flex min-h-7 flex-wrap items-center gap-1.5" role="toolbar" aria-label={t('toolbar.filters')}>
         {STATUSES.filter((s) => present.has(s)).map((s) => {
           const Icon = STATUS_META[s].icon;
           return (

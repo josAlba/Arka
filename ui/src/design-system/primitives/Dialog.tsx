@@ -104,7 +104,7 @@ export function Dialog({
                     <header className="flex shrink-0 items-start gap-3 px-6 pt-5 pb-4">
                       {icon && <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-md bg-hover text-fg-2">{icon}</span>}
                       <div className="min-w-0 flex-1">
-                        <RadixDialog.Title className="text-lg font-semibold tracking-[-0.01em] text-fg-1">{title}</RadixDialog.Title>
+                        <RadixDialog.Title className="text-lg font-semibold text-fg-1">{title}</RadixDialog.Title>
                         {description && (
                           <RadixDialog.Description className="mt-1 text-sm leading-relaxed text-fg-2">{description}</RadixDialog.Description>
                         )}

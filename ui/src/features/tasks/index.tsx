@@ -214,7 +214,7 @@ export default function TasksScreen() {
               <h2 id={`tasks-${key}`} className="flex items-center gap-2 px-1 text-md font-semibold text-fg-1">
                 <GroupDot identity={group?.identity ?? null} size={18} icon />
                 {group?.name ?? t('groups.ungrouped')}
-                <span className="num text-xs font-normal text-fg-3">{t('groups.tasks', { count: members.length })}</span>
+                <span className="tnum text-xs font-normal text-fg-3">{t('groups.tasks', { count: members.length })}</span>
               </h2>
               {view === 'table' ? (
                 <TaskTable plans={members} actions={actions} onDelete={setToDelete} />
@@ -251,7 +251,7 @@ function EmptyTasks({ onCreate }: { onCreate: () => void }) {
       <span className="grid size-12 place-items-center rounded-lg border border-dashed border-border-2 text-fg-3">
         <ListPlus size={20} aria-hidden />
       </span>
-      <h2 className="mt-5 text-xl font-semibold tracking-[-0.02em]">{t('tasks.empty.title')}</h2>
+      <h2 className="mt-5 text-xl font-semibold">{t('tasks.empty.title')}</h2>
       <p className="mt-2 text-sm leading-relaxed text-fg-2">{t('tasks.empty.body')}</p>
       <Button variant="primary" className="mt-6" icon={<ListPlus size={15} aria-hidden />} onClick={onCreate}>
         {t('tasks.newTask')}

@@ -18,7 +18,7 @@ export function RepairButton({ version, look = 'button', className }: { version:
         onClick={repair}
         disabled={pending}
         title={t('ops.repair.hint')}
-        className={cx('inline-flex items-center gap-1 text-[11px] font-medium text-info hover:underline disabled:opacity-50', className)}
+        className={cx('inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline disabled:opacity-50', className)}
       >
         <Wrench size={11} aria-hidden />
         {label}

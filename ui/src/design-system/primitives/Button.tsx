@@ -45,7 +45,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       transition={instant}
       disabled={disabled}
       className={cx(
-        'inline-flex items-center justify-center whitespace-nowrap font-medium transition-[background-color,color,filter] duration-150 select-none [&_svg]:shrink-0',
+        'inline-flex items-center justify-center whitespace-nowrap font-medium transition-[background-color,color,filter] select-none [&_svg]:shrink-0',
         'disabled:opacity-45 disabled:pointer-events-none',
         VARIANTS[variant],
         square ? SQUARE[size] : SIZES[size],

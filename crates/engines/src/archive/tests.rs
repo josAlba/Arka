@@ -509,10 +509,6 @@ fn names_with_backslashes_are_stored_encoded_and_read_back() {
         .into_iter()
         .map(|e| e.path)
         .collect();
-    if cfg!(windows) {
-        assert_eq!(listed[0], "files/a%5Cb.txt");
-    } else {
-        assert_eq!(listed[..4], names);
-        assert_eq!(listed[4], "files/d\\e");
-    }
+    assert_eq!(listed[..4], names);
+    assert_eq!(listed[4], "files/d\\e");
 }

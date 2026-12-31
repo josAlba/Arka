@@ -39,7 +39,7 @@ export function DedupSpaceLine({ destination: d }: { destination: DestinationDto
   if (!data) return null;
   const size = (n: number) => formatBytes(n, locale);
   return (
-    <p className="num flex min-w-0 items-center gap-1.5 text-xs text-fg-2" data-testid={`destination-dedup-line-${d.id}`}>
+    <p className="tnum flex min-w-0 items-center gap-1.5 text-xs text-fg-2" data-testid={`destination-dedup-line-${d.id}`}>
       <Layers size={12} aria-hidden className="shrink-0 text-info" />
       <span className="truncate" title={t('space.hint')}>
         {spaceSummary(data, t, size, locale)}
@@ -154,7 +154,7 @@ function PlanShares({ repo }: { repo: DedupRepositoryDto }) {
   const size = (n: number) => formatBytes(n, locale);
   return (
     <div>
-      <p className="text-[11px] text-fg-3">{t('space.plans')}</p>
+      <p className="text-2xs text-fg-3">{t('space.plans')}</p>
       {total > 0 && (
         <div className="mt-1.5 flex h-2 overflow-hidden rounded-full bg-[var(--ring-track)]" aria-hidden>
           {repo.plans.map((p) => (
@@ -167,7 +167,7 @@ function PlanShares({ repo }: { repo: DedupRepositoryDto }) {
           <li key={p.planId} className="flex min-w-0 items-center gap-2 text-xs">
             <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: colorOf(p.planId) }} />
             <span className="min-w-0 flex-1 truncate text-fg-1">{p.planName}</span>
-            <span className="num shrink-0 text-fg-3">
+            <span className="tnum shrink-0 text-fg-3">
               {t('space.planRow', { attributed: size(p.attributedBytes ?? 0), versions: p.versions, logical: size(p.logicalBytes) })}
             </span>
           </li>

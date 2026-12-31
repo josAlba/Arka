@@ -36,7 +36,7 @@ function BranchEdgeImpl({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<
         stroke={stroke}
         strokeWidth={1.5}
         opacity={active ? 0.85 : 0.6}
-        style={{ transition: 'stroke 400ms ease-in-out' }}
+        style={{ transition: 'stroke var(--motion-crossfade) ease-in-out' }}
         strokeLinecap="round"
         initial={reduced ? { opacity: 0 } : { pathLength: 0 }}
         animate={reduced ? { opacity: closing ? 0 : 1 } : { pathLength: closing ? 0 : 1 }}

@@ -1,5 +1,5 @@
 import { Check, CirclePause, Clock, LoaderCircle, RotateCcw, TriangleAlert, Unplug, X } from 'lucide-react';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import type { LineState } from '@/lib/contracts';
 import { lineVisual, type LineIcon } from '../model/lineStates';
 
@@ -25,7 +25,7 @@ export function StateIcon({ state, size = 14, className, color }: { state: LineS
       strokeWidth={2.25}
       aria-hidden
       className={state === 'copying' ? `loop-spin ${className ?? ''}` : state === 'restoring' ? `loop-spin-reverse ${className ?? ''}` : className}
-      style={{ color: color ?? TONE_COLOR[visual.tone] }}
+      style={{ color: color ?? TONE_TEXT[visual.tone] }}
     />
   );
 }

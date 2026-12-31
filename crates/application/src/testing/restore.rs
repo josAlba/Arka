@@ -699,6 +699,7 @@ struct WriterState {
     dirs: HashSet<String>,
     read_only: HashSet<String>,
     writes: u64,
+    windows_names: bool,
 }
 
 /// A file tree in memory (SFTP and local).
@@ -732,6 +733,11 @@ impl MemoryFileWriter {
     /// Writing under `dir` is refused.
     pub fn read_only(&self, dir: &str) {
         lock(&self.state).read_only.insert(dir.to_owned());
+    }
+
+    /// From now on a `:` in a name is written as `%3A`, like on Windows.
+    pub fn windows_names(&self) {
+        lock(&self.state).windows_names = true;
     }
 
     #[must_use]
@@ -826,6 +832,11 @@ impl FileWriter for MemoryFileWriter {
         state.files.insert(path.to_string(), (bytes, meta.clone()));
         state.writes += 1;
         Ok(n)
+    }
+
+    fn renamed(&self, _conn: &ResolvedAccess, relative: &str) -> Option<String> {
+        (lock(&self.state).windows_names && relative.contains(':'))
+            .then(|| relative.replace(':', "%3A"))
     }
 }
 

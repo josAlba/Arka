@@ -41,17 +41,17 @@ export function TableList({ session, selected, onSelect }: { session: ExplorerSe
                 aria-current={active ? 'true' : undefined}
                 data-explorer-table={x.name}
                 className={cx(
-                  'group relative flex w-full flex-col gap-1 rounded-sm px-2.5 py-2 text-left transition-colors duration-150',
+                  'group relative flex w-full flex-col gap-1 rounded-sm px-2.5 py-2 text-left transition-colors',
                   active ? 'bg-hover' : 'hover:bg-hover/60',
                 )}
               >
                 {active && <span className="absolute inset-y-1.5 left-0 w-[2px] rounded-full bg-accent" aria-hidden />}
                 <span className="flex items-center gap-2">
                   <Table2 size={13} className={cx('shrink-0', active ? 'text-accent' : 'text-fg-3')} aria-hidden />
-                  <span className={cx('num min-w-0 flex-1 truncate text-[13px]', active ? 'text-fg-1' : 'text-fg-2 group-hover:text-fg-1')}>{x.name}</span>
+                  <span className={cx('num min-w-0 flex-1 truncate text-sm', active ? 'text-fg-1' : 'text-fg-2 group-hover:text-fg-1')}>{x.name}</span>
                   {x.sampled && (
                     <Tooltip content={t('explorer.window.sampledHint')}>
-                      <span className="rounded-full bg-tint-info px-1.5 text-[10px] font-medium text-info">{t('explorer.window.sampled')}</span>
+                      <span className="rounded-full bg-tint-info px-1.5 text-2xs font-medium text-info">{t('explorer.window.sampled')}</span>
                     </Tooltip>
                   )}
                 </span>
@@ -59,8 +59,8 @@ export function TableList({ session, selected, onSelect }: { session: ExplorerSe
                   <span className="relative h-1 flex-1 overflow-hidden rounded-full bg-hover" aria-hidden>
                     <span className="absolute inset-0 origin-left rounded-full bg-fg-3/40" style={{ transform: `scaleX(${Math.max(0.02, x.rows / max)})` }} />
                   </span>
-                  <span className="num text-[11px] text-fg-3">{t('explorer.window.tableRows', { rows: formatNumber(x.rows, locale) })}</span>
-                  {x.bytes !== undefined && <span className="num text-[11px] text-fg-3">· {formatBytes(x.bytes, locale)}</span>}
+                  <span className="tnum text-2xs text-fg-3">{t('explorer.window.tableRows', { rows: formatNumber(x.rows, locale) })}</span>
+                  {x.bytes !== undefined && <span className="num text-2xs text-fg-3">· {formatBytes(x.bytes, locale)}</span>}
                 </span>
               </button>
             </li>

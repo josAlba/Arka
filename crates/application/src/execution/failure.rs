@@ -5,7 +5,7 @@ use arka_domain::execution::{ErrorCode, RunError, RunErrorKind};
 use arka_domain::shared::ByteSize;
 
 use crate::error::AppError;
-use crate::format;
+use crate::format::{self, SECRET_STORE};
 use crate::ports::{
     ArchiveError, ConnectorError, ConnectorErrorKind, RepoError, SecretError, StoreError,
 };
@@ -136,11 +136,12 @@ impl From<SecretError> for Failure {
         match e {
             SecretError::NotFound(r) => permanent(
                 "SecretMissing",
-                format!("Falta la contraseña en el llavero ({r}) → Editar el servidor"),
+                format!("Falta la contraseña en el {SECRET_STORE} ({r}) → Editar el servidor"),
             ),
-            SecretError::Unavailable(m) => {
-                permanent("KeychainUnavailable", format!("Llavero no disponible: {m}"))
-            }
+            SecretError::Unavailable(m) => permanent(
+                "KeychainUnavailable",
+                format!("No se puede abrir el {SECRET_STORE}: {m}"),
+            ),
         }
     }
 }

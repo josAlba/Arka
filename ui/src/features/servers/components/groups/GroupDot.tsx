@@ -27,7 +27,7 @@ export function GroupDot({
     <span
       aria-hidden
       className={cx('inline-block shrink-0 rounded-full', !identity && 'border border-dashed border-fg-3', className)}
-      style={{ width: size, height: size, background: identity ? tones.base : undefined, transition: 'background-color 400ms' }}
+      style={{ width: size, height: size, background: identity ? tones.base : undefined, transition: 'background-color var(--motion-crossfade) ease-in-out' }}
     />
   );
 }

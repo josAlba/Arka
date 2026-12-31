@@ -102,7 +102,7 @@ function ReportBody({ report }: { report: VersionReportDto }) {
               label: t('catalog.index.report.tabs.warnings'),
               badge:
                 warnings > 0 ? (
-                  <span className="num rounded-full px-1.5 text-[11px] text-warn" style={{ background: TONE_TINT.warn }}>
+                  <span className="num rounded-full px-1.5 text-2xs text-warn" style={{ background: TONE_TINT.warn }}>
                     {warnings}
                   </span>
                 ) : undefined,
@@ -169,10 +169,10 @@ function Warnings({ report }: { report: VersionReportDto }) {
           data-warning={w.code}
         >
           <TriangleAlert size={14} className="mt-0.5 text-warn" aria-label={t('catalog.run.levels.warn')} />
-          <span className="num pt-px text-[11px] text-fg-3">{time.format(Date.parse(w.at))}</span>
+          <span className="num pt-px text-2xs text-fg-3">{time.format(Date.parse(w.at))}</span>
           <span className="min-w-0">
             <span className="block text-sm text-fg-1">{w.message}</span>
-            <span className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-fg-3">
+            <span className="mt-0.5 flex min-w-0 items-center gap-2 text-2xs text-fg-3">
               <code className="num rounded-sm bg-hover px-1.5 py-px">{w.code}</code>
               {w.path && <code className="num truncate">{w.path}</code>}
             </span>

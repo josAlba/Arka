@@ -276,6 +276,42 @@ fn conflict_policies_skip_overwrite_and_keep_both() {
     }
 }
 
+/// SDD §10.7: on Windows `a:b` is written with another name, and that name is the one the
+/// conflict policy looks at.
+#[test]
+fn names_the_target_cannot_hold_are_written_with_another_one() {
+    let fx = fixture();
+    let env = &fx.env;
+    env.restore.writer.windows_names();
+    env.restore.writer.put("/var/www/cur/2.M2%3A2,S", b"old");
+    let v = env.seed_restorable_version(
+        &fx.files_plan,
+        &[
+            FakeEntry::dir("files/a:dir"),
+            FakeEntry::file("files/cur/1.M1:2,S", b"one"),
+            FakeEntry::file("files/cur/2.M2:2,S", b"two"),
+            FakeEntry::file("files/index.php", b"x"),
+        ],
+    );
+    let id = fx.start(vec![fx.server_files(&v, ConflictPolicyDto::Skip)], false);
+    assert_eq!(fx.run(id), RestoreState::Succeeded);
+    let mut paths = env.restore.writer.paths();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "/var/www/cur/1.M1%3A2,S",
+            "/var/www/cur/2.M2%3A2,S",
+            "/var/www/index.php"
+        ]
+    );
+    let old = env.restore.writer.file("/var/www/cur/2.M2%3A2,S").unwrap();
+    assert_eq!(old, b"old");
+    let job = env.restore_job(id);
+    assert_eq!(job.items()[0].outcome().skipped, 1);
+    assert_eq!(job.items()[0].warnings(), 1, "one for all of them");
+}
+
 /// SDD §6.3.2: a restore writes what the version has (its `.arkaignore` too) and never
 /// deletes at the target what an ignore file left out of the copy.
 #[test]

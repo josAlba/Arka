@@ -111,7 +111,7 @@ function PlanTable({ settings: s }: { settings: DrillSettingsDto }) {
   return (
     <table className="mt-3 w-full text-xs" data-testid="drill-plans">
       <thead>
-        <tr className="text-left text-[11px] text-fg-3">
+        <tr className="text-left text-2xs text-fg-3">
           <th className="pb-1.5 font-medium">{t('settings.columns.plan')}</th>
           <th className="pb-1.5 font-medium">{t('settings.columns.cadence')}</th>
           <th className="pb-1.5 font-medium">{t('settings.columns.testServer')}</th>
@@ -147,7 +147,7 @@ function PlanRow({ plan: p, settings: s }: { plan: PlanDrillDto; settings: Drill
     <tr data-plan={p.planId}>
       <td className="py-2 pr-3">
         <span className="block truncate font-medium text-fg-1">{p.planName}</span>
-        <span className="block truncate text-[11px] text-fg-3">{p.serverName}</span>
+        <span className="block truncate text-2xs text-fg-3">{p.serverName}</span>
       </td>
       <td className="py-2 pr-3">
         <select
@@ -193,11 +193,11 @@ function PlanRow({ plan: p, settings: s }: { plan: PlanDrillDto; settings: Drill
               ))}
           </select>
         ) : (
-          <span className="text-[11px] text-fg-3">{t('settings.filesNoServer')}</span>
+          <span className="text-2xs text-fg-3">{t('settings.filesNoServer')}</span>
         )}
       </td>
       <td className="num py-2 pr-3 text-fg-2">{p.lastDrillAt ? formatDateTime(p.lastDrillAt, locale) : t('settings.never')}</td>
-      <td className="num py-2 text-fg-2">{p.nextDueAt ? formatNextRun(p.nextDueAt, now, locale) : t('settings.off')}</td>
+      <td className="tnum py-2 text-fg-2">{p.nextDueAt ? formatNextRun(p.nextDueAt, now, locale) : t('settings.off')}</td>
     </tr>
   );
 }

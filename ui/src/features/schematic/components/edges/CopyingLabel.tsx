@@ -55,8 +55,8 @@ export function CopyingLabel({
       }}
     >
       <div
-        className="num flex items-center gap-1.5 rounded-full border bg-bg-1/90 px-2 py-0.5 text-[11px] font-semibold shadow-node backdrop-blur-sm"
-        style={{ color: color ?? 'var(--line-active)', borderColor: color ?? 'var(--border-2)', transition: 'color 400ms, border-color 400ms' }}
+        className="num flex items-center gap-1.5 rounded-full border bg-bg-1/90 px-2 py-0.5 text-2xs font-semibold shadow-node backdrop-blur-sm"
+        style={{ color: color ?? 'var(--fg-ok)', borderColor: color ?? 'var(--border-2)', transition: 'color var(--motion-crossfade) ease-in-out, border-color var(--motion-crossfade) ease-in-out' }}
       >
         <motion.span>{percent}</motion.span>
         {progress.throughputBps > 0 && (

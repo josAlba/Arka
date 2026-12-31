@@ -42,8 +42,7 @@ export function StepKind({ draft, onChoose }: { draft: WizardDraft; onChoose: (c
                       onClick={() => onChoose(choice)}
                       data-choice={choice}
                       className={cx(
-                        'group flex h-full w-full flex-col items-start gap-1.5 rounded-md border px-4 py-3.5 text-left transition-colors duration-150',
-                        'focus-visible:outline-2 focus-visible:outline-accent',
+                        'group flex h-full w-full flex-col items-start gap-1.5 rounded-md border px-4 py-3.5 text-left transition-colors',
                         state === 'new' ? 'border-border-2 bg-bg-2 hover:border-fg-3 hover:bg-hover' : 'border-accent/40 bg-tint-ok hover:bg-hover',
                       )}
                     >

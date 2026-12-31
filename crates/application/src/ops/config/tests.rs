@@ -488,6 +488,7 @@ mod storage {
         PlanHooks, PlanName, PlanTarget, PlanTargets, RemotePath, RetentionPolicy, RunConditions,
         Schedule, ScheduleInterval, Source, VolumeRef,
     };
+    use arka_time::Timestamp;
     use futures::executor::block_on;
     use pretty_assertions::assert_eq;
 
@@ -875,6 +876,45 @@ mod storage {
         let _ = export(&b, &ops_b, encrypt());
         let again = ops_b.codec.last().unwrap();
         assert_eq!(meaning(again), meaning(original));
+    }
+
+    /// The name of the default destination says the system ("Este Mac"): a configuration of
+    /// another one does not bring it, unless the user chose a name.
+    #[test]
+    fn the_default_name_of_another_system_stays_there() {
+        let rename = |ops: &OpsFakes, name: &str| {
+            let mut mac = ops.destinations.get_now(THIS_MAC_DESTINATION);
+            let location = mac.location().clone();
+            mac.update(
+                DestinationName::new(name).unwrap(),
+                DestinationKind::ThisMac,
+                location,
+                Timestamp::now(),
+            )
+            .unwrap();
+            block_on(ops.destinations.save(&mut mac)).unwrap();
+        };
+        let (a, b) = (TestEnv::new(), TestEnv::new());
+        let ops_a = OpsFakes::new();
+        let ops_b = other(&ops_a);
+        seed(&a, &ops_a);
+        rename(&ops_b, "Este equipo");
+        let xml = export(&a, &ops_a, SecretsModeInput::Exclude);
+        import(&b, &ops_b, &xml, None, ImportActionDto::Replace).unwrap();
+        let name = || {
+            ops_b
+                .destinations
+                .get_now(THIS_MAC_DESTINATION)
+                .name()
+                .as_str()
+                .to_owned()
+        };
+        assert_eq!(name(), "Este equipo");
+
+        rename(&ops_a, "Servidor de casa");
+        let xml = export(&a, &ops_a, SecretsModeInput::Exclude);
+        import(&b, &ops_b, &xml, None, ImportActionDto::Replace).unwrap();
+        assert_eq!(name(), "Servidor de casa");
     }
 
     #[test]

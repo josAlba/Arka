@@ -5,6 +5,28 @@ use arka_domain::catalog::ContentsSummary;
 use arka_domain::shared::ByteSize;
 use arka_domain::tasks::{RetentionPolicy, Schedule};
 
+/// The computer Arka runs on, as the user reads it: the name of its default destination and
+/// the subject of the texts about its disk. The UI adapts its own texts (`lib/platform.ts`).
+pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "Este Mac"
+} else {
+    "Este equipo"
+};
+
+/// Where the system keeps the passwords, for "en el …".
+pub const SECRET_STORE: &str = if cfg!(windows) {
+    "Administrador de credenciales"
+} else {
+    "llavero"
+};
+
+/// Whether `name` is one of the default names of the destination of this computer, on any
+/// system (the database and the exported configurations may come from another one).
+#[must_use]
+pub fn is_default_computer_name(name: &str) -> bool {
+    matches!(name, "Este Mac" | "Este equipo")
+}
+
 /// `1.234.567` (Spanish digit grouping).
 #[must_use]
 pub fn integer(n: u64) -> String {

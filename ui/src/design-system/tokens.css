@@ -16,7 +16,14 @@
   /* Text */
   --fg-1: #e8ebf0;
   --fg-2: #a0a8b8;
-  --fg-3: #687083;
+  --fg-3: #858da0;
+
+  /* State colours as TEXT (AA, 4.5:1, on every surface and on their own tint). The --line-* ones
+     below are for fills, strokes and dots. `text-ok`, `text-warn`… already resolve to these. */
+  --fg-ok: #34d399;
+  --fg-warn: #fbbf24;
+  --fg-err: #f87171;
+  --fg-info: #60a5fa;
 
   /* Lines and states */
   --line-active: #34d399;
@@ -118,6 +125,7 @@
   /* Typography (SDD §14.5) */
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', monospace;
+  --text-2xs: 11px;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-md: 14px;
@@ -127,10 +135,13 @@
   --text-3xl: 40px;
 
   /* Radii and spacing (base 4) */
+  --radius-2xs: 4px;
+  --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 20px;
   --radius-node: 16px;
+  --radius-group: 22px;
 }
 
 :root[data-theme='light'] {
@@ -143,14 +154,19 @@
 
   --fg-1: #0e1218;
   --fg-2: #485062;
-  --fg-3: #7a8394;
+  --fg-3: #5f6878;
+
+  --fg-ok: #097350;
+  --fg-warn: #8a5a0b;
+  --fg-err: #b3202f;
+  --fg-info: #1d4ed8;
 
   --line-active: #0e9f6e;
   --line-active-glow: #0e9f6e40;
   --line-warn: #b7791f;
   --line-err: #d92d3f;
   --line-off: #b8bfcb;
-  --accent: #0e9f6e;
+  --accent: #0b7d57;
   --info: #2563eb;
 
   /* Terminal (SDD §14.11): the 16 ANSI colours of xterm.js, cursor and selection. */

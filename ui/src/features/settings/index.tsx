@@ -115,7 +115,7 @@ export default function SettingsScreen() {
                   aria-current={active === id ? 'true' : undefined}
                   onClick={() => go(id)}
                   className={cx(
-                    'relative flex h-8 w-full items-center rounded-sm px-3 text-left text-sm transition-colors duration-150',
+                    'relative flex h-8 w-full items-center rounded-sm px-3 text-left text-sm transition-colors',
                     active === id ? 'font-medium text-fg-1' : 'text-fg-2 hover:text-fg-1',
                   )}
                 >

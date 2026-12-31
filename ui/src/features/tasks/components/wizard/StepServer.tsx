@@ -54,14 +54,14 @@ export function StepServer({
               animate={{ opacity: 1, y: 0 }}
               transition={reduced ? reducedPreset : { ...smooth, delay: Math.min(i, stagger.listMax) * stagger.list }}
               className={cx(
-                'relative flex flex-col gap-2.5 rounded-node border bg-bg-2 p-4 text-left shadow-node transition-[border-color,background-color] duration-150 disabled:opacity-40',
+                'relative flex flex-col gap-2.5 rounded-node border bg-bg-2 p-4 text-left shadow-node transition-[border-color,background-color] disabled:opacity-40',
                 active ? 'border-accent ring-1 ring-accent/40' : 'border-border-1 hover:border-border-2',
               )}
             >
               <span className="flex items-center gap-2">
                 <HealthDot health={s.health} label={t(`health.${s.health}`)} />
                 <span className="truncate text-md font-semibold text-fg-1">{s.name}</span>
-                <span className="num ml-auto text-xs text-fg-3">{s.latencyMs !== undefined ? formatLatency(s.latencyMs, locale) : t(`health.${s.health}`)}</span>
+                <span className="tnum ml-auto text-xs text-fg-3">{s.latencyMs !== undefined ? formatLatency(s.latencyMs, locale) : t(`health.${s.health}`)}</span>
               </span>
               <span className="num truncate text-xs text-fg-3">{s.host}</span>
               <span className="flex items-center justify-between gap-2">

@@ -1,10 +1,11 @@
 /**
- * The desktop platform the app runs on (macOS or Windows) and what changes with it:
+ * The desktop platform the app runs on (macOS, Windows or Linux) and what changes with it:
  *
  * - the window chrome: on macOS the title bar is an overlay and the traffic lights sit on
- *   top of the app bar (it leaves them ~80 px); on Windows the title bar is the native one;
- * - the wording: "Este Mac" / "Este equipo", "Mostrar en Finder" / "Mostrar en el
- *   Explorador", the macOS keychain / the Windows Credential Manager;
+ *   top of the app bar (it leaves them ~80 px); elsewhere the title bar is the native one;
+ * - the wording: "Este Mac" / "Este equipo", Finder / Explorador / gestor de ficheros, the
+ *   keychain / the Credential Manager / the keyring, ⌘K / Ctrl+K, example paths. The texts
+ *   are written once, in the macOS wording, and {@link applyPlatformTexts} adapts them;
  * - the silhouette of the local node (`windows-pc`).
  *
  * The platform is read synchronously from the user agent of the webview (WKWebView says
@@ -28,8 +29,8 @@ export function detectPlatform(userAgent: string | undefined = globalThis.naviga
 /**
  * The platform of the app. The user agent is trusted only inside Tauri (WKWebView or
  * WebView2): in a browser with the mock backend, or in Playwright's "Desktop Chrome" (whose
- * user agent says Windows), the macOS look is used unless `?platform=windows` asks for the
- * Windows wording to preview it.
+ * user agent says Windows), the macOS look is used unless `?platform=windows` (or `linux`)
+ * asks for another wording to preview it.
  */
 export function resolvePlatform(
   inTauri: boolean,
@@ -62,11 +63,11 @@ export const TRAFFIC_LIGHTS = { x: 18, y: 20, width: 54 } as const;
 const LOGO_GAP = 16;
 
 /**
- * Room at the left of the top bar (px): the traffic lights and a gap before the logo; Windows has
- * a native title bar, so just a margin. (Linux keeps the macOS room, as before.)
+ * Room at the left of the top bar (px): the traffic lights and a gap before the logo; Windows and
+ * Linux have a native title bar, so just a margin.
  */
 export function titleBarInset(p: Platform = platform): number {
-  return p === 'windows' ? 16 : TRAFFIC_LIGHTS.x + TRAFFIC_LIGHTS.width + LOGO_GAP;
+  return p === 'windows' || p === 'linux' ? 16 : TRAFFIC_LIGHTS.x + TRAFFIC_LIGHTS.width + LOGO_GAP;
 }
 
 /** The local node is a PC (Windows) rather than a Mac: from the backend model, else the platform. */
@@ -85,60 +86,109 @@ export function backgroundSystem(p: Platform = platform): BackgroundSystem {
   return p === 'windows' || p === 'linux' ? p : 'macos';
 }
 
-/**
- * Keys whose text depends on the platform → the key with the Windows wording
- * (`platform.windows.*`, present in every locale).
- */
-export const WINDOWS_TEXTS: Readonly<Record<string, string>> = {
-  'app.tagline': 'platform.windows.tagline',
-  'schematic.mac.label': 'platform.windows.thisComputer',
-  'schematic.mac.aria': 'platform.windows.thisComputerAria',
-  'servers.test.mac': 'platform.windows.thisComputer',
-  'panel.showInFinder': 'platform.windows.showInFileManager',
-  'catalog.version.showInFinder': 'platform.windows.showInFileManager',
-  'settings.diagnostics.keychain': 'platform.windows.secretStore',
-  'servers.editor.description': 'platform.windows.serverEditorDescription',
-  'servers.editor.passwordKept': 'platform.windows.passwordKept',
-};
+type AdaptedPlatform = 'windows' | 'linux';
+type Rule = readonly [RegExp, string | ((match: string, ...groups: string[]) => string)];
 
-/**
- * The generic wording rule for Windows: "este/del/al/el Mac" → "equipo" (es) and
- * "this/the Mac" → "PC" (en). Model names (iMac, MacBook, Mac mini…) are never touched
- * because they are not preceded by those words.
- */
-const MAC_PHRASES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\b(este|Este|del|Del|al|Al|el|El)( )Mac\b/g, '$1$2equipo'],
-  [/\b(this|This|the|The)( )Mac\b/g, '$1$2PC'],
-];
-
-export function toWindowsWording(text: string): string {
-  return MAC_PHRASES.reduce((acc, [rx, rep]) => acc.replace(rx, rep), text);
+function adapted(p: Platform): AdaptedPlatform | null {
+  return p === 'windows' || p === 'linux' ? p : null;
 }
 
-function rewriteTree(node: unknown): unknown {
-  if (typeof node === 'string') return toWindowsWording(node);
+/** `⌘⇧N` → `Ctrl+Shift+N`, `⌘⏎` → `Ctrl+Enter`. */
+const SHORTCUT: Rule = [
+  /([⌃⌥⇧⌘]+)([A-Z0-9⏎⇥]?)/g,
+  (_match, modifiers, key) => {
+    const names = [
+      /[⌘⌃]/.test(modifiers) ? 'Ctrl' : '',
+      modifiers.includes('⌥') ? 'Alt' : '',
+      modifiers.includes('⇧') ? 'Shift' : '',
+      key === '⏎' ? 'Enter' : key === '⇥' ? 'Tab' : key,
+    ];
+    return names.filter(Boolean).join('+');
+  },
+];
+
+/**
+ * The generic wording rules, in order. Model names (iMac, MacBook, Mac mini…) are never touched:
+ * they are not preceded by "este/this", and a lone "Mac" is the label of an unknown model.
+ */
+const RULES: Readonly<Record<AdaptedPlatform, readonly Rule[]>> = {
+  windows: [
+    [/\b(este|del|al|el) Mac\b/gi, '$1 equipo'],
+    [/\b(this|the) Mac\b/gi, '$1 PC'],
+    [/^Mac$/, 'PC'],
+    [/\bllavero (?:de macOS|del sistema)/gi, 'Administrador de credenciales de Windows'],
+    [/\bllavero\b/gi, 'Administrador de credenciales'],
+    [/\b(?:macOS|system) keychain\b/gi, 'Windows Credential Manager'],
+    [/\bkeychain\b/gi, 'Credential Manager'],
+    [/\ben (?:el )?Finder\b/g, 'en el Explorador'],
+    [/\bin (?:the )?Finder\b/g, 'in File Explorer'],
+    [/\bla barra de menús/g, 'el área de notificación'],
+    [/\bmenu bar\b/g, 'notification area'],
+    [/\/Users\/([^\s»”"']*)/g, (_match, rest) => `C:\\Users\\${rest.replace(/\//g, '\\')}`],
+    SHORTCUT,
+  ],
+  linux: [
+    [/\b(este|del|al|el) Mac\b/gi, '$1 equipo'],
+    [/\b(this|the) Mac\b/gi, '$1 computer'],
+    [/^Mac$/, 'PC'],
+    [/\b(llavero) de macOS/gi, '$1 del sistema'],
+    [/^macOS keychain$/, 'System keyring'],
+    [/\bmacOS keychain\b/g, 'system keyring'],
+    [/\bkeychain\b/g, 'keyring'],
+    [/\ben (?:el )?Finder\b/g, 'en el gestor de ficheros'],
+    [/\bin (?:the )?Finder\b/g, 'in the file manager'],
+    [/\bla barra de menús/g, 'la bandeja del sistema'],
+    [/\bmenu bar\b/g, 'system tray'],
+    [/\/Users\//g, '/home/'],
+    SHORTCUT,
+  ],
+};
+
+/** A text written in the macOS wording, in the words of the platform. */
+export function platformWording(text: string, p: Platform = platform): string {
+  const os = adapted(p);
+  if (!os) return text;
+  return RULES[os].reduce(
+    (acc, [rx, by]) => (typeof by === 'string' ? acc.replace(rx, by) : acc.replace(rx, by)),
+    text,
+  );
+}
+
+/**
+ * Texts no generic rule can adapt (how a tool is installed, where the logs are): namespace and
+ * key → the key under `platform.windows` / `platform.linux` with the whole text.
+ */
+export const PLATFORM_TEXTS: ReadonlyArray<readonly [ns: string, key: string, source: string]> = [
+  ['translation', 'servers.editor.pgDumpHint', 'pgDumpHint'],
+  ['translation', 'settings.execution.logsHint', 'logsHint'],
+  ['sources', 'redis.copyNetworkHint', 'redisNetworkHint'],
+];
+
+function rewriteTree(node: unknown, p: Platform): unknown {
+  if (typeof node === 'string') return platformWording(node, p);
   if (node && typeof node === 'object') {
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      (node as Record<string, unknown>)[k] = rewriteTree(v);
+      (node as Record<string, unknown>)[k] = rewriteTree(v, p);
     }
   }
   return node;
 }
 
 /**
- * On Windows, rewrites "este Mac"/"this Mac" in every loaded string and then applies the
- * specific wording of {@link WINDOWS_TEXTS}. Components keep using the usual keys.
+ * On Windows and Linux, rewrites every loaded string (all the namespaces) in the words of the
+ * system and then applies {@link PLATFORM_TEXTS}. Components keep using the usual keys.
  */
 export function applyPlatformTexts(i18n: I18n, p: Platform = platform): void {
-  if (p !== 'windows') return;
-  for (const lng of Object.keys(i18n.store.data)) {
-    const bundle = i18n.getResourceBundle(lng, 'translation') as unknown;
-    if (bundle) i18n.addResourceBundle(lng, 'translation', rewriteTree(structuredClone(bundle)), true, true);
-  }
-  for (const lng of Object.keys(i18n.store.data)) {
-    for (const [target, source] of Object.entries(WINDOWS_TEXTS)) {
-      const text: unknown = i18n.getResource(lng, 'translation', source);
-      if (typeof text === 'string') i18n.addResource(lng, 'translation', target, text);
+  const os = adapted(p);
+  if (!os) return;
+  for (const [lng, namespaces] of Object.entries(i18n.store.data)) {
+    for (const ns of Object.keys(namespaces)) {
+      const bundle = i18n.getResourceBundle(lng, ns) as unknown;
+      if (bundle) i18n.addResourceBundle(lng, ns, rewriteTree(structuredClone(bundle), p), true, true);
+    }
+    for (const [ns, key, source] of PLATFORM_TEXTS) {
+      const text: unknown = i18n.getResource(lng, 'translation', `platform.${os}.${source}`);
+      if (typeof text === 'string' && i18n.hasResourceBundle(lng, ns)) i18n.addResource(lng, ns, key, text);
     }
   }
 }

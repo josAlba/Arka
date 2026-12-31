@@ -1,9 +1,13 @@
 //! `FileWriter` for SFTP and for this computer (SDD §11.5): atomic writes of restored files
 //! over `arka_engines::{sftp_write, local_write}`.
 
+use std::path::PathBuf;
+
 use arka_application::ports::{
-    ConnectorError, EntryMeta, FileWriter, RemoteStat, ResolvedAccess, Transfer, TransferContext,
+    ConnectorError, ConnectorErrorKind, EntryMeta, FileWriter, RemoteStat, ResolvedAccess,
+    Transfer, TransferContext,
 };
+use arka_dedup::local_name;
 use arka_domain::inventory::AccessKind;
 use arka_domain::tasks::RemotePath;
 use arka_engines::local_write::{self, FileStat, WriteMeta};
@@ -145,7 +149,7 @@ impl FileWriter for LocalConnector {
         _conn: &ResolvedAccess,
         path: &RemotePath,
     ) -> Result<(), ConnectorError> {
-        local_write::create_dir_all(&native_path(path.as_str()))
+        local_write::create_dir_all(&writable_path(path, cfg!(windows))?)
             .await
             .map_err(map_engine_error)
     }
@@ -160,7 +164,7 @@ impl FileWriter for LocalConnector {
     ) -> Result<u64, ConnectorError> {
         let progress = report(ctx);
         local_write::write_atomic(
-            &native_path(path.as_str()),
+            &writable_path(path, cfg!(windows))?,
             write_meta(meta),
             FuturesRead(data),
             &progress,
@@ -169,6 +173,31 @@ impl FileWriter for LocalConnector {
         .await
         .map_err(map_engine_error)
     }
+
+    fn renamed(&self, _conn: &ResolvedAccess, relative: &str) -> Option<String> {
+        local_name::local_path(relative)
+    }
+}
+
+/// The local path of a write. On Windows a name it would read as something else (`a:b`, a
+/// stream of `a`; `..\\x`, outside the folder) is refused: the restore asks for
+/// [`FileWriter::renamed`] first, so this is only the last guard.
+fn writable_path(path: &RemotePath, windows: bool) -> Result<PathBuf, ConnectorError> {
+    let mut segments = path
+        .as_str()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .peekable();
+    // The drive of `/C:/…`.
+    let drive = |s: &&str| matches!(s.as_bytes(), [l, b':'] if l.is_ascii_alphabetic());
+    segments.next_if(drive);
+    if windows && let Some(bad) = segments.find(|s| !local_name::windows_can_write(s)) {
+        return Err(ConnectorError::new(
+            ConnectorErrorKind::InvalidInput,
+            format!("Windows no admite el nombre `{bad}`"),
+        ));
+    }
+    Ok(native_path(path.as_str()))
 }
 
 /// `FileWriter` for a Docker volume (RF-58): the files of a restore go to its mount point
@@ -191,7 +220,7 @@ impl DockerVolumeWriter {
     fn files(conn: &ResolvedAccess) -> Result<(ResolvedAccess, bool), ConnectorError> {
         let access = conn.docker_files_access().ok_or_else(|| {
             ConnectorError::new(
-                arka_application::ports::ConnectorErrorKind::InvalidInput,
+                ConnectorErrorKind::InvalidInput,
                 "a Docker volume needs the resolved SSH login of the Docker access",
             )
         })?;
@@ -250,6 +279,11 @@ impl FileWriter for DockerVolumeWriter {
             .write_atomic(&conn, path, meta, data, ctx)
             .await
     }
+
+    fn renamed(&self, conn: &ResolvedAccess, relative: &str) -> Option<String> {
+        let (conn, local) = Self::files(conn).ok()?;
+        self.writer(local).renamed(&conn, relative)
+    }
 }
 
 #[cfg(test)]
@@ -271,6 +305,51 @@ mod tests {
             Duration::from_secs(5),
             vec![],
         )
+    }
+
+    #[test]
+    fn on_windows_a_name_it_misreads_is_never_written() {
+        for bad in [
+            "/C:/out/a:b",
+            r"/C:/out/..\..\evil",
+            "/C:/out/NUL",
+            "/C:/x./a",
+            "/C:/D:/a",
+        ] {
+            let path = RemotePath::new(bad).unwrap();
+            assert!(writable_path(&path, true).is_err(), "{bad}");
+            assert!(writable_path(&path, false).is_ok(), "{bad}");
+        }
+        for good in ["/C:/out/a%3Ab", "/C:", "/", "/D:/Mis copias/x.txt"] {
+            assert!(writable_path(&RemotePath::new(good).unwrap(), true).is_ok());
+        }
+    }
+
+    /// Runs everywhere; on Windows it is the real thing (SDD §10.7).
+    #[tokio::test]
+    async fn names_windows_refuses_are_written_with_another_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = RemotePath::new(dir.path().to_str().unwrap()).unwrap();
+        let w = LocalConnector::new();
+        for (name, on_windows) in [
+            ("mail.M1:2,S", "mail.M1%3A2,S"),
+            ("page?id=1", "page%3Fid=1"),
+        ] {
+            let written = w.renamed(&conn(), name);
+            assert_eq!(written.as_deref(), cfg!(windows).then_some(on_windows));
+            let written = written.unwrap_or_else(|| name.to_owned());
+            w.write_atomic(
+                &conn(),
+                &RemotePath::new(format!("{root}/{written}")).unwrap(),
+                &EntryMeta::default(),
+                Box::new(Cursor::new(b"hello".to_vec())),
+                &TransferContext::detached(CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(std::fs::read(dir.path().join(&written)).unwrap(), b"hello");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[tokio::test]

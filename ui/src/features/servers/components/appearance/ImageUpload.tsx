@@ -179,7 +179,7 @@ export function ImageUpload({
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         className={cx(
-          'flex min-h-[132px] flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-6 py-5 text-center transition-[background-color,border-color] duration-150',
+          'flex min-h-[132px] flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-6 py-5 text-center transition-[background-color,border-color]',
           over ? '' : 'border-border-2 hover:border-fg-3 hover:bg-hover',
         )}
         style={over ? { borderColor: tones.base, background: tones.tint } : undefined}

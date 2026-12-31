@@ -40,7 +40,7 @@ export function MacPanel({ dto, onClose }: { dto: SchematicDto; onClose: () => v
         <MacSilhouette model={local.model} active={local.activeRuns > 0} width={88} />
         <div className="min-w-0 flex-1">
           <p className="text-xs text-fg-3">{t(`model.${local.model}`)}</p>
-          <h2 className="truncate text-xl font-semibold tracking-[-0.02em]">{local.hostName}</h2>
+          <h2 className="truncate text-xl font-semibold">{local.hostName}</h2>
         </div>
         <IconButton label={t('panel.close')} icon={<X size={16} />} onClick={onClose} tooltip={false} />
       </header>
@@ -99,7 +99,7 @@ function DestinationsSection() {
         <button
           type="button"
           onClick={() => navigate('destinations')}
-          className="rounded-sm text-xs font-medium text-info underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+          className="rounded-sm text-xs font-medium text-info underline-offset-2 hover:underline"
         >
           {t('panel.mac.allDestinations')}
         </button>
@@ -121,7 +121,7 @@ function DestinationsSection() {
                 onClick={() => openDetail(d.id)}
                 aria-label={t('panel.mac.openDestination', { name: d.name })}
                 data-testid="mac-destination"
-                className="flex w-full min-w-0 items-start gap-3 rounded-sm px-2 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                className="flex w-full min-w-0 items-start gap-3 rounded-sm px-2 py-2 text-left transition-colors hover:bg-hover"
               >
                 <SpaceRing destination={d} size={32} label={spaceTitle(d, td, bytes)} />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -130,7 +130,7 @@ function DestinationsSection() {
                     <span className="truncate text-sm font-medium text-fg-1">{d.name}</span>
                     {d.encrypted && <Lock size={11} className="shrink-0 text-fg-3" aria-label={td('card.encrypted')} />}
                   </span>
-                  <span className="num truncate text-xs text-fg-3">
+                  <span className="tnum truncate text-xs text-fg-3">
                     {t('panel.mac.versionsSize', { count: d.versions, size: bytes(d.usedByArka) })} · {spaceText(d, td, bytes)}
                   </span>
                   <span className="truncate text-xs text-fg-2">

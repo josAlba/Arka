@@ -111,7 +111,7 @@ function PresetCard({ id, active, onSelect }: { id: RetentionPresetId; active: b
       aria-checked={active}
       onClick={onSelect}
       className={cx(
-        'relative flex flex-col items-start gap-2 rounded-md border p-3 text-left transition-[border-color,background-color] duration-150',
+        'relative flex flex-col items-start gap-2 rounded-md border p-3 text-left transition-[border-color,background-color]',
         active ? 'border-accent bg-tint-ok/40' : 'border-border-1 bg-bg-2/60 hover:border-border-2',
       )}
     >
@@ -127,12 +127,12 @@ function PresetCard({ id, active, onSelect }: { id: RetentionPresetId; active: b
         {GLYPHS[id].map((on, i) => (
           <span
             key={i}
-            className={cx('size-[6px] rounded-full transition-colors duration-200', on ? (active ? 'bg-accent' : 'bg-fg-2') : 'border border-fg-3/50')}
+            className={cx('size-[6px] rounded-full transition-colors', on ? (active ? 'bg-accent' : 'bg-fg-2') : 'border border-fg-3/50')}
           />
         ))}
       </span>
       <span className="text-sm font-semibold text-fg-1">{t(`tasks.wizard.retention.presets.${id}`)}</span>
-      <span className="text-[11.5px] leading-snug text-fg-3">{t(`tasks.wizard.retention.presetHints.${id}`)}</span>
+      <span className="text-2xs leading-snug text-fg-3">{t(`tasks.wizard.retention.presetHints.${id}`)}</span>
     </button>
   );
 }
@@ -159,7 +159,7 @@ function RuleRow({
       <span className={cx('min-w-0 flex-1 text-sm', on ? 'text-fg-1' : 'text-fg-3')}>{label}</span>
       <div
         className={cx(
-          'transition-opacity duration-150',
+          'transition-opacity',
           stacked ? 'grid w-full grid-cols-4 gap-2 pl-[42px]' : 'flex items-center gap-2',
           !on && 'pointer-events-none opacity-35',
         )}
@@ -194,7 +194,7 @@ function RulesEditor({
   const gfs = policy.gfs;
   const err = (i: WizardIssue) => (issues.includes(i) ? t(`tasks.wizard.issues.${i}`) : null);
   return (
-    <section className={cx('rounded-lg border bg-bg-2/60 px-4 py-3 transition-colors duration-200', custom ? 'border-accent/40' : 'border-border-1')}>
+    <section className={cx('rounded-lg border bg-bg-2/60 px-4 py-3 transition-colors', custom ? 'border-accent/40' : 'border-border-1')}>
       <div className="mb-1 flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <SlidersHorizontal size={14} className="text-fg-3" aria-hidden />
@@ -294,18 +294,18 @@ function Outcome({
     <section className="flex flex-col gap-4 rounded-lg border border-border-1 bg-bg-2 p-4 shadow-node" aria-live="polite">
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <CountUp value={kept} format={(n) => formatNumber(Math.round(n), locale)} className="num text-[32px] leading-none font-semibold tracking-[-0.03em] text-ok" />
+          <CountUp value={kept} format={(n) => formatNumber(Math.round(n), locale)} className="num text-2xl leading-none font-semibold text-ok" />
           <p className="mt-1 text-xs text-fg-2">{t('tasks.wizard.retention.keptLabel')}</p>
         </div>
         <div>
-          <CountUp value={deleted} format={(n) => formatNumber(Math.round(n), locale)} className="num text-[32px] leading-none font-semibold tracking-[-0.03em] text-fg-3" />
+          <CountUp value={deleted} format={(n) => formatNumber(Math.round(n), locale)} className="num text-2xl leading-none font-semibold text-fg-3" />
           <p className="mt-1 text-xs text-fg-2">{t('tasks.wizard.retention.deletedLabel')}</p>
         </div>
       </div>
       {/* kept vs deleted proportion */}
       <div className="flex h-1.5 overflow-hidden rounded-full bg-hover" aria-hidden>
         <div
-          className="motion-css h-full origin-left rounded-full bg-accent transition-transform duration-500"
+          className="h-full origin-left rounded-full bg-accent transition-transform duration-draw"
           style={{ width: '100%', transform: `scaleX(${kept / total})` }}
         />
       </div>
@@ -319,12 +319,12 @@ function Outcome({
         {max !== undefined && (
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-hover" aria-hidden>
             <div
-              className="motion-css h-full origin-left rounded-full transition-[transform,background-color] duration-500"
+              className="h-full origin-left rounded-full transition-[transform,background-color] duration-draw"
               style={{ transform: `scaleX(${fill})`, background: preview?.quotaExceeded ? 'var(--line-warn)' : 'var(--accent)' }}
             />
           </div>
         )}
-        {versionBytes !== undefined && <p className="mt-2 text-[11.5px] text-fg-3">{t('tasks.wizard.retention.perVersion', { size: formatBytes(versionBytes, locale) })}</p>}
+        {versionBytes !== undefined && <p className="mt-2 text-2xs text-fg-3">{t('tasks.wizard.retention.perVersion', { size: formatBytes(versionBytes, locale) })}</p>}
       </div>
       <AnimatePresence initial={false}>
         {preview?.quotaExceeded && max !== undefined && (

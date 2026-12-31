@@ -40,7 +40,7 @@ export function SpeedTierIcon({
         aria-label={text}
         data-testid="speed-tier"
         data-tier={tier ?? 'unmeasured'}
-        className={`inline-flex shrink-0 items-center gap-1 rounded-sm text-[11px] focus-visible:outline-2 focus-visible:outline-info ${tier ? 'text-fg-2' : 'text-fg-3 opacity-60'}`}
+        className={`inline-flex shrink-0 items-center gap-1 rounded-sm text-2xs ${tier ? 'text-fg-2' : 'text-fg-3 opacity-60'}`}
       >
         <Icon size={size} aria-hidden />
         {withLabel && <span>{label}</span>}

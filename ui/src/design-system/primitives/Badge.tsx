@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { cx } from '../cx';
-import { TONE_COLOR, TONE_TINT, type Tone } from '../tone';
+import { TONE_TEXT, TONE_TINT, type Tone } from '../tone';
 
 export interface BadgeProps {
   tone?: Tone;
@@ -14,7 +14,7 @@ export function Badge({ tone = 'neutral', icon, children, className }: BadgeProp
   return (
     <span
       className={cx('inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium', className)}
-      style={{ color: TONE_COLOR[tone], background: TONE_TINT[tone] }}
+      style={{ color: TONE_TEXT[tone], background: TONE_TINT[tone] }}
     >
       {icon}
       {children}

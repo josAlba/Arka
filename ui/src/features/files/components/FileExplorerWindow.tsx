@@ -317,7 +317,7 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
       <header className="flex shrink-0 items-center gap-3 border-b border-border-1 px-5 py-3">
         {node && <IdentityMark identity={node.identity} accesses={node.accesses} size={30} />}
         <div className="min-w-0 flex-1">
-          <RadixDialog.Title className="truncate text-base font-semibold">{title}</RadixDialog.Title>
+          <RadixDialog.Title className="truncate text-lg font-semibold">{title}</RadixDialog.Title>
           <p className="num truncate text-xs text-fg-3">{node?.host ?? ''}</p>
         </div>
         {explorer.data && explorer.data.accesses.length > 1 && effectiveAccess && (
@@ -347,13 +347,13 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
         )}
         <Button size="sm" variant={transfersOpen ? 'secondary' : 'ghost'} icon={<ArrowUpDown size={14} />} onClick={() => setTransfersOpen(!transfersOpen)} aria-pressed={transfersOpen}>
           {t('toolbar.transfers')}
-          {activeTransfers > 0 && <span className="num ml-1 rounded-full bg-accent px-1.5 text-[11px] text-accent-fg">{activeTransfers}</span>}
+          {activeTransfers > 0 && <span className="num ml-1 rounded-full bg-accent px-1.5 text-2xs text-accent-fg">{activeTransfers}</span>}
         </Button>
         <IconButton label={t('window.close')} icon={<X size={16} />} onClick={onClose} />
       </header>
       <div className="flex min-h-0 flex-1">
         <nav aria-label={t('window.places')} className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border-1 p-2">
-          <p className="px-2 pt-1 pb-1.5 text-[11px] font-medium tracking-wide text-fg-3 uppercase">{t('window.places')}</p>
+          <p className="px-2 pt-1 pb-1.5 text-2xs font-medium tracking-wide text-fg-3 uppercase">{t('window.places')}</p>
           {[...(explorer.data?.places ?? []), ...repositoryPlaces].map((place: FilePlaceDto) => {
             const Icon = PLACE_ICON[place.kind];
             const active = path === place.path;
@@ -369,7 +369,7 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
                 <Icon size={14} aria-hidden className="shrink-0 text-fg-3" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{place.label}</span>
-                  {place.kind !== 'root' && place.label !== place.path && <span className="num block truncate text-[11px] text-fg-3">{place.path}</span>}
+                  {place.kind !== 'root' && place.label !== place.path && <span className="num block truncate text-2xs text-fg-3">{place.path}</span>}
                 </span>
               </button>
             );
@@ -402,7 +402,7 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
                   {crumbList.map((c, i) => (
                     <li key={c.path} className="flex min-w-0 items-center gap-0.5">
                       {i > 1 && <span aria-hidden className="text-fg-3">/</span>}
-                      <button type="button" data-drop-dir={c.path} onClick={() => go(c.path)} className={`truncate rounded-[4px] px-1.5 py-0.5 hover:bg-hover ${i === crumbList.length - 1 ? 'font-medium text-fg-1' : 'text-fg-2'} ${dropDir === c.path ? 'bg-tint-info' : ''}`} aria-current={i === crumbList.length - 1 ? 'location' : undefined}>
+                      <button type="button" data-drop-dir={c.path} onClick={() => go(c.path)} className={`truncate rounded-2xs px-1.5 py-0.5 hover:bg-hover ${i === crumbList.length - 1 ? 'font-medium text-fg-1' : 'text-fg-2'} ${dropDir === c.path ? 'bg-tint-info' : ''}`} aria-current={i === crumbList.length - 1 ? 'location' : undefined}>
                         {c.label}
                       </button>
                     </li>
@@ -488,7 +488,7 @@ function Workspace({ serverId, onClose }: { serverId: string; onClose(): void })
               </div>
             )}
           </div>
-          <footer className="num flex shrink-0 items-center gap-3 border-t border-border-1 px-4 py-1.5 text-[11px] text-fg-3">
+          <footer className="tnum flex shrink-0 items-center gap-3 border-t border-border-1 px-4 py-1.5 text-2xs text-fg-3">
             <span>{t('list.items', { count: entries.length })}</span>
             {selected.size > 0 && <span>{t('list.selected', { count: selected.size })}</span>}
           </footer>

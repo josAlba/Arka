@@ -9,7 +9,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { ambient, reduced as reducedPreset, stateCrossfade } from '@/design-system/motion';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import { Tooltip } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { VersionDto } from '@/lib/contracts';
@@ -39,8 +39,8 @@ export function DrillBadge({ version, active, className }: Props) {
   return (
     <Tooltip content={label}>
       <span
-        className={cx('inline-flex max-w-full items-center gap-1 truncate text-[11px]', className)}
-        style={{ color: TONE_COLOR[tone] }}
+        className={cx('inline-flex max-w-full items-center gap-1 truncate text-2xs', className)}
+        style={{ color: TONE_TEXT[tone] }}
         role="status"
         aria-label={label}
         data-testid="drill-badge"

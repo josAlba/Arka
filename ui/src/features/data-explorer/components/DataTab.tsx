@@ -89,7 +89,7 @@ export function DataTab({ session, table }: { session: ExplorerSessionDto; table
             ? t('explorer.sheet.filtered', { shown: formatNumber(total, locale), total: formatNumber(table.rows, locale) })
             : t('explorer.sheet.rows', { count: blocks.total ?? table.rows, formatted: formatNumber(blocks.total ?? table.rows, locale) })}
         </span>
-        {table.sampled && <span className="rounded-full bg-tint-info px-2 text-[11px] text-info">{t('explorer.window.sampledHint')}</span>}
+        {table.sampled && <span className="rounded-full bg-tint-info px-2 text-2xs text-info">{t('explorer.window.sampledHint')}</span>}
         {!inspecting && selected && (
           <button type="button" className="ml-auto text-info hover:underline" onClick={() => setInspecting(true)}>
             {t('explorer.inspector.title')} ⏎

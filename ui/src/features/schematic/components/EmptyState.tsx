@@ -24,7 +24,7 @@ export function EmptyState() {
       transition={reduced ? reducedPreset : { ...spring.soft, delay: 0.35 }}
       className="pointer-events-auto absolute top-1/2 left-[max(6vw,48px)] z-10 w-[min(380px,34vw)] -translate-y-1/2"
     >
-      <h2 className="text-[28px] leading-tight font-semibold tracking-[-0.03em] text-fg-1">{t('schematic.empty.title')}</h2>
+      <h2 className="text-2xl leading-tight font-semibold text-fg-1">{t('schematic.empty.title')}</h2>
       <p className="mt-3 text-md leading-relaxed text-fg-2">{t('schematic.empty.body')}</p>
       <div className="mt-6 flex flex-wrap gap-2">
         <Button variant="primary" icon={<Plus size={15} aria-hidden />} onClick={() => open(true)}>
