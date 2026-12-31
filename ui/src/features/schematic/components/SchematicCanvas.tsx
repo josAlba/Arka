@@ -4,8 +4,6 @@
  * Every node the user drags keeps its place (SDD §14.3 "Disposición personal").
  */
 import {
-  Background,
-  BackgroundVariant,
   MiniMap,
   Panel,
   ReactFlow,
@@ -551,6 +549,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
   return (
     <div className="absolute inset-0" onKeyDown={onKeyDown}>
       <ReactFlow
+        className="backup-map"
         nodes={flow.nodes}
         edges={flow.edges}
         nodeTypes={nodeTypes}
@@ -576,7 +575,6 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         onlyRenderVisibleElements={false}
         aria-label={t('schematic.title')}
       >
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1.5} color="var(--grid-dot)" bgColor="var(--bg-0)" />
         {!reduced && <ParticleLayer />}
         {!empty && (
         <Panel position="bottom-left" style={{ marginBottom: 'calc(var(--dock-h, 0px) + 12px)' }}>
@@ -746,7 +744,7 @@ function ModeSwitch({ mode, onChange, reduced }: { mode: LayoutMode; onChange: (
               <motion.span
                 layoutId="schematic-mode-indicator"
                 aria-hidden
-                className="absolute inset-0 rounded-sm border border-border-2 bg-bg-2"
+                className="absolute inset-0 rounded-sm border border-[var(--signal)]/25 bg-[var(--signal)]/10"
                 transition={reduced ? { duration: 0 } : spring.snappy}
               />
             )}

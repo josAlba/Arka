@@ -8,15 +8,15 @@
   color-scheme: dark;
 
   /* Surfaces */
-  --bg-0: #0a0d12;
-  --bg-1: #10141b;
-  --bg-2: #161b24;
-  --grid-dot: #1c222d;
+  --bg-0: #090f19;
+  --bg-1: #0e1725;
+  --bg-2: #111c2c;
+  --grid-dot: #1b2b40;
 
   /* Text */
   --fg-1: #e8ebf0;
-  --fg-2: #a0a8b8;
-  --fg-3: #858da0;
+  --fg-2: #a7bbd1;
+  --fg-3: #92a5bd;
 
   /* State colours as TEXT (AA, 4.5:1, on every surface and on their own tint). The --line-* ones
      below are for fills, strokes and dots. `text-ok`, `text-warn`… already resolve to these. */
@@ -34,6 +34,9 @@
   --accent: #34d399;
   --info: #60a5fa;
   --signal: #53dcff;
+  --device-top: #e0f6ff;
+  --device-edge: #617f9f;
+  --device-side: #253f5a;
   --action-gradient: linear-gradient(115deg, #68ebdb, #56cfff);
   --transfer-gradient: linear-gradient(90deg, #398bff, #47e3df);
 
@@ -42,7 +45,7 @@
   --term-fg: #e8ebf0;
   --term-cursor: #34d399;
   --term-selection: #60a5fa47;
-  --term-ansi-0: #1c222d;
+  --term-ansi-0: #1b2b40;
   --term-ansi-1: #f87171;
   --term-ansi-2: #34d399;
   --term-ansi-3: #fbbf24;
@@ -150,10 +153,10 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --bg-0: #f5f6f8;
+  --bg-0: #f3f7fc;
   --bg-1: #ffffff;
   --bg-2: #ffffff;
-  --grid-dot: #e3e6eb;
+  --grid-dot: #dbe4f0;
 
   --fg-1: #0e1218;
   --fg-2: #485062;

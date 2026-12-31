@@ -13,11 +13,11 @@ export function NavIndicator({ icon = false }: { icon?: boolean }) {
   const transition = reduced ? reducedPreset : spring.snappy;
   return (
     <>
-      <motion.span aria-hidden layoutId="nav-indicator" className="absolute inset-0 rounded-sm bg-hover" transition={transition} />
+      <motion.span aria-hidden layoutId="nav-indicator" className="absolute inset-0 rounded-sm bg-[var(--signal)]/10" transition={transition} />
       <motion.span
         aria-hidden
         layoutId="nav-underline"
-        className={cx('absolute -bottom-[9px] h-[2px] rounded-full bg-accent', icon ? 'right-1.5 left-1.5' : 'right-3 left-3')}
+        className={cx('absolute bottom-0 h-[2px] rounded-full bg-[var(--signal)]/60', icon ? 'right-1.5 left-1.5' : 'right-3 left-3')}
         transition={transition}
       />
     </>

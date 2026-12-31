@@ -99,13 +99,13 @@ export function NodeCard({
               : { ...spring.soft, delay: Math.min(order, stagger.listMax - 1) * stagger.nodes }
         }
         className={cx(
-          'node-card relative h-full w-full overflow-hidden rounded-node border border-border-1 bg-bg-2 shadow-node',
+          'node-card relative h-full w-full overflow-hidden rounded-node border border-border-2 bg-bg-2 shadow-node hover:border-[var(--signal)]/70',
           className,
         )}
         style={{
           // Offline: the node keeps its colour, very attenuated (only "disabled" is grey).
           filter: desaturate ? 'saturate(0.4)' : undefined,
-          boxShadow: halo ? `0 0 0 1px ${color}, 0 0 30px -6px ${moving ? tones.glow : tones.halo}, var(--shadow-node)` : undefined,
+          boxShadow: halo ? `0 0 0 1.5px ${moving ? 'var(--signal)' : color}, 0 0 30px -6px ${moving ? tones.glow : tones.halo}, var(--shadow-node)` : undefined,
           transition: 'box-shadow var(--motion-crossfade) ease-in-out',
           ...style,
         }}

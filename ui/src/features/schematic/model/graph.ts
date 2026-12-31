@@ -46,20 +46,20 @@ export const groupRouteId = (key: string) => `group:${key}`;
 export const NODE_SIZE = {
   server: { width: 236, height: 96 },
   /** Server + its only resource side by side (wide, low: keeps the column short). */
-  merged: { width: 548, height: 124 },
-  resource: { width: 316, height: 124 },
-  mac: { width: 340, height: 416 },
+  merged: { width: 620, height: 96 },
+  resource: { width: 348, height: 96 },
+  mac: { width: 420, height: 460 },
   add: { width: 268, height: 56 },
   /** A folded group: header, counts and state mini-indicators (as wide as the containers). */
   folded: { width: 720, height: 96 },
   /** A destination of the fourth column. */
-  destination: { width: 264, height: 132 },
+  destination: { width: 288, height: 124 },
   /** "¿Usar KINGSTON como destino?" */
   ghost: { width: 264, height: 76 },
 } as const;
 
 /** Inner padding of a group container (the header lives in `top`). */
-export const GROUP_PADDING = { top: 60, right: 18, bottom: 18, left: 18 } as const;
+export const GROUP_PADDING = { top: 48, right: 14, bottom: 14, left: 14 } as const;
 /** Height of an empty container ("Sin grupo" with no servers, a new group). */
 export const EMPTY_GROUP_BODY = 56;
 

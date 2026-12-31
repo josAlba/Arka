@@ -40,9 +40,9 @@ export function KpiBar() {
   const copyingPlan = data.resources.find((r) => r.lineState === 'copying');
 
   return (
-    <section aria-label={t('kpi.label')} className="relative z-20 flex h-14 shrink-0 items-center gap-8 px-6">
+    <section aria-label={t('kpi.label')} className="relative z-20 flex h-[76px] shrink-0 items-center justify-between border-b border-border-1 bg-bg-1 px-6">
       <Kpi
-        icon={<CircleCheck size={16} className="text-ok" aria-hidden />}
+        icon={<CircleCheck size={22} className="text-ok" aria-hidden />}
         value={<CountUp value={k.upToDate} format={int} fromZero />}
         extra={
           <span className="text-fg-3">
@@ -55,7 +55,7 @@ export function KpiBar() {
         testId="kpi-up-to-date"
       />
       <Kpi
-        icon={<LoaderCircle size={16} className={cx(k.copying > 0 ? 'loop-spin text-ok' : 'text-fg-3')} aria-hidden />}
+        icon={<LoaderCircle size={22} className={cx(k.copying > 0 ? 'loop-spin text-[var(--signal)]' : 'text-fg-3')} aria-hidden />}
         value={<CountUp value={k.copying} format={int} fromZero />}
         label={t('kpi.copying', { count: k.copying })}
         muted={k.copying === 0}
@@ -64,7 +64,7 @@ export function KpiBar() {
         testId="kpi-copying"
       />
       <Kpi
-        icon={<CircleX size={16} className={k.errors > 0 ? 'text-err' : 'text-fg-3'} aria-hidden />}
+        icon={<CircleX size={22} className={k.errors > 0 ? 'text-err' : 'text-fg-3'} aria-hidden />}
         value={<CountUp value={k.errors} format={int} fromZero />}
         label={t('kpi.errors', { count: k.errors })}
         muted={k.errors === 0}
@@ -73,7 +73,7 @@ export function KpiBar() {
         testId="kpi-errors"
       />
       <Kpi
-        icon={<TriangleAlert size={16} className={k.warnings > 0 ? 'text-warn' : 'text-fg-3'} aria-hidden />}
+        icon={<TriangleAlert size={22} className={k.warnings > 0 ? 'text-warn' : 'text-fg-3'} aria-hidden />}
         value={<CountUp value={k.warnings} format={int} fromZero />}
         label={t('kpi.warnings', { count: k.warnings })}
         muted={k.warnings === 0}
@@ -82,7 +82,7 @@ export function KpiBar() {
         testId="kpi-warnings"
       />
       <Kpi
-        icon={<HardDrive size={16} className="text-fg-2" aria-hidden />}
+        icon={<HardDrive size={22} className="text-[var(--signal)]" aria-hidden />}
         value={
           <>
             <CountUp value={free.value} format={(n) => formatNumber(n, locale, free.digits === 0 ? 0 : 1)} fromZero />
@@ -97,7 +97,7 @@ export function KpiBar() {
       {destinations.length > 1 && (
         <Kpi
           testId="kpi-encrypted"
-          icon={<Lock size={16} className={encrypted > 0 ? 'text-fg-1' : 'text-fg-3'} aria-hidden />}
+          icon={<Lock size={22} className={encrypted > 0 ? 'text-fg-1' : 'text-fg-3'} aria-hidden />}
           value={<CountUp value={encrypted} format={int} fromZero />}
           label={td('crypto.kpi', { total: destinations.length })}
           muted={encrypted === 0}
@@ -140,14 +140,15 @@ function Kpi({
       whileTap={reduced ? {} : { y: 0 }}
       transition={reduced ? reducedPreset : instant}
       className={cx(
-        '-mx-2 flex items-center gap-2.5 rounded-md px-2 py-1 whitespace-nowrap transition-[opacity,background-color] duration-smooth hover:bg-hover hover:opacity-100',
-        muted && 'opacity-60',
+        'relative flex flex-1 items-center justify-center gap-3 rounded-md py-2 text-left whitespace-nowrap transition-colors hover:bg-hover after:absolute after:right-0 after:h-9 after:w-px after:bg-border-2 last:after:hidden',
+        muted && 'text-fg-2',
       )}
     >
       {icon}
-      <span className="num text-xl font-semibold text-fg-1">{value}</span>
-      {extra && <span className="text-sm">{extra}</span>}
-      <span className="text-sm text-fg-2">{label}</span>
+      <span className="flex flex-col gap-0.5">
+        <span><span className="num text-xl font-semibold">{value}</span>{extra && <span className="ml-1 text-sm">{extra}</span>}</span>
+        <span className="text-xs text-fg-2 first-letter:uppercase">{label}</span>
+      </span>
       {/* The figure and its label stay in the accessible name; this says where it leads. */}
       <span className="sr-only">. {action}</span>
     </motion.button>

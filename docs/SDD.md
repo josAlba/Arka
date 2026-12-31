@@ -2890,7 +2890,7 @@ Las transiciones entre estados son un *crossfade* de 400 ms entre tonalidades de
   - **Espacio** (§10.9): solo si está en `Low` o `Critical`, una insignia de disco en ámbar o rojo con el peor caso ("💽 4 % libre · /var"); con todo bien no se dibuja nada (calma por defecto). Su panel tiene una sección **Espacio** con una barra por ruta medida (usado y libre, con el umbral marcado), la fecha de la medida, "Comprobar ahora" y, si no se puede medir, el motivo.
 - **Recurso BD**: icono del motor y versión; nombre de la BD; tamaño actual y número de tablas; última copia (hace X, con ✓ o ✕); próxima ejecución; **barra de versiones** `▮▮▮▮▮▮▯ 6/7` (guardadas frente al máximo de retención); espacio ocupado en el Mac. Mientras copia, un **anillo de progreso** rodea el icono y aparece la fase actual.
 - **Recurso Ficheros**: ruta, acceso, nº de ficheros y tamaño; el resto igual que en BD.
-- **Este Mac**: nombre del equipo; volumen del repositorio con un **anillo de espacio** (usado por Arka, otros y libre); nº total de versiones y tamaño; nº de copias activas. Al terminar una copia con éxito, el nodo emite una **onda verde** (`celebrate`) y el contador de versiones hace *count-up*.
+- **Este Mac**: nombre del equipo; volumen del repositorio con una **barra de ocupación** y cifras de espacio libre, total y usado por Arka; nº total de versiones y tamaño; nº de copias activas. Al terminar una copia con éxito, el nodo emite una **onda verde** (`celebrate`) y el contador de versiones hace *count-up*.
 
 **Grupos de servidores** (§6.10)
 
@@ -3008,7 +3008,10 @@ La seguridad se ve en el esquema sin abrir ningún menú, con dos ideas distinta
 
 ### 14.5 Sistema de diseño
 
-En el esquema, el equipo se dibuja sobre órbitas SVG dentro del anillo de capacidad. El Mac mini es isométrico. La luz de actividad y el halo responden a ejecuciones reales. El equipo se eleva 6 px al señalarlo y las tarjetas de origen y destino, 2 px, sin desplazar sus conectores. En movimiento reducido se omiten los desplazamientos. El degradado `--action-gradient` identifica la acción principal y `--transfer-gradient` el avance de una operación, sin sustituir el color de pausa ni los avisos. Los diálogos difuminan 7 px el fondo.
+La cabecera del esquema reparte las métricas en columnas con separadores, icono, valor y etiqueta en dos alturas. La barra del filtro de grupos deja libres los accesos a la lista y al alta. El lienzo lleva una trama de puntos estable al ampliar. Las filas de tareas dan prioridad a la identidad, el título, el estado y la última ejecución. Los detalles de retención se consultan al señalar y abrir el recurso. Los botones de navegación activos usan la señal cian sobre una superficie translúcida.
+
+
+En el esquema, el equipo se dibuja sobre órbitas SVG sin tarjeta de fondo, con barra de ocupación debajo. El Mac mini es isométrico. La luz de actividad y el halo responden a ejecuciones reales. El equipo se eleva 6 px al señalarlo y las tarjetas de origen y destino, 2 px, sin desplazar sus conectores. En movimiento reducido se omiten los desplazamientos. El degradado `--action-gradient` identifica la acción principal y `--transfer-gradient` el avance de una operación, sin sustituir el color de pausa ni los avisos. Los diálogos difuminan 7 px el fondo.
 
 
 | Token | Uso | Oscuro | Claro |

@@ -210,6 +210,7 @@ export const es = {
       body: 'Arka traerá a este Mac las bases de datos y los ficheros de tus servidores, con versiones verificadas.',
       cta: 'Añadir servidor',
     },
+    list: 'Lista',
     taskIndex: {
       title: 'Índice de tareas',
       search: 'Servidor o recurso',
