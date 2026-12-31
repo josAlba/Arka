@@ -5,8 +5,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
+### Cambiado
+
+- **Tema**: todas las vistas usan los mismos tamaños, colores, superficies y animaciones.
+- **Textos en cada sistema**: en Windows y Linux ya no aparecen «este Mac», «Finder», «⌘K», rutas `/Users/…` ni el llavero de macOS, tampoco en los mensajes y sugerencias que vienen del programa.
+- **Destino por defecto**: en Windows y Linux se llama «Este equipo». Las instalaciones existentes se renombran al abrirlas, salvo que se le hubiera puesto otro nombre.
+
 ### Corregido
 
+- **Contraste**: textos por debajo del mínimo AA.
+- **Interfaz**: tablas que se salían a 1100 px, parpadeo oscuro al arrancar con el tema claro, animaciones en bucle que seguían con movimiento reducido o la ventana oculta, y tarjetas de Servidores que saltaban entre grupos al entrar.
+- **Windows**: al restaurar se aceptan rutas `C:\…`.
+- **Linux**: la barra superior ya no deja el hueco de los botones de macOS.
 - **Restaurar desde Windows**: Arka y `arka-restore` ya abren las versiones con nombres que Windows no admite (`:`, `\`, `?`, `NUL`…). En un servidor se restauran con su nombre; en una carpeta de Windows, con otro equivalente (`a:b` → `a%3Ab`) y un aviso.
 - **Descargar desde el explorador en Windows**: un fichero del servidor con uno de esos nombres se guarda con otro equivalente; antes podía quedar oculto o escribirse fuera de la carpeta elegida.
 
@@ -312,7 +324,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/josAlba/Arka/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/josAlba/Arka/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/josAlba/Arka/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/josAlba/Arka/compare/v0.4.1...v0.4.2
