@@ -1327,3 +1327,30 @@ async fn data_survives_reopening_the_file() {
     let loaded = SqliteServerRepository::new(db).get(s.id()).await.unwrap();
     assert_eq!(loaded, Some(s));
 }
+
+#[tokio::test]
+async fn the_update_preferences_survive_a_restart() {
+    use arka_application::background::ports::{UpdatePreferences, UpdatePreferencesStore};
+    use arka_infrastructure::persistence::SqliteBackgroundStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arka.db");
+    let prefs = UpdatePreferences {
+        automatic: true,
+        last_checked_at: Some(arka_time::utc_at(2026, 12, 31, 10, 0, 0).unwrap()),
+        notified: Some("0.7.0".into()),
+        installing: None,
+    };
+    {
+        let db = Database::open(&path).await.unwrap();
+        let store = SqliteBackgroundStore::new(db.clone());
+        assert_eq!(
+            store.update_preferences().await.unwrap(),
+            UpdatePreferences::default()
+        );
+        store.set_update_preferences(&prefs).await.unwrap();
+        db.close().await;
+    }
+    let store = SqliteBackgroundStore::new(Database::open(&path).await.unwrap());
+    assert_eq!(store.update_preferences().await.unwrap(), prefs);
+}

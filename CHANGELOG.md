@@ -5,6 +5,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Añadido
+
+- **Actualizaciones**: Arka avisa cuando hay una versión nueva (barra superior, panel rápido, menú de la bandeja y una notificación) y se actualiza desde Ajustes → **Actualizaciones**. Espera a que terminen las copias, comprueba la firma antes de instalar y se reinicia. Opcionalmente, «Instalar siempre automáticamente» lo hace sola con la ventana cerrada. Para llegar a esta versión hay que instalarla a mano una última vez.
+
 ## [0.6.0] - 2026-12-31
 
 ### Cambiado

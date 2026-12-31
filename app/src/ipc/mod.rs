@@ -32,6 +32,7 @@ mod system;
 mod tasks;
 pub(crate) mod terminal;
 mod ui_prefs;
+mod updates;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -379,6 +380,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stats::get_storage_growth,
             // the Docker volumes a task can copy (RF-58).
             containers::list_docker_volumes,
+            // Automatic updates (RF-60, SDD §16.3).
+            updates::get_update_status,
+            updates::check_for_updates,
+            updates::install_update,
+            updates::cancel_update,
+            updates::set_automatic_updates,
+            updates::open_release_notes,
         ])
         .events(tauri_specta::collect_events![
             RunProgressPayload,
@@ -396,6 +404,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             containers::ContainerConnectionPayload,
             events::AppNotificationPayload,
             events::AppNavigatePayload,
+            events::UpdateStatusPayload,
         ])
         .typ::<IpcError>()
         // One TypeScript type per Rust type (the DTOs derive both serde directions).

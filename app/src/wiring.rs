@@ -1265,6 +1265,17 @@ impl Backend {
         }
     }
 
+    /// Arka runs a new version after updating itself: an entry of the activity log.
+    pub async fn app_updated(&self, version: &str) {
+        ActivityLog(self.persistence.activity_log.clone())
+            .record(
+                ActivityLevel::Info,
+                "app.updated",
+                format!("Arka se ha actualizado a la versión {version}"),
+            )
+            .await;
+    }
+
     /// The operations context (notifications, verification, configuration).
     #[must_use]
     pub const fn ops(&self) -> &crate::ops_runtime::OpsRuntime {

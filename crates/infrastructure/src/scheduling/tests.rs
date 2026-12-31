@@ -554,6 +554,10 @@ mod pause {
         env.clock.set(at(26, 3, 15, 0));
         assert!(sched.tick().await.unwrap().paused);
         assert!(fires(&env, plan.id()).is_empty());
+        // A cancelled update: the copy that was due runs.
+        sched.unsuspend();
+        let report = sched.tick().await.unwrap();
+        assert_eq!(report.fired, vec![(plan.id(), at(26, 3, 15, 0))]);
     }
 
     /// The running loop (multi-thread runtime) sees `ResumeSchedule` at once: the store is

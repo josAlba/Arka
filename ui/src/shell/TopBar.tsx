@@ -14,6 +14,7 @@ import { useCommandPalette } from './commandPaletteStore';
 import { ServersMenu } from './ServersMenu';
 import { SettingsMenu } from './SettingsMenu';
 import { Bell } from '@/features/alerts/components/Bell';
+import { UpdatePill } from '@/features/updates/components/UpdatePill';
 
 export function TopBar() {
   const { t } = useTranslation();
@@ -78,6 +79,7 @@ export function TopBar() {
           <span className="flex-1 text-left">{t('nav.search')}</span>
           <Kbd>{platformWording('⌘K')}</Kbd>
         </button>
+        <UpdatePill />
         <Bell />
         <SettingsMenu />
       </div>

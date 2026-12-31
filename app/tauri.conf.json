@@ -59,6 +59,18 @@
       ]
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/josAlba/Arka/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU5RUZCNjVBNUQwNzU1Q0QKUldUTlZRZGRXcmJ2V1NjOFpHZXdNYjhEZFlDS01jYU11eW9iWis5bWlZK2RyZXVoMlQ5b2x5enoK",
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": [

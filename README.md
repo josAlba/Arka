@@ -233,7 +233,6 @@ Lo siguiente previsto (ver las [issues abiertas](https://github.com/josAlba/Arka
 
 - Destinos **Google Drive**, **Dropbox** y **OneDrive**.
 - Copias de bases de datos **SQL Server**.
-- **Actualizaciones automáticas**.
 
 ## Contribuir
 
