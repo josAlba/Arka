@@ -9,6 +9,12 @@ Guía operativa para **agentes de IA y personas** que trabajen en este repositor
 
 ---
 
+### Mantenimiento del tema
+
+Antes de editar o revisar el frontend, abre [arka-theme](.claude/skills/arka-theme/SKILL.md). La guía es única. Consulta después los componentes reales que vayas a utilizar.
+
+Al cambiar cualquier elemento gráfico decide si cambia la regla de uso. **Actualiza la skill en el mismo cambio** si introduces o modificas una primitiva, variante, token, patrón reutilizable, estado, interacción, animación o criterio de accesibilidad. Ajusta primero el SDD si cambia el contrato. **No la edites** por aplicar una regla existente, corregir una instancia aislada, cambiar datos o traducir textos sin alterar el patrón. En la revisión indica la decisión y el motivo.
+
 ## 1. Qué es esto
 
 Aplicación de escritorio en **Rust + Tauri 2** (frontend **React 19 + TypeScript + Motion + React Flow**) para hacer copias de seguridad de bases de datos (MySQL/MariaDB, PostgreSQL, SQLite) y ficheros (local, SFTP, FTP/FTPS), con tareas programadas que corren en paralelo y aisladas. Trae los datos de los servidores a **este Mac**: vuelca la BD a `.sql` o empaqueta ficheros, lo comprime en `.zip`, lo verifica y lo guarda como **versión** en uno o varios **destinos** (este Mac, discos externos, pendrives, NAS, SFTP/FTP o la nube), cifrada con contraseña si el destino lo pide, aplicando la **retención** (cuántas versiones se mantienen en cada destino) y dejando constancia en el **registro** (ver ADR-011). La pantalla principal es un **esquema animado** de servidores → recursos → este Mac → destinos. Además, la pestaña **Contenedores** muestra, en un esquema propio, el estado y el consumo de los contenedores Docker de cada servidor (solo lectura, por SSH y activable por servidor; ver ADR-010).
@@ -137,7 +143,7 @@ app ──► infrastructure ──► application ──► domain
 
 ### 5.3 Animación (parte central del producto)
 
-- **Solo se usan presets** de `ui/src/design-system/motion.ts` (`instant`, `quick`, `smooth`, `spring.snappy`, `spring.soft`, `draw`, `flow`, `heartbeat`, `celebrate`, `alarm` y `ambient`). Si necesitas uno nuevo, añádelo allí y documéntalo en el SDD §14.6.
+- **Solo se usan presets** de `ui/src/design-system/motion.ts` (`instant`, `quick`, `smooth`, `spring.snappy`, `spring.soft`, `draw`, `flow`, `celebrate`, `alarm` y `ambient`). Si necesitas uno nuevo, añádelo allí y documéntalo en el SDD §14.6.
 - Los **estados de línea del esquema** (copiando, al día, pendiente, aviso, error, sin conexión, desactivada) están definidos en el SDD §14.3; no se inventan estados nuevos sin actualizar esa tabla.
 - Las partículas de flujo se dibujan en una **única capa canvas**, nunca como nodos DOM.
 - Solo se animan `transform`, `opacity` y, como excepción, `filter`. Nunca `width`, `height`, `top`, `left` ni `box-shadow` en bucle.
@@ -204,6 +210,7 @@ Una tarea está **hecha** cuando:
 - [ ] Los textos nuevos están en i18n en `es` (y la clave existe en `en`, aunque sea pendiente de traducir).
 - [ ] Si cambia el diseño, el SDD o el ADR está actualizado en el mismo cambio.
 - [ ] La animación nueva tiene la variante de movimiento reducido.
+- [ ] Si cambia un elemento visual, se ha indicado si cambia la guía y por qué.
 - [ ] Si toca la interfaz, sigue la skill `arka-theme` y se ha visto en los dos temas y a 1100 × 720.
 
 ---

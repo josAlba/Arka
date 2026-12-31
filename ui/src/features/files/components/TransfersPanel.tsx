@@ -87,7 +87,7 @@ function TransferRow({ transfer: x }: { transfer: TransferDto }) {
       {(x.state === 'running' || x.state === 'queued') && (
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-label={x.label}>
           <motion.div
-            className="h-full origin-left rounded-full bg-accent"
+            className="h-full origin-left rounded-full transfer-fill"
             initial={false}
             animate={{ scaleX: fraction }}
             transition={reduced ? reducedPreset : progressSpring}

@@ -2874,8 +2874,8 @@ Cada línea se pinta con el **color de identidad** de su servidor: el suyo; si n
 |---|---|---|---|
 | **Copiando** | Ejecución en curso | Tono **vivo** (máxima luminosidad y saturación), 3 px, con *glow* del mismo color | **Partículas hacia el Mac** en tono vivo; la velocidad es proporcional a MB/s y la densidad, al tamaño. Etiqueta "62 % · 48 MB/s". En `Compressing`, las partículas se acumulan en el extremo del Mac en un pequeño "embudo" que pulsa |
 | **Restaurando** | Un trabajo de restauración escribe en este recurso | Tono **vivo**, 3 px, con *glow* | Partículas **al revés, del Mac al servidor**, e insignia ⟲ con "Restaurando 41 % · 30 MB/s". Tiene prioridad sobre todos los demás estados |
-| **Activa y al día** | Habilitada, última copia correcta y servidor en línea | Tono **base**, 2 px | Cada ~6 s, un destello en tono vivo recorre la línea hacia el Mac (latido de "todo bien"), escalonado entre líneas |
-| **Pendiente** | Habilitada y aún sin copias, o próxima ejecución en menos de 5 min | Tono **base**, discontinua | Guiones que se desplazan lentamente (`stroke-dashoffset`) |
+| **Activa y al día** | Habilitada, última copia correcta y servidor en línea | Tono **base**, 2 px | Trazo estable, sin simular tráfico |
+| **Pendiente** | Habilitada y aún sin copias, o próxima ejecución en menos de 5 min | Tono **base**, discontinua | Guiones fijos hasta que empieza la copia |
 | **Aviso** | Reintentando, versión con avisos, cuota excedida, versiones corruptas o desaparecidas (verificación, §10.8) o copia más antigua de lo esperado | Tono **apagado**, 2 px | Insignia **⚠ ámbar** en el centro, que late despacio (cada 2 s) |
 | **Error** | Última ejecución fallida | Tono **apagado**, **cortada** en el centro | Insignia **✕ roja** en el corte; una sacudida única al entrar en el estado y después estática |
 | **Sin conexión** | `HealthProbe` dice `Offline` | Tono **tenue** (muy baja luminosidad), discontinua larga | Insignia ⦸ "sin conexión desde 10:42"; el nodo del servidor conserva su color pero muy atenuado |
@@ -3007,6 +3007,9 @@ La seguridad se ve en el esquema sin abrir ningún menú, con dos ideas distinta
 
 ### 14.5 Sistema de diseño
 
+En el esquema, el equipo se dibuja sobre órbitas SVG dentro del anillo de capacidad. El Mac mini es isométrico. La luz de actividad y el halo responden a ejecuciones reales. El equipo se eleva 6 px al señalarlo y las tarjetas de origen y destino, 2 px, sin desplazar sus conectores. En movimiento reducido se omiten los desplazamientos. El degradado `--action-gradient` identifica la acción principal y `--transfer-gradient` el avance de una operación, sin sustituir el color de pausa ni los avisos. Los diálogos difuminan 7 px el fondo.
+
+
 | Token | Uso | Oscuro | Claro |
 |---|---|---|---|
 | `--bg-0` / `--bg-1` / `--bg-2` | lienzo / paneles / nodos | `#0A0D12` / `#10141B` / `#161B24` | `#F5F6F8` / `#FFFFFF` / `#FFFFFF` |
@@ -3041,8 +3044,7 @@ Todas parten de presets en `ui/src/design-system/motion.ts`.
 | `spring.snappy` | stiffness 500 · damping 35 | indicador de navegación, reordenar |
 | `spring.soft` | stiffness 180 · damping 22 | expansión de nodos, panel lateral, entrada de un destino al conectarse |
 | `draw` | 500 ms `easeInOut` sobre `pathLength` | aparición de líneas |
-| `flow` | partículas, velocidad = f(MB/s), en bucle | línea en estado Copiando; tráfico de red de un contenedor (opcional, §14.8) |
-| `heartbeat` | 6 s en bucle, destello que recorre la línea | línea al día |
+| `flow` | partículas con núcleo luminoso, 1,2–4 emisiones/s a densidad normal, velocidad = f(MB/s) | línea en estado Copiando; tráfico de red de un contenedor (opcional, §14.8) |
 | `celebrate` | 600 ms: el anillo se cierra → ✓ se dibuja → onda | copia correcta (recurso + Mac) |
 | `alarm` | 300 ms, *shake* 3 ciclos ±4 px | error (una sola vez); contenedor detenido con error |
 | `ambient` | 2,4 s `easeInOut` en bucle | latido del punto de salud (servidores y contenedores en marcha) |

@@ -69,7 +69,7 @@ export function stepSim(
     sim.spawnAcc += spawnPerS(sizeBytes) * density * dtS;
     while (sim.spawnAcc >= 1) {
       sim.spawnAcc -= 1;
-      sim.particles.push({ t: 0, speedMul: 0.85 + random() * 0.3, lane: (random() - 0.5) * 3 });
+      sim.particles.push({ t: 0, speedMul: 0.97 + random() * 0.06, lane: (random() - 0.5) * 0.6 });
     }
   } else {
     sim.spawnAcc = 0;

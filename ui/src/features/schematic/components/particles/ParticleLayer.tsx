@@ -123,10 +123,14 @@ export function ParticleLayer() {
           const a = particleAlpha(p.t) * dim;
           const x = pt.x + pt.nx * p.lane;
           const y = pt.y + pt.ny * p.lane;
-          ctx.globalAlpha = a;
+          ctx.globalAlpha = a * 0.35;
           ctx.fillStyle = colors.glow;
           ctx.beginPath();
-          ctx.arc(x, y, r * 2.6, 0, Math.PI * 2);
+          ctx.arc(x, y, r * 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = a;
+          ctx.beginPath();
+          ctx.arc(x, y, r * 2, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = colors.core;
           ctx.beginPath();
@@ -135,8 +139,13 @@ export function ParticleLayer() {
             capsule(ctx, x, y, pt.ny, -pt.nx, r);
           } else {
             ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.beginPath();
+            ctx.arc(x, y, r * 0.67, 0, Math.PI * 2);
           }
           ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
         }
 
         // The encryption ring next to the Mac: where the particles get sealed.

@@ -10,7 +10,7 @@ import { Handle, Position } from '@xyflow/react';
 import { motion, useAnimate } from 'motion/react';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { cx } from '@/design-system/cx';
-import { alarm, reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
+import { alarm, quick, reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
 import { identityVars, type IdentityTones } from '@/design-system/identity';
 import type { LineState } from '@/lib/contracts';
 import { nodeAccent } from '../../model/lineStates';
@@ -88,14 +88,15 @@ export function NodeCard({
         ref={scope}
         role="group"
         aria-label={label}
-        initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
-        animate={closing ? { opacity: 0, scale: reduced ? 1 : 0.86 } : { opacity: 1, scale: 1 }}
+        initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+        whileHover={reduced || closing ? undefined : { y: -2, transition: quick }}
+        animate={closing ? { opacity: 0, scale: reduced ? 1 : 0.86 } : { opacity: 1, scale: 1, y: 0 }}
         transition={
           reduced
             ? reducedPreset
             : closing
               ? { duration: 0.24, ease: [0.4, 0, 1, 1] }
-              : { ...spring.soft, delay: order * stagger.nodes }
+              : { ...spring.soft, delay: Math.min(order, stagger.listMax - 1) * stagger.nodes }
         }
         className={cx(
           'node-card relative h-full w-full overflow-hidden rounded-node border border-border-1 bg-bg-2 shadow-node',

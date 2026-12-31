@@ -5,35 +5,6 @@
  * [data-motion='reduced'] on <html> removes every loop.
  */
 
-/* heartbeat — a flash runs along a healthy line toward the Mac (~6 s). */
-@keyframes arka-heartbeat {
-  0% {
-    stroke-dashoffset: 0.18;
-    opacity: 0;
-  }
-  3% {
-    opacity: 1;
-  }
-  19% {
-    opacity: 1;
-  }
-  22% {
-    stroke-dashoffset: -1;
-    opacity: 0;
-  }
-  100% {
-    stroke-dashoffset: -1;
-    opacity: 0;
-  }
-}
-
-.loop-heartbeat {
-  stroke-dasharray: 0.16 1.4;
-  stroke-dashoffset: 0.18;
-  opacity: 0;
-  animation: arka-heartbeat var(--motion-heartbeat, 6s) linear infinite;
-}
-
 /* pending — dashes drifting slowly toward the Mac. */
 @keyframes arka-pending {
   from {
@@ -154,11 +125,10 @@
 }
 
 /* Pause every loop while the document is hidden or motion is reduced. */
-:root[data-motion='reduced'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-warn-badge, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
+:root[data-motion='reduced'] :is(.loop-pending, .loop-warn, .loop-warn-badge, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
   animation: none !important;
 }
 
-:root[data-motion='reduced'] .loop-heartbeat,
 :root[data-motion='reduced'] .loop-ambient,
 :root[data-motion='reduced'] .loop-halo {
   opacity: 0;
@@ -171,7 +141,7 @@
   opacity: 0.35;
 }
 
-:root[data-hidden='true'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-warn-badge, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
+:root[data-hidden='true'] :is(.loop-pending, .loop-warn, .loop-warn-badge, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
   animation-play-state: paused;
 }
 

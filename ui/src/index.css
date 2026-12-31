@@ -260,3 +260,23 @@
     display: none;
   }
 }
+
+.action-fill {
+  background-image: var(--action-gradient);
+}
+
+.transfer-fill {
+  background-image: var(--transfer-gradient);
+}
+
+.hub-device {
+  color: var(--signal);
+  background: radial-gradient(ellipse at 50% 62%, color-mix(in srgb, currentColor 24%, transparent), transparent 68%);
+}
+
+:root[data-motion='full'] .hub-device .machine {
+  transition: transform var(--motion-smooth) var(--ease-standard);
+}
+:root[data-motion='full'] .node-card:hover .hub-device .machine {
+  transform: translateY(-6px);
+}

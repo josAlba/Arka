@@ -11,7 +11,7 @@ import type { LineState } from '@/lib/contracts';
 import type { IdentityTones } from '@/design-system/identity';
 import type { Tone } from '@/design-system/tone';
 
-export type LineAnimation = 'flow' | 'reverse-flow' | 'heartbeat' | 'dash-drift' | 'badge-pulse' | 'cut-shake' | 'none';
+export type LineAnimation = 'flow' | 'reverse-flow' | 'badge-pulse' | 'cut-shake' | 'none';
 export type LineIcon = 'copying' | 'restoring' | 'check' | 'clock' | 'alert' | 'cross' | 'unplug' | 'pause';
 /** Tonality of the identity colour (`off` = the grey of disabled lines, not an identity tone). */
 export type LineTone = 'vivid' | 'base' | 'muted' | 'faint' | 'off';
@@ -75,7 +75,7 @@ export const LINE_VISUALS: Record<LineState, LineVisual> = {
     width: 2,
     glow: false,
     cut: false,
-    animation: 'heartbeat',
+    animation: 'none',
     reducedAnimation: 'none',
     nodeOpacity: 1,
     dimServer: false,
@@ -88,7 +88,7 @@ export const LINE_VISUALS: Record<LineState, LineVisual> = {
     dash: '6 7',
     glow: false,
     cut: false,
-    animation: 'dash-drift',
+    animation: 'none',
     reducedAnimation: 'none',
     nodeOpacity: 1,
     dimServer: false,

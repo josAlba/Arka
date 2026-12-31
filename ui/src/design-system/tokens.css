@@ -33,6 +33,9 @@
   --line-off: #3a4150;
   --accent: #34d399;
   --info: #60a5fa;
+  --signal: #53dcff;
+  --action-gradient: linear-gradient(115deg, #68ebdb, #56cfff);
+  --transfer-gradient: linear-gradient(90deg, #398bff, #47e3df);
 
   /* Terminal (SDD §14.11): the 16 ANSI colours of xterm.js, cursor and selection. */
   --term-bg: #0d1117;
@@ -168,6 +171,9 @@
   --line-off: #b8bfcb;
   --accent: #0b7d57;
   --info: #2563eb;
+  --signal: #00759a;
+  --action-gradient: linear-gradient(115deg, #006e60, #005989);
+  --transfer-gradient: linear-gradient(90deg, #2563eb, #007d79);
 
   /* Terminal (SDD §14.11): the 16 ANSI colours of xterm.js, cursor and selection. */
   --term-bg: #fbfbfc;

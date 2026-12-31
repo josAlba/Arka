@@ -50,7 +50,7 @@ export function Tabs<T extends string>({ value, onChange, items, label, idPrefix
             onClick={() => onChange(item.value)}
             className={cx(
               'relative flex h-10 items-center gap-2 px-3 text-md font-medium transition-colors',
-              active ? 'text-fg-1' : 'text-fg-3 hover:text-fg-1',
+              active ? 'text-fg-1 bg-hover rounded-sm' : 'text-fg-3 hover:text-fg-1',
             )}
           >
             {item.icon}
@@ -59,7 +59,7 @@ export function Tabs<T extends string>({ value, onChange, items, label, idPrefix
             {active && (
               <motion.span
                 layoutId={`tabs-${id}`}
-                className="absolute right-2 -bottom-px left-2 h-[2px] rounded-full bg-accent"
+                className="absolute right-2 -bottom-px left-2 h-[2px] rounded-full transfer-fill"
                 transition={reduced ? reducedPreset : spring.snappy}
               />
             )}

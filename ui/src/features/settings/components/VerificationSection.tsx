@@ -155,7 +155,7 @@ function PassRow({ verification: v }: { verification: VerificationStatusDto }) {
           className="mt-3 h-1 overflow-hidden rounded-full bg-[var(--ring-track)]"
         >
           <motion.div
-            className="h-full origin-left rounded-full bg-accent"
+            className="h-full origin-left rounded-full transfer-fill"
             initial={false}
             animate={{ scaleX: fraction }}
             transition={reduced ? reducedPreset : smooth}

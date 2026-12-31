@@ -257,7 +257,7 @@ function Bar({ fraction, label }: { fraction: number; label: string }) {
       aria-valuemax={100}
       aria-label={label}
     >
-      <motion.span className="block h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
+      <motion.span className="block h-full origin-left rounded-full transfer-fill" style={{ scaleX: bar }} />
     </span>
   );
 }

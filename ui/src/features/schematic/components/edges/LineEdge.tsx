@@ -104,7 +104,7 @@ function LineEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: EdgeProp
             exit={{ opacity: 0 }}
             transition={reduced ? reducedPreset : stateCrossfade}
           >
-            <LineStroke id={id} state={state} path={path} tones={tones} reduced={reduced} />
+            <LineStroke state={state} path={path} tones={tones} reduced={reduced} />
           </motion.g>
         </AnimatePresence>
       )}

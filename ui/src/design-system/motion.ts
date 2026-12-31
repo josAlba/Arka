@@ -1,6 +1,6 @@
 /**
  * Motion presets — SDD §14.6. Every animation in the app starts here.
- * CSS loops (heartbeat, pending dashes, warning blink, ambient pulse) read the
+ * CSS loops (pending dashes, warning blink, ambient pulse) read the
  * same values through the custom properties written by `applyMotionTokens()`.
  */
 import type { Transition } from 'motion/react';
@@ -30,22 +30,19 @@ export const draw = { duration: 0.5, ease: 'easeInOut' } as const satisfies Tran
 
 /** Particles on a copying line: speed = f(MB/s), density = f(size). */
 export const flow = {
-  minSpeedPxS: 38,
+  minSpeedPxS: 74,
   pxPerMBps: 2.6,
   maxSpeedPxS: 360,
   /** Particles per second at the reference density. */
-  baseSpawnPerS: 7,
+  baseSpawnPerS: 1.2,
   /** Extra particles per second per GB of source (capped). */
-  spawnPerGB: 1.1,
-  maxSpawnPerS: 16,
-  radiusPx: 2.1,
+  spawnPerGB: 0.4,
+  maxSpawnPerS: 4,
+  radiusPx: 3.2,
   /** Particles that can pile up at the Mac end while compressing. */
   funnelCapacity: 14,
   funnelPulseS: 0.9,
 } as const;
-
-/** 6 s loop — a flash runs along a healthy line. */
-export const heartbeat = { periodS: 6, flashS: 1.3, staggerS: 0.83 } as const;
 
 /** 600 ms — ring closes → ✓ draws → wave (resource + Mac). */
 export const celebrate = {
@@ -107,7 +104,6 @@ export function applyMotionTokens(isReduced = false, root: HTMLElement = documen
   root.style.setProperty('--motion-smooth', transition(smooth.duration));
   root.style.setProperty('--motion-draw', transition(draw.duration));
   root.style.setProperty('--motion-reduced', s(reduced.duration));
-  root.style.setProperty('--motion-heartbeat', s(heartbeat.periodS));
   root.style.setProperty('--motion-warn', s(warnBlink.periodS));
   root.style.setProperty('--motion-warn-min', String(warnBlink.min));
   root.style.setProperty('--motion-pending', s(pendingDrift.periodS));

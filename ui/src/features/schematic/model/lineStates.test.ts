@@ -21,13 +21,13 @@ describe('line state mapping (SDD §14.3: identity colour + tonality of the stat
     expect(lineVisual('restoring')).toMatchObject({ stroke: 'vivid', width: 3, glow: true, animation: 'reverse-flow', badge: 'restore' });
   });
 
-  it('healthy: base, solid, with the heartbeat flash', () => {
-    expect(lineVisual('healthy')).toMatchObject({ stroke: 'base', width: 2, animation: 'heartbeat', glow: false });
+  it('healthy: base, solid, without movement', () => {
+    expect(lineVisual('healthy')).toMatchObject({ stroke: 'base', width: 2, animation: 'none', glow: false });
     expect(lineVisual('healthy').dash).toBeUndefined();
   });
 
-  it('pending: base dashes that drift', () => {
-    expect(lineVisual('pending')).toMatchObject({ stroke: 'base', animation: 'dash-drift' });
+  it('pending: static base dashes', () => {
+    expect(lineVisual('pending')).toMatchObject({ stroke: 'base', animation: 'none' });
     expect(lineVisual('pending').dash).toBeDefined();
   });
 

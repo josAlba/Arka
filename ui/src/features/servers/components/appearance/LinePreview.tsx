@@ -31,7 +31,7 @@ export function LinePreview({ tones, icon, imageSrc }: { tones: IdentityTones; i
             <IdentityAvatar tones={tones} icon={icon} imageSrc={imageSrc} size={24} badge={state === 'warning' ? 'warning' : null} />
             <div className="relative" style={{ width: W, height: H }}>
               <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden className="overflow-visible">
-                <LineStroke id={`preview-${state}`} state={state} path={PATH} tones={tones} reduced={reduced} particles={state === 'copying' && !reduced} />
+                <LineStroke state={state} path={PATH} tones={tones} reduced={reduced} particles={state === 'copying' && !reduced} />
                 {state === 'copying' && !reduced && <Particles color={tones.vivid} glow={tones.glow} />}
               </svg>
               {badge && <LineBadge kind={badge} x={W / 2} y={H / 2} dimmed={false} reduced={reduced} tones={tones} />}

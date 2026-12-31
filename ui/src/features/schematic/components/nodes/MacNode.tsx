@@ -16,7 +16,7 @@ import { NODE_SIZE, type MacNodeData } from '../../model/graph';
 import { useOnRoute } from '../../hooks/useOnRoute';
 import { useCelebration } from '../../hooks/useRunSignals';
 import { useLowDetail } from '../../hooks/useLowDetail';
-import { MacSilhouette } from '../MacSilhouette';
+import { HubDevice } from '../HubDevice';
 
 export type MacFlowNode = Node<MacNodeData, 'mac'>;
 
@@ -84,7 +84,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
 
         {low ? (
           <div className="flex h-full flex-col items-center justify-center gap-6 px-6 text-center">
-            <MacSilhouette model={local.model} active={active} width={220} />
+            <HubDevice model={local.model} active={active} width={220} />
             <span className="num text-[64px] leading-none font-semibold tracking-[-0.04em]">
               {formatBytes(local.freeBytes, locale)}
             </span>
@@ -93,8 +93,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
         ) : (
         <>
         <header className="flex items-center gap-3 px-5 pt-5">
-          <MacSilhouette model={local.model} active={active} width={84} />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 text-center">
             <p className="text-xs text-fg-3">{t('schematic.mac.label')}</p>
             <h2 className="truncate text-[17px] font-semibold tracking-[-0.01em] text-fg-1" title={local.hostName}>
               {local.hostName}
@@ -123,6 +122,7 @@ function MacNodeImpl({ data }: NodeProps<MacFlowNode>) {
           </AnimatePresence>
           <div className="absolute inset-0 grid place-items-center">
             <div className="flex flex-col items-center">
+              <HubDevice model={local.model} active={active} width={126} />
               <span className="num flex items-baseline gap-1 text-fg-1">
                 <CountUp
                   value={free.value}

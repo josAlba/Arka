@@ -35,6 +35,12 @@ Todo se ve en un **esquema vivo**: cada servidor se une con una línea a este eq
 
 ## Capturas
 
+En **Convergente**, las líneas conectan los recursos con el equipo y sus destinos. En **Radial**, los grupos ocupan sectores alrededor del equipo. Cambia de vista abajo a la izquierda. Cada modo conserva su propia distribución.
+
+| Convergente · tema claro | Radial · tema oscuro |
+|---|---|
+| ![Copias y destinos en tema claro](docs/ui/screenshots/16x-schematic-destinations-light.png) | ![Grupos y destinos en torno al Mac](docs/ui/screenshots/30x-radial-dark.png) |
+
 | Restaurar un servidor a un momento | Contenedores Docker |
 |---|---|
 | ![Asistente de restauración: elegir el momento](docs/ui/screenshots/5x-restore-2-when.png) | ![Pestaña Contenedores](docs/ui/screenshots/9x-containers-servers.png) |

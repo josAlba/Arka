@@ -136,3 +136,36 @@ Arka corre en macOS, Windows y Linux. Los textos se escriben **una vez, en la fo
 2. Míralo de verdad (`pnpm dev`, con datos simulados) en **oscuro y claro**, a **1440 × 900 y 1100 × 720**, y con **movimiento reducido** (Ajustes → Apariencia).
 3. Comprueba el foco con Tab y que ningún texto se corta ni se solapa.
 4. Token, preset o bucle nuevo: actualiza en el mismo cambio este fichero y el SDD §14.5 o §14.6.
+
+## Contrato de componentes y mantenimiento
+
+Consulta esta guía antes de revisar o modificar cualquier vista. La autoridad funcional es el SDD. Las variantes válidas están en `ui/src/design-system/primitives`. Reutiliza el componente antes de añadir clases a una instancia. Si se repite una excepción, evalúa una variante común.
+
+### Acciones
+
+| Componente | Decisión |
+|---|---|
+| `Button variant="primary"` | Una acción principal por contexto, con verbo y objeto. Fondo `--action-gradient` con `accent-fg`. En claro usa extremos oscuros y en oscuro, claros. |
+| `secondary` (por defecto) | Alternativa o cancelar, superficie elevada con borde. |
+| `ghost` | Acción auxiliar en barra o fila, fondo al señalarla. |
+| `danger` | Abre la confirmación de una acción destructiva. |
+| `dangerSolid` | Confirmación destructiva explícita en `ConfirmDialog`. No usar para un fallo de red. |
+| `IconButton` | Acción compacta. Siempre `label` traducida, tooltip por defecto, icono decorativo. No ocultar la única vía de acceso hasta el hover. |
+
+`md` mide 32 px de alto, `sm` 28 px para tablas y barras densas. Los cuadrados tienen el mismo ancho que alto. Usa `icon` para el icono inicial. Por defecto es `type="button"`, usa `submit` solo para enviar. Al esperar desactiva el envío duplicado y comunica el estado con texto. En movimiento completo la pulsación comprime al 97 % y la acción principal sube 1 px en hover. Con movimiento reducido solo cambia el color.
+
+### Selección, formularios y capas
+
+- `Tabs` cambia de panel. Usa etiqueta del grupo, indicador inferior deslizante, texto activo y relación con su panel. `Segmented` elige una opción excluyente, con fondo deslizante. Respeta las flechas, Tab y el foco de las primitivas.
+- `Switch` aplica una preferencia inmediata. `Checkbox` marca opciones independientes. En `Field` conserva etiqueta, ayuda, error asociado y valores introducidos. No uses el placeholder como etiqueta.
+- `Menu` agrupa acciones, `Tooltip` añade contexto. `Dialog` lleva título accesible, fondo difuminado 7 px, cierre visible, cuerpo con scroll interno y pie estable. Mantén Escape y devolución del foco. No recrees el fondo en cada vista.
+- Listas y tablas: nombre primero, metadatos secundarios, cifras alineadas, estado explícito, acciones accesibles con teclado. Trunca rutas largas con acceso al valor completo. No desplaces la cabecera al actualizar datos. Distingue carga, vacío, filtro sin resultados, error con reintento y contenido.
+- `Badge` acompaña un estado, `ProgressRing` expresa fracción y `IndeterminateBar` espera sin porcentaje. En progreso real usa `transfer-fill` con `--transfer-gradient`, origen izquierdo, valor accesible y `progressSpring`. Pausa y fallo mantienen sus tonos. No simules avances con temporizadores.
+
+### Esquema y movimiento
+
+La entrada de tarjetas parte de 6 px con opacidad cero y escalona como máximo ocho posiciones. Al señalar, mueve solo la tarjeta 2 px y la silueta del equipo 6 px. Los conectores permanecen fijos. El equipo conserva modelo, capacidad y versiones. Las órbitas SVG se iluminan al copiar. Las rutas sanas y pendientes permanecen quietas. El trazo discontinuo indica espera. Solo el tráfico real genera partículas en el canvas compartido, con `flow`, dirección inversa al restaurar y cápsulas al cifrar. En movimiento reducido conserva rayado, etiquetas y progreso sin interpolación espacial. Comprueba también el retorno a reposo y las ventanas ocultas.
+
+### Cuándo cambiar esta guía
+
+Actualízala junto con el código si cambia cómo elegir, implementar o probar una variante, un token, una interacción, un patrón de composición, un estado o su accesibilidad. Ajusta el SDD si cambia el contrato. Si solo consumes las reglas actuales o corriges un defecto local sin crear un criterio, basta indicar en la revisión por qué sigue vigente. Comprueba claro, oscuro, movimiento reducido, teclado, 1100 × 720 y 1440 × 900. En el esquema prueba zoom, copia, restauración y reposo.

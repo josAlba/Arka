@@ -9,6 +9,17 @@ describe('particle flow', () => {
     expect(spawnPerS(40e9)).toBeGreaterThan(spawnPerS(1e9));
   });
 
+  it('keeps low-speed traffic readable without animating a stalled copy', () => {
+    const sim = createSim();
+    const random = createRandom(1);
+    const tick = (throughputBps: number) => stepSim(sim, 1 / 60, 300, 1e6, true, { throughputBps, phase: 'extracting' }, random);
+    for (let i = 0; i < 240; i++) tick(1e6);
+    expect(sim.particles.length).toBeGreaterThan(0);
+    expect(sim.particles.length).toBeLessThanOrEqual(5);
+    for (let i = 0; i < 240; i++) tick(0);
+    expect(simIdle(sim)).toBe(true);
+  });
+
   it('piles particles up at the Mac while compressing and drains them after', () => {
     const sim = createSim();
     const r = createRandom(3);
