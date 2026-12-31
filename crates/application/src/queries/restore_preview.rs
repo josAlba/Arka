@@ -147,10 +147,15 @@ impl PreviewRestoreHandler {
                 dto.writes = u64::try_from(files.len()).unwrap_or(u64::MAX);
                 dto.bytes = files.iter().map(|(_, s)| s).sum();
                 let existing = self.existing(&conn, planned.target.access(), root).await?;
+                let writer = self.registry.writer(planned.target.access())?;
                 let conflicts: Vec<&String> = files
                     .iter()
                     .map(|(rel, _)| rel)
-                    .filter(|rel| existing.contains(*rel))
+                    .filter(|rel| {
+                        // The name it is written with (another one on Windows for `a:b`).
+                        let renamed = writer.renamed(&conn, rel);
+                        existing.contains(renamed.as_deref().unwrap_or(rel))
+                    })
                     .collect();
                 dto.conflicts = u64::try_from(conflicts.len()).unwrap_or(u64::MAX);
                 dto.conflict_samples = conflicts.into_iter().take(SAMPLES).cloned().collect();

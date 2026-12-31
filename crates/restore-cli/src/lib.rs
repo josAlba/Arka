@@ -154,6 +154,13 @@ fn execute(args: Args, out: &mut dyn Write) -> Result<i32> {
                     done.existing
                 );
             }
+            if done.renamed > 0 {
+                let _ = writeln!(
+                    out,
+                    "{} se guardan con otro nombre porque Windows no admite el suyo (a:b → a%3Ab).",
+                    done.renamed
+                );
+            }
             if done.links > 0 {
                 let _ = writeln!(
                     out,
