@@ -47,6 +47,14 @@ En **Convergente**, las líneas conectan los recursos con el equipo y sus destin
 | **Explorar los datos de un volcado** | **Panel rápido de la barra de menús** |
 | ![Explorador de datos](docs/ui/screenshots/10x-explorer-data.png) | ![Panel rápido](docs/ui/screenshots/15x-tray-panel-dark.png) |
 
+### Mapas con muchas copias
+
+Con más de 12 servidores o 24 recursos, al alejar el zoom por debajo del 42 % aparece el **Índice de tareas**. Busca por servidor o recurso y pulsa Intro para acercarte al primer resultado. Usa **Ver todo** para recuperar la vista general.
+
+| 30 servidores · Convergente | 60 tareas · Radial |
+|---|---|
+| ![Índice de tareas en convergente](docs/ui/screenshots/dense-convergente-light.png) | ![Índice de tareas en radial](docs/ui/screenshots/dense-radial-light.png) |
+
 Hay muchas más en [`docs/ui/screenshots/`](docs/ui/screenshots/).
 
 ## Funciones

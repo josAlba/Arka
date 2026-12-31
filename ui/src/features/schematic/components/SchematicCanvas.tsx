@@ -89,6 +89,7 @@ function rectOf(nodeId: string): OriginRect | null {
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }
 
+import { TaskIndex, ZoomLevel } from './TaskIndex';
 import { countOutside, fitPadding } from './fit';
 
 const PANEL_SPACE = 420 + 16 + 24;
@@ -123,7 +124,8 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
   const groupActions = useGroupActions();
   const reorderGroups = useReorderServerGroups();
   const toast = useToasts((s) => s.push);
-  const resetLayout = useLayoutReset(flow.graph.grouped);
+  const dense = dto.servers.length > 12 || dto.resources.length > 24;
+  const resetLayout = useLayoutReset(flow.graph.grouped, dense);
   /** A container drag started on the header handle (reorder) or on its empty area (move). */
   const containerDrag = useRef<'reorder' | 'move'>('move');
 
@@ -141,8 +143,8 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
       void rf.setViewport(saved, { duration: 0 });
       return;
     }
-    void rf.fitView({ padding: fitPadding(empty, flow.graph.grouped), maxZoom: empty ? 0.9 : 1, duration: 0 });
-    const id = setTimeout(() => void rf.fitView({ padding: fitPadding(empty, flow.graph.grouped), maxZoom: empty ? 0.9 : 1, duration: reduced ? 0 : 400 }), 350);
+    void rf.fitView({ padding: fitPadding(empty, flow.graph.grouped, dense), maxZoom: empty ? 0.9 : 1, duration: 0 });
+    const id = setTimeout(() => void rf.fitView({ padding: fitPadding(empty, flow.graph.grouped, dense), maxZoom: empty ? 0.9 : 1, duration: reduced ? 0 : 400 }), 350);
     return () => clearTimeout(id);
   }, [flow.ready, rf, empty, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -210,7 +212,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
       return;
     }
     const bounds = targetBounds();
-    if (bounds) void rf.fitBounds(bounds, { padding: fitPadding(false, flow.graph.grouped), duration: reduced ? 0 : 700 });
+    if (bounds) void rf.fitBounds(bounds, { padding: fitPadding(false, flow.graph.grouped, dense), duration: reduced ? 0 : 700 });
   }, [flow.mode, flow.ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const switchMode = (mode: LayoutMode) => {
@@ -398,7 +400,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
   const keepViewport = () => saveViewport(rf.getViewport());
 
   const showDestinations = () =>
-    void rf.fitView({ padding: fitPadding(false, flow.graph.grouped), maxZoom: 1, duration: reduced ? 0 : 500 }).then(() => {
+    void rf.fitView({ padding: fitPadding(false, flow.graph.grouped, dense), maxZoom: 1, duration: reduced ? 0 : 500 }).then(() => {
       keepViewport();
       measureDestinations();
     });
@@ -562,7 +564,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         onEdgeMouseEnter={onEdgeMouseEnter}
         onEdgeMouseLeave={clearHover}
         onPaneClick={() => select(null)}
-        minZoom={0.06}
+        minZoom={0.01}
         maxZoom={1.75}
         panOnScroll
         zoomOnPinch
@@ -585,13 +587,14 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
           >
             <ModeSwitch mode={chosenMode} onChange={switchMode} reduced={reduced} />
             <span className="mx-1 h-4 w-px bg-border-2" aria-hidden />
-            <IconButton size="sm" label={t('schematic.controls.zoomOut')} icon={<Minus size={14} />} onClick={() => void rf.zoomOut({ duration: 200 }).then(keepViewport)} />
-            <IconButton size="sm" label={t('schematic.controls.zoomIn')} icon={<Plus size={14} />} onClick={() => void rf.zoomIn({ duration: 200 }).then(keepViewport)} />
+            <IconButton size="sm" label={t('schematic.controls.zoomOut')} icon={<Minus size={14} />} onClick={() => void rf.zoomOut({ duration: reduced ? 0 : quick.duration * 1000 }).then(keepViewport)} />
+            <ZoomLevel />
+            <IconButton size="sm" label={t('schematic.controls.zoomIn')} icon={<Plus size={14} />} onClick={() => void rf.zoomIn({ duration: reduced ? 0 : quick.duration * 1000 }).then(keepViewport)} />
             <IconButton
               size="sm"
               label={t('schematic.controls.fit')}
               icon={<Maximize size={13} />}
-              onClick={() => void rf.fitView({ padding: fitPadding(false, flow.graph.grouped), maxZoom: 1, duration: reduced ? 0 : 500 }).then(keepViewport)}
+              onClick={() => void rf.fitView({ padding: fitPadding(false, flow.graph.grouped, dense), maxZoom: 1, duration: reduced ? 0 : 500 }).then(keepViewport)}
             />
             {/* Only once the layout was touched (SDD §14.3 "Disposición personal"). */}
             <AnimatePresence initial={false}>
@@ -695,6 +698,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         />
         )}
       </ReactFlow>
+      {dense && flow.ready && !selection && <TaskIndex graph={flow.graph} />}
       {!flow.ready && (
         <motion.div
           initial={{ opacity: 0 }}

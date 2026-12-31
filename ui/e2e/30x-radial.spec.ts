@@ -200,3 +200,24 @@ test('30 servers in a ring keep the frame budget', async ({ page }) => {
   console.log(`radial stress frames: avg ${avg.toFixed(1)} ms`);
   expect(avg).toBeLessThan(process.env.CI ? 100 : 25);
 });
+
+test('dense map · find a server, zoom to it and fit all tasks again', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, { query: '?stress=1', theme: 'light' });
+  const index = page.getByRole('complementary', { name: 'Índice de tareas' });
+  const search = index.getByRole('searchbox');
+  for (const mode of ['Convergente', 'Radial'] as const) {
+    await radio(page, mode).click();
+    await expect(index).toBeVisible();
+    await expect(index.getByRole('button')).toHaveCount(60);
+    await page.screenshot({ path: `${OUT}/dense-${mode.toLowerCase()}-light.png` });
+    await search.fill('srv-30');
+    await expect(index.getByRole('button')).toHaveCount(3);
+    await search.press('Enter');
+    await expect(page.locator('.react-flow__node[data-id="s:srv-stress-29"]')).toBeFocused();
+    await expect(index).toBeHidden();
+    await page.getByRole('button', { name: 'Ver todo', exact: true }).click();
+    await expect(index).toBeVisible();
+  }
+});

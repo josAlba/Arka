@@ -166,6 +166,8 @@ Consulta esta guía antes de revisar o modificar cualquier vista. La autoridad f
 
 La entrada de tarjetas parte de 6 px con opacidad cero y escalona como máximo ocho posiciones. Al señalar, mueve solo la tarjeta 2 px y la silueta del equipo 6 px. Los conectores permanecen fijos. El equipo conserva modelo, capacidad y versiones. Las órbitas SVG se iluminan al copiar. Las rutas sanas y pendientes permanecen quietas. El trazo discontinuo indica espera. Solo el tráfico real genera partículas en el canvas compartido, con `flow`, dirección inversa al restaurar y cápsulas al cifrar. En movimiento reducido conserva rayado, etiquetas y progreso sin interpolación espacial. Comprueba también el retorno a reposo y las ventanas ocultas.
 
+En mapas densos (más de 12 servidores o 24 recursos) acompaña el zoom semántico con un índice fuera de la transformación del lienzo. A menos del 42 % se puede buscar y enfocar una tarea sin leer texto minúsculo. Reserva sitio para la búsqueda, los controles y la barra de copias. Prueba ambos modos con `?stress=1`. En hojas virtualizadas limita el alto de la fila de la rejilla con `grid-rows-1` para que se desplace solo la tabla.
+
 ### Cuándo cambiar esta guía
 
 Actualízala junto con el código si cambia cómo elegir, implementar o probar una variante, un token, una interacción, un patrón de composición, un estado o su accesibilidad. Ajusta el SDD si cambia el contrato. Si solo consumes las reglas actuales o corriges un defecto local sin crear un criterio, basta indicar en la revisión por qué sigue vigente. Comprueba claro, oscuro, movimiento reducido, teclado, 1100 × 720 y 1440 × 900. En el esquema prueba zoom, copia, restauración y reposo.
