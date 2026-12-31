@@ -62,9 +62,10 @@ impl MoveDestinationRootHandler {
 fn relocated(location: &DestinationLocation, root: &str) -> Result<DestinationLocation, AppError> {
     Ok(match location {
         DestinationLocation::ThisMac => {
-            return Err(AppError::Unavailable(
-                "la carpeta de Este Mac se cambia en Ajustes".into(),
-            ));
+            return Err(AppError::Unavailable(format!(
+                "la carpeta de {} se cambia en Ajustes",
+                crate::format::THIS_COMPUTER
+            )));
         }
         DestinationLocation::Volume { volume, share, .. } => DestinationLocation::Volume {
             volume: volume.clone(),

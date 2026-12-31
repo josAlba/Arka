@@ -97,7 +97,7 @@ function SubBar({ item, job, progress, color }: { item: RestoreItemDto; job: Liv
   const phase = progress?.phase ?? live?.phase;
   const fraction = progress ? restoreFraction(progress) : state === 'succeeded' ? 1 : 0;
   return (
-    <li className="flex min-w-0 items-center gap-2 text-[11px]" data-dock-item={item.id}>
+    <li className="flex min-w-0 items-center gap-2 text-2xs" data-dock-item={item.id}>
       <span className={cx('w-24 shrink-0 truncate', item.kind === 'files' && 'num')} title={itemTitle(item)}>
         {itemTitle(item)}
       </span>

@@ -19,7 +19,7 @@ import { opensDetail } from '@/lib/openRow';
 import { navigate } from '@/app/router';
 import { KindIcon, LastRunCell, NextRunCell, StateCell, StateStripe, TaskActions } from './TaskParts';
 
-const GRID = 'grid grid-cols-[124px_minmax(250px,1.5fr)_minmax(140px,0.9fr)_minmax(190px,1.2fr)_minmax(140px,160px)_108px_124px] items-center gap-x-4';
+const GRID = 'grid grid-cols-[104px_minmax(186px,1.5fr)_minmax(106px,0.9fr)_minmax(146px,1.2fr)_minmax(128px,160px)_minmax(96px,108px)_minmax(116px,124px)] items-center gap-x-4';
 
 export function TaskTable({
   plans,
@@ -83,7 +83,7 @@ function TaskRow({ plan, index, actions, onDelete }: { plan: PlanDto; index: num
       }}
       className={cx(
         GRID,
-        'relative min-h-[68px] cursor-pointer border-b border-border-1 px-5 py-3 transition-colors last:border-b-0 hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+        'relative min-h-[68px] cursor-pointer border-b border-border-1 px-5 py-3 transition-colors last:border-b-0 hover:bg-hover focus-visible:bg-hover focus-visible:-outline-offset-2',
       )}
     >
       <StateStripe plan={plan} />
@@ -93,22 +93,23 @@ function TaskRow({ plan, index, actions, onDelete }: { plan: PlanDto; index: num
       <div role="cell" className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
           <KindIcon plan={plan} />
-          <span className={cx('truncate font-semibold text-fg-1', plan.source.kind === 'files' ? 'num text-[13px]' : 'text-md')} title={plan.name}>
+          <span className={cx('truncate font-semibold text-fg-1', plan.source.kind === 'files' ? 'num text-sm' : 'text-md')} title={plan.name}>
             {planTitle(plan)}
           </span>
           {plan.options.format === 'dedup' && plan.source.kind === 'files' && <IncrementalBadge testId={`task-incremental-${plan.id}`} />}
         </div>
-        <p className="mt-1 pl-[23px] text-xs leading-snug text-fg-3">
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 pl-[23px] text-xs leading-snug text-fg-3">
           <ServerName name={plan.serverName} identity={plan.serverIdentity} size={14} className="inline-flex items-center gap-1 align-[-3px] whitespace-nowrap text-fg-2" />
           {planContainer(plan) && (
             <span className="whitespace-nowrap" data-testid="task-container">
-              {' · '}
               <ContainerIcon size={11} aria-hidden className="inline align-[-1px]" /> <span className="sr-only">{t('access.docker')}</span>
               <span className="font-mono">{planContainer(plan)}</span>
             </span>
           )}
-          {items && <span className="num whitespace-nowrap"> · {items}</span>}
-          {plan.sizeBytes !== undefined && <span className="num whitespace-nowrap"> · {formatBytes(plan.sizeBytes, locale)}</span>}
+          {/* No separator before the facts: on a narrow window they wrap to their own line. */}
+          {(items || plan.sizeBytes !== undefined) && (
+            <span className="tnum min-w-0 truncate">{[items, plan.sizeBytes !== undefined ? formatBytes(plan.sizeBytes, locale) : null].filter(Boolean).join(' · ')}</span>
+          )}
         </p>
       </div>
       <div role="cell" className="line-clamp-2 min-w-0 text-sm text-fg-2">

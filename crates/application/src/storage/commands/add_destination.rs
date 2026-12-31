@@ -34,7 +34,7 @@ impl Command for AddDestination {
         DestinationName::new(&self.name)?;
         if matches!(self.kind, DestinationKindDto::ThisMac) {
             return Err(arka_domain::DomainError::InvalidTargets(
-                "there is only one \"Este Mac\" destination",
+                "there is only one destination of this computer",
             )
             .into());
         }

@@ -138,7 +138,7 @@ function Legend() {
   const { t } = useTranslation('daily');
   const item = 'inline-flex items-center gap-1.5';
   return (
-    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-fg-3" aria-label={t('calendar.legend')}>
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-fg-3" aria-label={t('calendar.legend')}>
       <li className={item}>
         <CheckCircle2 size={12} className="text-ok" aria-hidden />
         {t('calendar.states.succeeded')}
@@ -211,7 +211,7 @@ function Grid({ calendar, view, by, days, onDrop }: { calendar: CalendarDto; vie
                   </div>
                 ))
               : ticks.map((h) => (
-                  <div key={h} className="shrink-0 border-r border-border-1/60 pt-2 pl-1 font-mono text-[10px] text-fg-3" style={{ width: hours * px }}>
+                  <div key={h} className="shrink-0 border-r border-border-1/60 pt-2 pl-1 font-mono text-2xs text-fg-3" style={{ width: hours * px }}>
                     {String(h).padStart(2, '0')}:00
                   </div>
                 ))}
@@ -253,7 +253,7 @@ function Grid({ calendar, view, by, days, onDrop }: { calendar: CalendarDto; vie
           })}
           {nowX !== null && (
             <div className="pointer-events-none absolute top-0 bottom-0 z-20 w-px bg-accent" style={{ left: nowX }} aria-hidden>
-              <span className="absolute -top-0 -left-[11px] rounded-sm bg-accent px-1 text-[9px] font-medium text-bg-0">{t('calendar.now')}</span>
+              <span className="absolute -top-0 -left-[11px] rounded-sm bg-accent px-1 text-2xs font-medium text-bg-0">{t('calendar.now')}</span>
             </div>
           )}
         </div>
@@ -272,7 +272,7 @@ function RowLabel({ row, calendar, view }: { row: Row; calendar: CalendarDto; vi
     <div className="flex items-center gap-2 border-b border-border-1/70 px-3" style={{ height }}>
       {row.lane ? <Unplug size={13} className="text-fg-3" aria-hidden /> : <span className="size-2.5 shrink-0 rounded-full" style={{ background: row.identity ? tones.base : 'var(--accent)' }} aria-hidden />}
       <span className="min-w-0 truncate text-sm font-medium text-fg-1">{label}</span>
-      {row.lane && <span className="ml-auto text-[11px] text-fg-3">{row.plans.map((p) => p.planName).join(', ')}</span>}
+      {row.lane && <span className="ml-auto text-2xs text-fg-3">{row.plans.map((p) => p.planName).join(', ')}</span>}
     </div>
   );
 }
@@ -314,7 +314,7 @@ function BlockBox({ block, view, index, onDrop }: { block: PlacedBlock; view: Vi
       animate={{ opacity: block.past ? 0.55 : 1, scale: 1 }}
       transition={reduced ? reducedPreset : { ...spring.snappy, delay: Math.min(index, 40) * stagger.list }}
       className={cx(
-        'absolute flex items-center gap-1 overflow-hidden rounded-sm border text-[11px] whitespace-nowrap select-none',
+        'absolute flex items-center gap-1 overflow-hidden rounded-sm border text-2xs whitespace-nowrap select-none',
         // Narrow: only the outcome icon, whole and centred; the name is in the tooltip and label.
         named ? 'px-1.5' : 'justify-center px-0',
         draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
@@ -373,7 +373,7 @@ function BlockBox({ block, view, index, onDrop }: { block: PlacedBlock; view: Vi
         }
       }}
     >
-      <Icon size={11} className={cx('shrink-0', tone, block.block.kind === 'running' && !reduced && 'animate-spin')} aria-hidden />
+      <Icon size={11} className={cx('shrink-0', tone, block.block.kind === 'running' && !reduced && 'loop-spin')} aria-hidden />
       {named && (
         <span className="truncate" data-testid="calendar-block-name">
           {block.plan.planName}

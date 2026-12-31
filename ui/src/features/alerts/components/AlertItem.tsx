@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { reduced as reducedPreset, stateCrossfade } from '@/design-system/motion';
 import { Button } from '@/design-system/primitives';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { AlertDto } from '@/lib/contracts-alerts';
 import { formatDateTime, formatRelative } from '@/lib/format';
@@ -25,7 +25,7 @@ function SeverityIcon({ alert }: { alert: AlertDto }) {
   const tone = alert.state === 'resolved' ? 'ok' : severityTone(alert.severity);
   const Icon = alert.state === 'resolved' ? CheckCircle2 : alert.severity === 'critical' ? XCircle : alert.severity === 'warning' ? AlertTriangle : Info;
   const label = alert.state === 'resolved' ? t('state.resolvedAuto', { when: '' }).trim() : t(`severity.${alert.severity}`);
-  return <Icon size={16} style={{ color: TONE_COLOR[tone] }} aria-label={label} role="img" className="mt-0.5 shrink-0" />;
+  return <Icon size={16} style={{ color: TONE_TEXT[tone] }} aria-label={label} role="img" className="mt-0.5 shrink-0" />;
 }
 
 export function AlertItem({ alert, compact = false, focused = false }: { alert: AlertDto; compact?: boolean; focused?: boolean }) {
@@ -68,10 +68,10 @@ export function AlertItem({ alert, compact = false, focused = false }: { alert: 
           {title}
         </p>
         {reason && <p className={cx('text-xs text-fg-2', compact ? 'truncate' : 'line-clamp-2')}>{reason}</p>}
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-fg-3">
-          <span className="num">{when}</span>
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-2xs text-fg-3">
+          <span className="tnum">{when}</span>
           <span aria-hidden>·</span>
-          <span style={{ color: resolved ? TONE_COLOR.ok : undefined }}>{stateText}</span>
+          <span style={{ color: resolved ? TONE_TEXT.ok : undefined }}>{stateText}</span>
         </p>
         {!compact && actions.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5">

@@ -63,7 +63,7 @@ export function IdentityAvatar({
         height: size,
         background: imageSrc ? 'var(--bg-1)' : fill,
         boxShadow: imageSrc || !solid ? `inset 0 0 0 ${size >= 28 ? 2 : 1.5}px ${ring}` : undefined,
-        transition: 'background-color 400ms ease, box-shadow 400ms ease',
+        transition: 'background-color var(--motion-crossfade) ease-in-out, box-shadow var(--motion-crossfade) ease-in-out',
         ...style,
       }}
       data-identity-avatar=""

@@ -36,7 +36,7 @@ export function DayHeader({
         {relative && <span className="font-semibold text-fg-1">{relative}</span>}
         <span className={cx('first-letter:uppercase', relative ? 'text-fg-3' : 'font-semibold text-fg-1')}>{date}</span>
       </h3>
-      <p className="num text-[11px] text-fg-3">
+      <p className="tnum text-2xs text-fg-3">
         <span className="font-sans">{unit === 'copies' ? t('catalog.day.copies', { count: row.count }) : t('catalog.day.entries', { count: row.count })}</span>
         {unit === 'copies' && row.bytes > 0 && <> · {formatBytes(row.bytes, locale)}</>}
       </p>

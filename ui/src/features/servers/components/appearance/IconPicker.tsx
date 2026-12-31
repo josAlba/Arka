@@ -85,7 +85,7 @@ export function IconPicker({
                 tabIndex={on || (selected < 0 && i === 0) ? 0 : -1}
                 onClick={() => onChange(key)}
                 className={cx(
-                  'grid aspect-square place-items-center rounded-md border transition-[background-color,border-color,color] duration-150',
+                  'grid aspect-square place-items-center rounded-md border transition-[background-color,border-color,color]',
                   !on && 'text-fg-2 hover:bg-hover hover:text-fg-1',
                   !on && (key === null ? 'border-dashed border-border-2' : 'border-transparent'),
                 )}

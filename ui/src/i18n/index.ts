@@ -42,7 +42,7 @@ void i18n.use(initReactI18next).init({
   returnNull: false,
 });
 
-// "Este equipo", "Mostrar en el Explorador"… on Windows (no-op elsewhere).
+// "Este equipo", "Mostrar en el Explorador", "Ctrl+K"… on Windows and Linux (no-op on macOS).
 applyPlatformTexts(i18n);
 
 i18n.on('languageChanged', (lng) => {

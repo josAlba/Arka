@@ -63,7 +63,7 @@ export function HooksEditor({ value, onChange, serverId, noAccess, planName }: H
           />
         ))}
       </div>
-      <p className="mt-3 font-mono text-[11px] text-fg-3">{t('hooks.variables')}</p>
+      <p className="mt-3 font-mono text-2xs text-fg-3">{t('hooks.variables')}</p>
     </section>
   );
 }
@@ -164,7 +164,7 @@ function HookSlot({
           />
         </div>
       </div>
-      {stage === 'after' && <p className="text-[11px] text-fg-3">{t('hooks.afterFailureNote')}</p>}
+      {stage === 'after' && <p className="text-2xs text-fg-3">{t('hooks.afterFailureNote')}</p>}
       {warnings.map((w) => (
         <p key={w} className="flex items-start gap-1.5 text-xs text-warn" role="note">
           <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden />
@@ -211,10 +211,10 @@ function TestResult({ result }: { result: HookTestDto }) {
         {result.ok ? '✓ ' : '✕ '}
         {headline}
       </p>
-      <pre className="max-h-40 overflow-auto px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg-2">
+      <pre className="max-h-40 overflow-auto px-3 py-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-fg-2">
         {result.output || t('hooks.noOutput')}
       </pre>
-      {result.truncated && <p className="px-3 pb-2 text-[11px] text-fg-3">{t('hooks.truncated')}</p>}
+      {result.truncated && <p className="px-3 pb-2 text-2xs text-fg-3">{t('hooks.truncated')}</p>}
     </div>
   );
 }

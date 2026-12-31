@@ -5,6 +5,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use arka_application::format::THIS_COMPUTER;
 use arka_application::ports::RepoError;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -105,6 +106,7 @@ impl Database {
             .run(&write)
             .await
             .map_err(|e| RepoError::Backend(format!("migration failed: {e}")))?;
+        name_this_computer(&write, THIS_COMPUTER).await?;
         let read = SqlitePoolOptions::new()
             .max_connections(options.readers.max(1))
             .acquire_timeout(connect_timeout)
@@ -155,5 +157,61 @@ impl Database {
     pub async fn close(&self) {
         self.read.close().await;
         self.write.close().await;
+    }
+}
+
+/// Migration 0010 names the default destination "Este Mac" on every system. On Windows and
+/// Linux it takes the name of the platform, unless the user already chose one (or another
+/// destination has it).
+async fn name_this_computer(pool: &SqlitePool, name: &str) -> Result<(), RepoError> {
+    sqlx::query(
+        "UPDATE OR IGNORE destinations SET name = ?1, name_key = ?2 \
+         WHERE kind = 'thisMac' AND name = 'Este Mac' AND name <> ?1",
+    )
+    .bind(name)
+    .bind(name.to_lowercase())
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn this_computer(db: &Database) -> (String, String) {
+        sqlx::query_as("SELECT name, name_key FROM destinations WHERE kind = 'thisMac'")
+            .fetch_one(&db.write)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_default_destination_is_named_after_the_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("arka.db")).await.unwrap();
+        assert_eq!(this_computer(&db).await.0, THIS_COMPUTER);
+
+        // A database whose destination still has the name of the migration.
+        sqlx::query("UPDATE destinations SET name = 'Este Mac', name_key = 'este mac'")
+            .execute(&db.write)
+            .await
+            .unwrap();
+        name_this_computer(&db.write, "Este equipo").await.unwrap();
+        assert_eq!(
+            this_computer(&db).await,
+            ("Este equipo".to_owned(), "este equipo".to_owned())
+        );
+
+        // A name the user chose is never touched.
+        sqlx::query(
+            "UPDATE destinations SET name = 'Servidor de casa', name_key = 'servidor de casa'",
+        )
+        .execute(&db.write)
+        .await
+        .unwrap();
+        name_this_computer(&db.write, "Este equipo").await.unwrap();
+        assert_eq!(this_computer(&db).await.0, "Servidor de casa");
     }
 }

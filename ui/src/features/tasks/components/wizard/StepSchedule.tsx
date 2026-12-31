@@ -123,7 +123,7 @@ export function StepSchedule({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={smooth}
-                className={cx('mt-1 text-lg font-semibold tracking-[-0.01em]', valid ? 'text-fg-1' : 'text-fg-3')}
+                className={cx('mt-1 text-lg font-semibold', valid ? 'text-fg-1' : 'text-fg-3')}
               >
                 {valid ? describeSchedule(dto, t, i18n.language) : t(`tasks.wizard.issues.${issues[0] ?? 'cronSyntax'}`)}
               </motion.p>
@@ -175,7 +175,7 @@ function WeeklyEditor({ draft, onChange, issues }: { draft: Extract<ScheduleDraf
                   aria-label={weekdayName(d, locale, 'long')}
                   onClick={() => toggle(d)}
                   className={cx(
-                    'grid size-10 place-items-center rounded-full border text-sm font-semibold capitalize transition-[background-color,border-color,color,transform] duration-150 active:scale-95',
+                    'grid size-10 place-items-center rounded-full border text-sm font-semibold capitalize transition-[background-color,border-color,color,transform] full-motion:active:scale-95',
                     on ? 'border-accent bg-accent text-accent-fg' : 'border-border-2 text-fg-2 hover:border-fg-3 hover:text-fg-1',
                   )}
                 >
@@ -238,7 +238,7 @@ function IntervalEditor({ draft, onChange }: { draft: Extract<ScheduleDraft, { m
             aria-pressed={hours === h}
             onClick={() => onChange({ mode: 'interval', hours: h })}
             className={cx(
-              'num h-8 min-w-11 rounded-full border px-3 text-sm transition-colors duration-150',
+              'num h-8 min-w-11 rounded-full border px-3 text-sm transition-colors',
               hours === h ? 'border-accent bg-tint-ok text-ok' : 'border-border-2 text-fg-2 hover:text-fg-1',
             )}
           >

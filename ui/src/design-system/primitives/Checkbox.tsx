@@ -32,7 +32,7 @@ export function Checkbox({ checked, onChange, label, disabled, className, id }: 
         onChange(checked !== true);
       }}
       className={cx(
-        'grid size-4 shrink-0 place-items-center rounded-[5px] border transition-colors duration-150 disabled:opacity-40',
+        'grid size-4 shrink-0 place-items-center rounded-2xs border transition-colors disabled:opacity-40',
         on ? 'border-accent bg-accent text-accent-fg' : 'border-border-2 bg-bg-0/60 hover:border-fg-3',
         className,
       )}

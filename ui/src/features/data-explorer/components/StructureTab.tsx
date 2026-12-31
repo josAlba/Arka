@@ -40,16 +40,16 @@ export function StructureTab({ session, table }: { session: ExplorerSessionDto; 
                         <span className="flex items-center gap-2">
                           <KindIcon kind={c.kind} className="text-fg-3" />
                           <span className="num text-fg-1">{c.name}</span>
-                          <span className="text-[11px] text-fg-3">{t(`explorer.kinds.${c.kind}`)}</span>
+                          <span className="text-2xs text-fg-3">{t(`explorer.kinds.${c.kind}`)}</span>
                         </span>
                       </td>
-                      <td className="num border-b border-border-1 px-3 py-1.5 text-[12.5px] text-fg-2">{c.originalType}</td>
-                      <td className="num border-b border-border-1 px-3 py-1.5 text-[12.5px]">
+                      <td className="num border-b border-border-1 px-3 py-1.5 text-xs text-fg-2">{c.originalType}</td>
+                      <td className="num border-b border-border-1 px-3 py-1.5 text-xs">
                         {c.sqliteType ? <span className="text-info">{c.sqliteType}</span> : <span className="text-fg-3 italic">{t('explorer.structure.noAffinity')}</span>}
                       </td>
                       <td className="border-b border-border-1 px-3 py-1.5">
                         {c.primaryKey && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-tint-warn px-2 text-[11px] font-medium text-warn">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-tint-warn px-2 text-2xs font-medium text-warn">
                             <KeyRound size={10} aria-hidden />
                             {t('explorer.structure.pk')}
                           </span>
@@ -72,8 +72,8 @@ export function StructureTab({ session, table }: { session: ExplorerSessionDto; 
                     <li key={i.name} className="flex items-center gap-2 rounded-md border border-border-1 bg-bg-2 px-3 py-1.5 text-xs">
                       <span className="num text-fg-1">{i.name}</span>
                       <span className="num text-fg-3">({i.columns.join(', ')})</span>
-                      {i.unique && <span className="rounded-full bg-tint-info px-1.5 text-[10px] text-info">{t('explorer.structure.unique')}</span>}
-                      <span className={cx('rounded-full px-1.5 text-[10px]', i.created ? 'bg-tint-ok text-ok' : 'bg-hover text-fg-3')}>
+                      {i.unique && <span className="rounded-full bg-tint-info px-1.5 text-2xs text-info">{t('explorer.structure.unique')}</span>}
+                      <span className={cx('rounded-full px-1.5 text-2xs', i.created ? 'bg-tint-ok text-ok' : 'bg-hover text-fg-3')}>
                         {i.created ? t('explorer.structure.created') : t('explorer.structure.notCreated')}
                       </span>
                     </li>
@@ -95,7 +95,7 @@ export function StructureTab({ session, table }: { session: ExplorerSessionDto; 
 
             <section aria-label={t('explorer.structure.create')}>
               <h3 className="mb-2 text-sm font-semibold text-fg-1">{t('explorer.structure.create')}</h3>
-              <pre className="num overflow-x-auto rounded-md border border-border-1 bg-bg-0/60 p-4 text-[12px] leading-relaxed text-fg-2" data-testid="create-original">
+              <pre className="num overflow-x-auto rounded-md border border-border-1 bg-bg-0/60 p-4 text-xs leading-relaxed text-fg-2" data-testid="create-original">
                 {table.createSql}
               </pre>
             </section>
@@ -137,11 +137,11 @@ function ObjectRow({ object: o }: { object: ExplorerObjectDto }) {
   return (
     <li className="rounded-md border border-border-1 bg-bg-2">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-2.5 px-3 py-2 text-left">
-        <ChevronRight size={13} className={cx('text-fg-3 transition-transform duration-150', open && 'rotate-90')} aria-hidden />
+        <ChevronRight size={13} className={cx('text-fg-3 transition-transform', open && 'rotate-90')} aria-hidden />
         <span className="w-24 shrink-0 text-xs text-fg-3">{t(`explorer.structure.kinds.${kind}`)}</span>
-        <span className="num text-[13px] text-fg-1">{o.name}</span>
+        <span className="num text-sm text-fg-1">{o.name}</span>
       </button>
-      {open && <pre className="num mx-3 mb-3 overflow-x-auto rounded-sm bg-bg-0/60 p-3 text-[12px] leading-relaxed text-fg-2">{o.sql}</pre>}
+      {open && <pre className="num mx-3 mb-3 overflow-x-auto rounded-sm bg-bg-0/60 p-3 text-xs leading-relaxed text-fg-2">{o.sql}</pre>}
     </li>
   );
 }

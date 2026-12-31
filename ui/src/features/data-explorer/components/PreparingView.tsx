@@ -77,7 +77,7 @@ export function PreparingView({ session, live }: { session: ExplorerSessionDto; 
           <p className="mt-1 text-sm text-fg-2">
             {state === 'queued' ? t('explorer.preparing.queued') : p.currentTable ? t('explorer.preparing.converting', { table: p.currentTable }) : t('explorer.preparing.starting')}
           </p>
-          <p className="num mt-2 text-xs text-fg-3">
+          <p className="tnum mt-2 text-xs text-fg-3">
             {t('explorer.preparing.summary', { done: p.tablesDone, total: p.tablesTotal, rows: formatNumber(p.rowsDone, locale) })}
             {p.bytesTotal ? ` · ${t('explorer.preparing.bytes', { done: formatBytes(p.bytesDone, locale), total: formatBytes(p.bytesTotal, locale) })}` : ''}
           </p>
@@ -116,12 +116,12 @@ function TableLine({ name, state, rows, expected, reduced }: { name: string; sta
       <Icon
         size={14}
         aria-label={t(`explorer.preparing.table.${state}`)}
-        className={cx('shrink-0', state === 'done' ? 'text-ok' : state === 'converting' ? 'text-info' : 'text-fg-3', state === 'converting' && !reduced && 'animate-spin')}
+        className={cx('shrink-0', state === 'done' ? 'text-ok' : state === 'converting' ? 'text-info' : 'text-fg-3', state === 'converting' && !reduced && 'loop-spin')}
       />
-      <span className={cx('num min-w-0 flex-1 truncate text-[13px]', state === 'pending' ? 'text-fg-3' : 'text-fg-1')}>{name}</span>
+      <span className={cx('num min-w-0 flex-1 truncate text-sm', state === 'pending' ? 'text-fg-3' : 'text-fg-1')}>{name}</span>
       <span className="relative h-1 w-24 overflow-hidden rounded-full bg-hover" aria-hidden>
         <span
-          className={cx('absolute inset-0 origin-left rounded-full transition-transform duration-300 ease-out', state === 'done' ? 'bg-ok' : 'bg-info')}
+          className={cx('absolute inset-0 origin-left rounded-full transition-transform duration-smooth ease-out', state === 'done' ? 'bg-ok' : 'bg-info')}
           style={{ transform: `scaleX(${fraction})` }}
         />
       </span>

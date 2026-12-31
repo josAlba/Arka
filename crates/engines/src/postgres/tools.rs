@@ -160,14 +160,32 @@ pub async fn find_all(name: &str) -> Vec<PgTool> {
     tools
 }
 
+/// How to install the client tools, for the errors.
+const INSTALL_HINT: &str = if cfg!(target_os = "macos") {
+    "Homebrew: `brew install libpq`, or Postgres.app"
+} else if cfg!(windows) {
+    "the PostgreSQL installer for Windows brings them"
+} else {
+    "for example, `sudo apt install postgresql-client`"
+};
+
+/// Where they are looked for besides PATH.
+const LOOKED_IN: &str = if cfg!(target_os = "macos") {
+    "Homebrew, Postgres.app"
+} else if cfg!(windows) {
+    r"C:\Program Files\PostgreSQL"
+} else {
+    "/usr/lib/postgresql"
+};
+
 /// The newest `name`. `server_major`: `pg_dump` must be at least as new as the server.
 pub async fn find(name: &str, server_major: Option<u32>) -> Result<PgTool> {
     let tools = find_all(name).await;
     let Some(best) = tools.first() else {
         return Err(EngineError::NotFound(format!(
             "{name} is not installed on this computer. Install the PostgreSQL client tools \
-             (Homebrew: `brew install libpq`, or Postgres.app) and try again; Arka looks in \
-             PATH, Homebrew, Postgres.app and ARKA_PG_BIN_DIR"
+             ({INSTALL_HINT}) and try again; Arka looks in PATH, {LOOKED_IN} and \
+             ARKA_PG_BIN_DIR"
         )));
     };
     if let Some(server) = server_major
@@ -175,7 +193,7 @@ pub async fn find(name: &str, server_major: Option<u32>) -> Result<PgTool> {
     {
         return Err(EngineError::InvalidInput(format!(
             "{} ({}) is older than the PostgreSQL {server} server: install the client tools of \
-             version {server} or newer (`brew install libpq`)",
+             version {server} or newer ({INSTALL_HINT})",
             name, best.version_text
         )));
     }
@@ -201,6 +219,8 @@ mod tests {
     #[tokio::test]
     async fn a_missing_tool_has_an_actionable_error() {
         let err = find("arka-no-such-pg-tool", None).await.unwrap_err();
-        assert!(matches!(err, EngineError::NotFound(ref m) if m.contains("brew install libpq")));
+        assert!(matches!(err, EngineError::NotFound(ref m) if m.contains(INSTALL_HINT)));
+        // Homebrew is only for macOS.
+        assert_eq!(INSTALL_HINT.contains("brew"), cfg!(target_os = "macos"));
     }
 }

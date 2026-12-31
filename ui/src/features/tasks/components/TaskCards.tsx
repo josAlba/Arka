@@ -67,7 +67,7 @@ function TaskCard({ plan, index, actions, onDelete }: { plan: PlanDto; index: nu
       }}
       whileHover={reduced ? {} : { y: -2, transition: quick }}
       className={cx(
-        'relative flex cursor-pointer flex-col gap-3 overflow-hidden rounded-node border border-border-1 bg-bg-2 py-4 pr-4 pl-5 shadow-node transition-colors hover:border-border-2 focus-visible:outline-2 focus-visible:outline-accent',
+        'relative flex cursor-pointer flex-col gap-3 overflow-hidden rounded-node border border-border-1 bg-bg-2 py-4 pr-4 pl-5 shadow-node transition-colors hover:border-border-2',
         plan.lineState === 'copying' && 'border-ok/40',
       )}
     >
@@ -78,7 +78,7 @@ function TaskCard({ plan, index, actions, onDelete }: { plan: PlanDto; index: nu
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className={cx('truncate font-semibold text-fg-1', plan.source.kind === 'files' ? 'num text-[13.5px]' : 'text-[15px]')} title={plan.name}>
+            <h3 className={cx('truncate font-semibold text-fg-1', plan.source.kind === 'files' ? 'num text-md' : 'text-lg')} title={plan.name}>
               {planTitle(plan)}
             </h3>
             {plan.options.format === 'dedup' && plan.source.kind === 'files' && <IncrementalBadge iconOnly testId={`task-incremental-${plan.id}`} />}
@@ -87,10 +87,9 @@ function TaskCard({ plan, index, actions, onDelete }: { plan: PlanDto; index: nu
               {planContainer(plan) && <span className="font-mono"> · {planContainer(plan)}</span>}
             </span>
           </div>
-          <p className="num mt-0.5 truncate text-xs text-fg-3">
-            <ServerName name={plan.serverName} identity={plan.serverIdentity} size={14} className="inline-flex max-w-[60%] items-center gap-1 align-[-3px] font-sans text-fg-2" />
-            {items && ` · ${items}`}
-            {plan.sizeBytes !== undefined && ` · ${formatBytes(plan.sizeBytes, locale)}`}
+          <p className="tnum mt-0.5 flex min-w-0 items-center gap-2 text-xs text-fg-3">
+            <ServerName name={plan.serverName} identity={plan.serverIdentity} size={14} className="inline-flex max-w-[60%] shrink-0 items-center gap-1 text-fg-2" />
+            <span className="truncate">{[items, plan.sizeBytes !== undefined ? formatBytes(plan.sizeBytes, locale) : null].filter(Boolean).join(' · ')}</span>
           </p>
         </div>
       </div>
@@ -126,7 +125,7 @@ function TaskCard({ plan, index, actions, onDelete }: { plan: PlanDto; index: nu
         </div>
       </dl>
       <div className="flex items-center justify-between gap-2 border-t border-border-1 pt-3">
-        <span className="num text-xs text-fg-3">{t('tasks.row.stored', { size: formatBytes(plan.storedBytes, locale) })}</span>
+        <span className="tnum text-xs text-fg-3">{t('tasks.row.stored', { size: formatBytes(plan.storedBytes, locale) })}</span>
         <TaskActions plan={plan} actions={actions} onDelete={onDelete} />
       </div>
     </motion.li>

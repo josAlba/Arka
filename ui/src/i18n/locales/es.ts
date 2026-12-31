@@ -102,17 +102,19 @@ export const es = {
     mongo: 'MongoDB',
     redis: 'Redis',
   },
-  /** Wording of Windows, applied over the macOS one by `lib/platform.ts`. */
+  /** Texts no generic rule of `lib/platform.ts` can adapt, applied over the macOS ones. */
   platform: {
     windows: {
-      tagline: 'Copias de seguridad de tus servidores en este equipo',
-      thisComputer: 'Este equipo',
-      thisComputerAria: 'Este equipo, {{name}}: {{free}} libres, {{versions}} versiones, {{active}} copias activas',
-      showInFileManager: 'Mostrar en el Explorador',
-      secretStore: 'Administrador de credenciales de Windows',
-      serverEditorDescription:
-        'Dónde está y cómo entrar. Las contraseñas y frases de paso se guardan en el Administrador de credenciales de Windows, nunca en Arka.',
-      passwordKept: 'Guardada en el Administrador de credenciales. Escribe otra para sustituirla.',
+      pgDumpHint: 'Las copias usan pg_dump de este equipo (viene con el instalador de PostgreSQL para Windows); «Probar acceso» dice cuál.',
+      logsHint: 'Los logs detallados de cada copia, en %LOCALAPPDATA%\\Arka\\logs\\runs.',
+      redisNetworkHint:
+        'redis-cli --rdb desde este equipo (viene con Memurai o con Redis para Windows). Redis debe aceptar conexiones de este equipo; los datos viajan sin cifrar.',
+    },
+    linux: {
+      pgDumpHint: 'Las copias usan pg_dump de este equipo (por ejemplo, sudo apt install postgresql-client); «Probar acceso» dice cuál.',
+      logsHint: 'Los logs detallados de cada copia, en ~/.local/share/Arka/logs/runs.',
+      redisNetworkHint:
+        'redis-cli --rdb desde este equipo (por ejemplo, sudo apt install redis-tools). Redis debe aceptar conexiones de este equipo; los datos viajan sin cifrar.',
     },
   },
   model: {

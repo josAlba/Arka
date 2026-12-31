@@ -1,8 +1,9 @@
 import { CopyNowGuard } from '@/features/daily/components/CopyNowGuard';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Suspense, lazy, useEffect, useState, type ComponentType } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
+import { applyAppearance } from '@/design-system/applyAppearance';
 import { reduced as reducedPreset, smooth } from '@/design-system/motion';
 import { Skeleton, TooltipProvider } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
@@ -81,12 +82,7 @@ function Root() {
   const Detail = param ? DETAIL_SCREENS[route] : undefined;
   const Screen = SCREENS[route];
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-  useEffect(() => {
-    document.documentElement.dataset.motion = reduced ? 'reduced' : 'full';
-  }, [reduced]);
+  useLayoutEffect(() => applyAppearance(theme, reduced), [theme, reduced]);
 
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>

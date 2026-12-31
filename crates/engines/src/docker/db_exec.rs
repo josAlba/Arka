@@ -539,7 +539,7 @@ async fn run_local(args: &[String], first: Vec<u8>, io: Io<'_>, container: &str)
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 EngineError::NotFound(
-                    "docker: the docker CLI is not installed on this Mac".to_owned(),
+                    "docker: the docker CLI is not installed on this computer".to_owned(),
                 )
             } else {
                 EngineError::from_io(&e, "docker exec")

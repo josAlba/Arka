@@ -17,7 +17,7 @@ export function Fingerprint({ value }: { value: string }) {
   };
   return (
     <div className="flex items-start gap-2">
-      <p className="num flex flex-1 flex-wrap gap-x-2 gap-y-1 text-[13px] leading-relaxed text-fg-1" aria-label={value}>
+      <p className="num flex flex-1 flex-wrap gap-x-2 gap-y-1 text-sm leading-relaxed text-fg-1" aria-label={value}>
         {groups.map((g, i) => (
           <span key={i}>{g}</span>
         ))}

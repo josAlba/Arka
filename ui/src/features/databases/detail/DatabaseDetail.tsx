@@ -73,7 +73,7 @@ export default function DatabaseDetail({ param }: { param: string }) {
           <button
             type="button"
             onClick={() => navigate('servers', row.server.id)}
-            className="rounded-sm underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+            className="rounded-sm underline-offset-2 hover:underline"
           >
             <ServerName name={row.server.name} identity={row.server.identity} size={16} className="inline-flex items-center gap-1.5 text-fg-1" />
           </button>
@@ -148,7 +148,7 @@ export default function DatabaseDetail({ param }: { param: string }) {
                 <StateIcon state={p.lineState} size={13} />
                 <span className="min-w-0 flex-1 truncate text-fg-1">{p.name}</span>
                 <span className="shrink-0 text-xs text-fg-3">{p.lastRun ? formatRelative(p.lastRun.at, now, locale) : t('never')}</span>
-                <span className="num shrink-0 text-xs text-fg-3">{p.nextRunAt ? formatNextRun(p.nextRunAt, now, locale) : ''}</span>
+                <span className="tnum shrink-0 text-xs text-fg-3">{p.nextRunAt ? formatNextRun(p.nextRunAt, now, locale) : ''}</span>
               </DetailRow>
             ))}
           </ul>

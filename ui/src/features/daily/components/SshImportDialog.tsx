@@ -156,7 +156,7 @@ function HostRow({
       <td className="px-2 py-2 align-top">
         <p className="font-medium text-fg-1">{host.alias}</p>
         {host.warnings.map((w) => (
-          <p key={w} className="mt-0.5 flex items-start gap-1 text-[11px] text-warn">
+          <p key={w} className="mt-0.5 flex items-start gap-1 text-2xs text-warn">
             <AlertTriangle size={11} className="mt-0.5 shrink-0" aria-hidden />
             {warning(w)}
           </p>
@@ -165,10 +165,10 @@ function HostRow({
       <td className="px-2 py-2 align-top font-mono text-xs text-fg-2">
         {host.host}
         {host.port !== 22 && `:${host.port}`}
-        {host.jump && <span className="block text-[11px] text-fg-3">{t('ssh.viaBastion', { host: host.jump.host })}</span>}
+        {host.jump && <span className="block text-2xs text-fg-3">{t('ssh.viaBastion', { host: host.jump.host })}</span>}
       </td>
       <td className="px-2 py-2 align-top text-xs text-fg-2">{host.user ?? '—'}</td>
-      <td className="px-2 py-2 align-top font-mono text-[11px] text-fg-3">{host.identityFile ?? '—'}</td>
+      <td className="px-2 py-2 align-top font-mono text-2xs text-fg-3">{host.identityFile ?? '—'}</td>
       <td className="px-2 py-2 align-top whitespace-nowrap">
         <Badge tone={host.status === 'new' ? 'ok' : 'neutral'} icon={host.status === 'new' ? <CheckCircle2 size={11} aria-hidden /> : undefined}>
           {t(`ssh.status.${host.status}`)}

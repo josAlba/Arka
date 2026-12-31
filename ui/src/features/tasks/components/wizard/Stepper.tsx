@@ -46,14 +46,14 @@ export function Stepper({ current, done, reachable, locked, onSelect }: StepperP
                 disabled={!can}
                 aria-current={active ? 'step' : undefined}
                 className={cx(
-                  'group flex w-full items-center gap-3 rounded-md py-2 pr-2 text-left transition-colors duration-150',
+                  'group flex w-full items-center gap-3 rounded-md py-2 pr-2 text-left transition-colors',
                   can && !active && 'hover:bg-hover',
                   !can && 'cursor-default',
                 )}
               >
                 <span
                   className={cx(
-                    'relative z-10 grid size-[31px] shrink-0 place-items-center rounded-full border text-xs font-semibold transition-colors duration-200',
+                    'relative z-10 grid size-[31px] shrink-0 place-items-center rounded-full border text-xs font-semibold transition-colors',
                     active
                       ? 'border-accent bg-accent text-accent-fg'
                       : isDone

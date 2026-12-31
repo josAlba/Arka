@@ -40,15 +40,15 @@ export function VolumeSource({ serverId, draft, dispatch }: { serverId: string; 
                   onClick={() => pick(v)}
                   data-testid={`volume-${v.name}`}
                   className={cx(
-                    'flex w-full items-start gap-3 rounded-md px-2.5 py-2 text-left transition-colors duration-150',
+                    'flex w-full items-start gap-3 rounded-md px-2.5 py-2 text-left transition-colors',
                     selected ? 'bg-hover ring-1 ring-accent/50' : 'hover:bg-hover/60',
                   )}
                 >
                   <HardDrive size={16} className={cx('mt-0.5 shrink-0', selected ? 'text-ok' : 'text-fg-3')} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-fg-1">{v.name}</span>
-                    <span className="num block truncate text-[11px] text-fg-3">{ts('volume.mountpoint', { path: v.mountpoint })}</span>
-                    <span className="mt-0.5 flex items-center gap-1 text-[11px] text-fg-2">
+                    <span className="num block truncate text-2xs text-fg-3">{ts('volume.mountpoint', { path: v.mountpoint })}</span>
+                    <span className="mt-0.5 flex items-center gap-1 text-2xs text-fg-2">
                       <Box size={11} aria-hidden />
                       {v.users.length > 0 ? ts('volume.usedBy', { names: volumeUsers(v) }) : ts('volume.unused')}
                     </span>

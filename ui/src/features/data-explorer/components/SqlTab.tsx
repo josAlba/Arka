@@ -130,7 +130,7 @@ export function SqlTab({ session, table }: { session: ExplorerSessionDto; table:
         ) : (
           <Button size="sm" variant="primary" icon={<Play size={12} aria-hidden fill="currentColor" />} onClick={execute} disabled={!active.sql.trim()}>
             {t('explorer.sql.run')}
-            <span className="num ml-1 rounded-[4px] border border-accent-fg/25 px-1 text-[10px] text-accent-fg/80">{t('explorer.sql.runHint')}</span>
+            <span className="num ml-1 rounded-2xs border border-accent-fg/25 px-1 text-2xs text-accent-fg/80">{t('explorer.sql.runHint')}</span>
           </Button>
         )}
       </div>
@@ -169,7 +169,7 @@ function Result({ session, result, running }: { session: ExplorerSessionDto; res
           <div className="flex-1">
             <p className="text-sm font-semibold text-fg-1">{t('explorer.sql.readOnlyTitle')}</p>
             <p className="mt-0.5 text-sm text-fg-2">{t('explorer.sql.readOnly')}</p>
-            {result.message && <p className="num mt-2 text-[11px] text-fg-3">{result.message}</p>}
+            {result.message && <p className="num mt-2 text-2xs text-fg-3">{result.message}</p>}
           </div>
           <Button
             size="sm"
@@ -231,7 +231,7 @@ function Result({ session, result, running }: { session: ExplorerSessionDto; res
         )}
       </div>
       <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-border-1 px-4 text-xs text-fg-3" data-testid="sql-status">
-        <span className="num">{t('explorer.sql.result', { rows: formatNumber(result.rows.length, locale), ms: formatNumber(result.elapsedMs, locale) })}</span>
+        <span className="tnum">{t('explorer.sql.result', { rows: formatNumber(result.rows.length, locale), ms: formatNumber(result.elapsedMs, locale) })}</span>
         {result.truncated && <span className="text-warn">{t('explorer.sql.truncated', { rows: formatNumber(result.maxRows, locale) })}</span>}
       </footer>
     </div>

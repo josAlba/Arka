@@ -212,7 +212,7 @@ function EditorBody({ tab }: { tab: EditorTab }) {
           <IgnoreChecks text={doc.content} dir={tab.path.slice(0, tab.path.lastIndexOf('/')) || '/'} />
         </div>
       )}
-      <footer className="num flex shrink-0 items-center gap-3 border-t border-border-1 bg-bg-1 px-4 py-1.5 text-[11px] text-fg-3">
+      <footer className="num flex shrink-0 items-center gap-3 border-t border-border-1 bg-bg-1 px-4 py-1.5 text-2xs text-fg-3">
         <span>{t(`editor.encoding.${doc.encoding}`)}{doc.bom ? ` · ${t('editor.bom')}` : ''}</span>
         <span>{t(`editor.lineEnding.${doc.lineEnding}`)}</span>
         <span>{t('editor.lines', { count: doc.content.split('\n').length })}</span>

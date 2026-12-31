@@ -4,6 +4,9 @@
 @import './design-system/loops.css';
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+/* Movement on hover/active (scale, translate): only with full motion (`full-motion:hover:scale-110`).
+   Tailwind's own `motion-safe:` reads the OS query and would ignore the app's setting. */
+@custom-variant full-motion (&:where([data-motion='full'], [data-motion='full'] *));
 
 /* Tailwind aliases → design tokens (no raw colors in components). */
 @theme inline {
@@ -20,6 +23,11 @@
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
   --color-info: var(--info);
+  /* text-ok, text-warn… use the AA text variants; bg-*, border-* and fill-* keep the fills. */
+  --text-color-ok: var(--fg-ok);
+  --text-color-warn: var(--fg-warn);
+  --text-color-err: var(--fg-err);
+  --text-color-info: var(--fg-info);
   --color-border-1: var(--border-1);
   --color-border-2: var(--border-2);
   --color-glass: var(--surface-glass);
@@ -32,6 +40,7 @@
   --color-tint-off: var(--tint-off);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
+  --text-2xs: var(--text-2xs);
   --text-xs: var(--text-xs);
   --text-sm: var(--text-sm);
   --text-md: var(--text-md);
@@ -39,12 +48,44 @@
   --text-xl: var(--text-xl);
   --text-2xl: var(--text-2xl);
   --text-3xl: var(--text-3xl);
+  --text-lg--letter-spacing: -0.01em;
+  --text-xl--letter-spacing: -0.02em;
+  --text-2xl--letter-spacing: -0.03em;
+  --text-3xl--letter-spacing: -0.03em;
+  --radius-2xs: var(--radius-2xs);
+  --radius-xs: var(--radius-xs);
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
   --radius-node: var(--radius-node);
+  --radius-group: var(--radius-group);
   --shadow-node: var(--shadow-node);
   --shadow-float: var(--shadow-float);
+  /* A bare `transition-colors` already runs with the `quick` preset. */
+  --default-transition-duration: var(--motion-quick);
+  --default-transition-timing-function: var(--ease-standard);
+}
+
+/* CSS transitions use the presets of motion.ts, never a number of milliseconds. */
+@utility duration-instant {
+  --tw-duration: var(--motion-instant);
+  transition-duration: var(--motion-instant);
+}
+@utility duration-quick {
+  --tw-duration: var(--motion-quick);
+  transition-duration: var(--motion-quick);
+}
+@utility duration-smooth {
+  --tw-duration: var(--motion-smooth);
+  transition-duration: var(--motion-smooth);
+}
+@utility duration-crossfade {
+  --tw-duration: var(--motion-crossfade);
+  transition-duration: var(--motion-crossfade);
+}
+@utility duration-draw {
+  --tw-duration: var(--motion-draw);
+  transition-duration: var(--motion-draw);
 }
 
 @layer base {
@@ -96,6 +137,11 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.01em;
+  }
+
+  /* Sentences with figures ("hace 4 min", "2 servidores · 3 tareas"): the UI font, steady digits. */
+  .tnum {
+    font-variant-numeric: tabular-nums;
   }
 
   .glass {
@@ -191,12 +237,6 @@
 .arka-range:focus-visible::-webkit-slider-thumb {
   outline: 2px solid var(--info);
   outline-offset: 2px;
-}
-
-/* CSS transitions follow the reduced-motion setting too. */
-:root[data-motion='reduced'] .motion-css {
-  transition-duration: var(--motion-reduced, 120ms) !important;
-  transition-delay: 0s !important;
 }
 
 /* "Imprimir hoja": only the recovery sheet goes to paper (SDD §16.1.10). */

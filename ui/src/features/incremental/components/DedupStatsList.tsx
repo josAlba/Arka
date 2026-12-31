@@ -21,16 +21,16 @@ export function DedupStatsList({ stats, columns = 4, showTitle = true }: { stats
   ];
   return (
     <section aria-label={t('report.title')} data-testid="dedup-stats">
-      {showTitle && <h4 className="text-[11px] text-fg-3">{t('report.title')}</h4>}
+      {showTitle && <h4 className="text-2xs text-fg-3">{t('report.title')}</h4>}
       <dl className={columns === 3 ? 'mt-1 grid grid-cols-3 gap-x-6 gap-y-3' : 'mt-1 grid grid-cols-3 gap-x-6 gap-y-3 xl:grid-cols-6'}>
         {rows.map(([k, v]) => (
           <div key={k} className="min-w-0">
-            <dt className="text-[11px] text-fg-3">{k}</dt>
+            <dt className="text-2xs text-fg-3">{k}</dt>
             <dd className="num mt-0.5 truncate text-xs text-fg-1">{v}</dd>
           </div>
         ))}
       </dl>
-      {stats.fullRead && <p className="mt-2 text-[11px] text-fg-3">{t('report.fullRead')}</p>}
+      {stats.fullRead && <p className="mt-2 text-2xs text-fg-3">{t('report.fullRead')}</p>}
     </section>
   );
 }

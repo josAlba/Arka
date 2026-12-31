@@ -54,7 +54,7 @@ export function TerminalSearch({ tabKey }: { tabKey: string }) {
             close();
           }
         }}
-        className="num h-7 w-48 rounded-[5px] bg-bg-2 px-2 text-xs text-fg-1 outline-none placeholder:text-fg-3 aria-invalid:text-err"
+        className="num h-7 w-48 rounded-2xs bg-bg-2 px-2 text-xs text-fg-1 outline-none placeholder:text-fg-3 aria-invalid:text-err"
       />
       {missing && (
         <span role="status" className="px-1 text-xs text-fg-3">

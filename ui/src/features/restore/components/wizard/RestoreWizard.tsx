@@ -177,8 +177,8 @@ export function RestoreWizard({ request, onStarted }: { request: WizardRequest; 
       data-testid="restore-wizard"
     >
       <aside className="flex min-h-0 w-[232px] shrink-0 flex-col overflow-y-auto border-r border-border-1 bg-bg-0/40 px-5 py-6">
-        <h2 className="text-lg font-semibold tracking-[-0.02em]">{t('restore.newRestore')}</h2>
-        <p className="num mt-1 text-xs text-fg-3" aria-hidden>
+        <h2 className="text-lg font-semibold">{t('restore.newRestore')}</h2>
+        <p className="tnum mt-1 text-xs text-fg-3" aria-hidden>
           {t('restore.wizard.stepOf', { n: index + 1, total: STEPS.length })}
         </p>
         <p className="sr-only" aria-live="polite">

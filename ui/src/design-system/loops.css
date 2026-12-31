@@ -63,6 +63,23 @@
   animation: arka-warn var(--motion-warn, 2s) ease-in-out infinite;
 }
 
+/* The ⚠ badge of a line: the same blink with a slight swell. */
+@keyframes arka-warn-badge {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: var(--motion-warn-min, 0.6);
+    transform: scale(1.12);
+  }
+}
+
+.loop-warn-badge {
+  animation: arka-warn-badge var(--motion-warn, 2s) ease-in-out infinite;
+}
+
 /* ambient — health dot heartbeat (2.4 s). */
 @keyframes arka-ambient {
   0% {
@@ -137,7 +154,7 @@
 }
 
 /* Pause every loop while the document is hidden or motion is reduced. */
-:root[data-motion='reduced'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
+:root[data-motion='reduced'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-warn-badge, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
   animation: none !important;
 }
 
@@ -154,7 +171,7 @@
   opacity: 0.35;
 }
 
-:root[data-hidden='true'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
+:root[data-hidden='true'] :is(.loop-heartbeat, .loop-pending, .loop-warn, .loop-warn-badge, .loop-ambient, .loop-spin, .loop-spin-reverse, .loop-halo, .loop-shimmer, .loop-indeterminate) {
   animation-play-state: paused;
 }
 

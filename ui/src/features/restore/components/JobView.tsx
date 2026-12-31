@@ -108,11 +108,11 @@ function Header({ detail, terminal, tones, cancelling }: { detail: RestoreDetail
               state === 'running'
                 ? { background: tones.tint, color: tones.vivid, boxShadow: `inset 0 0 0 1.5px ${tones.halo}` }
                 : ok
-                  ? { background: 'var(--tint-ok)', color: 'var(--line-active)' }
+                  ? { background: 'var(--tint-ok)', color: 'var(--fg-ok)' }
                   : bad
-                    ? { background: 'var(--tint-err)', color: 'var(--line-err)' }
+                    ? { background: 'var(--tint-err)', color: 'var(--fg-err)' }
                     : partial
-                      ? { background: 'var(--tint-warn)', color: 'var(--line-warn)' }
+                      ? { background: 'var(--tint-warn)', color: 'var(--fg-warn)' }
                       : { background: 'var(--tint-off)', color: 'var(--fg-2)' }
             }
           >
@@ -152,7 +152,7 @@ function Header({ detail, terminal, tones, cancelling }: { detail: RestoreDetail
         )}
       </span>
       <div className="min-w-0 flex-1 pt-1">
-        <h2 className="text-xl font-semibold tracking-[-0.02em] text-fg-1">{t(`restore.job.${state === 'queued' ? 'running' : state}`)}</h2>
+        <h2 className="text-xl font-semibold text-fg-1">{t(`restore.job.${state === 'queued' ? 'running' : state}`)}</h2>
         <p className="mt-1 text-sm text-fg-2">
           {state === 'running'
             ? t('restore.job.runningBody')
@@ -263,7 +263,7 @@ function ItemCard({
           <Icon size={17} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className={cx('truncate font-semibold text-fg-1', db ? 'text-md' : 'num text-[13.5px]')}>{itemTitle(item)}</h3>
+          <h3 className={cx('truncate font-semibold text-fg-1', db ? 'text-md' : 'num text-md')}>{itemTitle(item)}</h3>
           <p className="num truncate text-xs text-fg-3">{targetText(t, item.target)}</p>
         </div>
         <Badge tone={ITEM_STATE_TONE[state]} icon={running ? <LoaderCircle size={12} className="loop-spin" aria-hidden /> : state === 'succeeded' ? <Check size={12} aria-hidden /> : undefined}>
@@ -285,7 +285,7 @@ function ItemCard({
               >
                 {current && !reduced && <span className="restore-stripes" />}
               </span>
-              <span className={cx('mt-1.5 block truncate text-[10.5px]', current ? 'font-semibold text-fg-1' : failed ? 'text-err' : isDone ? 'text-fg-2' : 'text-fg-3')}>{t(`restore.phase.${p}`)}</span>
+              <span className={cx('mt-1.5 block truncate text-2xs', current ? 'font-semibold text-fg-1' : failed ? 'text-err' : isDone ? 'text-fg-2' : 'text-fg-3')}>{t(`restore.phase.${p}`)}</span>
             </li>
           );
         })}
@@ -295,7 +295,7 @@ function ItemCard({
         {running || state === 'pending' ? (
           <motion.div key="live" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={quick} className="flex flex-col gap-2">
             <div className="flex items-baseline justify-between gap-3 text-xs">
-              <span className="num text-[22px] font-semibold tracking-[-0.03em] text-fg-1">{formatPercent(fraction, locale)}</span>
+              <span className="num text-xl font-semibold text-fg-1">{formatPercent(fraction, locale)}</span>
               <span className="num flex items-center gap-3 text-fg-2">
                 {progress && progress.throughputBps > 0 && <span>{formatThroughput(progress.throughputBps, locale)}</span>}
                 {progress?.etaS !== undefined && <span className="text-fg-3">{t('restore.job.eta', { eta: formatEta(progress.etaS) })}</span>}
@@ -305,7 +305,7 @@ function ItemCard({
             <span className="h-2 overflow-hidden rounded-full bg-[var(--ring-track)]" role="progressbar" aria-valuenow={Math.round(fraction * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={itemTitle(item)}>
               <motion.span className="block h-full origin-left rounded-full" style={{ scaleX: bar, background: tones.vivid, boxShadow: `0 0 12px ${tones.glow}` }} />
             </span>
-            <p className="num h-4 truncate text-[11px] text-fg-3">{progress?.currentItem ?? ''}</p>
+            <p className="num h-4 truncate text-2xs text-fg-3">{progress?.currentItem ?? ''}</p>
           </motion.div>
         ) : (
           <motion.dl key="result" initial={{ opacity: 0, y: reduced ? 0 : 4 }} animate={{ opacity: 1, y: 0 }} transition={reduced ? reducedPreset : smooth} className="grid grid-cols-3 gap-4">
@@ -333,9 +333,9 @@ function ItemCard({
 function Metric({ label, value, sub, tone }: { label: string; value: string; sub?: ReactNode; tone?: 'warn' }) {
   return (
     <div className="min-w-0">
-      <dd className={cx('num text-[20px] leading-tight font-semibold tracking-[-0.02em]', tone === 'warn' ? 'text-warn' : 'text-fg-1')}>{value}</dd>
+      <dd className={cx('num text-xl leading-tight font-semibold', tone === 'warn' ? 'text-warn' : 'text-fg-1')}>{value}</dd>
       <dt className="truncate text-xs text-fg-3">{label}</dt>
-      {sub && <dd className="num truncate text-[11px] text-fg-3">{sub}</dd>}
+      {sub && <dd className="num truncate text-2xs text-fg-3">{sub}</dd>}
     </div>
   );
 }

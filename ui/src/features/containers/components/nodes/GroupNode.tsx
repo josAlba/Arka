@@ -80,12 +80,12 @@ function GroupNodeImpl({ data, id }: NodeProps<ContainerGroupFlowNode>) {
                 <Inbox size={13} aria-hidden />
               </span>
             )}
-            <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-fg-1">{name}</h2>
+            <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-fg-1">{name}</h2>
             {group && (
               <span className="nodrag" onClick={(e) => e.stopPropagation()}>
                 <Menu
                   trigger={
-                    <button type="button" aria-label={t('groups.edit')} className="grid size-6 place-items-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg-1">
+                    <button type="button" aria-label={t('groups.edit')} className="grid size-6 place-items-center rounded-xs text-fg-3 hover:bg-hover hover:text-fg-1">
                       <MoreHorizontal size={14} aria-hidden />
                     </button>
                   }
@@ -98,7 +98,7 @@ function GroupNodeImpl({ data, id }: NodeProps<ContainerGroupFlowNode>) {
             )}
             <button
               type="button"
-              className="nodrag grid size-6 place-items-center rounded-[6px] text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
+              className="nodrag grid size-6 place-items-center rounded-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
               aria-expanded={!folded}
               aria-label={t(folded ? 'server.unfold' : 'server.fold', { name })}
               onClick={(e) => {

@@ -7,7 +7,8 @@
  */
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { MotionConfig } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { applyAppearance } from '@/design-system/applyAppearance';
 import { TooltipProvider } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useTheme } from '@/design-system/useTheme';
@@ -65,9 +66,8 @@ function TrayRoot() {
   const { reduced } = useMotionPreference();
   const ref = useRef<HTMLDivElement>(null);
   useReportHeight(ref);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.motion = reduced ? 'reduced' : 'full';
+  useLayoutEffect(() => {
+    applyAppearance(theme, reduced);
     document.documentElement.dataset.view = 'tray';
   }, [theme, reduced]);
   return (

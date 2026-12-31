@@ -40,12 +40,12 @@ function ProjectNodeImpl({ data }: NodeProps<ContainerProjectFlowNode>) {
         <div className="flex items-center gap-2">
           <Layers size={14} className="shrink-0 text-fg-3" aria-hidden />
           <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-fg-1">{data.project}</h3>
-          <span className="rounded-[5px] border border-border-1 px-1.5 text-[10px] font-medium tracking-wide text-fg-3 uppercase">
+          <span className="rounded-2xs border border-border-1 px-1.5 text-2xs font-medium tracking-wide text-fg-3 uppercase">
             {t('project.compose')}
           </span>
           <button
             type="button"
-            className="nodrag grid size-6 place-items-center rounded-[6px] text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
+            className="nodrag grid size-6 place-items-center rounded-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
             aria-expanded={!data.folded}
             aria-label={t(data.folded ? 'server.unfold' : 'server.fold', { name: data.project })}
             onClick={(e) => {

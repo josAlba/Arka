@@ -45,7 +45,7 @@ export function ResourceBody({ resource: r, className }: { resource: ResourceNod
             <h3
               className={cx(
                 'truncate font-semibold tracking-[-0.01em] text-fg-1',
-                r.kind === 'files' ? 'num text-[13.5px]' : 'text-[15px]',
+                r.kind === 'files' ? 'num text-md' : 'text-lg',
               )}
               title={r.title}
             >
@@ -56,7 +56,7 @@ export function ResourceBody({ resource: r, className }: { resource: ResourceNod
               <span className="text-xs text-fg-3">{engineLabel(r, t(`access.${r.access}`))}</span>
             </span>
           </div>
-          <p className="num mt-0.5 truncate text-xs text-fg-3">{facts}</p>
+          <p className="tnum mt-0.5 truncate text-xs text-fg-3">{facts}</p>
         </div>
       </div>
       <StatusLine resource={r} progress={progress} />
@@ -66,7 +66,7 @@ export function ResourceBody({ resource: r, className }: { resource: ResourceNod
           {...(r.versionsMax !== undefined ? { max: r.versionsMax } : {})}
           label={t('schematic.resource.versions', { kept: r.versionsKept, max: r.versionsMax ?? r.versionsKept })}
         />
-        <span className="num truncate text-xs text-fg-3">
+        <span className="tnum truncate text-xs text-fg-3">
           {formatBytes(r.storedBytes, locale)} <span className="font-sans">{t('schematic.resource.onMac')}</span>
         </span>
       </div>
@@ -121,7 +121,7 @@ function ResourceGlyph({
     >
       <span
         className="relative grid size-[30px] place-items-center rounded-full"
-        style={{ background: tint, boxShadow: disabled ? undefined : 'inset 0 0 0 1.5px var(--id-base, transparent)', transition: 'background-color 400ms, box-shadow 400ms' }}
+        style={{ background: tint, boxShadow: disabled ? undefined : 'inset 0 0 0 1.5px var(--id-base, transparent)', transition: 'background-color var(--motion-crossfade) ease-in-out, box-shadow var(--motion-crossfade) ease-in-out' }}
       >
         {badge && (
           <span
@@ -268,7 +268,7 @@ function AbsentSource({ resource: r, volume }: { resource: ResourceNodeDto; volu
       </span>
       {volume.whenConnected && (
         <span
-          className="flex shrink-0 items-center gap-1 rounded-full bg-bg-1 px-1.5 py-px text-[11px] text-fg-1 ring-1 ring-border-1"
+          className="flex shrink-0 items-center gap-1 rounded-full bg-bg-1 px-1.5 py-px text-2xs text-fg-1 ring-1 ring-border-1"
           title={t('schematic.whenConnected')}
           aria-label={t('schematic.whenConnected')}
           data-testid="when-connected-badge"

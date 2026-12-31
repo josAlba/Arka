@@ -74,7 +74,7 @@ impl Destination {
         location.check_kind(kind)?;
         if kind == DestinationKind::ThisMac && id != THIS_MAC_DESTINATION {
             return Err(DomainError::InvalidTargets(
-                "there is only one \"Este Mac\" destination",
+                "there is only one destination of this computer",
             ));
         }
         let mut destination = Self {

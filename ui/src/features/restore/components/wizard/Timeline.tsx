@@ -111,7 +111,7 @@ export function Timeline({ lanes, window: w, at, now, picked, pins, tones, onCur
               return (
                 <span key={tick.t} className="absolute top-0 bottom-0" style={{ left: x }}>
                   <span className="absolute top-0 bottom-0 w-px bg-border-1" />
-                  <span className={cx('num absolute top-2 left-1.5 text-[10.5px] whitespace-nowrap', tick.kind === 'day' ? 'text-fg-2' : 'text-fg-3', hidden && 'invisible')}>
+                  <span className={cx('num absolute top-2 left-1.5 text-2xs whitespace-nowrap', tick.kind === 'day' ? 'text-fg-2' : 'text-fg-3', hidden && 'invisible')}>
                     {tick.kind === 'day' ? formatAxisDay(tick.t, locale) : formatAxisHour(tick.t, locale)}
                   </span>
                 </span>
@@ -128,7 +128,7 @@ export function Timeline({ lanes, window: w, at, now, picked, pins, tones, onCur
           {/* Now */}
           {nowX <= width && (
             <span aria-hidden className="absolute bottom-0 border-l border-dashed border-fg-3/60" style={{ left: nowX, top: AXIS_H - 6 }}>
-              <span className="absolute -top-[18px] -translate-x-1/2 text-[10.5px] font-medium text-fg-2">{t('restore.wizard.when.now')}</span>
+              <span className="absolute -top-[18px] -translate-x-1/2 text-2xs font-medium text-fg-2">{t('restore.wizard.when.now')}</span>
             </span>
           )}
 
@@ -205,7 +205,7 @@ export function Timeline({ lanes, window: w, at, now, picked, pins, tones, onCur
               }}
               style={{ transform: `translateX(${handleShift(cursorX, width)})` }}
               className={cx(
-                'pointer-events-auto absolute top-0.5 left-0 flex h-[22px] cursor-grab items-center gap-1.5 rounded-full border border-fg-1/20 bg-fg-1 px-2.5 text-[11px] font-semibold whitespace-nowrap text-bg-0 shadow-float outline-none',
+                'pointer-events-auto absolute top-0.5 left-0 flex h-[22px] cursor-grab items-center gap-1.5 rounded-full border border-fg-1/20 bg-fg-1 px-2.5 text-2xs font-semibold whitespace-nowrap text-bg-0 shadow-float outline-none',
                 'focus-visible:ring-2 focus-visible:ring-info focus-visible:ring-offset-2 focus-visible:ring-offset-bg-0',
               )}
             >
@@ -242,16 +242,16 @@ function LaneLabel({ lane, tones, pinned, onFollow }: { lane: RestoreLaneDto; to
         <Icon size={15} aria-hidden />
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className={cx('truncate font-semibold text-fg-1', db ? 'text-sm' : 'num text-[12.5px]')} title={lane.title}>
+        <span className={cx('truncate font-semibold text-fg-1', db ? 'text-sm' : 'num text-xs')} title={lane.title}>
           {lane.title}
         </span>
         {pinned ? (
-          <button type="button" onClick={onFollow} className="flex items-center gap-1 text-left text-[11px] font-medium text-info hover:underline">
+          <button type="button" onClick={onFollow} className="flex items-center gap-1 text-left text-2xs font-medium text-info hover:underline">
             <X size={11} aria-hidden />
             {t('restore.wizard.when.follow')}
           </button>
         ) : (
-          <span className="text-[11px] text-fg-3">{t(`access.${lane.access}`)}</span>
+          <span className="text-2xs text-fg-3">{t(`access.${lane.access}`)}</span>
         )}
       </span>
     </div>
@@ -326,7 +326,7 @@ function VersionPoint({
         {v.restorable ? (
           <span
             aria-hidden
-            className={cx('block rounded-full transition-transform duration-150 group-hover:scale-125', used ? 'size-3' : 'size-2.5')}
+            className={cx('block rounded-full transition-transform full-motion:group-hover:scale-125', used ? 'size-3' : 'size-2.5')}
             style={{ background: used ? tones.vivid : tones.base, boxShadow: `0 0 0 2px var(--bg-1)`, opacity: used ? 1 : 0.85 }}
           />
         ) : (

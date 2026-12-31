@@ -223,7 +223,7 @@ function PrepareForm({ preview, onDone }: { preview: ExplorerPreviewDto; onDone:
       )}
 
       <div className="flex items-center justify-between gap-3 border-t border-border-1 pt-4">
-        <span className="max-w-[60%] text-[11px] leading-snug text-fg-3">{t('explorer.badgeHint')}</span>
+        <span className="max-w-[60%] text-2xs leading-snug text-fg-3">{t('explorer.badgeHint')}</span>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={onDone}>
             {t('explorer.prepare.cancel')}
@@ -261,7 +261,7 @@ function SizeCard({
         {label}
       </span>
       <span className={cx('num text-xl font-semibold tracking-tight', tone === 'err' ? 'text-err' : tone === 'accent' ? 'text-accent' : 'text-fg-1')}>{value}</span>
-      <span className="text-[11px] text-fg-3">{hint}</span>
+      <span className="text-2xs text-fg-3">{hint}</span>
       {bar !== undefined && (
         <span className="mt-1 h-1 overflow-hidden rounded-full bg-hover" aria-hidden>
           <span className={cx('block h-full origin-left rounded-full', bar > 0.9 ? 'bg-err' : bar > 0.6 ? 'bg-warn' : 'bg-accent')} style={{ transform: `scaleX(${Math.max(0.02, bar)})` }} />
@@ -316,8 +316,8 @@ function TablePicker({
             <li key={x.name}>
               <label className={cx('flex cursor-default items-center gap-3 px-3 py-1.5 hover:bg-hover', !on && 'opacity-60')}>
                 <Checkbox checked={on} onChange={(c) => toggle(x.name, c)} label={x.name} />
-                <span className="num min-w-0 flex-1 truncate text-[13px] text-fg-1">{x.name}</span>
-                <span className="num w-28 text-right text-xs text-fg-3">
+                <span className="num min-w-0 flex-1 truncate text-sm text-fg-1">{x.name}</span>
+                <span className="tnum w-28 text-right text-xs text-fg-3">
                   {x.rows !== undefined ? t('explorer.prepare.tables.rows', { rows: formatNumber(sample !== null ? Math.min(sample, x.rows) : x.rows, locale) }) : t('explorer.prepare.tables.noRows')}
                 </span>
                 <span className="relative h-1.5 w-20 overflow-hidden rounded-full bg-hover" aria-hidden>
@@ -329,7 +329,7 @@ function TablePicker({
           );
         })}
       </ul>
-      <p className="border-t border-border-1 px-3 py-1.5 text-[11px] text-fg-3">{t('explorer.prepare.tables.selected', { count: picked.size, total: preview.tables.length })}</p>
+      <p className="border-t border-border-1 px-3 py-1.5 text-2xs text-fg-3">{t('explorer.prepare.tables.selected', { count: picked.size, total: preview.tables.length })}</p>
     </div>
   );
 }

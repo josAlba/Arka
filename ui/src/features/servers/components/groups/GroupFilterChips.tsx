@@ -35,7 +35,7 @@ export function GroupFilterChips({ value, onChange, className }: { value: readon
             aria-pressed={on}
             onClick={() => toggle(o.key)}
             className={cx(
-              'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[background-color,border-color,color] duration-150',
+              'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[background-color,border-color,color]',
               on ? 'text-fg-1' : 'border-border-2 text-fg-2 hover:bg-hover hover:text-fg-1',
             )}
             style={on ? chipColors(o.identity, theme) : undefined}

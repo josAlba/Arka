@@ -47,14 +47,14 @@ export function RestoreStepper({
                 disabled={!can}
                 aria-current={active ? 'step' : undefined}
                 className={cx(
-                  'group flex w-full items-center gap-3 rounded-md py-2 pr-2 text-left transition-colors duration-150',
+                  'group flex w-full items-center gap-3 rounded-md py-2 pr-2 text-left transition-colors',
                   can && !active && 'hover:bg-hover',
                   !can && 'cursor-default',
                 )}
               >
                 <span
                   className={cx(
-                    'relative z-10 grid size-[31px] shrink-0 place-items-center rounded-full border text-xs font-semibold transition-colors duration-200',
+                    'relative z-10 grid size-[31px] shrink-0 place-items-center rounded-full border text-xs font-semibold transition-colors',
                     active ? 'border-accent bg-accent text-accent-fg' : isDone ? 'border-accent/60 bg-bg-1 text-ok' : 'border-border-2 bg-bg-1 text-fg-3',
                   )}
                 >
@@ -79,7 +79,7 @@ export function StepTitle({ title, body, aside }: { title: string; body?: string
   return (
     <div className="mb-5 flex items-end justify-between gap-4">
       <div className="min-w-0">
-        <h2 ref={ref} tabIndex={-1} data-step-title className="text-xl font-semibold tracking-[-0.02em] text-fg-1 outline-none">
+        <h2 ref={ref} tabIndex={-1} data-step-title className="text-xl font-semibold text-fg-1 outline-none">
           {title}
         </h2>
         {body && <p className="mt-1 max-w-[68ch] text-sm text-fg-2">{body}</p>}

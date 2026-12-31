@@ -101,7 +101,7 @@ export function TransferRow({ transfer: tr, compact = false }: { transfer: Desti
           )}
         </>
       ) : (
-        <p className="num col-span-2 text-xs text-fg-3">
+        <p className="tnum col-span-2 text-xs text-fg-3">
           {t('transfer.progress', { done, total })}
           {live && live.throughputBps > 0 ? ` · ${formatThroughput(live.throughputBps, locale)}` : ''}
           {live?.etaS !== undefined ? ` · ${formatEta(live.etaS)}` : ''}

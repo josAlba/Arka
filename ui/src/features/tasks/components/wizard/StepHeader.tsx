@@ -7,7 +7,7 @@ export function StepHeader({ title, body, aside }: { title: string; body?: React
   return (
     <div className="mb-5 flex items-end justify-between gap-4">
       <div className="min-w-0">
-        <h2 ref={ref} tabIndex={-1} data-step-title className="text-xl font-semibold tracking-[-0.02em] text-fg-1 outline-none">
+        <h2 ref={ref} tabIndex={-1} data-step-title className="text-xl font-semibold text-fg-1 outline-none">
           {title}
         </h2>
         {body && <p className="mt-1 text-sm text-fg-2">{body}</p>}

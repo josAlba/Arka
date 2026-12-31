@@ -61,7 +61,7 @@ export function LogLines({ lines, showTimestamps, emptyText }: { lines: readonly
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="h-full overflow-auto overscroll-contain font-mono text-[12px] leading-[20px]"
+        className="h-full overflow-auto overscroll-contain font-mono text-xs leading-[20px]"
         role="log"
         aria-label={t('logs.list')}
         aria-live="off"
@@ -88,7 +88,7 @@ export function LogLines({ lines, showTimestamps, emptyText }: { lines: readonly
                 >
                   {showTimestamps && line.ts && <span className="shrink-0 text-fg-3">{line.ts.replace('T', ' ').replace(/\.\d+Z$/, '')}</span>}
                   {err ? (
-                    <span className="inline-flex w-9 shrink-0 items-center gap-0.5 text-[10.5px] font-semibold text-err uppercase" title={t('logs.stderr')}>
+                    <span className="inline-flex w-9 shrink-0 items-center gap-0.5 text-2xs font-semibold text-err uppercase" title={t('logs.stderr')}>
                       <TriangleAlert size={10} aria-hidden />
                       <span aria-label={t('logs.stderr')}>{t('logs.stderrShort')}</span>
                     </span>

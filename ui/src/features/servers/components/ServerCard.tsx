@@ -74,18 +74,18 @@ export function ServerCard({ server: s, index, onTest, onEdit, onAddAccess, onAp
           navigate('servers', s.id);
         }
       }}
-      className="relative flex cursor-pointer flex-col overflow-hidden rounded-node border border-border-1 bg-bg-2 shadow-node transition-colors hover:border-border-2 focus-visible:outline-2 focus-visible:outline-accent"
+      className="relative flex cursor-pointer flex-col overflow-hidden rounded-node border border-border-1 bg-bg-2 shadow-node transition-colors hover:border-border-2"
     >
       <span
         aria-hidden
         className="absolute inset-y-0 left-0 w-[3px]"
-        style={{ background: s.health === 'offline' ? tones.faint : tones.base, opacity: s.health === 'unknown' ? 0.6 : 1, transition: 'background-color 400ms' }}
+        style={{ background: s.health === 'offline' ? tones.faint : tones.base, opacity: s.health === 'unknown' ? 0.6 : 1, transition: 'background-color var(--motion-crossfade) ease-in-out' }}
       />
 
       <header className="flex items-start gap-3 pt-4 pr-3 pl-5">
         <IdentityMark identity={s.identity} accesses={s.accesses} size={40} state={s.health === 'offline' ? 'offline' : undefined} badge />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-lg font-semibold tracking-[-0.01em] text-fg-1">{s.name}</h2>
+          <h2 className="truncate text-lg font-semibold text-fg-1">{s.name}</h2>
           <p className="num mt-0.5 flex items-center gap-1.5 truncate text-xs text-fg-3">
             <HealthDot health={s.health} label={healthLabel} />
             <span className="truncate">{s.host}</span>
@@ -138,10 +138,10 @@ export function ServerCard({ server: s, index, onTest, onEdit, onAddAccess, onAp
           ) : s.latencyMs !== undefined ? (
             <>
               <p className="num leading-none text-fg-1">
-                <CountUp value={s.latencyMs} format={(n) => formatNumber(n, locale)} className="text-2xl font-semibold tracking-[-0.03em]" />
+                <CountUp value={s.latencyMs} format={(n) => formatNumber(n, locale)} className="text-2xl font-semibold" />
                 <span className="ml-1 text-xs text-fg-2">ms</span>
               </p>
-              <p className="mt-1 text-[11px] text-fg-3">{t('servers.card.latency')}</p>
+              <p className="mt-1 text-2xs text-fg-3">{t('servers.card.latency')}</p>
             </>
           ) : (
             <p className="text-xs text-fg-3">—</p>
@@ -158,7 +158,7 @@ export function ServerCard({ server: s, index, onTest, onEdit, onAddAccess, onAp
             <button
               type="button"
               onClick={onAddAccess}
-              className="inline-flex items-center gap-1.5 rounded-sm py-0.5 text-xs font-medium text-fg-3 transition-colors hover:text-info focus-visible:outline-2 focus-visible:outline-accent"
+              className="inline-flex items-center gap-1.5 rounded-sm py-0.5 text-xs font-medium text-fg-3 transition-colors hover:text-info"
             >
               <Plus size={12} aria-hidden />
               {t('servers.card.addAccess')}

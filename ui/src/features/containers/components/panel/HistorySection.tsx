@@ -78,7 +78,7 @@ export function HistorySection({ serverId, name }: { serverId: string; name: str
         </p>
       ) : (
         <div className="flex flex-col gap-3" data-range={range} data-points={data.points.length}>
-          <p className="text-[11px] text-fg-3">{t(`metricsHistory.resolution.${data.resolution}`)}</p>
+          <p className="text-2xs text-fg-3">{t(`metricsHistory.resolution.${data.resolution}`)}</p>
           <HistoryChart {...common} title={t('metricsHistory.cpu')} lines={lines.cpu} format={fmt.cpu} testId="history-cpu" />
           <HistoryChart
             {...common}

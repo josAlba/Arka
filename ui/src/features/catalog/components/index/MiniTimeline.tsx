@@ -43,7 +43,7 @@ export function MiniTimeline({ marks, onPick, className }: { marks: TimelineMark
             <span
               aria-hidden
               className={cx(
-                'block rounded-full transition-transform duration-150 hover:scale-125',
+                'block rounded-full transition-transform full-motion:hover:scale-125',
                 m.changed ? 'size-2.5 bg-info ring-2 ring-[var(--tint-info)]' : 'size-2 border border-fg-3 bg-bg-1',
               )}
             />

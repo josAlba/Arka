@@ -100,13 +100,13 @@ function ServerNodeImpl({ data }: NodeProps<ContainerServerFlowNode>) {
         <div className="flex items-center gap-2">
           <IdentityMark identity={server.identity} size={26} state={STATUS_META[status].line} badge />
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-fg-1">{server.name}</h2>
+            <h2 className="truncate text-lg font-semibold text-fg-1">{server.name}</h2>
           </div>
           <MonitoringSwitch value={server.monitoring} name={server.name} onChange={change} disabled={setMode.isPending} />
           <Tooltip content={t(folded ? 'server.unfold' : 'server.fold', { name: server.name })}>
             <button
               type="button"
-              className="nodrag grid size-6 place-items-center rounded-[6px] text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
+              className="nodrag grid size-6 place-items-center rounded-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
               aria-expanded={!folded}
               aria-label={t(folded ? 'server.unfold' : 'server.fold', { name: server.name })}
               onClick={(e) => {
@@ -144,7 +144,7 @@ function ServerNodeImpl({ data }: NodeProps<ContainerServerFlowNode>) {
           ) : !server.live ? (
             <span className="truncate text-fg-3">{inventory}</span>
           ) : engine ? (
-            <span className="num truncate text-fg-3">
+            <span className="tnum truncate text-fg-3">
               {t('server.host', { cpus: engine.cpus, memory: formatBytes(engine.memoryBytes, locale) })}
               {engine.viaCli ? ` · ${t('server.viaCli')}` : ''}
             </span>

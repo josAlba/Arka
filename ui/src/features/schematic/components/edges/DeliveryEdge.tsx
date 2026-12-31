@@ -140,7 +140,7 @@ function DeliveryEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: Edge
             }}
           >
             <span
-              className="num flex items-center gap-1 rounded-full border bg-bg-1/90 px-1.5 py-px text-[10px] font-semibold shadow-node backdrop-blur-sm"
+              className="num flex items-center gap-1 rounded-full border bg-bg-1/90 px-1.5 py-px text-2xs font-semibold shadow-node backdrop-blur-sm"
               style={{ color: live ? tones.vivid : 'var(--fg-2)', borderColor: live ? tones.vivid : 'var(--border-2)' }}
               data-testid={live ? 'delivery-live' : 'delivery-copy-label'}
             >

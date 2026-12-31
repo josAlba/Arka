@@ -45,9 +45,9 @@ export function ReportSummary({ report }: { report: VersionReportDto }) {
 function Card({ label, children, foot }: { label: string; children: ReactNode; foot?: ReactNode }) {
   return (
     <div className="min-w-0 rounded-md border border-border-1 bg-bg-2 px-4 py-3">
-      <p className="text-[11px] text-fg-3">{label}</p>
+      <p className="text-2xs text-fg-3">{label}</p>
       <div className="num mt-1 truncate text-md font-semibold tracking-[-0.01em] text-fg-1">{children}</div>
-      {foot && <div className="mt-1.5 text-[11px] text-fg-3">{foot}</div>}
+      {foot && <div className="mt-1.5 text-2xs text-fg-3">{foot}</div>}
     </div>
   );
 }
@@ -118,7 +118,7 @@ function Facts({ icon, title, rows }: { icon: ReactNode; title: string; rows: [s
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
-            <dt className="text-[11px] leading-5 text-fg-3">{k}</dt>
+            <dt className="text-2xs leading-5 text-fg-3">{k}</dt>
             <dd className="num min-w-0 truncate text-xs leading-5 text-fg-1">{v}</dd>
           </div>
         ))}
@@ -309,7 +309,7 @@ function Exclusions({ report }: { report: VersionReportDto }) {
               </span>
               <span className="flex flex-wrap gap-1">
                 {f.rules.map((r, i) => (
-                  <code key={`${i}:${r}`} className="num rounded-[4px] bg-hover px-1.5 py-0.5 text-[11px] text-fg-2">
+                  <code key={`${i}:${r}`} className="num rounded-2xs bg-hover px-1.5 py-0.5 text-2xs text-fg-2">
                     {r}
                   </code>
                 ))}
@@ -357,11 +357,11 @@ function Tree({ report }: { report: VersionReportDto }) {
             })}
           />
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-1 pt-3">
-            <span className="mr-1 text-[11px] text-fg-3">{t('catalog.index.report.tree.byStatus')}</span>
+            <span className="mr-1 text-2xs text-fg-3">{t('catalog.index.report.tree.byStatus')}</span>
             {tree.byStatus.map((s) => (
               <span key={s.status} className="inline-flex items-center gap-1.5">
                 <FileStatusBadge status={s.status} />
-                <span className="num text-[11px] text-fg-3">{formatNumber(s.count, locale)}</span>
+                <span className="num text-2xs text-fg-3">{formatNumber(s.count, locale)}</span>
               </span>
             ))}
           </div>

@@ -7,7 +7,7 @@ export function ComingSoon() {
   return (
     <Tooltip content={t('common.comingSoonHint')}>
       <span tabIndex={0} className="inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-info/40">
-        <Badge className="h-5 px-2 text-[11px]">{t('common.comingSoon')}</Badge>
+        <Badge className="h-5 px-2 text-2xs">{t('common.comingSoon')}</Badge>
       </span>
     </Tooltip>
   );

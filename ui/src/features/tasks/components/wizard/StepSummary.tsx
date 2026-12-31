@@ -96,7 +96,7 @@ export function StepSummary({
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h2 ref={titleRef} tabIndex={-1} data-step-title className="text-xl font-semibold tracking-[-0.02em] outline-none">
+        <h2 ref={titleRef} tabIndex={-1} data-step-title className="text-xl font-semibold outline-none">
           {t('tasks.wizard.summary.title')}
         </h2>
         <p className="mt-1 text-sm text-fg-2">{editing ? t('tasks.wizard.summary.editBody') : t('tasks.wizard.summary.body')}</p>
@@ -198,7 +198,7 @@ function MiniSchematic({
             <Icon size={16} aria-hidden />
           </span>
           <div className="min-w-0">
-            <p className={draft.kind === 'files' ? 'num truncate text-[13.5px] font-semibold' : 'truncate text-[15px] font-semibold'}>{title}</p>
+            <p className={draft.kind === 'files' ? 'num truncate text-md font-semibold' : 'truncate text-lg font-semibold'}>{title}</p>
             <p className="num truncate text-xs text-fg-3">
               {access ? t(`access.${access}`) : ''}
               {sourceBytes !== undefined ? ` · ${formatBytes(sourceBytes, locale)}` : ''}
@@ -208,12 +208,12 @@ function MiniSchematic({
         <p className="mt-3 truncate text-xs text-fg-2">{scheduleLabel}</p>
       </motion.div>
       <Connector delay={0.55} reduced={reduced} />
-      <motion.div {...enter(2)} className="relative flex min-w-0 flex-[1.1_1_220px] items-center gap-3 rounded-[20px] border border-border-2 bg-bg-2 p-4 shadow-float">
+      <motion.div {...enter(2)} className="relative flex min-w-0 flex-[1.1_1_220px] items-center gap-3 rounded-lg border border-border-2 bg-bg-2 p-4 shadow-float">
         <MacSilhouette model={local?.model ?? 'mac-mini'} active width={64} />
         <div className="min-w-0">
           <p className="text-xs text-fg-3">{t('tasks.wizard.summary.thisMac')}</p>
           <p className="truncate text-sm font-semibold">{local?.hostName}</p>
-          <p className="num truncate text-[11px] text-fg-3">{local?.repositoryPath}</p>
+          <p className="num truncate text-2xs text-fg-3">{local?.repositoryPath}</p>
         </div>
       </motion.div>
     </figure>

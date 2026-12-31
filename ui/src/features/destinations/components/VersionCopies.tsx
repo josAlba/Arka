@@ -8,7 +8,7 @@ import { CheckCircle2, CircleSlash, Clock, Send, TriangleAlert, XCircle } from '
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { Button } from '@/design-system/primitives';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import type { VersionCopyDto } from '@/lib/contracts-destinations';
 import { errorText } from '@/lib/errors';
 import { formatBytes, formatRelative } from '@/lib/format';
@@ -32,7 +32,7 @@ export function CopiesStrip({ copies, dim }: { copies: readonly VersionCopyDto[]
         return (
           <span key={c.destinationId} className="relative inline-flex text-fg-3" data-copy-state={state}>
             <DestinationIcon kind={c.kind} size={12} />
-            <Icon size={8} strokeWidth={3} aria-hidden className="absolute -right-1 -bottom-1 rounded-full bg-bg-0" style={{ color: TONE_COLOR[TONE[state]] }} />
+            <Icon size={8} strokeWidth={3} aria-hidden className="absolute -right-1 -bottom-1 rounded-full bg-bg-0" style={{ color: TONE_TEXT[TONE[state]] }} />
           </span>
         );
       })}
@@ -50,7 +50,7 @@ export function CopiesList({ copies }: { copies: readonly VersionCopyDto[] }) {
   const toast = useToasts((s) => s.push);
   return (
     <div className="min-w-0" data-testid="version-copies">
-      <p className="text-[11px] text-fg-3">{t('registry.copies')}</p>
+      <p className="text-2xs text-fg-3">{t('registry.copies')}</p>
       <ul className="mt-1.5 flex flex-col gap-1">
         {copies.map((c) => {
           const state = copyState(c.state);
@@ -64,7 +64,7 @@ export function CopiesList({ copies }: { copies: readonly VersionCopyDto[] }) {
               <span className="truncate font-medium text-fg-1">{c.destinationName}</span>
               {c.role === 'copy' && <span className="text-fg-3">· {t('schematic.copyLabel')}</span>}
               <AtRestLock encrypted={c.encrypted} label={t('card.encrypted')} />
-              <span className="flex shrink-0 items-center gap-1" style={{ color: TONE_COLOR[TONE[state]] }}>
+              <span className="flex shrink-0 items-center gap-1" style={{ color: TONE_TEXT[TONE[state]] }}>
                 <Icon size={12} aria-hidden />
                 <span>{t(`registry.state.${state}`)}</span>
               </span>

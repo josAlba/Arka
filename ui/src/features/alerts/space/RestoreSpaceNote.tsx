@@ -26,7 +26,7 @@ export function RestoreSpaceNote({ preview, compact = false }: { preview: Restor
   return (
     <p className="flex items-center gap-1.5 text-xs text-fg-3" data-testid="restore-space-free">
       <HardDrive size={12} aria-hidden />
-      <span className="num">{t('restore.free', { free, path: preview.spacePath })}</span>
+      <span className="tnum">{t('restore.free', { free, path: preview.spacePath })}</span>
     </p>
   );
 }

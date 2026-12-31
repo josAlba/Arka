@@ -173,7 +173,6 @@ export function ContainerCanvas({ map, nodes: layout, edges }: { map: ContainerM
       elementsSelectable={false}
       minZoom={0.15}
       maxZoom={1.6}
-      proOptions={{ hideAttribution: true }}
       className="containers-canvas"
       data-testid="containers-canvas"
     >

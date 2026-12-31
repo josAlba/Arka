@@ -36,7 +36,7 @@ export function ReportFiles({ report }: { report: VersionReportDto }) {
         </p>
       )}
       <div role="treegrid" aria-label={t('catalog.index.files.label')} className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border-1">
-        <div role="row" className={cx(GRID, 'h-9 shrink-0 border-b border-border-1 bg-bg-2 px-3 text-[11px] font-medium text-fg-3')}>
+        <div role="row" className={cx(GRID, 'h-9 shrink-0 border-b border-border-1 bg-bg-2 px-3 text-2xs font-medium text-fg-3')}>
           <span role="columnheader">{t('catalog.index.files.name')}</span>
           <span role="columnheader" className="text-right">
             {t('catalog.index.files.size')}
@@ -112,10 +112,10 @@ function EntryRow({ entry, depth, open, onToggle }: { entry: IndexEntryDto; dept
   const owner = f?.owner || f?.group ? `${f.owner ?? f.uid ?? '?'}:${f.group ?? f.gid ?? '?'}` : '—';
   const date = (iso: string | undefined) =>
     iso ? (
-      <span className="num truncate text-[11px] text-fg-2">{formatDateTime(iso, locale)}</span>
+      <span className="num truncate text-2xs text-fg-2">{formatDateTime(iso, locale)}</span>
     ) : (
       <Tooltip content={t('catalog.index.files.noDate')}>
-        <span tabIndex={0} className="num w-fit text-[11px] text-fg-3">
+        <span tabIndex={0} className="num w-fit text-2xs text-fg-3">
           —
         </span>
       </Tooltip>
@@ -126,7 +126,7 @@ function EntryRow({ entry, depth, open, onToggle }: { entry: IndexEntryDto; dept
       aria-level={depth + 1}
       aria-expanded={entry.isDir ? open : undefined}
       data-entry={entry.path}
-      className={cx(GRID, 'min-h-9 border-b border-border-1/60 pr-3 transition-colors duration-150 last:border-b-0 hover:bg-hover')}
+      className={cx(GRID, 'min-h-9 border-b border-border-1/60 pr-3 transition-colors last:border-b-0 hover:bg-hover')}
       initial={{ opacity: 0, y: reduced ? 0 : -3 }}
       animate={{ opacity: 1, y: 0 }}
       transition={reduced ? reducedPreset : quick}
@@ -139,7 +139,7 @@ function EntryRow({ entry, depth, open, onToggle }: { entry: IndexEntryDto; dept
             aria-label={open ? t('catalog.index.files.close', { name: entry.name }) : t('catalog.index.files.open', { name: entry.name })}
             className="grid size-6 shrink-0 place-items-center rounded-sm text-fg-3 hover:bg-hover hover:text-fg-1"
           >
-            <ChevronRight size={13} aria-hidden className={cx('transition-transform duration-150', open && 'rotate-90')} />
+            <ChevronRight size={13} aria-hidden className={cx('transition-transform', open && 'rotate-90')} />
           </button>
         ) : (
           <span className="size-6 shrink-0" aria-hidden />
@@ -149,19 +149,19 @@ function EntryRow({ entry, depth, open, onToggle }: { entry: IndexEntryDto; dept
           {entry.name}
         </span>
         {link && f.symlinkTarget && (
-          <span className="num truncate text-[11px] text-fg-3" title={t('catalog.index.files.link', { target: f.symlinkTarget })}>
+          <span className="num truncate text-2xs text-fg-3" title={t('catalog.index.files.link', { target: f.symlinkTarget })}>
             → {f.symlinkTarget}
           </span>
         )}
-        {entry.isDir && <span className="ml-1 shrink-0 text-[11px] text-fg-3">{t('catalog.index.files.items', { count: entry.files })}</span>}
+        {entry.isDir && <span className="ml-1 shrink-0 text-2xs text-fg-3">{t('catalog.index.files.items', { count: entry.files })}</span>}
       </span>
-      <span role="gridcell" className="num text-right text-[11px] text-fg-2">
+      <span role="gridcell" className="num text-right text-2xs text-fg-2">
         {formatBytes(entry.size, locale)}
       </span>
-      <span role="gridcell" className="num text-[11px] text-fg-2" title={octal(f?.mode)}>
+      <span role="gridcell" className="num text-2xs text-fg-2" title={octal(f?.mode)}>
         {permString(f?.mode)}
       </span>
-      <span role="gridcell" className="num truncate text-[11px] text-fg-2" title={owner}>
+      <span role="gridcell" className="num truncate text-2xs text-fg-2" title={owner}>
         {owner}
       </span>
       <span role="gridcell" className="flex min-w-0">

@@ -44,7 +44,7 @@ export function ServerPanel({ node, resources, onClose }: { node: ServerNodeDto;
       <header className="flex items-start gap-3 border-b border-border-1 px-5 pt-5 pb-4">
         <IdentityMark identity={node.identity} accesses={node.accesses} size={40} state={aggregateLineState(resources.map((r) => r.lineState))} badge />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-xl font-semibold tracking-[-0.02em]">{node.name}</h2>
+          <h2 className="truncate text-xl font-semibold">{node.name}</h2>
           <p className="num truncate text-xs text-fg-3">{node.host}</p>
         </div>
         <IconButton label={t('servers.detail.open', { name: node.name })} icon={<PanelsTopLeft size={15} />} onClick={() => navigate('servers', node.id)} />
@@ -89,7 +89,7 @@ export function StatusSection({ node, resources, lastCheckedAt }: { node: Server
           <span className="num">{server.latencyMs !== undefined ? formatLatency(server.latencyMs, locale) : '—'}</span>
         </Fact>
         <Fact label={server.health === 'offline' && server.offlineSince ? t('serverPanel.offlineSince') : t('serverPanel.checked')}>
-          <span className="num">
+          <span className="tnum">
             {server.health === 'offline' && server.offlineSince
               ? formatRelative(server.offlineSince, now, locale)
               : lastCheckedAt

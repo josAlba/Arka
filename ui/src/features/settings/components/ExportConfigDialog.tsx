@@ -224,7 +224,7 @@ function ExportForm({ tree, dests, preselection, onDone }: { tree: TreeGroup[]; 
       </section>
 
       <div className="flex items-center justify-between gap-3 border-t border-border-1 pt-4">
-        <p className="num text-xs text-fg-2" role="status">
+        <p className="tnum text-xs text-fg-2" role="status">
           {empty ? t('ops.config.empty') : t('ops.config.summary', counts)}
         </p>
         <div className="flex gap-2">

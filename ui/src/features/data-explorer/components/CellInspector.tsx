@@ -81,7 +81,7 @@ export function CellInspector({
         </span>
         <div className="min-w-0 flex-1">
           <h4 className="num truncate text-sm font-semibold text-fg-1">{column.name}</h4>
-          <p className="num truncate text-[11px] text-fg-3">
+          <p className="tnum truncate text-2xs text-fg-3">
             {t('explorer.inspector.row', { row: formatNumber(rowNumber, locale) })}
             {column.originalType && ` · ${column.originalType}`}
             {column.sqliteType !== undefined && ` → ${column.sqliteType || t('explorer.structure.noAffinity')}`}
@@ -99,7 +99,7 @@ export function CellInspector({
         ) : (
           <Value key={`${rowNumber}:${column.name}:${full.dataUpdatedAt}`} value={value} json={json} />
         )}
-        {!table && <p className="mt-3 text-[11px] text-fg-3">{t('explorer.inspector.notInTable')}</p>}
+        {!table && <p className="mt-3 text-2xs text-fg-3">{t('explorer.inspector.notInTable')}</p>}
       </div>
     </motion.aside>
   );
@@ -144,7 +144,7 @@ function Value({ value, json }: { value: InspectedValue; json: string | null }) 
             <img src={imageUrl} alt={t('explorer.inspector.image')} className="max-h-72 max-w-full [image-rendering:pixelated]" style={{ minWidth: 128 }} data-testid="inspector-image" />
           </div>
         ) : (
-          <pre className="num overflow-x-auto rounded-md border border-border-1 bg-bg-0/60 p-3 text-[11px] leading-5 text-fg-2" data-testid="inspector-hex">
+          <pre className="num overflow-x-auto rounded-md border border-border-1 bg-bg-0/60 p-3 text-2xs leading-5 text-fg-2" data-testid="inspector-hex">
             {lines.map((l) => (
               <div key={l.offset} className="flex gap-3 whitespace-pre">
                 <span className="text-fg-3">{l.offset}</span>
@@ -154,7 +154,7 @@ function Value({ value, json }: { value: InspectedValue; json: string | null }) 
             ))}
           </pre>
         )}
-        {(value.partial || value.size > 512) && <p className="text-[11px] text-fg-3">{t('explorer.inspector.truncatedHex', { size: formatBytes(Math.min(value.size, 512), locale) })}</p>}
+        {(value.partial || value.size > 512) && <p className="text-2xs text-fg-3">{t('explorer.inspector.truncatedHex', { size: formatBytes(Math.min(value.size, 512), locale) })}</p>}
       </div>
     );
   }
@@ -165,8 +165,8 @@ function Value({ value, json }: { value: InspectedValue; json: string | null }) 
         {json ? `${t('explorer.inspector.json')} · ` : value.kind === 'text' ? `${t('explorer.inspector.text')} · ` : ''}
         {t('explorer.inspector.chars', { count: [...text].length })}
       </span>
-      {json ? <JsonView text={json} /> : <pre className="num rounded-md border border-border-1 bg-bg-0/60 p-3 text-[12px] leading-relaxed break-words whitespace-pre-wrap text-fg-1" data-testid="inspector-text">{text}</pre>}
-      {value.partial && <p className="text-[11px] text-fg-3">{t('explorer.inspector.truncatedPreview')}</p>}
+      {json ? <JsonView text={json} /> : <pre className="num rounded-md border border-border-1 bg-bg-0/60 p-3 text-xs leading-relaxed break-words whitespace-pre-wrap text-fg-1" data-testid="inspector-text">{text}</pre>}
+      {value.partial && <p className="text-2xs text-fg-3">{t('explorer.inspector.truncatedPreview')}</p>}
     </div>
   );
 }
@@ -175,7 +175,7 @@ function Value({ value, json }: { value: InspectedValue; json: string | null }) 
 function JsonView({ text }: { text: string }) {
   const parts = useMemo(() => text.split(/("(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/g), [text]);
   return (
-    <pre className="num rounded-md border border-border-1 bg-bg-0/60 p-3 text-[12px] leading-relaxed break-words whitespace-pre-wrap text-fg-2" data-testid="inspector-json">
+    <pre className="num rounded-md border border-border-1 bg-bg-0/60 p-3 text-xs leading-relaxed break-words whitespace-pre-wrap text-fg-2" data-testid="inspector-json">
       {parts.map((p, i) => {
         if (i % 2 === 0) return p;
         const next = parts[i + 1] ?? '';

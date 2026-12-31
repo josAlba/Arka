@@ -19,7 +19,7 @@ export function Switch({ checked, onCheckedChange, label, disabled }: SwitchProp
       aria-label={label}
       disabled={disabled}
       onClick={(e) => e.stopPropagation()}
-      className="nodrag relative inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full border border-border-2 transition-colors duration-150 data-[state=checked]:border-transparent data-[state=checked]:bg-accent data-[state=unchecked]:bg-hover disabled:opacity-40"
+      className="nodrag relative inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full border border-border-2 transition-colors data-[state=checked]:border-transparent data-[state=checked]:bg-accent data-[state=unchecked]:bg-hover disabled:opacity-40"
     >
       <RadixSwitch.Thumb asChild>
         <motion.span

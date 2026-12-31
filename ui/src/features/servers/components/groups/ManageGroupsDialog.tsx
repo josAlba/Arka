@@ -223,7 +223,7 @@ function GroupRow({
         aria-label={t('appearance.editOf', { name: g.name })}
         title={t('appearance.editOf', { name: g.name })}
         onClick={() => openDialog({ kind: 'edit', groupId: g.id, focus: 'color' })}
-        className="group/appearance relative grid shrink-0 place-items-center rounded-full outline-offset-2 transition-transform duration-150 hover:scale-105"
+        className="group/appearance relative grid shrink-0 place-items-center rounded-full outline-offset-2 transition-transform full-motion:hover:scale-105"
       >
         <GroupDot identity={g.identity} size={30} icon />
       </button>

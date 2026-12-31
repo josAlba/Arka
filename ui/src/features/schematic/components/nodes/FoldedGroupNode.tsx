@@ -70,14 +70,14 @@ function FoldedGroupNodeImpl({ data, width }: NodeProps<FoldedFlowNode>) {
             <li
               key={s}
               title={t(`lineState.${s}`)}
-              className="num flex h-6 items-center gap-1 rounded-full border border-border-1 bg-bg-0/40 px-2 text-[11px] text-fg-2"
+              className="num flex h-6 items-center gap-1 rounded-full border border-border-1 bg-bg-0/40 px-2 text-2xs text-fg-2"
             >
               <StateIcon state={s} size={11} />
               <span>{counts.get(s)}</span>
               <span className="sr-only">{t(`lineState.${s}`)}</span>
             </li>
           ))}
-          <li className="num ml-auto text-xs whitespace-nowrap text-fg-3">
+          <li className="tnum ml-auto text-xs whitespace-nowrap text-fg-3">
             {t('groups.folded.space', { size: formatBytes(resources.reduce((sum, r) => sum + r.storedBytes, 0), locale) })}
           </li>
         </ul>

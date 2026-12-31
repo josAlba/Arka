@@ -382,7 +382,7 @@ export function DestinationWizard() {
                             <DestinationIcon kind={v.suggestedKind} size={18} className="mt-0.5" />
                             <span className="min-w-0 flex-1">
                               <span className="block truncate font-medium text-fg-1">{v.name}</span>
-                              <span className="num block text-xs text-fg-3">
+                              <span className="tnum block text-xs text-fg-3">
                                 {v.fileSystem.toUpperCase()} · {t('card.space', { free: formatBytes(v.freeBytes, locale), total: formatBytes(v.totalBytes, locale) })}
                               </span>
                               {used && <span className="block text-xs text-fg-3">{t('wizard.type.used')}</span>}

@@ -78,7 +78,7 @@ export function LostVersionHost() {
     >
       <div className="flex flex-col gap-3 text-sm leading-relaxed text-fg-2">
         <p>{t(v.status === 'corrupt' ? 'ops.repair.lost.bodyCorrupt' : 'ops.repair.lost.body')}</p>
-        <p className="num rounded-sm bg-hover px-3 py-2 text-xs text-fg-2">
+        <p className="tnum rounded-sm bg-hover px-3 py-2 text-xs text-fg-2">
           {t('catalog.confirmDelete.task', { task: `${v.serverName} · ${v.planName}`, date: formatDateTime(v.createdAt, locale) })}
         </p>
         <ul className="flex list-disc flex-col gap-1.5 pl-5">

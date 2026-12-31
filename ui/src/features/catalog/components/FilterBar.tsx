@@ -200,7 +200,7 @@ function ChipMotion({ children }: { children: ReactNode }) {
 }
 
 const CHIP =
-  'inline-flex h-7 items-center gap-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition-colors duration-150 outline-offset-2';
+  'inline-flex h-7 items-center gap-1.5 rounded-full border text-xs font-medium whitespace-nowrap transition-colors outline-offset-2';
 
 function ChipShell({
   name,
@@ -283,13 +283,13 @@ function MultiChip<T extends string>({
               onSelect={(e) => e.preventDefault()}
               className="flex h-8 items-center gap-2 rounded-sm px-2 text-fg-1 outline-none data-[highlighted]:bg-hover"
             >
-              <span className="grid size-4 place-items-center rounded-[4px] border border-border-2 data-[state=checked]:border-accent">
+              <span className="grid size-4 place-items-center rounded-2xs border border-border-2 data-[state=checked]:border-accent">
                 <RadixMenu.ItemIndicator>
                   <Check size={12} className="text-ok" aria-hidden />
                 </RadixMenu.ItemIndicator>
               </span>
               <span className="flex-1 truncate">{o.label}</span>
-              {o.hint && <span className="num truncate text-[11px] text-fg-3">{o.hint}</span>}
+              {o.hint && <span className="num truncate text-2xs text-fg-3">{o.hint}</span>}
             </RadixMenu.CheckboxItem>
           ))}
         </MenuShell>

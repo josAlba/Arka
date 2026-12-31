@@ -116,15 +116,15 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
                 <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
                 <SpeedTierIcon speed={d.speed} focusable={false} />
               </p>
-              <p className="truncate text-[11px] text-fg-3">{(providerName(d) ?? t(`kind.${d.kind}`))}</p>
+              <p className="truncate text-2xs text-fg-3">{(providerName(d) ?? t(`kind.${d.kind}`))}</p>
             </div>
             <SpaceRing destination={d} size={34} label={space} />
           </div>
-          <p className="flex items-center gap-1 truncate text-[11px] text-fg-2">
+          <p className="flex items-center gap-1 truncate text-2xs text-fg-2">
             {offline ? <PlugZap size={12} aria-hidden className="shrink-0 text-fg-3" /> : <Clock size={12} aria-hidden className="shrink-0 text-fg-3" />}
             <span className="truncate">{status}</span>
           </p>
-          <div className="num flex items-center gap-2 text-[11px] text-fg-3">
+          <div className="tnum flex items-center gap-2 text-2xs text-fg-3">
             <span>{t('card.versions', { count: d.versions })}</span>
             {d.quota && (
               <span className={d.quotaExceeded ? 'text-err' : undefined} data-testid="destination-node-quota">

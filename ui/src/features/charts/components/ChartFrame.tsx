@@ -34,7 +34,7 @@ export function ChartFrame({
         <span className="text-xs font-medium text-fg-2">{title}</span>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] text-fg-3 hover:bg-hover hover:text-fg-1 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          className="inline-flex items-center gap-1 rounded-2xs px-1.5 py-0.5 text-2xs text-fg-3 hover:bg-hover hover:text-fg-1"
           aria-pressed={asTable}
           onClick={() => setAsTable((v) => !v)}
         >
@@ -67,7 +67,7 @@ export function ChartFrame({
 /** A compact data table (the fallback of a chart). */
 export function DataTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <table className="w-full border-collapse text-[11px]">
+    <table className="w-full border-collapse text-2xs">
       <thead className="sticky top-0 bg-bg-2 text-fg-3">
         <tr>
           {head.map((h) => (
@@ -95,7 +95,7 @@ export function DataTable({ head, rows }: { head: string[]; rows: ReactNode[][] 
 /** A key of a legend: a swatch (solid or dashed) and its name. */
 export function LegendItem({ color, label, dashed }: { color: string; label: string; dashed?: boolean }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[11px] text-fg-3">
+    <span className="inline-flex items-center gap-1.5 text-2xs text-fg-3">
       <svg width="14" height="6" aria-hidden>
         <line x1="0" y1="3" x2="14" y2="3" stroke={color} strokeWidth="2" strokeDasharray={dashed ? '3 2' : undefined} />
       </svg>

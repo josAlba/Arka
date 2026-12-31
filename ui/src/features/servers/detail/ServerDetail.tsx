@@ -232,7 +232,7 @@ function ContainersSection({ serverId }: { serverId: string }) {
       index={6}
       testId="server-containers"
       aside={
-        <button type="button" onClick={open} className="rounded-sm text-xs font-medium text-info underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+        <button type="button" onClick={open} className="rounded-sm text-xs font-medium text-info underline-offset-2 hover:underline">
           {tc('badge.open')}
         </button>
       }
@@ -244,7 +244,7 @@ function ContainersSection({ serverId }: { serverId: string }) {
           <Fact label={t('servers.detail.containersRunning')}>
             <span className="flex items-center gap-1.5">
               <Container size={13} aria-hidden className="text-fg-3" />
-              <span className="num">{tc('badge.label', { running: entry.runningCount, total: entry.containerCount })}</span>
+              <span className="tnum">{tc('badge.label', { running: entry.runningCount, total: entry.containerCount })}</span>
             </span>
           </Fact>
           <Fact label={t('servers.detail.containersProblems')}>

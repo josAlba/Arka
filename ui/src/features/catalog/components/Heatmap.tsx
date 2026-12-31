@@ -94,7 +94,7 @@ export function Heatmap({ outcomes, now, selected, onSelect }: HeatmapProps) {
   return (
     <section aria-label={t('catalog.heatmap.label')} className="flex items-stretch gap-8 rounded-lg border border-border-1 bg-bg-1/70 px-5 py-4">
       <div className="flex gap-2">
-        <div className="relative mt-[18px] w-3 text-[10px] text-fg-3" aria-hidden>
+        <div className="relative mt-[18px] w-3 text-2xs text-fg-3" aria-hidden>
           {weekdayLabels.map(([row, label]) => (
             <span key={row} className="absolute left-0 leading-none" style={{ top: row * STEP + 3 }}>
               {label}
@@ -102,7 +102,7 @@ export function Heatmap({ outcomes, now, selected, onSelect }: HeatmapProps) {
           ))}
         </div>
         <div>
-          <div className="relative h-[18px] text-[11px] text-fg-3" style={{ width: map.weeks.length * STEP }} aria-hidden>
+          <div className="relative h-[18px] text-2xs text-fg-3" style={{ width: map.weeks.length * STEP }} aria-hidden>
             {months.map((m) => (
               <span key={m.start} className="absolute top-0 capitalize" style={{ left: m.column * STEP }}>
                 {new Intl.DateTimeFormat(locale, { month: 'short' }).format(m.start).replace('.', '')}
@@ -141,7 +141,7 @@ export function Heatmap({ outcomes, now, selected, onSelect }: HeatmapProps) {
                   animate={{ opacity: d.future ? 0.35 : 1, scale: isSelected && !reduced ? 1.18 : 1 }}
                   transition={reduced ? reducedPreset : { ...quick, delay: Math.floor(i / 7) * 0.025 }}
                   className={cx(
-                    'relative rounded-[4px] outline-offset-2 transition-[box-shadow] duration-150 disabled:cursor-default',
+                    'relative rounded-2xs outline-offset-2 transition-[box-shadow] disabled:cursor-default',
                     d.today && !isSelected && 'ring-1 ring-fg-2 ring-offset-1 ring-offset-bg-1',
                   )}
                   style={{
@@ -172,7 +172,7 @@ export function Heatmap({ outcomes, now, selected, onSelect }: HeatmapProps) {
                 initial={{ opacity: 0, y: reduced ? 0 : 2 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={reduced ? reducedPreset : quick}
-                className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-sm border border-border-2 bg-bg-1 px-2 py-1 text-[11px] whitespace-nowrap text-fg-1 shadow-float"
+                className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-sm border border-border-2 bg-bg-1 px-2 py-1 text-2xs whitespace-nowrap text-fg-1 shadow-float"
                 style={{ left: Math.floor(hover / 7) * STEP + CELL / 2, top: (hover % 7) * STEP - 30 }}
               >
                 <span className="text-fg-2 capitalize">{dayLabel(days[hover])}</span> · {detail(days[hover])}
@@ -189,7 +189,7 @@ export function Heatmap({ outcomes, now, selected, onSelect }: HeatmapProps) {
             <CountUp
               value={rate * 100}
               format={(n) => formatPercent(n / 100, locale)}
-              className="num text-[32px] leading-none font-semibold tracking-[-0.03em] text-fg-1"
+              className="num text-2xl leading-none font-semibold text-fg-1"
             />
             <span className="text-sm text-fg-2">{t('catalog.heatmap.rate')}</span>
           </p>
@@ -209,7 +209,7 @@ export function Heatmap({ outcomes, now, selected, onSelect }: HeatmapProps) {
             ? t('catalog.heatmap.selected', { day: dayLabel(days[selectedIndex]) })
             : t('catalog.heatmap.hint')}
         </motion.p>
-        <div className="mt-2 flex items-center gap-4 text-[11px] text-fg-3" aria-hidden>
+        <div className="mt-2 flex items-center gap-4 text-2xs text-fg-3" aria-hidden>
           <span className="flex items-center gap-1">
             {t('catalog.heatmap.less')}
             {LEVEL_BG.map((bg) => (

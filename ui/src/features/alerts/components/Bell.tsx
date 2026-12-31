@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { alarm, quick, reduced as reducedPreset, spring, stagger } from '@/design-system/motion';
 import { Button, CountUp, Kbd } from '@/design-system/primitives';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { useLocale, useNow } from '@/lib/hooks';
 import { useAlertSummary, useMarkAlertsRead, useRecentAlerts } from '@/lib/ipc-alerts';
@@ -125,8 +125,8 @@ export function Bell() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
               transition={reduced ? reducedPreset : spring.snappy}
-              className="num absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] leading-none font-semibold text-accent-fg"
-              style={{ background: TONE_COLOR[tone] }}
+              className="num absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-2xs leading-none font-semibold text-accent-fg"
+              style={{ background: TONE_TEXT[tone] }}
               aria-hidden
             >
               {summary.unread > 99 ? badgeCount(summary.unread) : <CountUp value={summary.unread} format={(n) => String(Math.round(n))} />}
@@ -171,7 +171,7 @@ export function Bell() {
               ) : (
                 groups.map((g) => (
                   <section key={g.group} aria-label={t(`groups.${g.group}`)}>
-                    <h3 className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-fg-3 uppercase">{t(`groups.${g.group}`)}</h3>
+                    <h3 className="px-3 pt-2 pb-1 text-2xs font-semibold tracking-wide text-fg-3 uppercase">{t(`groups.${g.group}`)}</h3>
                     <ul>
                       <AnimatePresence initial={false}>
                         {g.alerts.map((a, i) => (

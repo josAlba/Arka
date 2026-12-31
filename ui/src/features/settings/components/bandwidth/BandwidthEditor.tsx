@@ -60,7 +60,7 @@ export function BandwidthEditor({ value, onChange }: { value: PolicyDraft; onCha
                         aria-label={t(`settings.bandwidth.dayLong.d${d}`)}
                         onClick={() => setWindow(i, { days: toggleDay(w.days, d) })}
                         className={cx(
-                          'size-7 rounded-sm border text-xs font-medium transition-colors duration-150',
+                          'size-7 rounded-sm border text-xs font-medium transition-colors',
                           on ? 'border-transparent bg-accent text-accent-fg' : 'border-border-2 text-fg-2 hover:text-fg-1',
                         )}
                       >

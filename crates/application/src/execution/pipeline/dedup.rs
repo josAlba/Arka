@@ -111,7 +111,10 @@ fn open_failure(e: DedupOpenError, destination: &str) -> Failure {
         ),
         DedupOpenError::Key(m) => permanent(
             "DedupKeyMissing",
-            format!("No se puede leer la clave de las copias incrementales del llavero: {m}"),
+            format!(
+                "No se puede leer la clave de las copias incrementales del {}: {m}",
+                crate::format::SECRET_STORE
+            ),
         ),
         DedupOpenError::Cancelled => Failure::Cancelled,
         DedupOpenError::Store(e) => store_failure(e),

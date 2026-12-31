@@ -191,7 +191,7 @@ function PreviewHeader({ step }: { step: Extract<Step, { kind: 'preview' }> }) {
       <FileText size={18} className="shrink-0 text-fg-3" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-fg-1">{step.name}</p>
-        <p className="num text-xs text-fg-3">
+        <p className="tnum text-xs text-fg-3">
           {t('ops.config.fileInfo', { version: p.formatVersion, date: p.exportedAt ? formatDateTime(p.exportedAt, locale) : '—' })}
         </p>
       </div>
@@ -227,7 +227,7 @@ function Decisions({
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <p className="num text-xs text-fg-2" role="status">
+        <p className="tnum text-xs text-fg-2" role="status">
           {t('ops.config.counts', preview.counts)}
         </p>
         {conflicts > 0 && (
@@ -304,7 +304,7 @@ function ResultView({ result, onDone }: { result: ImportResultDto; onDone: () =>
         {rows.map(([k, tally]) => (
           <div key={k} className="contents">
             <dt className="text-sm text-fg-2">{k}</dt>
-            <dd className="num text-sm text-fg-1">{t('ops.config.result.tally', { ...tally })}</dd>
+            <dd className="tnum text-sm text-fg-1">{t('ops.config.result.tally', { ...tally })}</dd>
           </div>
         ))}
       </dl>

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
 import { Badge, Tooltip } from '@/design-system/primitives';
-import { TONE_COLOR } from '@/design-system/tone';
+import { TONE_TEXT } from '@/design-system/tone';
 import type { FileChange, IndexFileStatus } from '@/lib/contracts';
 import { useClipboard } from '../../hooks/useClipboard';
 import { CHANGE_TONE, FILE_STATUS_TONE } from '../../model/index-format';
@@ -26,13 +26,13 @@ export function FileStatusBadge({ status, note, compact }: { status: IndexFileSt
   const label = t(`catalog.index.status.${status}`);
   const badge =
     compact && status === 'stored' ? (
-      <span className="inline-flex items-center gap-1 text-[11px] text-fg-3" data-file-status={status}>
-        <Icon size={11} aria-hidden style={{ color: TONE_COLOR[tone] }} />
+      <span className="inline-flex items-center gap-1 text-2xs text-fg-3" data-file-status={status}>
+        <Icon size={11} aria-hidden style={{ color: TONE_TEXT[tone] }} />
         {label}
       </span>
     ) : (
       <span data-file-status={status} className="inline-flex">
-        <Badge tone={tone} icon={<Icon size={11} aria-hidden />} className="h-5 px-2 text-[11px]">
+        <Badge tone={tone} icon={<Icon size={11} aria-hidden />} className="h-5 px-2 text-2xs">
           {label}
         </Badge>
       </span>
@@ -47,7 +47,7 @@ export function ChangeBadge({ change }: { change: FileChange }) {
   const Icon = CHANGE_ICON[change];
   return (
     <span data-change={change} className="inline-flex">
-      <Badge tone={CHANGE_TONE[change]} icon={<Icon size={11} aria-hidden />} className="h-5 px-2 text-[11px]">
+      <Badge tone={CHANGE_TONE[change]} icon={<Icon size={11} aria-hidden />} className="h-5 px-2 text-2xs">
         {t(`catalog.index.compare.change.${change}`)}
       </Badge>
     </span>
@@ -58,7 +58,7 @@ export function ChangeBadge({ change }: { change: FileChange }) {
 export function HashChip({ sha, label, className }: { sha: string | undefined; label: string; className?: string }) {
   const { t } = useTranslation();
   const { copied, copy } = useClipboard();
-  if (!sha) return <span className={cx('num text-[11px] text-fg-3', className)}>—</span>;
+  if (!sha) return <span className={cx('num text-2xs text-fg-3', className)}>—</span>;
   return (
     <Tooltip content={copied ? t('common.copied') : sha}>
       <button
@@ -68,7 +68,7 @@ export function HashChip({ sha, label, className }: { sha: string | undefined; l
           copy(sha);
         }}
         aria-label={label}
-        className={cx('num inline-flex w-fit items-center gap-1 rounded-sm px-1 py-0.5 text-[11px] text-fg-2 hover:bg-hover hover:text-fg-1', className)}
+        className={cx('num inline-flex w-fit items-center gap-1 rounded-sm px-1 py-0.5 text-2xs text-fg-2 hover:bg-hover hover:text-fg-1', className)}
       >
         {shortHash(sha)}
         {copied ? <Check size={10} className="text-ok" aria-hidden /> : <Copy size={10} className="text-fg-3" aria-hidden />}

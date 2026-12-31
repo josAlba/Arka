@@ -74,7 +74,7 @@ function ServerNodeImpl({ data }: NodeProps<ServerFlowNode>) {
     <div className="flex flex-col gap-1.5 py-3 pr-3 pl-5" data-server-header>
       <div className="flex items-center gap-2">
         <IdentityMark identity={server.identity} accesses={server.accesses} size={26} state={aggregate} badge />
-        <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-fg-1">{server.name}</h2>
+        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-fg-1">{server.name}</h2>
         {resources.length > 0 && (
           <Switch checked={allEnabled} onCheckedChange={toggleAll} label={t('schematic.server.toggleAll', { name: server.name })} />
         )}
@@ -82,7 +82,7 @@ function ServerNodeImpl({ data }: NodeProps<ServerFlowNode>) {
           <Tooltip content={t(mode === 'collapsed' ? 'schematic.server.expand' : 'schematic.server.collapse', { name: server.name })}>
             <button
               type="button"
-              className="nodrag grid size-6 place-items-center rounded-[6px] text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
+              className="nodrag grid size-6 place-items-center rounded-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg-1"
               aria-expanded={mode === 'branch'}
               aria-label={t(mode === 'collapsed' ? 'schematic.server.expand' : 'schematic.server.collapse', { name: server.name })}
               onClick={(e) => {

@@ -118,7 +118,7 @@ function QuotaPreview({ preview: p, policy }: { preview: QuotaPreviewDto; policy
   const bytes = (n: number) => formatBytes(n, locale);
   return (
     <div className="flex flex-col gap-1.5 rounded-md border border-border-1 bg-bg-1/60 p-3 text-sm" data-testid="quota-preview" aria-live="polite">
-      <p className="num text-fg-2">{t('quota.preview.used', { used: bytes(p.usedBytes), max: bytes(p.maxBytes) })}</p>
+      <p className="tnum text-fg-2">{t('quota.preview.used', { used: bytes(p.usedBytes), max: bytes(p.maxBytes) })}</p>
       {p.plans.slice(0, 3).map((plan) => (
         <p key={plan.planId} className="text-fg-3">
           {t('quota.preview.fits', { count: plan.fitsVersions, plan: plan.planName })}

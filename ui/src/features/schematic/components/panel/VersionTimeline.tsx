@@ -75,7 +75,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
               >
                 <span
                   aria-hidden
-                  className={cx('block rounded-full transition-transform duration-150', active && 'scale-125')}
+                  className={cx('block rounded-full transition-transform', active && 'scale-125')}
                   style={
                     deleted
                       ? { width: 7, height: 7, boxShadow: 'inset 0 0 0 1.2px var(--fg-3)' }
@@ -96,7 +96,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
             );
           })}
         </div>
-        <div className="num absolute right-2 bottom-0 left-2 flex justify-between text-[10px] text-fg-3" aria-hidden>
+        <div className="num absolute right-2 bottom-0 left-2 flex justify-between text-2xs text-fg-3" aria-hidden>
           <span>{formatShortDate(new Date(from).toISOString(), locale)}</span>
           <span>{formatShortDate(new Date(now).toISOString(), locale)}</span>
         </div>
@@ -116,14 +116,14 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
               <span className="num truncate text-xs text-fg-1">{focused.file}</span>
               <span
                 className={cx(
-                  'shrink-0 text-[11px] font-medium',
+                  'shrink-0 text-2xs font-medium',
                   focused.status === 'deleted' ? 'text-fg-3' : focused.pinned ? 'text-ok' : 'text-fg-2',
                 )}
               >
                 {focused.pinned ? t('panel.version.pinned') : t(`panel.version.${focused.status}`)}
               </span>
             </div>
-            <div className="num mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-fg-3">
+            <div className="num mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-2xs text-fg-3">
               <span>
                 {t('panel.version.sizes', {
                   original: formatBytes(focused.originalSize, locale),
@@ -134,7 +134,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
               <span className="font-sans">{t(`panel.version.trigger.${focused.trigger}`)}</span>
             </div>
             {focused.status === 'deleted' && focused.deletedReason && (
-              <p className="mt-1 text-[11px] text-fg-3">{focused.deletedReason}</p>
+              <p className="mt-1 text-2xs text-fg-3">{focused.deletedReason}</p>
             )}
             {focused.status !== 'deleted' && (
               <div className="mt-1">
@@ -145,7 +145,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
               <button
                 type="button"
                 onClick={() => togglePin(focused)}
-                className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-info hover:underline"
+                className="mt-2 inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
               >
                 <Pin size={11} aria-hidden />
                 {focused.pinned ? t('panel.version.unpin') : t('panel.version.pin')}
@@ -155,7 +155,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
               <button
                 type="button"
                 onClick={() => exploreVersion(focused.id)}
-                className="mt-2 ml-3 inline-flex items-center gap-1 text-[11px] font-medium text-info hover:underline"
+                className="mt-2 ml-3 inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline"
               >
                 <Telescope size={11} aria-hidden />
                 {t('explorer.entry.open')}
@@ -171,7 +171,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
                   })
                 }
                 disabled={startDrill.isPending}
-                className="mt-2 ml-3 inline-flex items-center gap-1 text-[11px] font-medium text-info hover:underline disabled:opacity-50"
+                className="mt-2 ml-3 inline-flex items-center gap-1 text-2xs font-medium text-info hover:underline disabled:opacity-50"
               >
                 <FlaskConical size={11} aria-hidden />
                 {td('action.start')}
@@ -181,7 +181,7 @@ export function VersionTimeline({ versions }: { versions: VersionDto[] }) {
           </motion.div>
         )}
       </AnimatePresence>
-      <p className="text-[11px] text-fg-3">{t('panel.versionsHint')}</p>
+      <p className="text-2xs text-fg-3">{t('panel.versionsHint')}</p>
     </div>
   );
 }
