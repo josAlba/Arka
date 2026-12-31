@@ -39,6 +39,7 @@ export const flow = {
   spawnPerGB: 0.4,
   maxSpawnPerS: 4,
   radiusPx: 3.2,
+  overviewSpacingPx: 32,
   /** Particles that can pile up at the Mac end while compressing. */
   funnelCapacity: 14,
   funnelPulseS: 0.9,

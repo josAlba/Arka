@@ -97,7 +97,10 @@ export function ParticleLayer() {
           live = { throughputBps: r && r.throughputBps > 0 ? r.throughputBps : 30e6, phase: 'extracting' };
         }
         refreshLut(track);
-        stepSim(track.sim, dtS, track.length, track.sizeBytes, track.active, live, Math.random, track.density ?? 1);
+        stepSim(
+          track.sim, dtS, track.length, track.sizeBytes, track.active, live, Math.random,
+          track.density ?? 1, zoom < LOW_DETAIL_ZOOM ? zoom : undefined,
+        );
         if (!track.active && simIdle(track.sim)) {
           removeTrack(track.id);
           continue;

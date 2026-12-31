@@ -20,6 +20,20 @@ describe('particle flow', () => {
     expect(simIdle(sim)).toBe(true);
   });
 
+  it('spaces overview particles without delaying the first transfer signal', () => {
+    const overview = createSim();
+    const normal = createSim();
+    const sample = { throughputBps: 40e6, phase: 'extracting' } as const;
+    for (let frame = 0; frame < 300; frame++) {
+      stepSim(overview, 1 / 60, 1200, 40e9, true, sample, () => 0.5, 1, 0.15);
+      stepSim(normal, 1 / 60, 1200, 40e9, true, sample, () => 0.5);
+    }
+    expect(overview.particles[0]?.t).toBe(normal.particles[0]?.t);
+    expect(overview.particles.length).toBeGreaterThan(1);
+    expect(overview.particles.length).toBeLessThanOrEqual(5);
+    expect(normal.particles.length).toBeGreaterThan(overview.particles.length);
+  });
+
   it('piles particles up at the Mac while compressing and drains them after', () => {
     const sim = createSim();
     const r = createRandom(3);

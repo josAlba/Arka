@@ -3045,7 +3045,7 @@ Todas parten de presets en `ui/src/design-system/motion.ts`.
 | `spring.snappy` | stiffness 500 · damping 35 | indicador de navegación, reordenar |
 | `spring.soft` | stiffness 180 · damping 22 | expansión de nodos, panel lateral, entrada de un destino al conectarse |
 | `draw` | 500 ms `easeInOut` sobre `pathLength` | aparición de líneas |
-| `flow` | partículas con núcleo luminoso, 1,2–4 emisiones/s a densidad normal, velocidad = f(MB/s) | línea en estado Copiando; tráfico de red de un contenedor (opcional, §14.8) |
+| `flow` | partículas con núcleo luminoso, 1,2–4 emisiones/s a densidad normal, con separación mínima de 32 px de pantalla al alejar el zoom, velocidad = f(MB/s) | línea en estado Copiando; tráfico de red de un contenedor (opcional, §14.8) |
 | `celebrate` | 600 ms: el anillo se cierra → ✓ se dibuja → onda | copia correcta (recurso + Mac) |
 | `alarm` | 300 ms, *shake* 3 ciclos ±4 px | error (una sola vez); contenedor detenido con error |
 | `ambient` | 2,4 s `easeInOut` en bucle | latido del punto de salud (servidores y contenedores en marcha) |

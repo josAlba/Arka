@@ -58,6 +58,7 @@ export function stepSim(
   random: () => number,
   /** Particle density factor (1 = "Normal"). */
   density = 1,
+  overviewZoom?: number,
 ): void {
   const moving = live && live.throughputBps > 0;
   const compressing = active && live?.phase === 'compressing';
@@ -66,7 +67,13 @@ export function stepSim(
   const dt = (pace * dtS) / Math.max(1, lengthPx);
 
   if (active && moving) {
-    sim.spawnAcc += spawnPerS(sizeBytes) * density * dtS;
+    // A long path shrinks to a short spoke in the overview. Keep the leading
+    // particle, then limit new emissions by distance travelled on screen.
+    const rate = spawnPerS(sizeBytes) * density;
+    const spaced = overviewZoom !== undefined && sim.particles.length > 0
+      ? Math.min(rate, (pace * overviewZoom) / flow.overviewSpacingPx)
+      : rate;
+    sim.spawnAcc += spaced * dtS;
     while (sim.spawnAcc >= 1) {
       sim.spawnAcc -= 1;
       sim.particles.push({ t: 0, speedMul: 0.97 + random() * 0.06, lane: (random() - 0.5) * 0.6 });
