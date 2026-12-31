@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LineState } from '@/lib/contracts';
 import { useLowDetail } from '../hooks/useLowDetail';
-import { resourceNodeId, type Graph } from '../model/graph';
+import { groupRouteId, resourceNodeId, type Graph } from '../model/graph';
 import { useSchematicUi } from '../store';
 import { StateIcon } from './StateIcon';
 
@@ -22,6 +22,7 @@ export function TaskIndex({ graph }: { graph: Graph }) {
   const { t } = useTranslation();
   const low = useLowDetail();
   const [query, setQuery] = useState('');
+  const setHover = useSchematicUi((s) => s.setHover);
   const requestFocus = useSchematicUi((s) => s.requestFocus);
   const rows = useMemo(() => {
     const tasks = graph.nodes.flatMap((node) => {
@@ -30,6 +31,7 @@ export function TaskIndex({ graph }: { graph: Graph }) {
       const servers = new Map(members.map((s) => [s.id, s.name]));
       return node.data.resources.map((resource) => ({
         resource,
+        routeId: node.kind === 'folded' ? groupRouteId(node.data.key) : resource.serverId,
         name: servers.get(resource.serverId) ?? '',
         target: node.kind === 'server' && node.data.mode === 'branch' ? resourceNodeId(resource.id) : node.id,
       }));
@@ -40,6 +42,7 @@ export function TaskIndex({ graph }: { graph: Graph }) {
   const needle = query.trim().toLocaleLowerCase();
   const matches = rows.filter(({ name, resource }) => (name + ' ' + resource.title).toLocaleLowerCase().includes(needle));
   const focus = (id: string) => {
+    setHover(null);
     setQuery('');
     requestFocus(id);
   };
@@ -63,8 +66,10 @@ export function TaskIndex({ graph }: { graph: Graph }) {
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-2">
         {!matches.length && <p className="p-2 text-sm text-fg-2">{t('schematic.taskIndex.empty')}</p>}
-        {matches.map(({ name, resource, target }) => (
+        {matches.map(({ name, resource, target, routeId }) => (
           <button type="button" key={resource.id} onClick={() => focus(target)}
+            onMouseEnter={() => setHover({ kind: 'plan', serverId: routeId, planId: resource.id })}
+            onMouseLeave={() => setHover(null)}
             title={t('schematic.taskIndex.zoom', { name: name + ' · ' + resource.title })}
             className="flex w-full items-center gap-2 rounded-sm px-2 py-2 text-left transition-colors hover:bg-hover">
             <StateIcon state={resource.lineState} className="shrink-0" />

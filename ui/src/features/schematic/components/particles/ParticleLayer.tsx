@@ -12,6 +12,7 @@ import { flow } from '@/design-system/motion';
 import { useDeliveryLive } from '@/lib/ipc-destinations';
 import { useLiveStore } from '@/lib/live-store';
 import { restoreProgressOfPlans, useRestoreLive } from '@/lib/restore-live';
+import { LOW_DETAIL_ZOOM } from '../../hooks/useLowDetail';
 import { DIM_OPACITY, onRoute } from '../../model/highlight';
 import { useSchematicUi } from '../../store';
 import { allTracks, refreshLut, removeTrack, sample } from './registry';
@@ -42,12 +43,13 @@ export function ParticleLayer() {
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
 
+    const pixelRatio = (zoom: number) => zoom < LOW_DETAIL_ZOOM ? 1 : window.devicePixelRatio || 1;
+    let dpr = pixelRatio(storeApi.viewportStore.getState().transform[2]);
     let cssW = 0;
     let cssH = 0;
     const resize = () => {
       const rect = canvas.parentElement?.getBoundingClientRect();
       if (!rect) return;
-      const dpr = window.devicePixelRatio || 1;
       cssW = rect.width;
       cssH = rect.height;
       canvas.width = Math.round(cssW * dpr);
@@ -69,7 +71,11 @@ export function ParticleLayer() {
       const delivering = useDeliveryLive.getState().byDestination;
       const hover = useSchematicUi.getState().hover;
       const [tx, ty, zoom] = storeApi.viewportStore.getState().transform;
-      const dpr = window.devicePixelRatio || 1;
+      const nextRatio = pixelRatio(zoom);
+      if (nextRatio !== dpr) {
+        dpr = nextRatio;
+        resize();
+      }
 
       let anything = false;
       for (const track of allTracks()) {
@@ -106,7 +112,7 @@ export function ParticleLayer() {
       if (!anything) return;
 
       ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * tx, dpr * ty);
-      const r = flow.radiusPx;
+      const r = Math.max(flow.radiusPx, 1.5 / zoom);
       for (const track of allTracks()) {
         if (track.length === 0) continue;
         const element =
