@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use arka_dedup::local_name;
 use arka_dedup::tree::{TreeFile, TreeReader};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use sha2::Digest as _;
@@ -101,24 +102,27 @@ pub fn list_files(tree: &TreeReader, prefix: Option<&str>, out: &mut dyn Write) 
 }
 
 /// A relative path of the tree as a path under `target`, refusing anything that would
-/// leave it (`..`, absolute paths and, on Windows, drive letters and backslashes: on Linux
-/// and macOS `\` and `:` are ordinary characters of a name).
+/// leave it (`..`, absolute paths). A name that Windows cannot write (`a:b`) gets another
+/// one there (`a%3Ab`, see [`local_name`]).
 pub fn safe_join(target: &Path, relative: &str) -> Option<PathBuf> {
-    let mut out = target.to_path_buf();
-    let mut any = false;
-    for part in relative.split('/') {
-        if part.is_empty()
-            || part == "."
-            || part == ".."
-            || part.contains('\0')
-            || (cfg!(windows) && part.contains(['\\', ':']))
-        {
-            return None;
-        }
-        out.push(part);
-        any = true;
+    join_for(target, relative, cfg!(windows))
+}
+
+fn join_for(target: &Path, relative: &str, windows: bool) -> Option<PathBuf> {
+    // The path of the tree is what is checked: a new name must never hide a bad one.
+    if relative.contains('\0')
+        || relative
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return None;
     }
-    any.then_some(out)
+    let renamed = windows
+        .then(|| local_name::windows_path(relative))
+        .flatten();
+    let mut out = target.to_path_buf();
+    out.extend(renamed.as_deref().unwrap_or(relative).split('/'));
+    Some(out)
 }
 
 /// The selection of `--include`: a pattern also selects everything under a folder it
@@ -148,6 +152,8 @@ pub struct Outcome {
     pub bytes: u64,
     pub existing: u64,
     pub links: u64,
+    /// Files written with another name, because Windows refuses theirs.
+    pub renamed: u64,
     pub failed: u64,
 }
 
@@ -189,6 +195,7 @@ pub fn restore_tree(
             _ => match restore_file(&f, &dest, index, unlocked, overwrite, scratch) {
                 Ok(Some(n)) => {
                     outcome.restored += 1;
+                    outcome.renamed += u64::from(local_name::local_path(&f.path).is_some());
                     outcome.bytes += n;
                 }
                 Ok(None) => outcome.existing += 1,
@@ -351,15 +358,32 @@ mod tests {
     #[test]
     fn ordinary_unix_names_are_joined_and_escapes_refused() {
         let root = Path::new("out");
-        for bad in ["../x", "/etc/passwd", "a//b", "a/./b", "a\0b", ""] {
-            assert!(safe_join(root, bad).is_none(), "{bad:?}");
-        }
-        for name in ["cur/1700.M1:2,S", r"a\b.txt"] {
-            let joined = safe_join(root, name);
-            if cfg!(windows) {
-                assert!(joined.is_none(), "{name}");
-            } else {
-                assert_eq!(joined.unwrap(), root.join(name));
+        for windows in [false, true] {
+            for bad in [
+                "../x",
+                "/etc/passwd",
+                "a//b",
+                "a/./b",
+                "a\0b",
+                "",
+                "a:b/../x",
+                "a:b\0",
+            ] {
+                assert!(join_for(root, bad, windows).is_none(), "{bad:?} {windows}");
+            }
+            for (name, on_windows) in [
+                ("cur/1700.M1:2,S", "cur/1700.M1%3A2,S"),
+                (r"a\b.txt", "a%5Cb.txt"),
+                (r"..\..\evil", "..%5C..%5Cevil"),
+                ("C:/x", "C%3A/x"),
+                ("dir/plain.txt", "dir/plain.txt"),
+            ] {
+                if cfg!(windows) && !windows {
+                    continue; // There `C:/x` is a drive: these names only exist elsewhere.
+                }
+                let expected = if windows { on_windows } else { name };
+                let joined = join_for(root, name, windows).unwrap();
+                assert_eq!(joined, root.join(expected), "{windows}");
             }
         }
     }

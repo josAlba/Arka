@@ -37,6 +37,7 @@ use arka_application::ports::{
     Clock, ConnectorError, ConnectorErrorKind, EntryMeta, PowerAssertion, PowerGuard,
     ResolvedAccess, TransferContext,
 };
+use arka_dedup::local_name;
 use arka_domain::shared::{ByteSize, ServerId};
 use arka_domain::tasks::RemotePath;
 use arka_engines::local_write::{self, WriteMeta};
@@ -706,7 +707,9 @@ impl Inner {
         let target = match self.resolved(id) {
             Some(t) => PathBuf::from(t),
             None => {
-                let t = free_local(local_dir, file_name(source)).await;
+                let name = file_name(source);
+                let renamed = local_name::local_path(name);
+                let t = free_local(local_dir, renamed.as_deref().unwrap_or(name)).await;
                 self.update(id, |e| {
                     e.resolved = Some(t.display().to_string());
                     e.dto.to = t.display().to_string();
@@ -930,8 +933,12 @@ fn remote_child(root: &RemotePath, relative: &str) -> Result<RemotePath, Connect
     Ok(path)
 }
 
+/// `relative` under `root` on this computer: a name of the server that Windows would read as
+/// something else (`a:b`, `..\x`) gets another one there.
 fn local_child(root: &Path, relative: &str) -> PathBuf {
-    relative
+    local_name::local_path(relative)
+        .as_deref()
+        .unwrap_or(relative)
         .split('/')
         .filter(|p| !p.is_empty())
         .fold(root.to_path_buf(), |p, s| p.join(s))
@@ -987,4 +994,25 @@ async fn free_local(dir: &Path, name: &str) -> PathBuf {
         }
     }
     dir.join(format!("{name}.arka-{}", std::process::id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows reads `\` and `:` of a server name as folders and streams (SDD §10.7).
+    #[test]
+    fn a_download_never_leaves_its_folder() {
+        let root = Path::new("downloads");
+        for (name, on_windows) in [
+            (r"..\..\evil.txt", "..%5C..%5Cevil.txt"),
+            ("mail.M1:2,S", "mail.M1%3A2,S"),
+            ("plain.txt", "plain.txt"),
+        ] {
+            let expected = if cfg!(windows) { on_windows } else { name };
+            let path = local_child(root, &format!("dir/{name}"));
+            assert_eq!(path, root.join("dir").join(expected));
+            assert_eq!(path.parent(), Some(root.join("dir").as_path()));
+        }
+    }
 }

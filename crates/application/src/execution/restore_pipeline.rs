@@ -1118,10 +1118,19 @@ impl RestorePipeline {
         let today = arka_time::timestamp_to_date(self.now());
         let mut dirs: HashSet<String> = HashSet::new();
         let mut warnings: Vec<String> = Vec::new();
+        // Files whose name this target cannot hold, and the first one as an example.
+        let mut renamed: (u64, Option<String>) = (0, None);
         for (index, rel) in &selected {
             shared.check()?;
             let entry = &archive.entries()[*index];
-            let target = join(&root, rel)?;
+            let written_as = writer.renamed(&conn, rel);
+            if let Some(name) = &written_as
+                && entry.kind == ArchiveEntryKind::File
+            {
+                renamed.0 += 1;
+                renamed.1.get_or_insert_with(|| format!("{rel} → {name}"));
+            }
+            let target = join(&root, written_as.as_deref().unwrap_or(rel))?;
             match &entry.kind {
                 ArchiveEntryKind::Dir => {
                     if dirs.insert(target.as_str().to_owned()) {
@@ -1205,6 +1214,12 @@ impl RestorePipeline {
                     current_item: Some(rel.clone()),
                 });
             }
+        }
+        if let (n, Some(example)) = &renamed {
+            warnings.push(format!(
+                "Windows no admite el nombre de {} ficheros: se guardan con otro ({example})",
+                crate::format::integer(*n)
+            ));
         }
         for w in &warnings {
             tracing::warn!(item = %work.id, "{w}");

@@ -5,6 +5,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Corregido
+
+- **Restaurar desde Windows**: Arka y `arka-restore` ya abren las versiones con nombres que Windows no admite (`:`, `\`, `?`, `NUL`…). En un servidor se restauran con su nombre; en una carpeta de Windows, con otro equivalente (`a:b` → `a%3Ab`) y un aviso.
+- **Descargar desde el explorador en Windows**: un fichero del servidor con uno de esos nombres se guarda con otro equivalente; antes podía quedar oculto o escribirse fuera de la carpeta elegida.
+
 ## [0.5.1] - 2026-12-30
 
 ### Corregido

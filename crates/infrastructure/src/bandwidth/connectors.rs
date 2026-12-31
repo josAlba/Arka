@@ -211,6 +211,10 @@ impl FileWriter for ThrottledFileWriter {
         let data = super::io::throttled_reader(data, &ctx);
         self.inner.write_atomic(conn, path, meta, data, &ctx).await
     }
+
+    fn renamed(&self, conn: &ResolvedAccess, relative: &str) -> Option<String> {
+        self.inner.renamed(conn, relative)
+    }
 }
 
 /// [`RemoteFs`] (the file explorer) through the buckets of the server.
