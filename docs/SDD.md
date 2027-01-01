@@ -2835,6 +2835,7 @@ projection_offsets(projector PK, last_event_id)
 **Disposición (layout)**
 
 - El nodo **Este Mac** es el **hub**, grande y centrado verticalmente: anclado a la derecha o, si hay destinos además de *Este Mac*, en la tercera columna, con los destinos a su derecha. Muestra la silueta del modelo detectado (Mac mini, MacBook o iMac) y el **nombre real del equipo**.
+- Con más de 12 servidores o 24 recursos se reserva espacio para un índice de tareas al alejar la cámara (<42 %). Busca por servidor o recurso, muestra las operaciones activas y errores primero y permite acercarse al nodo visible que representa la tarea, incluso si está agrupada. El ajuste admite hasta 1 % y respeta el dock. La navegación del índice no modifica la disposición guardada. Al señalar una fila se ilumina su ruta. En la vista alejada el canvas de partículas usa un píxel por píxel CSS y un núcleo de al menos 1,5 px para evitar puntos subpíxel, manteniendo el texto y las conexiones vectoriales a resolución nativa.
 - En el modo **Convergente** (por defecto), los servidores van en la columna izquierda, sus recursos en la columna central y todas las líneas convergen hacia el Mac con curvas Bézier suaves, como un embudo. Se calcula con ELK (`layered`, de izquierda a derecha).
 - En el modo **Radial** (conmutador en la esquina), el Mac queda en el centro con los servidores en círculo y los recursos como satélites de su servidor. Es ideal para pocos servidores y para modo presentación.
   - **Implementado (#17)**: conmutador **Convergente | Radial** al principio de la barra de controles (abajo a la izquierda), recordado por usuario en `ui_prefs` (clave `schematic.mode`, `{"version":1,"mode":"radial"}`). Al cambiar, cada nodo se desliza a su sitio en el otro modo (`spring.soft`, escalonado, como "Restablecer") mientras la cámara encuadra el destino (o el encuadre guardado de ese modo); con movimiento reducido, *fade* de 120 ms y encuadre inmediato.
@@ -2874,8 +2875,8 @@ Cada línea se pinta con el **color de identidad** de su servidor: el suyo; si n
 |---|---|---|---|
 | **Copiando** | Ejecución en curso | Tono **vivo** (máxima luminosidad y saturación), 3 px, con *glow* del mismo color | **Partículas hacia el Mac** en tono vivo; la velocidad es proporcional a MB/s y la densidad, al tamaño. Etiqueta "62 % · 48 MB/s". En `Compressing`, las partículas se acumulan en el extremo del Mac en un pequeño "embudo" que pulsa |
 | **Restaurando** | Un trabajo de restauración escribe en este recurso | Tono **vivo**, 3 px, con *glow* | Partículas **al revés, del Mac al servidor**, e insignia ⟲ con "Restaurando 41 % · 30 MB/s". Tiene prioridad sobre todos los demás estados |
-| **Activa y al día** | Habilitada, última copia correcta y servidor en línea | Tono **base**, 2 px | Cada ~6 s, un destello en tono vivo recorre la línea hacia el Mac (latido de "todo bien"), escalonado entre líneas |
-| **Pendiente** | Habilitada y aún sin copias, o próxima ejecución en menos de 5 min | Tono **base**, discontinua | Guiones que se desplazan lentamente (`stroke-dashoffset`) |
+| **Activa y al día** | Habilitada, última copia correcta y servidor en línea | Tono **base**, 2 px | Trazo estable, sin simular tráfico |
+| **Pendiente** | Habilitada y aún sin copias, o próxima ejecución en menos de 5 min | Tono **base**, discontinua | Guiones fijos hasta que empieza la copia |
 | **Aviso** | Reintentando, versión con avisos, cuota excedida, versiones corruptas o desaparecidas (verificación, §10.8) o copia más antigua de lo esperado | Tono **apagado**, 2 px | Insignia **⚠ ámbar** en el centro, que late despacio (cada 2 s) |
 | **Error** | Última ejecución fallida | Tono **apagado**, **cortada** en el centro | Insignia **✕ roja** en el corte; una sacudida única al entrar en el estado y después estática |
 | **Sin conexión** | `HealthProbe` dice `Offline` | Tono **tenue** (muy baja luminosidad), discontinua larga | Insignia ⦸ "sin conexión desde 10:42"; el nodo del servidor conserva su color pero muy atenuado |
@@ -2887,9 +2888,9 @@ Las transiciones entre estados son un *crossfade* de 400 ms entre tonalidades de
 
 - **Servidor**: nombre, host, punto de salud con latido si está en línea, latencia, iconos de los accesos (MySQL, SFTP…) e interruptor rápido para activar o desactivar todas sus tareas. Si tiene acceso Docker, una insignia **🐳 11/12** (en marcha / total, del último inventario conocido; ámbar o roja si hay contenedores con problemas y gris si la monitorización está desactivada). Un clic en la insignia abre la pestaña Contenedores centrada en ese servidor. La insignia **no abre conexiones**: usa el read model.
   - **Espacio** (§10.9): solo si está en `Low` o `Critical`, una insignia de disco en ámbar o rojo con el peor caso ("💽 4 % libre · /var"); con todo bien no se dibuja nada (calma por defecto). Su panel tiene una sección **Espacio** con una barra por ruta medida (usado y libre, con el umbral marcado), la fecha de la medida, "Comprobar ahora" y, si no se puede medir, el motivo.
-- **Recurso BD**: icono del motor y versión; nombre de la BD; tamaño actual y número de tablas; última copia (hace X, con ✓ o ✕); próxima ejecución; **barra de versiones** `▮▮▮▮▮▮▯ 6/7` (guardadas frente al máximo de retención); espacio ocupado en el Mac. Mientras copia, un **anillo de progreso** rodea el icono y aparece la fase actual.
+- **Recurso BD**: icono del motor y versión; nombre de la BD; tamaño actual y número de tablas; última copia (hace X, con ✓ o ✕); próxima ejecución; Mientras copia, un **anillo de progreso** rodea el icono, aparece la fase actual y una barra interpolada. Las versiones guardadas y el espacio ocupado en el Mac se ven en el panel del recurso, no en el nodo.
 - **Recurso Ficheros**: ruta, acceso, nº de ficheros y tamaño; el resto igual que en BD.
-- **Este Mac**: nombre del equipo; volumen del repositorio con un **anillo de espacio** (usado por Arka, otros y libre); nº total de versiones y tamaño; nº de copias activas. Al terminar una copia con éxito, el nodo emite una **onda verde** (`celebrate`) y el contador de versiones hace *count-up*.
+- **Este Mac**: nombre del equipo; volumen del repositorio con una **barra de ocupación** y cifras de espacio libre, total y usado por Arka; nº total de versiones y tamaño; nº de copias activas. Al terminar una copia con éxito, el nodo emite una **onda verde** (`celebrate`) y el contador de versiones hace *count-up*.
 
 **Grupos de servidores** (§6.10)
 
@@ -3007,11 +3008,18 @@ La seguridad se ve en el esquema sin abrir ningún menú, con dos ideas distinta
 
 ### 14.5 Sistema de diseño
 
+La cabecera del esquema reparte las métricas en columnas con separadores, icono, valor y etiqueta en dos alturas. La barra del filtro de grupos deja libres los accesos a la lista y al alta. El lienzo lleva una trama de puntos estable al ampliar. Las filas de tareas dan prioridad a la identidad, el título, el estado y la última ejecución. Los detalles de retención se consultan al señalar y abrir el recurso. Los botones de navegación activos usan la señal cian sobre una superficie translúcida.
+
+
+En el esquema, el equipo se dibuja sobre órbitas SVG sin tarjeta de fondo, con barra de ocupación debajo. El Mac mini es isométrico. La luz de actividad y el halo responden a ejecuciones reales. El equipo se eleva 6 px al señalarlo y las tarjetas de origen y destino, 2 px, sin desplazar sus conectores. En movimiento reducido se omiten los desplazamientos. El degradado `--action-gradient` identifica la acción principal y `--transfer-gradient` el avance de una operación, sin sustituir el color de pausa ni los avisos. Los diálogos difuminan 7 px el fondo.
+
+
 | Token | Uso | Oscuro | Claro |
 |---|---|---|---|
-| `--bg-0` / `--bg-1` / `--bg-2` | lienzo / paneles / nodos | `#0A0D12` / `#10141B` / `#161B24` | `#F5F6F8` / `#FFFFFF` / `#FFFFFF` |
-| `--grid-dot` | rejilla de fondo | `#1C222D` | `#E3E6EB` |
-| `--fg-1` / `--fg-2` / `--fg-3` | texto; `--fg-3` es el mínimo legible (AA) | `#E8EBF0` / `#A0A8B8` / `#858DA0` | `#0E1218` / `#485062` / `#5F6878` |
+| `--bg-0` / `--bg-1` / `--bg-2` | lienzo / paneles / nodos | `#090F19` / `#0E1725` / `#111C2C` | `#F3F7FC` / `#FFFFFF` / `#FFFFFF` |
+| `--grid-dot` | rejilla de fondo | `#1B2B40` | `#DBE4F0` |
+| `--signal` | marca: navegación activa y equipo | `#53DCFF` | `#00759A` |
+| `--fg-1` / `--fg-2` / `--fg-3` | texto; `--fg-3` es el mínimo legible (AA) | `#E8EBF0` / `#A7BBD1` / `#92A5BD` | `#0E1218` / `#485062` / `#5F6878` |
 | `--fg-ok` / `--fg-warn` / `--fg-err` / `--fg-info` | un estado como **texto o icono** (AA también sobre su tinte); los `--line-*` son para rellenos, trazos y puntos | `#34D399` / `#FBBF24` / `#F87171` / `#60A5FA` | `#097350` / `#8A5A0B` / `#B3202F` / `#1D4ED8` |
 | `--line-active` | copiando / al día | `#34D399` (*glow* `#34D39966`) | `#0E9F6E` |
 | `--line-warn` | aviso | `#FBBF24` | `#B7791F` |
@@ -3041,8 +3049,7 @@ Todas parten de presets en `ui/src/design-system/motion.ts`.
 | `spring.snappy` | stiffness 500 · damping 35 | indicador de navegación, reordenar |
 | `spring.soft` | stiffness 180 · damping 22 | expansión de nodos, panel lateral, entrada de un destino al conectarse |
 | `draw` | 500 ms `easeInOut` sobre `pathLength` | aparición de líneas |
-| `flow` | partículas, velocidad = f(MB/s), en bucle | línea en estado Copiando; tráfico de red de un contenedor (opcional, §14.8) |
-| `heartbeat` | 6 s en bucle, destello que recorre la línea | línea al día |
+| `flow` | partículas con núcleo luminoso, 1,2–4 emisiones/s a densidad normal, con separación mínima de 32 px de pantalla al alejar el zoom, velocidad = f(MB/s) | línea en estado Copiando; tráfico de red de un contenedor (opcional, §14.8) |
 | `celebrate` | 600 ms: el anillo se cierra → ✓ se dibuja → onda | copia correcta (recurso + Mac) |
 | `alarm` | 300 ms, *shake* 3 ciclos ±4 px | error (una sola vez); contenedor detenido con error |
 | `ambient` | 2,4 s `easeInOut` en bucle | latido del punto de salud (servidores y contenedores en marcha) |

@@ -48,6 +48,7 @@ function RadialGroupNodeImpl({ data, width, height }: NodeProps<RadialGroupFlowN
         <path
           d={sectorPath(sector, origin)}
           fill={group ? tones.tint : 'transparent'}
+          fillOpacity={0.24}
           stroke={group ? tones.base : 'var(--fg-3)'}
           strokeOpacity={group ? 0.38 : 0.45}
           strokeWidth={1}

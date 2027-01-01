@@ -41,8 +41,8 @@ export function TopBar() {
         transition={reduced ? reducedPreset : instant}
         className="-mx-1.5 flex items-center gap-2 rounded-sm px-1.5 py-1 transition-colors hover:bg-hover"
       >
-        <ArkaMark />
-        <span className="text-lg font-semibold">{t('app.name')}</span>
+        <ArkaMark size={30} />
+        <span className="text-xl font-semibold">{t('app.name')}</span>
       </motion.button>
       <nav aria-label={t('nav.label')}>
         <ul className="flex items-center gap-0.5">
@@ -58,8 +58,8 @@ export function TopBar() {
                   aria-current={active ? 'page' : undefined}
                   onClick={() => navigate(r)}
                   className={cx(
-                    'relative h-8 rounded-sm px-3 text-sm font-medium transition-colors',
-                    active ? 'text-fg-1' : 'text-fg-2 hover:text-fg-1',
+                    'relative h-9 rounded-sm px-3 text-md font-medium transition-colors',
+                    active ? 'text-[var(--signal)]' : 'text-fg-2 hover:text-fg-1',
                   )}
                 >
                   {t(`nav.${r}`)}

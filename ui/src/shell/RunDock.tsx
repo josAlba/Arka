@@ -188,7 +188,7 @@ function RunRow({ progress: p, dto }: { progress: RunProgressDto; dto: Schematic
         <IndeterminateBar label={`${title}: ${summary ?? ''}`} />
       ) : (
         <span className="h-1.5 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={Math.round(fraction * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={title}>
-          <motion.span className="block h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
+          <motion.span className="block h-full origin-left rounded-full transfer-fill" style={{ scaleX: bar }} />
         </span>
       )}
       <span className="num text-right text-sm font-medium text-fg-1">{preparing ? '' : formatPercent(fraction, locale)}</span>

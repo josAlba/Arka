@@ -260,3 +260,34 @@
     display: none;
   }
 }
+
+.action-fill {
+  background-image: var(--action-gradient);
+}
+
+.transfer-fill {
+  background-image: var(--transfer-gradient);
+}
+
+.hub-device {
+  color: var(--signal);
+  background: radial-gradient(ellipse at 50% 62%, color-mix(in srgb, currentColor 24%, transparent), transparent 68%);
+}
+
+:root[data-motion='full'] .hub-device .machine {
+  transition: transform var(--motion-smooth) var(--ease-standard);
+}
+:root[data-motion='full'] .node-card:hover .hub-device .machine {
+  transform: translateY(-6px);
+}
+
+.backup-map {
+  background-color: var(--bg-0);
+  background-image: radial-gradient(ellipse at 60% 48%, color-mix(in srgb, var(--signal) 6%, transparent), transparent 58%),
+    radial-gradient(var(--grid-dot) 0.9px, transparent 1px);
+  background-size: 100% 100%, 20px 20px;
+}
+.backup-map .react-flow__node-mac .node-card {
+  background: transparent;
+  box-shadow: none;
+}

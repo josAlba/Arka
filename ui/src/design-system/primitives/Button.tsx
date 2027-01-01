@@ -2,6 +2,7 @@ import { motion, type HTMLMotionProps } from 'motion/react';
 import { forwardRef, type ReactNode } from 'react';
 import { cx } from '../cx';
 import { instant } from '../motion';
+import { useMotionPreference } from '../useMotionPreference';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerSolid';
 type Size = 'sm' | 'md';
@@ -16,7 +17,7 @@ export interface ButtonProps extends Omit<HTMLMotionProps<'button'>, 'children'>
 }
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-accent text-accent-fg hover:brightness-110 font-semibold',
+  primary: 'action-fill bg-accent text-accent-fg hover:brightness-105 font-semibold',
   secondary: 'bg-raised text-fg-1 border border-border-2 hover:bg-hover',
   ghost: 'text-fg-2 hover:text-fg-1 hover:bg-hover',
   danger: 'text-err border border-border-2 hover:bg-tint-err',
@@ -37,11 +38,14 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   { variant = 'secondary', size = 'md', icon, square = false, children, className, disabled, ...rest },
   ref,
 ) {
+  const { reduced } = useMotionPreference();
+  const interactive = !disabled && !reduced;
   return (
     <motion.button
       ref={ref}
       type="button"
-      whileTap={disabled ? undefined : { scale: 0.97 }}
+      whileHover={interactive && variant === 'primary' ? { y: -1 } : undefined}
+      whileTap={interactive ? { scale: 0.97, y: 0 } : undefined}
       transition={instant}
       disabled={disabled}
       className={cx(

@@ -47,7 +47,7 @@ export function LiveRun({ progress }: { progress: RunProgressDto }) {
         <IndeterminateBar label={`${t(`phase.${progress.phase}`)} · ${preparingLabel(t, progress)}`} />
       ) : (
         <div className="h-1.5 overflow-hidden rounded-full bg-hover">
-          <motion.div className="h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
+          <motion.div className="h-full origin-left rounded-full transfer-fill" style={{ scaleX: bar }} />
         </div>
       )}
       <ol className="flex gap-1" aria-label={t('panel.phases')}>

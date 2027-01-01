@@ -110,6 +110,9 @@ test('open from the Registro, sort and filter the sheet, inspect cells', async (
   const win = await openExplorer(page);
   await expect(win.getByTestId('explorer-tables').locator('[data-explorer-table]')).toHaveCount(3);
   await page.waitForTimeout(500);
+  // The sheet must stay virtualized, even with thousands of sample rows.
+  await expect(win.getByTestId('sheet-count')).toBeInViewport();
+  expect(await win.locator('[data-row]').count()).toBeLessThan(100);
   await page.screenshot({ path: `${OUT}/10x-explorer-data.png` });
 
   // customers: city equals Madrid.

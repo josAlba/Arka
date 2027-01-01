@@ -162,7 +162,7 @@ function Body({ session }: { session: ExplorerSessionDto }) {
   if (!ready) return <PreparingView session={session} live={live} />;
   const current = session.tables.find((x) => x.name === table) ?? session.tables[0];
   return (
-    <div className="grid h-full grid-cols-[248px_1fr]">
+    <div className="grid h-full grid-cols-[248px_1fr] grid-rows-1">
       <TableList session={session} selected={current?.name ?? null} onSelect={(name) => setTable(name)} />
       <div className="flex min-w-0 flex-col">
         <div className="flex shrink-0 items-center border-b border-border-1 px-3">
