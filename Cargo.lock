@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "arka-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arka-application",
  "arka-dedup",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "arka-application"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arka-domain",
  "arka-time",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "arka-dedup"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "age",
  "arka-time",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "arka-domain"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arka-time",
  "croner",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "arka-engines"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "arka-infrastructure"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "age",
  "arka-application",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "arka-platform"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arka-time",
  "block2",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "arka-restore"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "age",
  "arka-dedup",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "arka-time"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jiff 1.0.3",
 ]
