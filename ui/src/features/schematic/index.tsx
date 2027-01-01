@@ -68,15 +68,18 @@ export default function SchematicScreen() {
       <ReactFlowProvider>{dto && layoutReady && <SchematicCanvas dto={dto} />}</ReactFlowProvider>
       {dto && dto.servers.length === 0 && <EmptyState />}
       {dto && dto.servers.length > 0 && <GroupChips dto={dto} />}
-      {dto && dto.servers.length > 0 && !selection && (
-        <div className="absolute top-3 right-4 z-10 flex gap-2">
-          <Button icon={<List size={16} aria-hidden />} onClick={() => navigate('tasks')}>{t('schematic.list')}</Button>
-          <Button variant="primary" icon={<Plus size={16} aria-hidden />} onClick={() => useSchematicUi.getState().setAddServerOpen(true)}>
-            {t('schematic.add.title')}
-          </Button>
-        </div>
-      )}
-      <PauseBand />
+      {/* Stacked, so the pause band never covers the map actions. */}
+      <div className="pointer-events-none absolute top-3 right-4 z-20 flex flex-col items-end gap-2 *:pointer-events-auto">
+        {dto && dto.servers.length > 0 && !selection && (
+          <div className="flex gap-2">
+            <Button icon={<List size={16} aria-hidden />} onClick={() => navigate('tasks')}>{t('schematic.list')}</Button>
+            <Button variant="primary" icon={<Plus size={16} aria-hidden />} onClick={() => useSchematicUi.getState().setAddServerOpen(true)}>
+              {t('schematic.add.title')}
+            </Button>
+          </div>
+        )}
+        <PauseBand />
+      </div>
       <AnimatePresence>
         {selection?.kind === 'plan' && resource && dto && (
           <SidePanel key={`plan-${resource.id}`} origin={selection.origin} label={resource.title}>

@@ -6,11 +6,11 @@
 import { DeferredBadge } from '@/features/daily/components/DeferredBadge';
 import { useDeferred } from '@/features/daily/useDeferred';
 import { Check, Database, Folder, HardDrive, Layers, PlugZap, TriangleAlert, Usb, X, Zap } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import type { ReactNode } from 'react';
+import { AnimatePresence, motion, useSpring } from 'motion/react';
+import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
-import { celebrate, quick, reduced as reducedPreset } from '@/design-system/motion';
+import { celebrate, progressSpring, quick, reduced as reducedPreset } from '@/design-system/motion';
 import { ProgressRing } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { ResourceNodeDto, RunProgressDto } from '@/lib/contracts';
@@ -62,11 +62,19 @@ export function ResourceBody({ resource: r, className }: { resource: ResourceNod
       <StatusLine resource={r} progress={progress} />
       {progress && !isPreparing(progress) && (
         <div aria-hidden className="h-1 overflow-hidden rounded-full bg-hover">
-          <div className="transfer-fill h-full origin-left rounded-full full-motion:transition-transform" style={{ transform: `scaleX(${progressFraction(progress)})` }} />
+          <ProgressBar fraction={progressFraction(progress)} />
         </div>
       )}
     </div>
   );
+}
+
+/** Interpolated between samples, never the raw value (SDD §14.6). */
+function ProgressBar({ fraction }: { fraction: number }) {
+  const { reduced } = useMotionPreference();
+  const spring = useSpring(fraction, progressSpring);
+  useEffect(() => spring.set(fraction), [spring, fraction]);
+  return <motion.div className="transfer-fill h-full origin-left rounded-full" style={{ scaleX: reduced ? fraction : spring }} />;
 }
 
 function ResourceGlyph({

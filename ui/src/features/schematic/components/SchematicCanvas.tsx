@@ -87,6 +87,7 @@ function rectOf(nodeId: string): OriginRect | null {
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }
 
+import { useTrayStatus } from '@/lib/ipc-tray';
 import { TaskIndex, ZoomLevel } from './TaskIndex';
 import { countOutside, fitPadding } from './fit';
 
@@ -123,6 +124,7 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
   const reorderGroups = useReorderServerGroups();
   const toast = useToasts((s) => s.push);
   const dense = dto.servers.length > 12 || dto.resources.length > 24;
+  const paused = !!useTrayStatus().data?.pause;
   const resetLayout = useLayoutReset(flow.graph.grouped, dense);
   /** A container drag started on the header handle (reorder) or on its empty area (move). */
   const containerDrag = useRef<'reorder' | 'move'>('move');
@@ -636,7 +638,9 @@ export function SchematicCanvas({ dto }: { dto: SchematicDto }) {
         )}
         <AnimatePresence>
           {!empty && hiddenDestinations > 0 && (
-            <Panel position="top-right" style={{ marginTop: flow.graph.grouped ? 56 : 12 }}>
+            <Panel position="top-right"
+              // Below the map actions and, while paused, the pause band.
+              style={{ marginTop: paused ? 104 : 56 }}>
               <motion.div
                 key="hidden-destinations"
                 role="status"

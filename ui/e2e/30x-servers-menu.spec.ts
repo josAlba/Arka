@@ -45,7 +45,7 @@ test('mouse · the top bar groups the server views and «Servidores» follows th
   await expect(menu(page)).toBeHidden();
   await expect(trigger(page)).toHaveAttribute('aria-current', 'page');
   // The sliding mark sits on the «Servidores» entry.
-  const mark = trigger(page).locator('xpath=..').locator('[aria-hidden="true"].bg-accent');
+  const mark = trigger(page).locator('xpath=..').locator('[aria-hidden="true"].bottom-0');
   await expect(mark).toHaveCount(1);
 
   // The current view is checked in the submenu.

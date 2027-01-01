@@ -60,7 +60,8 @@ export function TaskIndex({ graph }: { graph: Graph }) {
           <Search size={14} aria-hidden />
           <input type="search" className="h-8 min-w-0 flex-1 text-sm text-fg-1 placeholder:text-fg-3"
             aria-label={t('schematic.taskIndex.search')} placeholder={t('schematic.taskIndex.search')}
-            value={query} onChange={(e) => setQuery(e.target.value)}
+            value={query} // A hovered row can vanish without a mouseleave.
+            onChange={(e) => { setHover(null); setQuery(e.target.value); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && matches[0]) focus(matches[0].target); }} />
         </label>
       </div>

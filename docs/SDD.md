@@ -2888,7 +2888,7 @@ Las transiciones entre estados son un *crossfade* de 400 ms entre tonalidades de
 
 - **Servidor**: nombre, host, punto de salud con latido si está en línea, latencia, iconos de los accesos (MySQL, SFTP…) e interruptor rápido para activar o desactivar todas sus tareas. Si tiene acceso Docker, una insignia **🐳 11/12** (en marcha / total, del último inventario conocido; ámbar o roja si hay contenedores con problemas y gris si la monitorización está desactivada). Un clic en la insignia abre la pestaña Contenedores centrada en ese servidor. La insignia **no abre conexiones**: usa el read model.
   - **Espacio** (§10.9): solo si está en `Low` o `Critical`, una insignia de disco en ámbar o rojo con el peor caso ("💽 4 % libre · /var"); con todo bien no se dibuja nada (calma por defecto). Su panel tiene una sección **Espacio** con una barra por ruta medida (usado y libre, con el umbral marcado), la fecha de la medida, "Comprobar ahora" y, si no se puede medir, el motivo.
-- **Recurso BD**: icono del motor y versión; nombre de la BD; tamaño actual y número de tablas; última copia (hace X, con ✓ o ✕); próxima ejecución; **barra de versiones** `▮▮▮▮▮▮▯ 6/7` (guardadas frente al máximo de retención); espacio ocupado en el Mac. Mientras copia, un **anillo de progreso** rodea el icono y aparece la fase actual.
+- **Recurso BD**: icono del motor y versión; nombre de la BD; tamaño actual y número de tablas; última copia (hace X, con ✓ o ✕); próxima ejecución; Mientras copia, un **anillo de progreso** rodea el icono, aparece la fase actual y una barra interpolada. Las versiones guardadas y el espacio ocupado en el Mac se ven en el panel del recurso, no en el nodo.
 - **Recurso Ficheros**: ruta, acceso, nº de ficheros y tamaño; el resto igual que en BD.
 - **Este Mac**: nombre del equipo; volumen del repositorio con una **barra de ocupación** y cifras de espacio libre, total y usado por Arka; nº total de versiones y tamaño; nº de copias activas. Al terminar una copia con éxito, el nodo emite una **onda verde** (`celebrate`) y el contador de versiones hace *count-up*.
 
@@ -3016,9 +3016,10 @@ En el esquema, el equipo se dibuja sobre órbitas SVG sin tarjeta de fondo, con 
 
 | Token | Uso | Oscuro | Claro |
 |---|---|---|---|
-| `--bg-0` / `--bg-1` / `--bg-2` | lienzo / paneles / nodos | `#0A0D12` / `#10141B` / `#161B24` | `#F5F6F8` / `#FFFFFF` / `#FFFFFF` |
-| `--grid-dot` | rejilla de fondo | `#1C222D` | `#E3E6EB` |
-| `--fg-1` / `--fg-2` / `--fg-3` | texto; `--fg-3` es el mínimo legible (AA) | `#E8EBF0` / `#A0A8B8` / `#858DA0` | `#0E1218` / `#485062` / `#5F6878` |
+| `--bg-0` / `--bg-1` / `--bg-2` | lienzo / paneles / nodos | `#090F19` / `#0E1725` / `#111C2C` | `#F3F7FC` / `#FFFFFF` / `#FFFFFF` |
+| `--grid-dot` | rejilla de fondo | `#1B2B40` | `#DBE4F0` |
+| `--signal` | marca: navegación activa y equipo | `#53DCFF` | `#00759A` |
+| `--fg-1` / `--fg-2` / `--fg-3` | texto; `--fg-3` es el mínimo legible (AA) | `#E8EBF0` / `#A7BBD1` / `#92A5BD` | `#0E1218` / `#485062` / `#5F6878` |
 | `--fg-ok` / `--fg-warn` / `--fg-err` / `--fg-info` | un estado como **texto o icono** (AA también sobre su tinte); los `--line-*` son para rellenos, trazos y puntos | `#34D399` / `#FBBF24` / `#F87171` / `#60A5FA` | `#097350` / `#8A5A0B` / `#B3202F` / `#1D4ED8` |
 | `--line-active` | copiando / al día | `#34D399` (*glow* `#34D39966`) | `#0E9F6E` |
 | `--line-warn` | aviso | `#FBBF24` | `#B7791F` |
