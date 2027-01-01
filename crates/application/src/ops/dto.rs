@@ -509,6 +509,8 @@ pub enum NotificationTargetDto {
         server_id: String,
     },
     Settings,
+    /// Ajustes → Actualizaciones (the quick panel and the tray menu, SDD §16.3).
+    Updates,
     /// The notification centre ("Ver todas" in the quick panel of the menu bar).
     Alerts,
     /// «Ya puedes expulsarlo»: the plan whose source volume can be ejected.

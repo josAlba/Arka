@@ -71,9 +71,9 @@ function ServerNodeImpl({ data }: NodeProps<ServerFlowNode>) {
   };
 
   const header = (
-    <div className="flex flex-col gap-1.5 py-3 pr-3 pl-5" data-server-header>
+    <div className="flex flex-col gap-1 py-2 pr-2 pl-4" data-server-header>
       <div className="flex items-center gap-2">
-        <IdentityMark identity={server.identity} accesses={server.accesses} size={26} state={aggregate} badge />
+        <IdentityMark identity={server.identity} accesses={server.accesses} size={30} state={aggregate} badge />
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold text-fg-1">{server.name}</h2>
         {resources.length > 0 && (
           <Switch checked={allEnabled} onCheckedChange={toggleAll} label={t('schematic.server.toggleAll', { name: server.name })} />
@@ -130,7 +130,7 @@ function ServerNodeImpl({ data }: NodeProps<ServerFlowNode>) {
         </span>
       </div>
       {(
-        <div className="mt-1 flex items-center justify-between gap-2 pl-[34px]">
+        <div className="flex items-center justify-between gap-2 pl-[34px]">
           <div className="flex min-w-0 items-center gap-1">
             {/* Docker is not a backup resource: it shows as the container badge instead of a chip. */}
             <AccessChips accesses={server.accesses.filter((a) => a !== 'docker')} />
@@ -170,10 +170,10 @@ function ServerNodeImpl({ data }: NodeProps<ServerFlowNode>) {
       label={label}
     >
       {low ? (
-        <LowDetail title={merged ? `${server.name} · ${merged.title}` : server.name} state={aggregate} identity={server.identity} />
+        <LowDetail compact={!merged} title={merged ? `${server.name} · ${merged.title}` : server.name} state={aggregate} identity={server.identity} />
       ) : merged ? (
         <div className="flex h-full">
-          <div className="w-[216px] shrink-0 border-r border-border-1">{header}</div>
+          <div className="w-[244px] shrink-0">{header}</div>
           <ResourceBody resource={merged} className="min-w-0 flex-1 pl-4" />
         </div>
       ) : (

@@ -2,7 +2,7 @@
  * Ajustes (SDD §14.4): repository (with its free space), staging, concurrency,
  * login item, notifications and webhook, verification, container monitoring (pause and
  * mode of each server), configuration (export /
- * import), appearance and diagnostics (with "Reconstruir el registro"). A section nav on the
+ * import), appearance, updates and diagnostics (with "Reconstruir el registro"). A section nav on the
  * left follows the scroll (scroll-spy) and jumps to each section.
  */
 import { Check } from 'lucide-react';
@@ -29,9 +29,11 @@ import { VerificationSectionIfSupported } from './components/VerificationSection
 import { SpaceSettingsSection } from '@/features/alerts/space/SpaceSettingsSection';
 import { useSaveSettings } from './hooks/useSaveSettings';
 import { ConditionsSection, EmailSection, ReportSection } from '@/features/daily/components/DailySettings';
+import { UpdatesSection } from '@/features/updates/components/UpdatesSection';
+import { useUpdatesUi } from '@/features/updates/store';
 import { DrillSettingsSection } from '@/features/drill/components/DrillSettingsSection';
 
-const SECTIONS = ['repository', 'execution', 'conditions', 'background', 'system', 'verification', 'drill', 'space', 'report', 'email', 'network', 'containers', 'config', 'appearance', 'diagnostics'] as const;
+const SECTIONS = ['repository', 'execution', 'conditions', 'background', 'system', 'verification', 'drill', 'space', 'report', 'email', 'network', 'containers', 'config', 'appearance', 'updates', 'diagnostics'] as const;
 type SectionId = (typeof SECTIONS)[number];
 
 export default function SettingsScreen() {
@@ -67,6 +69,15 @@ export default function SettingsScreen() {
       if (frame) cancelAnimationFrame(frame);
     };
   }, [settings.data]);
+
+  // "Arka 0.7.0 disponible": straight to its section.
+  const toUpdates = useUpdatesUi((s) => s.pending);
+  const loaded = settings.data !== undefined;
+  useEffect(() => {
+    if (!toUpdates || !loaded) return;
+    document.getElementById('settings-updates')?.scrollIntoView({ block: 'start' });
+    useUpdatesUi.getState().done();
+  }, [toUpdates, loaded]);
 
   const go = (id: SectionId) => {
     setActive(id);
@@ -144,6 +155,7 @@ export default function SettingsScreen() {
                 <ContainersSection />
                 <ConfigSection />
                 <AppearanceSection />
+                <UpdatesSection />
                 <DiagnosticsSection />
               </>
             ) : settings.isError ? (

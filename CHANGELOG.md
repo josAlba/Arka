@@ -5,6 +5,22 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
+### Añadido
+
+- **Actualizaciones**: Arka avisa cuando hay una versión nueva (barra superior, panel rápido, menú de la bandeja y una notificación) y se actualiza desde Ajustes → **Actualizaciones**. Espera a que terminen las copias, comprueba la firma antes de instalar y se reinicia. Opcionalmente, «Instalar siempre automáticamente» lo hace sola con la ventana cerrada. Para llegar a esta versión hay que instalarla a mano una última vez.
+- **Esquema**: las copias activas destacan con partículas en su ruta, este equipo y las métricas se siguen viendo al alejar el mapa, y los mapas con muchas tareas tienen un índice con buscador.
+
+### Cambiado
+
+- **Animaciones y controles**: botones, pestañas, diálogos y barras de transferencia se ven y se mueven igual en todas las vistas.
+- **Esquema**: las versiones guardadas y el espacio ocupado de cada recurso se ven en su panel, ya no en el nodo.
+
+### Seguridad
+
+- Se actualiza `zbus` para cerrar RUSTSEC-2026-0752 (bloqueo de un servicio D-Bus).
+
 ## [0.6.0] - 2026-12-31
 
 ### Cambiado
@@ -324,7 +340,8 @@ Primera versión pública.
 - Copia de ficheros abiertos en Windows con instantáneas **VSS**.
 - Instaladores para **macOS** (`.dmg` universal), **Windows** (`.exe`) y **Linux** (`.AppImage` y `.deb`).
 
-[Unreleased]: https://github.com/josAlba/Arka/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/josAlba/Arka/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/josAlba/Arka/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/josAlba/Arka/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/josAlba/Arka/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/josAlba/Arka/compare/v0.4.2...v0.5.0

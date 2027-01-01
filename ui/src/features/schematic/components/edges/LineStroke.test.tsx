@@ -18,7 +18,7 @@ const PATH = 'M 0 0 C 50 0, 50 40, 100 40';
 function strokes(state: LineState, reduced = false) {
   const { container } = render(
     <svg>
-      <LineStroke id={`l:${state}`} state={state} path={PATH} tones={tones} reduced={reduced} />
+      <LineStroke state={state} path={PATH} tones={tones} reduced={reduced} />
     </svg>,
   );
   return [...container.querySelectorAll('path')].map((p) => ({
@@ -48,16 +48,9 @@ describe('LineStroke', () => {
     expect(strokes('restoring', true).some((p) => p.dash === '3.5 1.5')).toBe(true);
   });
 
-  it('healthy: base line plus the vivid heartbeat flash (none when reduced)', () => {
-    const s = strokes('healthy');
-    expect(s[0]?.stroke).toBe(tones.base);
-    expect(s.find((p) => p.className === 'loop-heartbeat')?.stroke).toBe(tones.vivid);
-    expect(strokes('healthy', true).some((p) => p.className === 'loop-heartbeat')).toBe(false);
-  });
-
-  it('pending: base dashes drifting', () => {
-    expect(strokes('pending')[0]).toMatchObject({ stroke: tones.base, dash: '6 7', className: 'loop-pending' });
-    expect(strokes('pending', true)[0]?.className).toBeNull();
+  it.each([false, true])('idle routes never imply traffic (reduced=%s)', (reduced) => {
+    expect(strokes('healthy', reduced)).toMatchObject([{ stroke: tones.base, className: null, dash: null }]);
+    expect(strokes('pending', reduced)).toMatchObject([{ stroke: tones.base, className: null, dash: '6 7' }]);
   });
 
   it('warning and error: muted; error cut in the middle', () => {

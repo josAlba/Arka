@@ -561,6 +561,21 @@ export const commands = {
 	 *  containers that mount them, for the task wizard.
 	 */
 	listDockerVolumes: (serverId: string, options?: InvokeOptions) => __TAURI_INVOKE<DockerVolumeDto[]>("list_docker_volumes", { serverId }, options),
+	/**  The installed version, the available one and how its installation goes. */
+	getUpdateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatusDto>("get_update_status", undefined, options),
+	/**  "Buscar actualizaciones": asks GitHub now. A failed check is in `error`, not a rejection. */
+	checkForUpdates: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatusDto>("check_for_updates", undefined, options),
+	/**
+	 *  "Actualizar y reiniciar": downloads, verifies, waits for the copies and restarts. Answers
+	 *  at once; the progress comes with `update://status`.
+	 */
+	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<null>("install_update", undefined, options),
+	/**  Stops the download or the wait for the copies (nothing was installed yet). */
+	cancelUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_update", undefined, options),
+	/**  "Instalar siempre automáticamente". */
+	setAutomaticUpdates: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_automatic_updates", { enabled }, options),
+	/**  "Novedades": the page of the release in the browser of the system. */
+	openReleaseNotes: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_release_notes", undefined, options),
 };
 
 /** Events */
@@ -580,6 +595,7 @@ export const events = {
 	runState: makeEvent<RunStatePayload, RunStatePayload>("run://state"),
 	serverHealth: makeEvent<ServerHealthPayload, ServerHealthPayload>("server://health"),
 	transferProgress: makeEvent<TransferProgressPayload, TransferProgressPayload>("transfer://progress"),
+	updateStatus: makeEvent<UpdateStatusPayload, UpdateStatusPayload>("update://status"),
 };
 
 /* Types */
@@ -906,6 +922,13 @@ export type AppNotificationPayload = AppNotificationDto;
 export type AppearanceDto = {
 	color?: IdentityColorDto | null,
 	icon?: IconRefDto | null,
+};
+
+/**  The newer version. */
+export type AvailableUpdateDto = {
+	version: string,
+	/**  RFC 3339. */
+	publishedAt: string | null,
 };
 
 /**  `GetBandwidth`: every limit, and the ones in force now. */
@@ -2987,6 +3010,13 @@ export type IndexFileStatusDto = "stored" | "skipped" | "vanished" | "unreadable
 /**  The sidecar index after a verification. */
 export type IndexIntegrityDto = "absent" | "ok" | "repaired" | "unrepairable";
 
+/**  Whether this Arka can replace itself. */
+export type InstallSupport = "yes" | 
+/**  A Linux package: the system asks for the password, so never on its own. */
+"asksPassword" | 
+/**  A development build: it can check, not install. */
+"development";
+
 /**
  *  The error of every IPC command. `code` is stable (`already_running`, `plan_disabled`,
  *  `server_offline`, `not_found`, `validation`…), `messageKey` is the i18n key of the text
@@ -3232,6 +3262,8 @@ export type NotificationSettingsDto = {
 
 /**  Where a click on a notification takes the user. */
 export type NotificationTargetDto = { kind: "alert"; alertId: string } | { kind: "run"; runId: string } | { kind: "restore"; restoreId: string } | { kind: "version"; versionId: string } | { kind: "server"; serverId: string } | { kind: "settings" } | 
+/**  Ajustes → Actualizaciones (the quick panel and the tray menu, SDD §16.3). */
+{ kind: "updates" } | 
 /**  The notification centre ("Ver todas" in the quick panel of the menu bar). */
 { kind: "alerts" } | 
 /**  «Ya puedes expulsarlo»: the plan whose source volume can be ejected. */
@@ -5364,6 +5396,31 @@ export type UpdateDrillSettings = {
 	testServerId?: string | null,
 };
 
+/**  The last failure, until the next check or attempt. */
+export type UpdateErrorDto = {
+	kind: UpdateFailure,
+	/**  Technical reason. */
+	details: string,
+};
+
+/**  What failed. */
+export type UpdateFailure = 
+/**  GitHub did not answer, or its answer was not usable. */
+"check" | "download" | 
+/**  The signature is missing or does not match: nothing was installed. */
+"signature" | "install";
+
+/**  Where the update is. */
+export type UpdatePhase = 
+/**  Not checked yet in this session. */
+"idle" | "checking" | "upToDate" | 
+/**  There is a newer version, not being installed. */
+"available" | "downloading" | 
+/**  Downloaded: waiting for the copies and restores in progress. */
+"waiting" | 
+/**  Installing; Arka restarts right after. */
+"installing";
+
 export type UpdatePlan = {
 	planId: string,
 	name?: string | null,
@@ -5416,6 +5473,24 @@ export type UpdateSettings = {
 	/**  Started with the session: also open the window. */
 	openWindowAtLogin?: boolean | null,
 };
+
+/**  `GetUpdateStatus` and `update://status`. */
+export type UpdateStatusDto = {
+	currentVersion: string,
+	phase: UpdatePhase,
+	available: AvailableUpdateDto | null,
+	downloadedBytes: number,
+	/**  Unknown if the server does not say it. */
+	totalBytes: number | null,
+	lastCheckedAt: string | null,
+	error: UpdateErrorDto | null,
+	/**  "Instalar siempre automáticamente". */
+	automatic: boolean,
+	support: InstallSupport,
+};
+
+/**  `update://status`: the update of Arka changed state or its download advanced. */
+export type UpdateStatusPayload = UpdateStatusDto;
 
 /**  Output of `UploadImage`. */
 export type UploadedImageDto = {

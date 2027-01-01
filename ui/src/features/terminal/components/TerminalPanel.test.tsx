@@ -1,7 +1,7 @@
 /** The terminal panel, its tabs and the "Abrir terminal" button (mock backend, fake xterm). */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/design-system/primitives';
 import { setBackend } from '@/lib/ipc';
 import { createMockBackend, type MockBackend } from '@/lib/mock';
@@ -63,8 +63,23 @@ describe('open terminal button', () => {
   });
 });
 
+/** Holds every new session in "connecting" until the returned function is called. */
+function holdConnections(): () => void {
+  const open = mock.openTerminal.bind(mock);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.spyOn(mock, 'openTerminal').mockImplementation(async (req, streams) => {
+    await gate;
+    return open(req, streams);
+  });
+  return release;
+}
+
 describe('terminal panel', () => {
   it('is hidden without tabs and shows one tab per session with its status', async () => {
+    const connect = holdConnections();
     const { container } = wrap(<TerminalPanel />);
     expect(container.querySelector('[role="region"]')).toBeNull();
     act(() => {
@@ -77,6 +92,7 @@ describe('terminal panel', () => {
     expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
     expect(tabs[1]?.getAttribute('aria-label')).toContain('media');
     expect(within(region).getByRole('status').textContent).toContain('Conectando con nas-media');
+    act(() => connect());
     await waitFor(() => expect(within(region).queryByRole('status')).toBeNull());
     expect(created[1]?.mounted).toBe(true);
     fireEvent.click(tabs[0] as HTMLElement);

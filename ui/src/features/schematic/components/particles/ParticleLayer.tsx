@@ -12,6 +12,7 @@ import { flow } from '@/design-system/motion';
 import { useDeliveryLive } from '@/lib/ipc-destinations';
 import { useLiveStore } from '@/lib/live-store';
 import { restoreProgressOfPlans, useRestoreLive } from '@/lib/restore-live';
+import { LOW_DETAIL_ZOOM } from '../../hooks/useLowDetail';
 import { DIM_OPACITY, onRoute } from '../../model/highlight';
 import { useSchematicUi } from '../../store';
 import { allTracks, refreshLut, removeTrack, sample } from './registry';
@@ -42,12 +43,13 @@ export function ParticleLayer() {
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
 
+    const pixelRatio = (zoom: number) => zoom < LOW_DETAIL_ZOOM ? 1 : window.devicePixelRatio || 1;
+    let dpr = pixelRatio(storeApi.viewportStore.getState().transform[2]);
     let cssW = 0;
     let cssH = 0;
     const resize = () => {
       const rect = canvas.parentElement?.getBoundingClientRect();
       if (!rect) return;
-      const dpr = window.devicePixelRatio || 1;
       cssW = rect.width;
       cssH = rect.height;
       canvas.width = Math.round(cssW * dpr);
@@ -69,7 +71,11 @@ export function ParticleLayer() {
       const delivering = useDeliveryLive.getState().byDestination;
       const hover = useSchematicUi.getState().hover;
       const [tx, ty, zoom] = storeApi.viewportStore.getState().transform;
-      const dpr = window.devicePixelRatio || 1;
+      const nextRatio = pixelRatio(zoom);
+      if (nextRatio !== dpr) {
+        dpr = nextRatio;
+        resize();
+      }
 
       let anything = false;
       for (const track of allTracks()) {
@@ -91,7 +97,10 @@ export function ParticleLayer() {
           live = { throughputBps: r && r.throughputBps > 0 ? r.throughputBps : 30e6, phase: 'extracting' };
         }
         refreshLut(track);
-        stepSim(track.sim, dtS, track.length, track.sizeBytes, track.active, live, Math.random, track.density ?? 1);
+        stepSim(
+          track.sim, dtS, track.length, track.sizeBytes, track.active, live, Math.random,
+          track.density ?? 1, zoom < LOW_DETAIL_ZOOM ? zoom : undefined,
+        );
         if (!track.active && simIdle(track.sim)) {
           removeTrack(track.id);
           continue;
@@ -106,7 +115,7 @@ export function ParticleLayer() {
       if (!anything) return;
 
       ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * tx, dpr * ty);
-      const r = flow.radiusPx;
+      const r = Math.max(flow.radiusPx, 1.5 / zoom);
       for (const track of allTracks()) {
         if (track.length === 0) continue;
         const element =
@@ -123,10 +132,14 @@ export function ParticleLayer() {
           const a = particleAlpha(p.t) * dim;
           const x = pt.x + pt.nx * p.lane;
           const y = pt.y + pt.ny * p.lane;
-          ctx.globalAlpha = a;
+          ctx.globalAlpha = a * 0.35;
           ctx.fillStyle = colors.glow;
           ctx.beginPath();
-          ctx.arc(x, y, r * 2.6, 0, Math.PI * 2);
+          ctx.arc(x, y, r * 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = a;
+          ctx.beginPath();
+          ctx.arc(x, y, r * 2, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = colors.core;
           ctx.beginPath();
@@ -135,8 +148,13 @@ export function ParticleLayer() {
             capsule(ctx, x, y, pt.ny, -pt.nx, r);
           } else {
             ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.beginPath();
+            ctx.arc(x, y, r * 0.67, 0, Math.PI * 2);
           }
           ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
         }
 
         // The encryption ring next to the Mac: where the particles get sealed.

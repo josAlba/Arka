@@ -22,6 +22,7 @@
 //! monitors) → `executor.shutdown(grace)` → last relay pass and stop it → `db.close()`.
 
 use arka_time::Timestamp;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -1265,6 +1266,17 @@ impl Backend {
         }
     }
 
+    /// Arka runs a new version after updating itself: an entry of the activity log.
+    pub async fn app_updated(&self, version: &str) {
+        ActivityLog(self.persistence.activity_log.clone())
+            .record(
+                ActivityLevel::Info,
+                "app.updated",
+                format!("Arka se ha actualizado a la versión {version}"),
+            )
+            .await;
+    }
+
     /// The operations context (notifications, verification, configuration).
     #[must_use]
     pub const fn ops(&self) -> &crate::ops_runtime::OpsRuntime {
@@ -1401,6 +1413,23 @@ impl Backend {
             }
         };
         (runs, restores)
+    }
+
+    /// The ids of the copies and restores in progress.
+    pub async fn active_work_ids(&self) -> HashSet<String> {
+        let mut ids: HashSet<String> = self
+            .executor
+            .active_runs()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        match arka_application::ports::RestoreRepository::list_active(&*self.persistence.restores)
+            .await
+        {
+            Ok(list) => ids.extend(list.iter().map(|job| job.id().to_string())),
+            Err(e) => tracing::warn!(error = %e, "restores in progress unknown"),
+        }
+        ids
     }
 
     /// The open terminals: their input and size (SDD §14.11).

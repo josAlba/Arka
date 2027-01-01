@@ -123,7 +123,7 @@ function DeliveryEdgeImpl({ id, sourceX, sourceY, targetX, targetY, data }: Edge
             exit={{ opacity: 0 }}
             transition={reduced ? reducedPreset : stateCrossfade}
           >
-            <LineStroke id={id} state={state} path={path} tones={tones} reduced={reduced} baseWidth={strokeWidth} />
+            <LineStroke state={state} path={path} tones={tones} reduced={reduced} baseWidth={strokeWidth} />
           </motion.g>
         </AnimatePresence>
       )}

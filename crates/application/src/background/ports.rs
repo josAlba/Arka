@@ -75,6 +75,29 @@ pub trait SchedulePauseStore: Send + Sync {
     async fn expire(&self, now: Timestamp) -> Result<Option<SchedulePause>, RepoError>;
 }
 
+/// What Arka remembers about its own updates (SDD §16.3).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UpdatePreferences {
+    /// "Instalar siempre automáticamente".
+    pub automatic: bool,
+    /// The last check that got an answer.
+    pub last_checked_at: Option<Timestamp>,
+    /// The version the system notification already announced (once per version).
+    pub notified: Option<String>,
+    /// The version being installed when Arka closed: the next start tells whether it worked.
+    pub installing: Option<String>,
+    /// A version whose installation failed or was cancelled: never installed automatically
+    /// again (by hand it still can be, and a newer one is installed as usual).
+    pub skipped: Option<String>,
+}
+
+/// Where the [`UpdatePreferences`] are kept.
+#[async_trait]
+pub trait UpdatePreferencesStore: Send + Sync {
+    async fn update_preferences(&self) -> Result<UpdatePreferences, RepoError>;
+    async fn set_update_preferences(&self, prefs: &UpdatePreferences) -> Result<(), RepoError>;
+}
+
 /// In-memory [`SchedulePauseStore`] (tests and headless runs).
 #[derive(Debug, Default)]
 pub struct MemorySchedulePauseStore {

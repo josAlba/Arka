@@ -86,7 +86,7 @@ export function TransferRow({ transfer: tr, compact = false }: { transfer: Desti
         aria-valuemax={100}
         aria-label={title}
       >
-        <motion.span className={cx('block h-full origin-left rounded-full', paused ? 'bg-warn' : 'bg-ok')} style={{ scaleX: bar }} />
+        <motion.span className={cx('block h-full origin-left rounded-full', paused ? 'bg-warn' : 'transfer-fill')} style={{ scaleX: bar }} />
       </span>
       {compact ? (
         <>

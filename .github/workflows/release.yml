@@ -10,6 +10,7 @@ name: Release
 # - `build` compila con un token de solo lectura, sin cachés restauradas y con el llavero de
 #   firma de macOS abierto solo en los pasos que firman. Sube lo compilado como artefactos
 #   de Actions.
+#   La clave del actualizador solo la ve el paso "Empaquetar la app".
 # - `publish` es el único con `contents: write`: no compila ni ejecuta nada del repositorio;
 #   solo descarga los artefactos, calcula las huellas y publica con `gh`.
 #
@@ -211,15 +212,29 @@ jobs:
         run: |
           codesign --force --timestamp=none --options runtime \
             -s "$IDENTITY" dist/arka-restore-macos-universal
+      #
+      # Actualizador (SDD §16.3): la clave privada propia de Arka (minisign, no de Apple ni de
+      # Microsoft) firma aquí los paquetes que instala el actualizador, y solo este paso la ve.
+      # La pública está en app/tauri.conf.json: si cambia la una, cambia la otra. Una release
+      # no se publica sin ella, porque la app rechazaría la actualización.
       - name: Empaquetar la app
         shell: bash
         env:
           IDENTITY: ${{ steps.sign.outputs.identity }}
+          UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          UPDATER_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -n "${IDENTITY:-}" ]; then export APPLE_SIGNING_IDENTITY="$IDENTITY"; fi
           args=(--config "$GITHUB_WORKSPACE/app/tauri.tools.conf.json")
           if [ -n "$BUNDLE_TARGET" ]; then args+=(--target "$BUNDLE_TARGET"); fi
+          if [ -n "$UPDATER_KEY" ]; then
+            export TAURI_SIGNING_PRIVATE_KEY="$UPDATER_KEY"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD"
+            args+=(--config "$GITHUB_WORKSPACE/app/tauri.updater.conf.json")
+          else
+            echo "::warning::Sin TAURI_SIGNING_PRIVATE_KEY: no se generan los paquetes del actualizador."
+          fi
           pnpm --dir ui exec tauri bundle "${args[@]}"
       # El bundle_dmg de Tauri copia el icono de la app a la raíz del DMG como
       # `.VolumeIcon.icns` y solo lo aparta de la vista si hay imagen de fondo (y en la CI ni
@@ -298,8 +313,8 @@ jobs:
         run: |
           security delete-keychain "$KEYCHAIN" || true
           rm -rf "$(dirname "$KEYCHAIN")"
-      # Solo los instaladores (los archivos del actualizador no se publican: las
-      # actualizaciones automáticas aún no están activadas, SDD §16.3).
+      # Los instaladores y, para el actualizador (SDD §16.3), sus firmas y el paquete de macOS
+      # (`Arka.app.tar.gz`; en Windows y Linux el paquete es el propio instalador).
       - name: Reunir los instaladores
         shell: bash
         run: |
@@ -312,6 +327,12 @@ jobs:
           find "$BUNDLE" -maxdepth 2 -type f \
             \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' \
                -o -name '*.deb' -o -name '*.rpm' \) -exec cp {} dist/ \;
+          find "$BUNDLE" -maxdepth 2 -type f -name '*.sig' ! -name '*.app.tar.gz.sig' -exec cp {} dist/ \;
+          if [ -f "$BUNDLE/macos/Arka.app.tar.gz.sig" ]; then
+            VERSION="$(node -p "require('./app/tauri.conf.json').version")"
+            cp "$BUNDLE/macos/Arka.app.tar.gz" "dist/Arka_${VERSION}_universal.app.tar.gz"
+            cp "$BUNDLE/macos/Arka.app.tar.gz.sig" "dist/Arka_${VERSION}_universal.app.tar.gz.sig"
+          fi
           ls -la dist
           if [ "$(find dist -type f ! -name 'arka-restore-*' | wc -l)" -eq 0 ]; then
             echo "::error::No hay instaladores en $BUNDLE"
@@ -351,6 +372,37 @@ jobs:
           pattern: release-*
           path: assets
           merge-multiple: true
+      # Lo que consulta el actualizador (`releases/latest/download/latest.json`): la versión y,
+      # por sistema, la URL del paquete y su firma. Las firmas van dentro, no como ficheros.
+      # Falta una firma = no se publica: las apps instaladas no podrían actualizarse.
+      - name: Preparar latest.json
+        working-directory: assets
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          platforms='{}'
+          add() { # <fichero> <plataforma>…
+            local file="$1"; shift
+            if [ ! -f "$file" ] || [ ! -s "$file.sig" ]; then
+              echo "::error::Falta $file o su firma: no se puede publicar la actualización."
+              exit 1
+            fi
+            for platform in "$@"; do
+              platforms="$(jq --arg p "$platform" --arg url "$BASE/$file" --rawfile sig "$file.sig" \
+                '.[$p] = { url: $url, signature: ($sig | rtrimstr("\n")) }' <<< "$platforms")"
+            done
+          }
+          add "Arka_${VERSION}_universal.app.tar.gz" darwin-aarch64 darwin-x86_64
+          add "Arka_${VERSION}_x64-setup.exe" windows-x86_64
+          add "Arka_${VERSION}_amd64.AppImage" linux-x86_64 linux-x86_64-appimage
+          add "Arka_${VERSION}_amd64.deb" linux-x86_64-deb
+          jq -n --arg version "$VERSION" --arg notes "$BASE" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson platforms "$platforms" \
+            '{ version: $version, notes: ($notes | sub("/download/"; "/tag/")), pub_date: $date, platforms: $platforms }' \
+            > "$RUNNER_TEMP/latest.json"
+          rm -f -- *.sig
+          jq '.platforms |= map_values(.url)' "$RUNNER_TEMP/latest.json"
       - name: Calcular las huellas
         working-directory: assets
         run: |
@@ -362,6 +414,7 @@ jobs:
             cat "$f.sha256" >> SHA256SUMS.txt
           done
           cat SHA256SUMS.txt
+          mv "$RUNNER_TEMP/latest.json" latest.json
       - name: Crear la release
         working-directory: assets
         run: |

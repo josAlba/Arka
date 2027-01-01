@@ -108,6 +108,18 @@ pub fn request_exit<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+/// The ordered shutdown of an update: from here on nothing asks before closing. `false` if
+/// Arka was already closing.
+pub async fn shutdown_for_update<R: Runtime>(app: &AppHandle<R>) -> bool {
+    if EXITING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    if let Some(backend) = backend_of(app) {
+        backend.shutdown().await;
+    }
+    true
+}
+
 /// The settings of the background life: the Dock icon (macOS) and, when the login item
 /// started Arka, whether the window opens too.
 async fn apply_background_settings<R: Runtime>(
@@ -141,6 +153,8 @@ pub fn run() {
     let specta = specta_builder();
     let tray_events = Arc::new(TrayEmitter::new());
     let state = AppState::new(paths.clone());
+    // An update restarts Arka as it was: with the window or only in the menu bar.
+    let after_update = crate::updates::take_restart_mode(&paths.data_dir);
 
     let app = tauri::Builder::default()
         // Must be the first plugin: a second launch focuses this instance and exits.
@@ -151,6 +165,9 @@ pub fn run() {
         // System notifications (RF-21) and the save dialog of "Exportar…".
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        // Signed updates (SDD §16.3), driven from `crate::updates`.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(crate::updates::Updates::new(&paths.data_dir))
         .manage(state)
         .manage(TrayEvents(tray_events.clone()))
         .invoke_handler(specta.invoke_handler())
@@ -163,7 +180,8 @@ pub fn run() {
             let handle = app.handle().clone();
             listen_to_notification_clicks(&handle);
             let tray = tray::install(&handle)?;
-            let hidden = started_hidden();
+            let hidden = after_update.map_or_else(started_hidden, |window| !window);
+            let at_login = hidden && after_update.is_none();
             if hidden {
                 // The login item: only the icon (no Dock, no ⌘⇥) until the settings are read.
                 crate::power::started_in_background(&handle);
@@ -181,8 +199,9 @@ pub fn run() {
                     Ok(backend) => {
                         let backend = Arc::new(backend);
                         handle.state::<AppState>().set_ready(backend.clone());
-                        apply_background_settings(&handle, &backend, hidden).await;
-                        tray::spawn_controller(&handle, tray, backend, tray_events);
+                        apply_background_settings(&handle, &backend, at_login).await;
+                        tray::spawn_controller(&handle, tray, backend.clone(), tray_events);
+                        crate::updates::spawn(&handle, backend);
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "the backend did not start");

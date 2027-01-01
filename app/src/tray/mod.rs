@@ -53,6 +53,7 @@ const ID_PAUSE_TOMORROW: &str = "pause_tomorrow";
 const ID_PAUSE_RESUMED: &str = "pause_until_resumed";
 const ID_RESUME: &str = "resume";
 const ID_NOTIFICATIONS: &str = "notifications";
+const ID_UPDATES: &str = "updates";
 const ID_LOGIN: &str = "launch_at_login";
 const ID_QUIT: &str = "quit";
 
@@ -63,6 +64,7 @@ pub struct Tray<R: Runtime> {
     pause: Submenu<R>,
     resume: MenuItem<R>,
     notifications: MenuItem<R>,
+    updates: MenuItem<R>,
     login: CheckMenuItem<R>,
 }
 
@@ -71,6 +73,11 @@ pub struct TrayEvents(pub Arc<TrayEmitter>);
 
 /// "Esperar a que terminen" was chosen: Arka quits once nothing is in progress.
 static WAITING_TO_QUIT: AtomicBool = AtomicBool::new(false);
+
+/// "Esperar a que terminen" was chosen in "Salir de Arka".
+pub fn waiting_to_quit() -> bool {
+    WAITING_TO_QUIT.load(Ordering::SeqCst)
+}
 
 /// The image of `glyph` for this platform and whether it is a template (macOS).
 fn image(glyph: Glyph, bar: Option<MenuBar>) -> (Image<'static>, bool) {
@@ -115,6 +122,13 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Tray<R>> {
     )?;
     let notifications =
         MenuItem::with_id(app, ID_NOTIFICATIONS, "Notificaciones", true, None::<&str>)?;
+    let updates = MenuItem::with_id(
+        app,
+        ID_UPDATES,
+        "Buscar actualizaciones…",
+        true,
+        None::<&str>,
+    )?;
     let login = CheckMenuItem::with_id(
         app,
         ID_LOGIN,
@@ -135,6 +149,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Tray<R>> {
             &notifications,
             &PredefinedMenuItem::separator(app)?,
             &login,
+            &updates,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -191,6 +206,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Tray<R>> {
         pause,
         resume,
         notifications,
+        updates,
         login,
     })
 }
@@ -244,6 +260,7 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
         ID_PAUSE_RESUMED => set_pause(app, Some(PauseChoice::UntilResumed)),
         ID_RESUME => set_pause(app, None),
         ID_NOTIFICATIONS => open_main_window(app, Some(NotificationTargetDto::Alerts)),
+        ID_UPDATES => crate::updates::open_from_menu(app),
         ID_LOGIN => toggle_login(app),
         ID_QUIT => request_quit(app),
         _ => {}
@@ -501,13 +518,33 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn ask_quit<R: Runtime>(app: &AppHandle<R>, backend: Arc<Backend>, question: &str) {
+    let handle = app.clone();
+    ask_about_work(
+        app,
+        "Salir de Arka",
+        question,
+        move |choice| match quit::after(choice) {
+            quit::QuitAction::WaitThenExit => wait_then_exit(&handle, backend),
+            quit::QuitAction::CancelThenExit => crate::app::request_exit(&handle),
+            _ => {}
+        },
+    );
+}
+
+/// The native question about the copies in progress (wait, cancel them or go back), also
+/// asked before an update.
+pub fn ask_about_work<R: Runtime>(
+    app: &AppHandle<R>,
+    title: &str,
+    question: &str,
+    answer: impl FnOnce(quit::QuitChoice) + Send + 'static,
+) {
     use tauri_plugin_dialog::{
         DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
     };
-    let handle = app.clone();
     app.dialog()
         .message(question)
-        .title("Salir de Arka")
+        .title(title)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::YesNoCancelCustom(
             quit::WAIT.to_owned(),
@@ -521,11 +558,7 @@ fn ask_quit<R: Runtime>(app: &AppHandle<R>, backend: Arc<Backend>, question: &st
                 MessageDialogResult::No => Some(quit::CANCEL),
                 _ => None,
             };
-            match quit::after(quit::choice_from_label(label)) {
-                quit::QuitAction::WaitThenExit => wait_then_exit(&handle, backend),
-                quit::QuitAction::CancelThenExit => crate::app::request_exit(&handle),
-                _ => {}
-            }
+            answer(quit::choice_from_label(label));
         });
 }
 
@@ -587,6 +620,10 @@ impl<R: Runtime> TraySurface for TauriSurface<R> {
         } else {
             "Pausar copias"
         });
+        let _ = self
+            .tray
+            .updates
+            .set_text(crate::updates::menu_text(&self.app));
         refresh_login_item(&self.app, &self.tray.login);
     }
 

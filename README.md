@@ -35,11 +35,25 @@ Todo se ve en un **esquema vivo**: cada servidor se une con una línea a este eq
 
 ## Capturas
 
+En **Convergente**, las líneas conectan los recursos con el equipo y sus destinos. En **Radial**, los grupos ocupan sectores alrededor del equipo. Cambia de vista abajo a la izquierda. Cada modo conserva su propia distribución.
+
+| Convergente · tema claro | Radial · tema oscuro |
+|---|---|
+| ![Copias y destinos en tema claro](docs/ui/screenshots/16x-schematic-destinations-light.png) | ![Grupos y destinos en torno al Mac](docs/ui/screenshots/30x-radial-dark.png) |
+
 | Restaurar un servidor a un momento | Contenedores Docker |
 |---|---|
 | ![Asistente de restauración: elegir el momento](docs/ui/screenshots/5x-restore-2-when.png) | ![Pestaña Contenedores](docs/ui/screenshots/9x-containers-servers.png) |
 | **Explorar los datos de un volcado** | **Panel rápido de la barra de menús** |
 | ![Explorador de datos](docs/ui/screenshots/10x-explorer-data.png) | ![Panel rápido](docs/ui/screenshots/15x-tray-panel-dark.png) |
+
+### Mapas con muchas copias
+
+Con más de 12 servidores o 24 recursos, al alejar el zoom por debajo del 42 % aparece el **Índice de tareas**. Busca por servidor o recurso y pulsa Intro para acercarte al primer resultado. Usa **Ver todo** para recuperar la vista general.
+
+| 30 servidores · Convergente | 60 tareas · Radial |
+|---|---|
+| ![Índice de tareas en convergente](docs/ui/screenshots/dense-convergente-light.png) | ![Índice de tareas en radial](docs/ui/screenshots/dense-radial-light.png) |
 
 Hay muchas más en [`docs/ui/screenshots/`](docs/ui/screenshots/).
 
@@ -233,7 +247,6 @@ Lo siguiente previsto (ver las [issues abiertas](https://github.com/josAlba/Arka
 
 - Destinos **Google Drive**, **Dropbox** y **OneDrive**.
 - Copias de bases de datos **SQL Server**.
-- **Actualizaciones automáticas**.
 
 ## Contribuir
 

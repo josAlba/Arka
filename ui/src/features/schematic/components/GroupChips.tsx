@@ -41,15 +41,15 @@ export function GroupChips({ dto }: { dto: SchematicDto }) {
       initial={{ opacity: 0, y: reduced ? 0 : -4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={reduced ? reducedPreset : quick}
-      className="glass pointer-events-auto absolute top-3 left-4 z-10 flex max-w-[calc(100%-32px)] items-center gap-1 overflow-x-auto rounded-md border border-border-1 p-1 shadow-float"
+      className="glass pointer-events-auto absolute top-3 left-4 z-10 flex max-w-[calc(100%-300px)] items-center gap-1 overflow-x-auto rounded-md border border-border-1 p-1 shadow-float"
     >
       <button
         type="button"
         aria-pressed={hiddenCount === 0}
         onClick={showAll}
         className={cx(
-          'flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors',
-          hiddenCount === 0 ? 'bg-hover text-fg-1' : 'text-fg-2 hover:bg-hover hover:text-fg-1',
+          'flex h-8 shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors',
+          hiddenCount === 0 ? 'bg-[var(--signal)]/10 text-[var(--signal)]' : 'text-fg-2 hover:bg-hover hover:text-fg-1',
         )}
         title={t('groups.filter.showAll')}
       >
@@ -67,7 +67,7 @@ export function GroupChips({ dto }: { dto: SchematicDto }) {
             aria-label={t(on ? 'groups.filter.hide' : 'groups.filter.show', { name: c.name })}
             onClick={() => toggle(c.key)}
             className={cx(
-              'flex h-7 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-[background-color,color,border-color,opacity]',
+              'flex h-8 shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-[background-color,color,border-color,opacity]',
               on ? 'text-fg-1' : 'border-transparent text-fg-3 opacity-70 hover:opacity-100',
             )}
             style={on ? (c.identity ? chipColors(c.identity, theme, 'soft') : { borderColor: 'var(--border-2)', background: 'var(--surface-hover)' }) : undefined}

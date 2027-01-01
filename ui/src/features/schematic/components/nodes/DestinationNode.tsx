@@ -89,8 +89,8 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
       >
         <div className="flex h-full flex-col justify-between p-3 pl-4">
           <div className="flex items-start gap-2.5">
-            <span className="relative grid size-9 shrink-0 place-items-center rounded-full bg-bg-1 text-fg-1 ring-1 ring-border-1">
-              <DestinationIcon kind={d.kind} size={17} />
+            <span className="relative grid size-11 shrink-0 place-items-center rounded-md bg-[var(--signal)]/10 text-[var(--signal)]">
+              <DestinationIcon kind={d.kind} size={21} />
               {/* At rest (SDD §14.3): a closed lock with a ring of its colour when it encrypts; an
                   open grey one on a medium that can get lost and keeps copies in clear. */}
               {d.encrypted ? (
@@ -111,16 +111,16 @@ function DestinationNodeImpl({ data }: NodeProps<DestinationFlowNode>) {
               )}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-fg-1">
+              <p className="flex items-center gap-1.5 truncate text-lg font-semibold text-fg-1">
                 <span className="truncate">{d.name}</span>
                 <AtRestLock encrypted={d.encrypted} label={t('card.encrypted')} />
                 <SpeedTierIcon speed={d.speed} focusable={false} />
               </p>
-              <p className="truncate text-2xs text-fg-3">{(providerName(d) ?? t(`kind.${d.kind}`))}</p>
+              <p className="truncate text-sm text-fg-2">{(providerName(d) ?? t(`kind.${d.kind}`))}</p>
             </div>
             <SpaceRing destination={d} size={34} label={space} />
           </div>
-          <p className="flex items-center gap-1 truncate text-2xs text-fg-2">
+          <p className="flex items-center gap-1.5 truncate border-t border-border-1 pt-2 text-sm text-fg-2">
             {offline ? <PlugZap size={12} aria-hidden className="shrink-0 text-fg-3" /> : <Clock size={12} aria-hidden className="shrink-0 text-fg-3" />}
             <span className="truncate">{status}</span>
           </p>

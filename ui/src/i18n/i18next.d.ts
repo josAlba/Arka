@@ -13,6 +13,7 @@ import type { drillEs } from '@/features/drill/i18n';
 import type { chartsEs } from '@/features/charts/i18n';
 import type { sourcesEs } from '@/features/sources/i18n';
 import type { incrementalEs } from '@/features/incremental/i18n';
+import type { updatesEs } from '@/features/updates/i18n';
 
 /** "a.b.c" paths of the leaves of a dictionary. */
 type Leaves<T, P extends string = ''> = {
@@ -45,6 +46,7 @@ declare module 'i18next' {
       drill: { [K in Leaves<typeof drillEs>]: string };
       charts: { [K in Leaves<typeof chartsEs>]: string };
       sources: { [K in Leaves<typeof sourcesEs>]: string };
+      updates: { [K in Leaves<typeof updatesEs>]: string };
       incremental: { [K in Leaves<typeof incrementalEs>]: string };
     };
   }

@@ -3,6 +3,7 @@ import { navigate } from '@/app/router';
 import { EMPTY_FILTERS, useCatalogUi } from '@/features/catalog/store';
 import { useRestoreUi } from '@/features/restore/store';
 import { useAlertsUi } from '@/features/alerts/store';
+import { openUpdates } from '@/features/updates/store';
 import type { NotificationTargetDto } from '@/lib/contracts-ops';
 
 export function openNotificationTarget(target: NotificationTargetDto): void {
@@ -35,6 +36,9 @@ export function openNotificationTarget(target: NotificationTargetDto): void {
       return;
     case 'settings':
       navigate('settings');
+      return;
+    case 'updates':
+      openUpdates();
       return;
     case 'alerts':
       useAlertsUi.getState().setPanelOpen(false);

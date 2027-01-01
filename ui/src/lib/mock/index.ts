@@ -15,6 +15,7 @@ import { MockGit } from './git';
 import { MockAlerts } from './alerts';
 import { MockFiles } from './files';
 import { MockTray } from './tray';
+import { MockUpdates, createMockUpdates, type MockUpdateScenario } from './updates';
 import { BackendError } from '../errors';
 import { MOCK_SNAPSHOT_SECRET, MockDestinations } from './destinations';
 import { buildConfigXml } from './config-xml';
@@ -43,6 +44,8 @@ export interface MockBackendOptions {
   calm?: boolean;
   /** `?paused=1`: the scheduled copies start paused for two hours. */
   paused?: boolean;
+  /** `?update=1`: a newer Arka; `?update=error`: GitHub does not answer (SDD §16.3). */
+  update?: MockUpdateScenario;
   /** `?localServer=1`: a server "Este Mac" with local access (removable sources, SDD §6.3.1). */
   localServer?: boolean;
   /** `?newSources=1`: a server with MongoDB, Redis and Docker volumes, and a task of each. */
@@ -77,6 +80,8 @@ export interface MockBackend extends Backend {
   readonly alerts: MockAlerts;
   /** Arka in the background (SDD §14.15): the quick panel and the pause. */
   readonly tray: MockTray;
+  /** Automatic updates (SDD §16.3). */
+  readonly updates: MockUpdates;
   /** The destinations (SDD §6.11): volumes, copies and the synchronizer. */
   readonly destinations: MockDestinations;
   readonly daily: MockDaily;
@@ -107,6 +112,7 @@ function mainRoute(target: NotificationTargetDto | undefined): string {
     case 'alerts':
       return 'notifications';
     case 'settings':
+    case 'updates':
       return 'settings';
     case 'run':
     case 'version':
@@ -202,6 +208,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
   );
   engine.runState.on((e) => alerts.onRunState(e, Date.now()));
   const tray = new MockTray(engine, restores, alerts);
+  const updates = new MockUpdates(options.update ?? 'none', () => engine.listPlans(Date.now()).some((p) => p.activeRunId !== undefined), now);
   if (options.paused) engine.pauseSchedule(new Date(Math.ceil((now + 2 * 3_600_000) / 3_600_000) * 3_600_000).toISOString(), now);
   if (options.loginItemBlocked) engine.loginItemError = 'El sistema no permite cambiar los elementos de inicio (perfil gestionado).';
   restores.spaceAt = (serverId, path) => alerts.freeAt(serverId, path);
@@ -294,6 +301,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     git,
     alerts,
     tray,
+    updates,
     destinations,
     daily,
     drill,
@@ -523,6 +531,7 @@ export function createMockBackend(options: MockBackendOptions = {}): MockBackend
     ...uiPrefs,
     // Bandwidth limits (SDD §10.17).
     ...bandwidth,
+    ...createMockUpdates(updates, (value, factor = 1) => delay(latency * factor, value)),
     ...createMockStats((value) => delay(latency, value), world, destinations, () => engine.schematic(Date.now()).localNode, () => engine.listPlans(Date.now())),
     getTrayStatus: () => delay(latency / 2, () => tray.status(Date.now())),
     pauseSchedule: (until) => delay(latency, () => engine.pauseSchedule(until, Date.now())),

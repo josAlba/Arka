@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Arka",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "com.arka.backup",
   "build": {
     "devUrl": "http://localhost:5173",
@@ -57,6 +57,18 @@
         "main",
         "tray-panel"
       ]
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/josAlba/Arka/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU5RUZCNjVBNUQwNzU1Q0QKUldUTlZRZGRXcmJ2V1NjOFpHZXdNYjhEZFlDS01jYU11eW9iWis5bWlZK2RyZXVoMlQ5b2x5enoK",
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "bundle": {

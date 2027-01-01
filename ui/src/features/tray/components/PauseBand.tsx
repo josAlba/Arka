@@ -43,7 +43,7 @@ export function PauseBand() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: reduced ? 0 : -6 }}
           transition={reduced ? reducedPreset : quick}
-          className="glass absolute top-3 right-4 z-20 flex items-center gap-2 rounded-md border border-border-1 py-1 pr-1 pl-3 text-sm shadow-float"
+          className="glass flex items-center gap-2 rounded-md border border-border-1 py-1 pr-1 pl-3 text-sm shadow-float"
         >
           <PauseCircle size={15} className="text-fg-2" aria-hidden />
           <Tooltip content={t('band.hint')}>

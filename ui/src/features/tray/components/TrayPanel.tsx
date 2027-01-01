@@ -7,6 +7,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  CircleArrowUp,
   CircleSlash,
   Clock3,
   ExternalLink,
@@ -28,6 +29,8 @@ import { Button, IconButton, IndeterminateBar, Menu, Skeleton } from '@/design-s
 import { TONE_TEXT, type Tone } from '@/design-system/tone';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import { alertTexts, severityTone } from '@/features/alerts/model/text';
+import { updateNotice } from '@/features/updates/model';
+import { useNoticeText } from '@/features/updates/useNoticeText';
 import type { AlertDto } from '@/lib/contracts-alerts';
 import type { NotificationTargetDto } from '@/lib/contracts-ops';
 import type { TrayNextRunDto, TrayRestoreDto, TrayRunDto, TrayStatusDto } from '@/lib/contracts-tray';
@@ -36,6 +39,7 @@ import { formatBytes, formatEta, formatThroughput } from '@/lib/format';
 import { useLocale, useNow } from '@/lib/hooks';
 import { getBackend, useCancelRestore, useCancelRun } from '@/lib/ipc';
 import { usePauseSchedule, useResumeSchedule, useRunAllPlansNow, useTrayStatus } from '@/lib/ipc-tray';
+import { useUpdateStatus } from '@/lib/ipc-updates';
 import { progressFraction, useLiveStore } from '@/lib/live-store';
 import { isPreparing, preparingSummary } from '@/lib/preparing';
 import { restoreFraction, useRestoreLive } from '@/lib/restore-live';
@@ -198,6 +202,8 @@ function PanelBody({ status }: { status: TrayStatusDto }) {
         </Group>
       )}
 
+      <UpdateRow />
+
       <Group title={t('panel.next.title')} testId="tray-next">
         {status.nextRuns.length === 0 ? (
           <p className="px-4 py-1 text-sm text-fg-3">{t('panel.next.none')}</p>
@@ -211,6 +217,24 @@ function PanelBody({ status }: { status: TrayStatusDto }) {
       </Group>
 
       <Actions paused={status.pause !== undefined} />
+    </div>
+  );
+}
+
+/** "Arka 0.7.0 disponible" (SDD §16.3): the details and the buttons are in Ajustes. */
+function UpdateRow() {
+  const { t } = useTranslation('updates');
+  const notice = updateNotice(useUpdateStatus().data);
+  const textOf = useNoticeText();
+  if (!notice) return null;
+  const text = textOf(notice);
+  return (
+    <div className="flex items-center gap-3 border-t border-border-1 px-4 py-2" data-testid="tray-update">
+      <CircleArrowUp size={16} className="shrink-0 text-ok" aria-hidden />
+      <p className="tnum min-w-0 flex-1 truncate text-sm">{text}</p>
+      <Button size="sm" variant="ghost" aria-label={t('pill.open', { text })} onClick={() => openMain({ kind: 'updates' })}>
+        {t('tray.view')}
+      </Button>
     </div>
   );
 }
@@ -257,7 +281,7 @@ function Bar({ fraction, label }: { fraction: number; label: string }) {
       aria-valuemax={100}
       aria-label={label}
     >
-      <motion.span className="block h-full origin-left rounded-full bg-ok" style={{ scaleX: bar }} />
+      <motion.span className="block h-full origin-left rounded-full transfer-fill" style={{ scaleX: bar }} />
     </span>
   );
 }

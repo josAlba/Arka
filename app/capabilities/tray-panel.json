@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "tray-panel",
-  "description": "Panel rápido de la barra de menús (SDD §14.15): solo los comandos de sus acciones (estado, pausar y reanudar, copiar todo, cancelar una copia o una restauración, abrir la ventana principal, redimensionarse y ocultarse) y escuchar los eventos del backend. No puede arrastrar, mover ni cerrar ventanas.",
+  "description": "Panel rápido de la barra de menús (SDD §14.15): solo los comandos de sus acciones (estado, pausar y reanudar, copiar todo, cancelar una copia o una restauración, abrir la ventana principal, redimensionarse, ocultarse y leer si hay una actualización) y escuchar los eventos del backend. No puede arrastrar, mover ni cerrar ventanas.",
   "windows": ["tray-panel"],
   "permissions": [
     "allow-get-tray-status",
@@ -13,6 +13,7 @@
     "allow-open-main-window",
     "allow-resize-tray-panel",
     "allow-hide-tray-panel",
+    "allow-get-update-status",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
