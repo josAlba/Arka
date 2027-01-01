@@ -1340,6 +1340,7 @@ async fn the_update_preferences_survive_a_restart() {
         last_checked_at: Some(arka_time::utc_at(2026, 12, 31, 10, 0, 0).unwrap()),
         notified: Some("0.7.0".into()),
         installing: None,
+        skipped: Some("0.6.5".into()),
     };
     {
         let db = Database::open(&path).await.unwrap();

@@ -7,11 +7,13 @@
 //!   `latest.json` cannot pass an old release off as a new one).
 //! - Never in the middle of a copy or a restore: it waits, launching no new scheduled copies,
 //!   closes in order and starts again as it was (window or only the menu bar).
-//! - On its own, only with the window closed, nothing in progress and no open terminal.
+//! - On its own, only with the window closed, nothing in progress and no open terminal, and
+//!   never again a version whose installation failed or was cancelled.
 //!
 //! The decisions are pure ([`UpdateState`], [`check_due`], [`may_install_alone`]); the rest
 //! drives the plugin.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -131,6 +133,8 @@ pub struct UpdateState {
     last_checked_at: Option<Timestamp>,
     error: Option<UpdateErrorDto>,
     automatic: bool,
+    /// A version not to install automatically: it failed or was cancelled.
+    skipped: Option<String>,
     /// The last check of this session, and whether it got an answer.
     last_attempt: Option<(Timestamp, bool)>,
 }
@@ -241,7 +245,8 @@ pub fn check_due(last_attempt: Option<(Timestamp, bool)>, now: Timestamp) -> boo
 }
 
 /// Whether Arka may install the available version on its own right now. After a failure it
-/// waits for the next check instead of insisting every minute.
+/// waits for the next check instead of insisting every minute, and a version whose
+/// installation failed or was cancelled is left to the user.
 #[must_use]
 pub fn may_install_alone(
     state: &UpdateState,
@@ -252,9 +257,29 @@ pub fn may_install_alone(
     state.automatic
         && state.phase == UpdatePhase::Available
         && state.error.is_none()
+        && state.available.as_ref().map(|a| &a.version) != state.skipped.as_ref()
         && support == InstallSupport::Yes
         && !window_open
         && !work_in_progress
+}
+
+/// Whether the downloaded version may be applied now: the user may have opened the window or
+/// a terminal while an automatic update was downloading or waiting.
+#[must_use]
+fn may_apply(asked: Asked, window_open: bool, terminal_open: bool) -> bool {
+    asked == Asked::ByUser || !(window_open || terminal_open)
+}
+
+/// Whether there is no copy nor restore in progress other than the ones the user chose to
+/// cancel.
+fn nothing_new(active: &HashSet<String>, to_cancel: &HashSet<String>) -> bool {
+    active.is_subset(to_cancel)
+}
+
+/// Whether a failure means this version should not be retried on its own (a download can fail
+/// for the network alone).
+const fn gives_up_on_version(failure: UpdateFailure) -> bool {
+    matches!(failure, UpdateFailure::Signature | UpdateFailure::Install)
 }
 
 /// Where "Novedades" goes: the release of the available version, or the last one.
@@ -385,6 +410,14 @@ async fn change_prefs<R: Runtime>(
     Ok(prefs)
 }
 
+/// Never again installs `version` on its own.
+async fn skip<R: Runtime>(app: &AppHandle<R>, backend: &Backend, version: &str) {
+    lock(&app.state::<Updates>().state).skipped = Some(version.to_owned());
+    if let Err(e) = change_prefs(app, backend, |p| p.skipped = Some(version.to_owned())).await {
+        tracing::warn!(error = %e, "update preferences not stored");
+    }
+}
+
 /// "Instalar siempre automáticamente".
 pub async fn set_automatic<R: Runtime>(
     app: &AppHandle<R>,
@@ -485,12 +518,17 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>, backend: &Arc<Backend>, ask
 
     // With copies in progress, the same question as "Salir de Arka".
     let mut wait = true;
+    // The copies and restores the user chose to cancel: the only ones not waited for.
+    let mut to_cancel = HashSet::new();
     if asked == Asked::ByUser {
         let (runs, restores) = backend.active_work().await;
         if let quit::QuitAction::Ask(question) = quit::on_quit(runs, restores) {
             match ask(app, &question).await {
                 quit::QuitChoice::Wait => {}
-                quit::QuitChoice::Cancel => wait = false,
+                quit::QuitChoice::Cancel => {
+                    wait = false;
+                    to_cancel = backend.active_work_ids().await;
+                }
                 quit::QuitChoice::Back => {
                     change(app, UpdateState::stop);
                     return;
@@ -506,12 +544,17 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>, backend: &Arc<Backend>, ask
     };
     let bytes = match downloaded {
         None => {
+            skip(app, backend, &update.version).await;
             change(app, UpdateState::stop);
             return;
         }
         Some(Err(e)) => {
             tracing::warn!(error = %e, "update not downloaded");
-            change(app, |s| s.fail(download_failure(&e), e.to_string()));
+            let failure = download_failure(&e);
+            if gives_up_on_version(failure) {
+                skip(app, backend, &update.version).await;
+            }
+            change(app, |s| s.fail(failure, e.to_string()));
             return;
         }
         Some(Ok(bytes)) => bytes,
@@ -531,17 +574,31 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>, backend: &Arc<Backend>, ask
         }
     }
     if stop.is_cancelled() {
+        skip(app, backend, &update.version).await;
+        resume(backend);
+        change(app, UpdateState::stop);
+        return;
+    }
+    if !may_apply(asked, window_open(app), !backend.terminals().is_empty()) {
+        // Arka is in use again: it tries another time, with nobody looking.
         resume(backend);
         change(app, UpdateState::stop);
         return;
     }
     change(app, |s| s.phase = UpdatePhase::Installing);
-    apply(app, backend, update, bytes).await;
+    apply(app, backend, update, bytes, &to_cancel).await;
 }
 
 async fn idle(backend: &Backend) -> bool {
     let (runs, restores) = backend.active_work().await;
     quit::done_waiting(runs, restores)
+}
+
+/// Waits for the copies and restores launched in the meantime.
+async fn wait_for_new_work(backend: &Backend, to_cancel: &HashSet<String>) {
+    while !backend.is_stopped() && !nothing_new(&backend.active_work_ids().await, to_cancel) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 /// The scheduler goes on, unless Arka is waiting to quit.
@@ -572,25 +629,27 @@ async fn download<R: Runtime>(
 
 /// Replaces the app and restarts it. On Windows the installer closes Arka, so the ordered
 /// shutdown goes first; elsewhere the files are replaced with Arka running, and a failure
-/// leaves it as it was.
+/// leaves it as it was. Installing can take minutes: a copy or restore launched meanwhile
+/// ends before Arka closes.
 async fn apply<R: Runtime>(
     app: &AppHandle<R>,
     backend: &Arc<Backend>,
     update: Update,
     bytes: Vec<u8>,
+    to_cancel: &HashSet<String>,
 ) {
     let version = update.version.clone();
-    let window = window_open(app);
-    let file = app.state::<Updates>().restart_file.clone();
-    let mode = if window { "window" } else { "hidden" };
-    if let Err(e) = tokio::fs::write(&file, mode).await {
-        tracing::warn!(error = %e, "restart mark not written");
-    }
-    if let Err(e) = change_prefs(app, backend, |p| p.installing = Some(version)).await {
+    let installing = version.clone();
+    if let Err(e) = change_prefs(app, backend, |p| p.installing = Some(installing)).await {
         tracing::warn!(error = %e, "update preferences not stored");
     }
-    if cfg!(windows) && !crate::app::shutdown_for_update(app).await {
-        return;
+    if cfg!(windows) {
+        wait_for_new_work(backend, to_cancel).await;
+        mark_restart(app).await;
+        if !crate::app::shutdown_for_update(app).await {
+            // Arka is quitting: nothing was tried.
+            return;
+        }
     }
     let installed = tokio::task::spawn_blocking(move || update.install(bytes))
         .await
@@ -599,16 +658,31 @@ async fn apply<R: Runtime>(
     if let Err(details) = installed {
         tracing::error!(error = %details, "update not installed");
         if !cfg!(windows) {
-            let _ = tokio::fs::remove_file(&file).await;
             let _ = change_prefs(app, backend, |p| p.installing = None).await;
+            skip(app, backend, &version).await;
             resume(backend);
             change(app, |s| s.fail(UpdateFailure::Install, details));
             return;
         }
         // Windows: Arka is already stopped. It starts again and says it (`installing`).
     }
-    if cfg!(windows) || crate::app::shutdown_for_update(app).await {
-        app.request_restart();
+    if !cfg!(windows) {
+        wait_for_new_work(backend, to_cancel).await;
+        // Written now: it expires, and the window may have been opened or closed since.
+        mark_restart(app).await;
+        if !crate::app::shutdown_for_update(app).await {
+            return;
+        }
+    }
+    app.request_restart();
+}
+
+/// Writes how to start after the update ([`take_restart_mode`]).
+async fn mark_restart<R: Runtime>(app: &AppHandle<R>) {
+    let mode = if window_open(app) { "window" } else { "hidden" };
+    let file = app.state::<Updates>().restart_file.clone();
+    if let Err(e) = tokio::fs::write(&file, mode).await {
+        tracing::warn!(error = %e, "restart mark not written");
     }
 }
 
@@ -672,20 +746,32 @@ pub fn spawn<R: Runtime>(app: &AppHandle<R>, backend: Arc<Backend>) {
     });
 }
 
+/// The version that was being installed when Arka closed. If this is not it, the installation
+/// failed and it is not retried on its own.
+fn take_installing(prefs: &mut UpdatePreferences, current: &str) -> Option<String> {
+    let installing = prefs.installing.take();
+    if let Some(failed) = installing.as_ref().filter(|v| *v != current) {
+        prefs.skipped = Some(failed.clone());
+    }
+    installing
+}
+
 /// The first thing after starting: the preferences and the result of an update.
 async fn started<R: Runtime>(app: &AppHandle<R>, backend: &Backend) {
-    let mut installing = None;
-    let prefs = match change_prefs(app, backend, |p| installing = p.installing.take()).await {
-        Ok(prefs) => prefs,
-        Err(e) => {
-            tracing::warn!(error = %e, "update preferences not read");
-            return;
-        }
-    };
     let current = app.package_info().version.to_string();
+    let mut installing = None;
+    let prefs =
+        match change_prefs(app, backend, |p| installing = take_installing(p, &current)).await {
+            Ok(prefs) => prefs,
+            Err(e) => {
+                tracing::warn!(error = %e, "update preferences not read");
+                return;
+            }
+        };
     let updated = installing.as_ref() == Some(&current);
     change(app, |s| {
         s.automatic = prefs.automatic;
+        s.skipped = prefs.skipped;
         s.last_checked_at = prefs.last_checked_at;
         if let Some(version) = installing.filter(|_| !updated) {
             s.fail(
@@ -793,6 +879,64 @@ mod tests {
         ));
         s.fail(UpdateFailure::Download, "offline".into());
         assert!(!may_install_alone(&s, ok, false, false), "after a failure");
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_version_is_left_to_the_user() {
+        let ok = InstallSupport::Yes;
+        let mut s = available();
+        s.automatic = true;
+        s.skipped = Some("0.7.0".into());
+        // Also after a later check, which clears the error.
+        assert!(s.begin_check());
+        s.checked(at(12, 0), Some(version("0.7.0")));
+        assert!(!may_install_alone(&s, ok, false, false));
+        assert!(s.begin_install(), "by hand it can be");
+        s.stop();
+        s.checked(at(13, 0), Some(version("0.7.1")));
+        assert!(may_install_alone(&s, ok, false, false), "a newer one");
+    }
+
+    #[test]
+    fn an_installation_that_did_not_happen_is_skipped_at_the_next_start() {
+        let mut prefs = UpdatePreferences {
+            installing: Some("0.7.0".into()),
+            ..UpdatePreferences::default()
+        };
+        assert_eq!(
+            take_installing(&mut prefs, "0.6.0"),
+            Some("0.7.0".to_owned())
+        );
+        assert_eq!(prefs.installing, None);
+        assert_eq!(prefs.skipped, Some("0.7.0".into()));
+
+        let mut prefs = UpdatePreferences {
+            installing: Some("0.7.0".into()),
+            ..UpdatePreferences::default()
+        };
+        take_installing(&mut prefs, "0.7.0");
+        assert_eq!(prefs.skipped, None, "installed");
+
+        assert!(gives_up_on_version(UpdateFailure::Install));
+        assert!(gives_up_on_version(UpdateFailure::Signature));
+        assert!(!gives_up_on_version(UpdateFailure::Download));
+    }
+
+    #[test]
+    fn an_automatic_update_is_not_applied_once_arka_is_in_use() {
+        assert!(may_apply(Asked::Automatically, false, false));
+        assert!(!may_apply(Asked::Automatically, true, false), "window");
+        assert!(!may_apply(Asked::Automatically, false, true), "terminal");
+        assert!(may_apply(Asked::ByUser, true, true));
+    }
+
+    #[test]
+    fn work_launched_while_installing_is_waited_for() {
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<HashSet<_>>();
+        assert!(nothing_new(&ids(&[]), &ids(&[])));
+        assert!(!nothing_new(&ids(&["new"]), &ids(&[])));
+        assert!(nothing_new(&ids(&["old"]), &ids(&["old"])), "to cancel");
+        assert!(!nothing_new(&ids(&["old", "new"]), &ids(&["old"])));
     }
 
     #[test]

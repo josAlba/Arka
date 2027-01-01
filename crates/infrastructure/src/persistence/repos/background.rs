@@ -34,6 +34,7 @@ struct UpdatesJson {
     last_checked_at: Option<String>,
     notified: Option<String>,
     installing: Option<String>,
+    skipped: Option<String>,
 }
 
 /// SQLite [`SchedulePauseStore`], cached in memory: the scheduler asks it every second.
@@ -170,6 +171,7 @@ impl UpdatePreferencesStore for SqliteBackgroundStore {
             last_checked_at: json.last_checked_at.as_deref().map(parse_ts).transpose()?,
             notified: json.notified,
             installing: json.installing,
+            skipped: json.skipped,
         })
     }
 
@@ -179,6 +181,7 @@ impl UpdatePreferencesStore for SqliteBackgroundStore {
             last_checked_at: prefs.last_checked_at.map(ts),
             notified: prefs.notified.clone(),
             installing: prefs.installing.clone(),
+            skipped: prefs.skipped.clone(),
         };
         self.put(UPDATES, to_json(&json)?).await
     }

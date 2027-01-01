@@ -86,6 +86,9 @@ pub struct UpdatePreferences {
     pub notified: Option<String>,
     /// The version being installed when Arka closed: the next start tells whether it worked.
     pub installing: Option<String>,
+    /// A version whose installation failed or was cancelled: never installed automatically
+    /// again (by hand it still can be, and a newer one is installed as usual).
+    pub skipped: Option<String>,
 }
 
 /// Where the [`UpdatePreferences`] are kept.
