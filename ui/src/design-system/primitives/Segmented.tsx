@@ -77,7 +77,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, s
             {active && (
               <motion.span
                 layoutId={`seg-${id}`}
-                className="absolute inset-0 rounded-xs border border-border-2 bg-raised shadow-node"
+                className="absolute inset-0 rounded-xs border border-accent/40 bg-raised shadow-node"
                 transition={reduced ? reducedPreset : spring.snappy}
               />
             )}

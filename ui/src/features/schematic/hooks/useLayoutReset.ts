@@ -22,7 +22,7 @@ export function fadeMap(): void {
   if (el instanceof HTMLElement) void animate(el, { opacity: [0.25, 1] }, reducedPreset);
 }
 
-export function useLayoutReset(grouped: boolean) {
+export function useLayoutReset(grouped: boolean, dense = false) {
   const { t } = useTranslation();
   const rf = useReactFlow();
   const { reduced } = useMotionPreference();
@@ -30,7 +30,7 @@ export function useLayoutReset(grouped: boolean) {
 
   const fit = () => {
     // After the glide has started, so the fit sees where the nodes are going.
-    setTimeout(() => void rf.fitView({ padding: fitPadding(false, grouped), maxZoom: 1, duration: reduced ? 0 : 700 }), 80);
+    setTimeout(() => void rf.fitView({ padding: fitPadding(false, grouped, dense), maxZoom: 1, duration: reduced ? 0 : 700 }), 80);
   };
 
   const undo = (before: LayoutPrefs) => {

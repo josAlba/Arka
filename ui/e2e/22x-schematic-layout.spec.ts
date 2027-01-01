@@ -37,6 +37,11 @@ async function flowPosition(node: Locator): Promise<{ x: number; y: number }> {
   return { x: Number(m[1]), y: Number(m[2]) };
 }
 
+/** A container's width in flow units, whatever the zoom of the framing. */
+async function flowWidth(node: Locator): Promise<number> {
+  return node.evaluate((el) => parseFloat((el as HTMLElement).style.width));
+}
+
 async function viewportTransform(page: Page): Promise<string> {
   return page.locator('.react-flow__viewport').evaluate((el) => (el as HTMLElement).style.transform);
 }
@@ -63,7 +68,7 @@ test('a node dragged inside a group keeps its place after a reload; the containe
   const web = page.locator('.react-flow__node[data-id="s:srv-web-01"]');
   const group = page.locator('.react-flow__node[data-id="g:grp-produccion"]');
   const before = await flowPosition(web);
-  const widthBefore = (await group.boundingBox())?.width ?? 0;
+  const widthBefore = await flowWidth(group);
   // Up, into the empty space under the header of Producción.
   await drag(page, web, 30, -70);
   await page.waitForTimeout(900);
@@ -77,7 +82,7 @@ test('a node dragged inside a group keeps its place after a reload; the containe
   await settle(page);
   expect(close(await flowPosition(web), placed)).toBe(true);
   await expect(reset).toBeVisible();
-  expect((await group.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(widthBefore - 1);
+  expect(await flowWidth(group)).toBeGreaterThanOrEqual(widthBefore - 1);
 });
 
 test('Restablecer glides home, Deshacer brings the personal layout back', async ({ page }) => {
@@ -120,11 +125,11 @@ test('a group moved by its empty area takes its servers along, and only that gro
   const member = page.locator('.react-flow__node[data-id="s:srv-crm-db"]');
   const groupHome = await flowPosition(group);
   const memberHome = await flowPosition(member);
-  // The bottom-right corner of the container is empty.
+  // Only the padding around the members is empty: grab its bottom-right corner.
   const box = await group.boundingBox();
   if (!box) throw new Error('group not on screen');
-  const x = box.x + box.width - 24;
-  const y = box.y + box.height - 10;
+  const x = box.x + box.width - 4;
+  const y = box.y + box.height - 4;
   await page.mouse.move(x, y);
   await page.mouse.down();
   for (let i = 1; i <= 12; i++) await page.mouse.move(x + (180 * i) / 12, y + (40 * i) / 12);

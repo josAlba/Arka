@@ -213,6 +213,13 @@ export const en: Translation = {
       body: 'Arka brings the databases and files of your servers to this Mac, as verified versions.',
       cta: 'Add server',
     },
+    list: 'List',
+    taskIndex: {
+      title: 'Task index',
+      search: 'Server or resource',
+      empty: 'No matches',
+      zoom: 'Zoom to {{name}}',
+    },
     controls: {
       label: 'Schematic controls',
       zoomIn: 'Zoom in',

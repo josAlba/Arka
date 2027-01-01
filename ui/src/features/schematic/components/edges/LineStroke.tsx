@@ -4,15 +4,13 @@
  * preview of the appearance editor. Particles are not here: they live on the canvas layer.
  */
 import type { IdentityTones } from '@/design-system/identity';
-import { heartbeat } from '@/design-system/motion';
 import type { LineState } from '@/lib/contracts';
-import { heartbeatDelayS, lineColor, lineVisual } from '../../model/lineStates';
+import { lineColor, lineVisual } from '../../model/lineStates';
 
 /** Colour changes (a new identity) crossfade like the states: 400 ms. */
 const STROKE_TRANSITION = { transition: 'stroke var(--motion-crossfade) ease-in-out' } as const;
 
 export function LineStroke({
-  id,
   state,
   path,
   tones,
@@ -21,7 +19,6 @@ export function LineStroke({
   particles = !reduced,
   baseWidth,
 }: {
-  id: string;
   state: LineState;
   path: string;
   tones: IdentityTones;
@@ -61,22 +58,7 @@ export function LineStroke({
         </>
       );
     case 'healthy':
-      return (
-        <>
-          <path {...common} stroke={color} strokeWidth={v.width} />
-          {!reduced && (
-            // The "all good" heartbeat: a vivid flash runs toward the Mac every ~6 s.
-            <path
-              {...common}
-              pathLength={1}
-              stroke={tones.vivid}
-              strokeWidth={v.width + 1}
-              className="loop-heartbeat"
-              style={{ ...STROKE_TRANSITION, animationDelay: `${heartbeatDelayS(id, heartbeat.periodS, heartbeat.staggerS)}s` }}
-            />
-          )}
-        </>
-      );
+      return <path {...common} stroke={color} strokeWidth={v.width} />;
     case 'pending':
       return (
         <path
@@ -85,7 +67,6 @@ export function LineStroke({
           strokeWidth={v.width}
           strokeDasharray={v.dash}
           strokeLinecap="butt"
-          className={reduced ? undefined : 'loop-pending'}
         />
       );
     case 'warning':

@@ -47,12 +47,12 @@ export function Screen({ title, summary, actions, toolbar, children, fixedBody, 
           className,
         )}
         // Scrolling an element into view (focus, find, a drag) keeps it clear of the run dock.
-        style={fixedBody ? { paddingBottom: 'var(--dock-h, 0px)' } : { scrollPaddingBottom: 'calc(var(--dock-h, 0px) + 16px)' }}
+        style={{ marginBottom: 'var(--dock-h, 0px)', scrollPaddingBottom: '16px' }}
       >
         {fixedBody ? (
           <div className="mx-auto flex min-h-0 w-full max-w-[1320px] flex-1 flex-col px-8">{children}</div>
         ) : (
-          <div className="mx-auto w-full max-w-[1320px] px-8 pt-2 pb-8" style={{ paddingBottom: 'calc(var(--dock-h, 0px) + 32px)' }}>
+          <div className="mx-auto w-full max-w-[1320px] px-8 pt-2 pb-8">
             {children}
           </div>
         )}

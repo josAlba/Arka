@@ -6,12 +6,12 @@
 import { DeferredBadge } from '@/features/daily/components/DeferredBadge';
 import { useDeferred } from '@/features/daily/useDeferred';
 import { Check, Database, Folder, HardDrive, Layers, PlugZap, TriangleAlert, Usb, X, Zap } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import type { ReactNode } from 'react';
+import { AnimatePresence, motion, useSpring } from 'motion/react';
+import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '@/design-system/cx';
-import { celebrate, quick, reduced as reducedPreset } from '@/design-system/motion';
-import { ProgressRing, VersionBar } from '@/design-system/primitives';
+import { celebrate, progressSpring, quick, reduced as reducedPreset } from '@/design-system/motion';
+import { ProgressRing } from '@/design-system/primitives';
 import { useMotionPreference } from '@/design-system/useMotionPreference';
 import type { ResourceNodeDto, RunProgressDto } from '@/lib/contracts';
 import { formatBytes, formatNextRun, formatPercent, formatRelative, formatThroughput } from '@/lib/format';
@@ -37,7 +37,7 @@ export function ResourceBody({ resource: r, className }: { resource: ResourceNod
   const facts = [r.sizeBytes !== undefined ? formatBytes(r.sizeBytes, locale) : null, items].filter(Boolean).join(' · ');
 
   return (
-    <div className={cx('flex flex-col gap-2 py-3 pr-4 pl-5', className)}>
+    <div className={cx('flex h-full flex-col justify-center gap-2 px-4', className)}>
       <div className="flex items-center gap-3">
         <ResourceGlyph resource={r} progress={progress} celebrating={celebrating} />
         <div className="min-w-0 flex-1">
@@ -60,18 +60,21 @@ export function ResourceBody({ resource: r, className }: { resource: ResourceNod
         </div>
       </div>
       <StatusLine resource={r} progress={progress} />
-      <div className="flex items-center justify-between gap-2">
-        <VersionBar
-          kept={r.versionsKept}
-          {...(r.versionsMax !== undefined ? { max: r.versionsMax } : {})}
-          label={t('schematic.resource.versions', { kept: r.versionsKept, max: r.versionsMax ?? r.versionsKept })}
-        />
-        <span className="tnum truncate text-xs text-fg-3">
-          {formatBytes(r.storedBytes, locale)} <span className="font-sans">{t('schematic.resource.onMac')}</span>
-        </span>
-      </div>
+      {progress && !isPreparing(progress) && (
+        <div aria-hidden className="h-1 overflow-hidden rounded-full bg-hover">
+          <ProgressBar fraction={progressFraction(progress)} />
+        </div>
+      )}
     </div>
   );
+}
+
+/** Interpolated between samples, never the raw value (SDD §14.6). */
+function ProgressBar({ fraction }: { fraction: number }) {
+  const { reduced } = useMotionPreference();
+  const spring = useSpring(fraction, progressSpring);
+  useEffect(() => spring.set(fraction), [spring, fraction]);
+  return <motion.div className="transfer-fill h-full origin-left rounded-full" style={{ scaleX: reduced ? fraction : spring }} />;
 }
 
 function ResourceGlyph({
@@ -120,7 +123,7 @@ function ResourceGlyph({
         : {})}
     >
       <span
-        className="relative grid size-[30px] place-items-center rounded-full"
+        className="relative grid size-[30px] place-items-center rounded-sm"
         style={{ background: tint, boxShadow: disabled ? undefined : 'inset 0 0 0 1.5px var(--id-base, transparent)', transition: 'background-color var(--motion-crossfade) ease-in-out, box-shadow var(--motion-crossfade) ease-in-out' }}
       >
         {badge && (
@@ -183,7 +186,7 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
   if (progress) {
     const preparing = isPreparing(progress);
     return (
-      <div className="flex h-5 items-center justify-between gap-2 text-xs">
+      <div className="flex h-5 items-center justify-between gap-2 text-sm">
         <span className="flex min-w-0 items-center gap-1.5 font-medium" style={{ color: 'var(--id-vivid, var(--line-active))' }}>
           <StateIcon state="copying" size={13} color="var(--id-vivid, var(--line-active))" />
           <span className="truncate">{preparing ? preparingLabel(t, progress) : t(`phase.${progress.phase}`)}</span>
@@ -242,7 +245,7 @@ function StatusLine({ resource: r, progress }: { resource: ResourceNodeDto; prog
   }
 
   return (
-    <div className="flex h-5 items-center justify-between gap-2 text-xs">
+    <div className="flex h-5 items-center justify-between gap-2 text-sm">
       <span className={cx('flex min-w-0 items-center gap-1.5', lastColor)}>
         {LastIcon && <LastIcon size={13} strokeWidth={2.5} aria-hidden />}
         <span className="truncate">{lastText}</span>
@@ -261,7 +264,7 @@ function AbsentSource({ resource: r, volume }: { resource: ResourceNodeDto; volu
     ? t('schematic.sourceAbsentSince', { label: volume.label, when: formatRelative(r.lastRun.at, now, locale) })
     : t('schematic.sourceAbsent', { label: volume.label });
   return (
-    <div className="flex h-5 items-center justify-between gap-2 text-xs" data-testid="source-absent">
+    <div className="flex h-5 items-center justify-between gap-2 text-sm" data-testid="source-absent">
       <span className="flex min-w-0 items-center gap-1.5 text-fg-2" title={text}>
         <PlugZap size={12} aria-hidden className="shrink-0 text-fg-3" />
         <span className="truncate">{text}</span>

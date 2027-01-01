@@ -35,7 +35,7 @@ const LAYOUT_OPTIONS: Record<string, string> = {
   'elk.algorithm': 'layered',
   'elk.direction': 'RIGHT',
   'elk.edgeRouting': 'SPLINES',
-  'elk.layered.spacing.nodeNodeBetweenLayers': '96',
+  'elk.layered.spacing.nodeNodeBetweenLayers': '36',
   'elk.spacing.nodeNode': '22',
   'elk.spacing.edgeNode': '24',
   'elk.layered.spacing.edgeNodeBetweenLayers': '24',
@@ -47,16 +47,16 @@ const LAYOUT_OPTIONS: Record<string, string> = {
 };
 
 /** Horizontal gap between the right-most column and the Mac. */
-export const MAC_GAP = 180;
+export const MAC_GAP = 225;
 const ADD_GAP = 22;
 
 /** Vertical gap between two group containers. */
-export const GROUP_GAP = 26;
+export const GROUP_GAP = 24;
 /** A container is at least this wide (room for its header). */
-const GROUP_MIN_WIDTH = 720;
+const GROUP_MIN_WIDTH = 648;
 
 /** Gap between the Mac and the fourth column, and between two destinations. */
-export const DEST_GAP = 230;
+export const DEST_GAP = 160;
 const DEST_SPACING = 18;
 
 const isFourth = (n: GraphNode) => n.kind === 'destination' || n.kind === 'ghost';
@@ -168,27 +168,32 @@ async function computeGroupedLayout(graph: Graph): Promise<Layout> {
   let y = 0;
   for (const c of containers) {
     const laid = result.children?.find((n) => n.id === c.id);
-    const height = laid?.height ?? nodeSize(c).height;
+    let height = laid?.height ?? nodeSize(c).height;
+    // A merged server spans both columns. Reserve its entire row before
+    // aligning the next branch, otherwise ELK can put a resource behind it.
+    if (c.kind === 'group' && c.data.memberIds.length) {
+      const members = c.data.memberIds.map(id => byId.get(id)).filter((n): n is GraphNode => !!n);
+      const order = new Map(laid?.children?.map(child => [child.id, child.y ?? 0]));
+      const resourceX = GROUP_PADDING.left + NODE_SIZE.merged.width - NODE_SIZE.resource.width;
+      const gap = Number(LAYOUT_OPTIONS['elk.spacing.nodeNode']);
+      let top = GROUP_PADDING.top;
+      for (const server of members) {
+        if (server.kind !== 'server') continue;
+        const resources = members.filter(n => n.parentId === server.id)
+          .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+        const step = NODE_SIZE.resource.height + gap;
+        const branch = Math.max(nodeSize(server).height, resources.length * step - gap);
+        positions.set(server.id, { x: GROUP_PADDING.left, y: y + top + (branch - nodeSize(server).height) / 2 });
+        resources.forEach((resource, index) => {
+          positions.set(resource.id, { x: resourceX, y: y + top + index * step });
+        });
+        top += branch + gap;
+      }
+      height = top - gap + GROUP_PADDING.bottom;
+    }
     positions.set(c.id, { x: 0, y });
     sizes.set(c.id, { width: laid?.width ?? nodeSize(c).width, height });
-    for (const child of laid?.children ?? []) positions.set(child.id, { x: child.x ?? 0, y: y + (child.y ?? 0) });
     y += height + GROUP_GAP;
-  }
-
-  // One servers column and one resources column across every container.
-  for (const node of graph.nodes) {
-    if (node.kind === 'server') {
-      const p = positions.get(node.id);
-      if (p) positions.set(node.id, { x: GROUP_PADDING.left, y: p.y });
-    }
-  }
-  const resources = graph.nodes.filter((n) => n.kind === 'resource');
-  const resourceX = Math.max(...resources.map((n) => positions.get(n.id)?.x ?? -Infinity));
-  if (Number.isFinite(resourceX)) {
-    for (const n of resources) {
-      const p = positions.get(n.id);
-      if (p) positions.set(n.id, { x: resourceX, y: p.y });
-    }
   }
 
   // Same width for every container: the widest content (or room for the header).
