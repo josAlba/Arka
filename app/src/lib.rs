@@ -4,6 +4,7 @@
 //! - [`events`]: backend → UI events with the names of the contract.
 //! - [`ipc`]: one Tauri command per CQRS command or query, and the specta builder of
 //!   `ui/src/bindings.ts`.
+//! - [`updates`]: signed automatic updates.
 //! - [`tray`] and [`power`]: menu bar, login item, background life.
 
 pub mod app;
@@ -19,6 +20,7 @@ pub mod snapshot_runtime;
 pub mod space_runtime;
 pub mod storage_runtime;
 pub mod tray;
+pub mod updates;
 pub mod wiring;
 
 pub use app::run;

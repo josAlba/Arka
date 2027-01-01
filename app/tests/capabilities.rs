@@ -56,6 +56,7 @@ fn the_tray_panel_gets_only_the_commands_it_uses() {
         "open_main_window",
         "resize_tray_panel",
         "hide_tray_panel",
+        "get_update_status",
     ]
     .iter()
     .map(|c| format!("allow-{}", c.replace('_', "-")))

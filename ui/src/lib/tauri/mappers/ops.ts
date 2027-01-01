@@ -53,6 +53,8 @@ export function notificationTargetFromBackend(t: BOpsTarget | null | undefined):
       return t.serverId ? { kind: 'server', serverId: t.serverId } : null;
     case 'settings':
       return { kind: 'settings' };
+    case 'updates':
+      return { kind: 'updates' };
     case 'alerts':
       return { kind: 'alerts' };
     default:

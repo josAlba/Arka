@@ -96,6 +96,7 @@ import { createTauriDatabases } from './databases';
 import { createTauriAlerts } from './alerts';
 import { createTauriDestinations } from './destinations';
 import { createTauriTray } from './tray';
+import { createTauriUpdates } from './updates';
 import { createTauriUiPrefs } from './uiPrefs';
 import { createTauriBandwidth } from './bandwidth';
 import { createTauriStats } from './stats';
@@ -197,6 +198,8 @@ export function createTauriBackend(): Backend {
     // Space watch and notification centre (SDD §10.9, §10.10).
     ...createTauriAlerts(),
     ...createTauriTray(),
+    // Automatic updates (SDD §16.3).
+    ...createTauriUpdates(subscribe),
     // Destinations (SDD §6.11).
     ...createTauriDestinations(),
     ...createTauriDaily(),

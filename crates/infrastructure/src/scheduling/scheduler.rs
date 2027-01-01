@@ -487,6 +487,12 @@ impl Scheduler {
         self.suspended.store(true, Ordering::SeqCst);
     }
 
+    /// Undoes [`Self::suspend`] (an update that was waiting for the copies was cancelled):
+    /// the fires missed meanwhile are misfires, as after a pause.
+    pub fn unsuspend(&self) {
+        self.suspended.store(false, Ordering::SeqCst);
+    }
+
     /// Whether [`Self::suspend`] was called.
     #[must_use]
     pub fn is_suspended(&self) -> bool {

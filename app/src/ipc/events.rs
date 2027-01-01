@@ -92,3 +92,12 @@ pub struct AppNavigatePayload(pub arka_application::ops::dto::AppNavigateDto);
 impl tauri_specta::Event for AppNavigatePayload {
     const NAME: &'static str = crate::events::APP_NAVIGATE;
 }
+
+/// `update://status`: the update of Arka changed state or its download advanced.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(transparent)]
+pub struct UpdateStatusPayload(pub crate::updates::UpdateStatusDto);
+
+impl tauri_specta::Event for UpdateStatusPayload {
+    const NAME: &'static str = crate::events::UPDATE_STATUS;
+}

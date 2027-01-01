@@ -89,6 +89,8 @@ import type { FilesBackend } from './contracts-files';
 import type { AlertsBackend } from './contracts-alerts';
 /** Arka in the background (SDD §14.15): `contracts-tray.ts`, hooks in `ipc-tray.ts`. */
 import type { TrayBackend } from './contracts-tray';
+/** Automatic updates (SDD §16.3): `contracts-updates.ts`, hooks in `ipc-updates.ts`. */
+import type { UpdatesBackend } from './contracts-updates';
 /** Destinations (SDD §6.11): `contracts-destinations.ts`, hooks in `ipc-destinations.ts`. */
 import type { DestinationsBackend } from './contracts-destinations';
 /** Daily operations (SDD §10.12–§10.14): `contracts-daily.ts`, hooks in `ipc-daily.ts`. */
@@ -144,7 +146,7 @@ export interface BackendCapabilities {
 
 /** The data explorer of a dump (SDD §14.13): `contracts-explorer.ts`, hooks in `ipc-explorer.ts`. */
 export interface Backend
-  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, DatabasesBackend, FilesBackend, AlertsBackend, TrayBackend, DestinationsBackend, DailyBackend, UiPrefsBackend, DrillBackend, StatsBackend, BandwidthBackend {
+  extends ExplorerBackend, ContainersBackend, TerminalBackend, GitBackend, DatabasesBackend, FilesBackend, AlertsBackend, TrayBackend, UpdatesBackend, DestinationsBackend, DailyBackend, UiPrefsBackend, DrillBackend, StatsBackend, BandwidthBackend {
   /** What this backend supports. */
   readonly capabilities: BackendCapabilities;
   /** `GetSchematic` — the read model behind the main screen. */
@@ -378,6 +380,7 @@ function mockOptionsFromUrl() {
     loginItemBlocked: params.get('loginItem') === 'blocked',
     calm: params.get('calm') === '1',
     paused: params.get('paused') === '1',
+    update: params.get('update') === '1' ? ('available' as const) : params.get('update') === 'error' ? ('error' as const) : ('none' as const),
     localServer: params.get('localServer') === '1',
     newSources: params.get('newSources') === '1',
     battery: params.get('battery') === '1',
@@ -864,6 +867,7 @@ export function useBackendEvents(): void {
         );
       }),
       backend.onReadModelInvalidated((event) => invalidateReadModels(queryClient, event.keys)),
+      backend.onUpdateStatus((status) => queryClient.setQueryData(['updates'], status)),
       backend.onRestoreProgress((progress) => {
         if (isAppVisible()) useRestoreLive.getState().applyProgress(progress);
         else hiddenRestore = progress;

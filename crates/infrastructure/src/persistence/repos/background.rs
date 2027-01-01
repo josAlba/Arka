@@ -1,9 +1,11 @@
 //! Arka in the background (SDD §14.15) over the key/value `settings` table: the pause of the
 //! scheduled copies (`schedule_pause`) and whether the "Arka sigue copiando desde la barra
-//! de menús" hint was already shown (`close_hint_shown`). Neither is a setting of the user,
-//! so `SettingsRepository` does not see them.
+//! de menús" hint was already shown (`close_hint_shown`), and what Arka remembers about its
+//! own updates (`updates`, SDD §16.3). `SettingsRepository` does not see them.
 
-use arka_application::background::ports::{SchedulePause, SchedulePauseStore};
+use arka_application::background::ports::{
+    SchedulePause, SchedulePauseStore, UpdatePreferences, UpdatePreferencesStore,
+};
 use arka_application::ports::RepoError;
 use arka_time::Timestamp;
 use async_trait::async_trait;
@@ -15,12 +17,24 @@ use crate::persistence::tx::{read, write};
 
 const SCHEDULE_PAUSE: &str = "schedule_pause";
 const CLOSE_HINT_SHOWN: &str = "close_hint_shown";
+const UPDATES: &str = "updates";
 
 /// `schedule_pause` as stored (`null`: not paused).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct PauseJson {
     since: String,
     until: Option<String>,
+}
+
+/// `updates` as stored (absent fields: their defaults).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct UpdatesJson {
+    automatic: bool,
+    last_checked_at: Option<String>,
+    notified: Option<String>,
+    installing: Option<String>,
+    skipped: Option<String>,
 }
 
 /// SQLite [`SchedulePauseStore`], cached in memory: the scheduler asks it every second.
@@ -142,5 +156,33 @@ impl SchedulePauseStore for SqliteBackgroundStore {
                 Ok(None)
             }
         }
+    }
+}
+
+#[async_trait]
+impl UpdatePreferencesStore for SqliteBackgroundStore {
+    async fn update_preferences(&self) -> Result<UpdatePreferences, RepoError> {
+        let Some(raw) = self.value(UPDATES).await? else {
+            return Ok(UpdatePreferences::default());
+        };
+        let json: UpdatesJson = from_json(&raw)?;
+        Ok(UpdatePreferences {
+            automatic: json.automatic,
+            last_checked_at: json.last_checked_at.as_deref().map(parse_ts).transpose()?,
+            notified: json.notified,
+            installing: json.installing,
+            skipped: json.skipped,
+        })
+    }
+
+    async fn set_update_preferences(&self, prefs: &UpdatePreferences) -> Result<(), RepoError> {
+        let json = UpdatesJson {
+            automatic: prefs.automatic,
+            last_checked_at: prefs.last_checked_at.map(ts),
+            notified: prefs.notified.clone(),
+            installing: prefs.installing.clone(),
+            skipped: prefs.skipped.clone(),
+        };
+        self.put(UPDATES, to_json(&json)?).await
     }
 }

@@ -8,6 +8,8 @@
 | Linux x64 (Debian, Ubuntu y derivadas) | `Arka_*_amd64.deb` |
 | Recuperar copias sin Arka (línea de órdenes) | `arka-restore-macos-universal`, `arka-restore-windows-x86_64.exe`, `arka-restore-linux-x86_64` |
 
+Desde la versión 0.7.0, Arka avisa de las versiones nuevas y se actualiza desde la propia app (Ajustes → Actualizaciones). Los ficheros `*.app.tar.gz` y `latest.json` son del actualizador: no hace falta descargarlos.
+
 > Los instaladores de Windows y Linux **no están firmados**. La app de macOS está firmada con el certificado propio de Arka (no con uno de Apple).
 > - **macOS**: la primera vez, clic derecho sobre Arka → **Abrir** → **Abrir** (Gatekeeper sigue avisando de que el desarrollador no está identificado). Si dice que la app "está dañada", ejecuta `xattr -cr /Applications/Arka.app`. Cuando macOS pida acceso al llavero, pulsa **Permitir siempre**: como cada versión lleva la misma firma, el llavero ya no volverá a preguntar al actualizar.
 > - **Windows**: si aparece SmartScreen, pulsa **Más información** → **Ejecutar de todas formas**.

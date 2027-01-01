@@ -72,6 +72,8 @@ pub const TRANSFER_PROGRESS: &str = "transfer://progress";
 pub const APP_NOTIFICATION: &str = "app://notification";
 /// `app://navigate` (the user clicked a system notification).
 pub const APP_NAVIGATE: &str = "app://navigate";
+/// `update://status` (the updates of Arka, SDD §16.3).
+pub const UPDATE_STATUS: &str = "update://status";
 
 /// An event for the UI.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,6 +103,8 @@ pub enum UiEvent {
     DeliveryProgress(Vec<arka_application::storage::dto::DeliveryProgressDto>),
     /// The transfers between destinations in flight (≤ 10 Hz; empty when they end).
     TransferProgress(Vec<arka_application::storage::dto::TransferProgressDto>),
+    /// The update of Arka changed state or its download advanced (≤ 10 Hz).
+    UpdateStatus(crate::updates::UpdateStatusDto),
 }
 
 impl UiEvent {
@@ -123,6 +127,7 @@ impl UiEvent {
             Self::FileTransfers(_) => FILES_TRANSFERS,
             Self::DeliveryProgress(_) => DESTINATION_PROGRESS,
             Self::TransferProgress(_) => TRANSFER_PROGRESS,
+            Self::UpdateStatus(_) => UPDATE_STATUS,
         }
     }
 
@@ -144,6 +149,7 @@ impl UiEvent {
             Self::FileTransfers(p) => serde_json::to_value(p),
             Self::DeliveryProgress(p) => serde_json::to_value(p),
             Self::TransferProgress(p) => serde_json::to_value(p),
+            Self::UpdateStatus(p) => serde_json::to_value(p),
         }
     }
 }

@@ -33,6 +33,8 @@ export type NotificationTargetDto =
   | { kind: 'version'; versionId: string }
   | { kind: 'server'; serverId: string }
   | { kind: 'settings' }
+  /** Ajustes → Actualizaciones (SDD §16.3). */
+  | { kind: 'updates' }
   /** The notification centre ("Ver todas" in the quick panel). */
   | { kind: 'alerts' }
   /** «Ya puedes expulsarlo» (SDD §6.3.1): the plan whose removable source can be ejected. */
